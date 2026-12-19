@@ -44,7 +44,7 @@
         <text wx:if="{{agreedTerms}}">✓</text>
       </view>
       <view class="auth-text">
-        我已阅读并同意<text style="font-weight:700;color:#111827;">《分销合作与微信自动收款授权说明》</text>：授权平台将我的微信账号添加为微信支付分账接收方，用于自动接收每笔 {{commissionRate}}% 的推广佣金（付款后{{splitDelayLabel}}自动划入微信零钱）。
+        我已阅读并同意<text style="font-weight:700;color:#111827;">《分销合作与微信自动收款授权说明》</text>：授权平台将我的微信账号添加为微信支付分账接收方，用于自动接收每笔 {{commissionRate}}% 的推广佣金（付款后{{splitDelayLabel}}安排发起；实际到账以微信处理结果为准）。
       </view>
     </view>
 

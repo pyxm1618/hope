@@ -298,6 +298,22 @@ def test_f06_auto_unfreeze_f07_strict_match_f08_lease_owner_and_f26_cap(tmp_path
         assert res_uf_proc["unfreezed"] is False
         assert len(unfreeze_calls) == 1
 
+        # Late ambiguous unfreeze stays unresolved and does not re-enter the busy queue.
+        with db.session() as co:
+            co.execute("UPDATE orders SET split_attempts=51 WHERE out_trade_no=?", (o_unfreeze,))
+        gw.query_profitsharing = lambda **kw: PayResult(200, "{}", {})
+        unresolved = process_order_split(db, gw, o_unfreeze, force=True)
+        assert unresolved["split_status"] == "UNFREEZING" and unresolved["next_split_at"]
+        with db.session() as co:
+            assert co.execute("SELECT next_split_at > updated_at FROM orders WHERE out_trade_no=?", (o_unfreeze,)).fetchone()[0] == 1
+
+        for details in ({}, {"receivers":[{"type":"MERCHANT_ID","account":"different-merchant","result":"SUCCESS"}]}):
+            gw.query_profitsharing = lambda **kw: PayResult(200, "", {
+                "state":"FINISHED", "transaction_id":kw["transaction_id"], "out_order_no":kw["out_order_no"], **details})
+            uncertain = process_order_split(db, gw, o_unfreeze, force=True)
+            assert uncertain["split_status"] == "UNFREEZING" and uncertain["next_split_at"]
+            assert not uncertain["unfreezed"] and "补发" not in uncertain["reason"]
+
         # 再次调度进入 UNFREEZING 查询阶段，返回 FINISHED + MERCHANT_ID SUCCESS -> 确认转 FAILED_CLOSED
         gw.query_profitsharing = lambda **kw: PayResult(
             200,
@@ -316,7 +332,7 @@ def test_f06_auto_unfreeze_f07_strict_match_f08_lease_owner_and_f26_cap(tmp_path
                 "receivers": [{"type": "MERCHANT_ID", "account": "1600001234", "amount": 0, "result": "SUCCESS"}],
             },
         )
-        res_f06 = process_order_split(db, gw, o_unfreeze)
+        res_f06 = process_order_split(db, gw, o_unfreeze, force=True)
         assert res_f06["split_status"] == "FAILED_CLOSED"
         assert res_f06["unfreezed"] is True
 
@@ -359,8 +375,39 @@ def test_f06_auto_unfreeze_f07_strict_match_f08_lease_owner_and_f26_cap(tmp_path
             },
         )
         res_f07 = process_order_split(db, gw, o_mismatch)
-        assert res_f07["split_status"] == "FAILED"
+        assert res_f07["split_status"] == "PROCESSING"
+        with db.session() as co:
+            original = co.execute("SELECT out_order_no FROM orders WHERE out_trade_no=?", (o_mismatch,)).fetchone()[0]
+            co.execute("UPDATE orders SET split_attempts=51 WHERE out_trade_no=?", (o_mismatch,))
+        lookups = []
+        def unknown(**kw):
+            lookups.append(kw["out_order_no"])
+            return PayResult(404, "", {"code":"ORDER_NOT_EXIST"})
+        gw.query_profitsharing = unknown
+        again = process_order_split(db, gw, o_mismatch, force=True)
+        assert again["split_status"] == "PROCESSING" and lookups == [original]
         assert "SPLIT_RESULT_MISMATCH" in res_f07["raw_reason"]
+
+        # Uncertain first submission: three spaced, scoped no-record responses
+        # allow replay with the original immutable split ID, not a fresh transfer.
+        timed_out = make_paid()
+        submitted = []
+        def timeout_split(**kw):
+            submitted.append(kw["out_order_no"])
+            return PayResult(503, "", {"code":"SYSTEM_ERROR"})
+        gw.request_profitsharing = timeout_split
+        assert process_order_split(db, gw, timed_out)["split_status"] == "PROCESSING"
+        assert process_order_split(db, gw, timed_out, force=True)["split_status"] == "PROCESSING"
+        gw.query_profitsharing = lambda **kw: PayResult(200, "", {})
+        assert process_order_split(db, gw, timed_out, force=True)["split_status"] == "PROCESSING"
+        gw.query_profitsharing = unknown
+        assert process_order_split(db, gw, timed_out, force=True)["split_status"] == "PROCESSING"
+        with db.session() as co:
+            co.execute("UPDATE orders SET split_missing_since='2000-01-01T00:00:00+00:00' WHERE out_trade_no=?", (timed_out,))
+        assert process_order_split(db, gw, timed_out, force=True)["split_status"] == "PROCESSING"
+        assert process_order_split(db, gw, timed_out, force=True)["split_status"] == "PENDING"
+        assert process_order_split(db, gw, timed_out, force=True)["split_status"] == "PROCESSING"
+        assert len(submitted) == 2 and submitted[0] == submitted[1]
 
         # F08: 租约过期后新线程已写 SUCCESS，旧线程晚归返回失败绝不能覆盖 SUCCESS！
         o_lease = make_paid()

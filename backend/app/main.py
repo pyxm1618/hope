@@ -4,6 +4,7 @@ import asyncio
 import csv
 import hmac
 import io
+import json
 import logging
 import re
 import secrets
@@ -22,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from .h5 import install_h5, identity_from_cookie
 from .config import Settings, load_settings, validate_production_settings
 from .db import Database, utc_now_iso
 from .log_sanitize import install_httpx_redaction
@@ -80,7 +82,9 @@ class NotifyPreferenceReq(BaseModel):
 class CreateOrderReq(BaseModel):
     product_id: int | None = Field(default=None, description="所选商品档位ID，为空时默认取第一个可售上架商品")
     promo_code: str = Field(default="", max_length=64)
-    quantity: int = Field(default=1, ge=1, le=20)
+    entry_page: str = Field(default="", max_length=64, description="网页结账会话，不是推广凭证")
+    checkout_intent: str = Field(default="", max_length=64)
+    quantity: int = Field(default=1, ge=1, le=1, description="每单一个套餐；不是参与者人数")
     # F17 修复：移除默认值，买家必须主动勾选确认不支持无理由退款
     agreed_no_refund: bool = Field(..., description="买家必须主动勾选确认购买与不可退款说明")
 
@@ -112,7 +116,7 @@ class ProductUpsertReq(BaseModel):
 
 
 class RuntimeSettingsReq(BaseModel):
-    commission_bps: int = Field(..., ge=0, le=3000)
+    commission_bps: int = Field(..., ge=3000, le=3000)
     split_delay_seconds: int = Field(..., ge=1, le=86400 * 25)
     order_expire_minutes: int = Field(..., ge=5, le=1440)
     allow_self_purchase_split: bool = Field(...)
@@ -389,6 +393,8 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
 
     async def _post_paid_side_effects(order: dict[str, Any]) -> None:
         """支付成功后异步执行：1) 仅向开启了 notify_enabled 的摊主推送订阅消息；2) 按开关上报微信发货信息。"""
+        if cfg.wx_channel != "mini":
+            return
         runtime = db.get_runtime_config(cfg)
         if order.get("distributor_openid") and runtime.get("wx_subscribe_template_id"):
             with db.session() as conn:
@@ -437,7 +443,7 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
     async def _retry_pending_shipping_uploads() -> int:
         """F19 修复：带 next_shipping_at 退避轮转的发货补报队列，绝不被前 20 笔失败单饿死。"""
         runtime = db.get_runtime_config(cfg)
-        if not runtime.get("enable_wx_shipping_upload"):
+        if cfg.wx_channel != "mini" or not runtime.get("enable_wx_shipping_upload"):
             return 0
         now_dt = datetime.now(timezone.utc).replace(microsecond=0)
         now = now_dt.isoformat()
@@ -529,7 +535,7 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
     app.state.post_paid_side_effects = _post_paid_side_effects
     app.state.retry_pending_shipping_uploads = _retry_pending_shipping_uploads
 
-    cors_origins = ["*"] if cfg.mock_mode else [cfg.public_base_url]
+    cors_origins = ["*"] if cfg.mock_mode and cfg.wx_channel == "mini" else [cfg.public_base_url]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -539,7 +545,9 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
 
     # ---------- 鉴权依赖 ----------
 
-    def get_current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    def get_current_user(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        if cfg.wx_channel == "h5":
+            return identity_from_cookie(request, cfg)
         if not authorization or not authorization.lower().startswith("bearer "):
             raise HTTPException(status_code=401, detail="请先登录")
         token = authorization.split(" ", 1)[1].strip()
@@ -548,7 +556,12 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
         except AuthError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
 
-    def get_optional_user(authorization: str | None = Header(default=None)) -> dict[str, Any] | None:
+    def get_optional_user(request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any] | None:
+        if cfg.wx_channel == "h5":
+            try:
+                return identity_from_cookie(request, cfg)
+            except HTTPException:
+                return None
         if not authorization or not authorization.lower().startswith("bearer "):
             return None
         token = authorization.split(" ", 1)[1].strip()
@@ -571,6 +584,9 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
             ).fetchall()
         return [_serialize_product(r) for r in rows if not _is_product_expired(dict(r))]
 
+    if cfg.wx_channel == "h5":
+        install_h5(app, cfg)
+
     # ---------- 公共 & 健康检查 ----------
 
     @app.get("/health")
@@ -585,6 +601,9 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
 
     @app.get("/q/{code}", response_class=HTMLResponse)
     def qr_fallback_page(code: str) -> str:
+        if cfg.wx_channel == "h5":
+            from .h5 import entry_response
+            return entry_response(cfg, "DIRECT_SCAN", code)
         safe_code = "".join(ch for ch in code if ch.isascii() and (ch.isalnum() or ch in "-_"))[:40]
         display_label = safe_code.split("_", 1)[0] if "_" in safe_code else safe_code
         return f"""<!doctype html>
@@ -614,6 +633,8 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
 
     @app.post("/api/auth/login")
     async def wx_login(req: LoginReq) -> dict[str, Any]:
+        if cfg.wx_channel != "mini":
+            raise HTTPException(404, "网页请使用公众号授权")
         try:
             session = await code2session(req.code, cfg, mock_openid=req.mock_openid)
         except AuthError as exc:
@@ -713,6 +734,8 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
             raise HTTPException(status_code=400, detail="请先阅读并勾选同意《分销合作与收款授权说明》")
 
         norm_code = code.strip().upper()
+        if cfg.wx_channel == "h5" and (user.get("entry"), user.get("promo")) != ("DIRECT_SCAN", norm_code):
+            raise HTTPException(409, "请重新扫描待绑定的推广码")
         openid = user["openid"]
         now = utc_now_iso()
         runtime = db.get_runtime_config(cfg)
@@ -997,6 +1020,16 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
 
     # ---------- 买家下单 + 我的订单分页 + 防掉单主动查单 ----------
 
+    @app.get("/api/h5/checkouts/{intent}")
+    def find_checkout(intent: str, user: dict[str, Any] = Depends(get_current_user)):
+        if cfg.wx_channel != "h5" or not re.fullmatch(r"[0-9a-f]{32}", intent):
+            raise HTTPException(404, "结账编号不存在")
+        with db.session() as conn:
+            row = conn.execute("SELECT out_trade_no FROM orders WHERE buyer_openid=? AND checkout_intent=?",
+                               (user["openid"], intent)).fetchone()
+        return JSONResponse({"out_trade_no": row["out_trade_no"] if row else None},
+                            headers={"Cache-Control": "no-store"})
+
     @app.post("/api/orders")
     def create_order(
         req: CreateOrderReq,
@@ -1006,7 +1039,50 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
             raise HTTPException(status_code=400, detail="请先确认已知晓购买与不可退款说明")
 
         buyer_openid = user["openid"]
-        norm_code = req.promo_code.strip().upper()
+        claimed = req.promo_code.strip().upper()
+        if cfg.wx_channel == "h5":
+            if req.entry_page != user["page"]:
+                raise HTTPException(409, "入口已变化，请刷新本页后再购买")
+            source = user["entry"]
+            if source == "RENEWAL":
+                raise HTTPException(409, "续费功能尚未开放，本次不会扣款")
+            norm_code = user["promo"] if source == "DIRECT_SCAN" else ""
+            if claimed and claimed != norm_code:
+                raise HTTPException(409, "本次入口与推广码不一致，请重新扫码")
+        else:
+            norm_code = claimed
+            source = "DIRECT_SCAN" if norm_code else "ORGANIC"
+        intent = req.checkout_intent if cfg.wx_channel == "h5" else None
+        fingerprint = json.dumps([source, norm_code, req.product_id, req.quantity])
+        if intent is not None and not re.fullmatch(r"[0-9a-f]{32}", intent):
+            raise HTTPException(422, "网页结账编号无效，请刷新页面")
+
+        def resume(conn):
+            if intent is None:
+                return None
+            row = conn.execute("SELECT * FROM orders WHERE buyer_openid=? AND checkout_intent=?",
+                               (buyer_openid, intent)).fetchone()
+            if not row:
+                latest = conn.execute("SELECT out_trade_no, pay_status FROM orders WHERE buyer_openid=? "
+                                      "AND payment_channel='h5' AND pay_status='UNPAID' ORDER BY id DESC LIMIT 1",
+                                      (buyer_openid,)).fetchone()
+                if latest:
+                    return {"out_trade_no": latest["out_trade_no"], "pay_status": latest["pay_status"],
+                            "pending_other": True}
+                return None
+            if row["checkout_input"] != fingerprint:
+                raise HTTPException(409, "已有结账使用该编号，请回到原入口确认订单状态")
+            result = {"out_trade_no": row["out_trade_no"], "pay_status": row["pay_status"]}
+            if (row["pay_status"] == "UNPAID" and row["checkout_payment"]
+                    and not _is_iso_expired(row["order_expires_at"])):
+                result.update(json.loads(row["checkout_payment"]))
+            return result
+
+        with db.session() as conn:
+            existing = resume(conn)
+        if existing is not None:
+            return existing
+
         runtime = db.get_runtime_config(cfg)
         now_dt = datetime.now(timezone.utc).replace(microsecond=0)
         now = now_dt.isoformat()
@@ -1068,29 +1144,39 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
                     if commission_fen >= 1:
                         profit_sharing_enabled = 1
 
+        if norm_code and not effective_promo_code and not self_purchase_blocked:
+            raise HTTPException(409, "推广码已失效或摊主收款尚未就绪；本次不会扣款，请联系摊主或更换二维码")
+        if self_purchase_blocked:
+            source = "SELF_PURCHASE"
+
         expire_dt = now_dt + timedelta(minutes=int(runtime["order_expire_minutes"]))
         order_expires_at = expire_dt.isoformat()
         wx_time_expire = expire_dt.astimezone(CN_TZ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
 
         out_trade_no = f"ORD{now_dt.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 
-        with db.session() as conn:
+        with db.session(immediate=True) as conn:
+            existing = resume(conn)
+            if existing is not None:
+                return existing
             conn.execute(
                 """
                 INSERT INTO orders (
                     out_trade_no, buyer_openid, promo_code, distributor_openid,
+                    source_type, payment_channel, payment_appid, package_quantity, unit_price_fen, checkout_intent, checkout_input,
                     product_id, product_title, amount_fen, commission_bps, commission_fen,
                     profit_sharing_enabled, pay_status, split_status,
                     entitlement_validity_type, entitlement_validity_days, entitlement_validity_until,
                     order_expires_at, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     out_trade_no,
                     buyer_openid,
                     effective_promo_code,
                     distributor_openid,
+                    source, cfg.wx_channel, cfg.wx_appid, 1, int(product["price_fen"]), intent, fingerprint if intent else None,
                     product["id"],
                     product["title"],
                     amount_fen,
@@ -1146,6 +1232,11 @@ def create_app(settings: Settings | None = None, enable_scheduler: bool = True) 
                         (now_fail, now_fail, now_fail, out_trade_no),
                     )
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        if intent:
+            with db.session(immediate=True) as conn:
+                conn.execute("UPDATE orders SET checkout_payment=? WHERE out_trade_no=? AND pay_status='UNPAID'",
+                             (json.dumps(payment), out_trade_no))
 
         return {
             "out_trade_no": out_trade_no,

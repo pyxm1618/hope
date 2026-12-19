@@ -348,11 +348,11 @@
           <h2>全局运行参数（保存后立即生效，无需重启服务器）</h2>
           <div class="settings-grid">
             <div class="field">
-              <label>全员统一分账比例（%，上限 30%，支持两位小数）</label>
-              <input id="setCommissionPct" type="number" step="0.01" min="0" max="30" />
+              <label>合资格摊主直扫订单固定分佣（30%）</label>
+              <input id="setCommissionPct" type="number" readonly min="30" max="30" />
             </div>
             <div class="field">
-              <label>支付后首次分账延迟（秒，微信要求至少 60 秒）</label>
+              <label>确认付款后安排首次分账的等待秒数（不等于到账；生产至少 60 秒）</label>
               <input id="setSplitDelay" type="number" min="1" />
             </div>
             <div class="field">
@@ -946,7 +946,7 @@
         const rawPct = document.getElementById('setCommissionPct').value.trim();
         const bps = Math.round(Number(rawPct) * 100);
         if (!rawPct || Number.isNaN(bps) || bps < 0 || bps > 3000) {
-          showToast('分账比例必须为 0 ~ 30 之间的有效数字', true);
+          showToast('本项目固定 30%', true);
           return;
         }
         const rawDelay = document.getElementById('setSplitDelay').value.trim();

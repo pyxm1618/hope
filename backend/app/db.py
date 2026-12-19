@@ -160,6 +160,18 @@ class Database:
     def init_schema(self, settings: Settings | None = None) -> None:
         now = utc_now_iso()
         with self.session() as conn:
+            # Check the realm before mutating an existing ledger. Legacy unmarked
+            # ledgers belong to the mini deployment and must never be adopted by H5.
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS identity_realm (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)")
+            if settings is not None:
+                expected = "|".join((settings.wx_channel, settings.wx_appid, settings.wxpay_mchid, "mock" if settings.mock_mode else "live"))
+                marker = conn.execute("SELECT value FROM identity_realm WHERE id=1").fetchone()
+                historical = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orders'").fetchone()
+                if marker and marker[0] != expected or (not marker and historical and settings.wx_channel == "h5"):
+                    raise ValueError("数据库所属的微信身份/商户或环境不符；请使用独立数据库，并保留原实例对账")
+                conn.execute("INSERT OR IGNORE INTO identity_realm VALUES (1,?)", (expected,))
+            conn.commit()
             conn.executescript(SCHEMA_SQL)
 
             # 1) distributors 增量迁移
@@ -258,6 +270,17 @@ class Database:
             # 3) orders 增量迁移
             order_cols = {r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
             migrations = [
+                ("source_type", "TEXT NOT NULL DEFAULT 'LEGACY'"),
+                ("payment_channel", "TEXT NOT NULL DEFAULT 'mini'"),
+                ("payment_appid", "TEXT NOT NULL DEFAULT ''"),
+                ("package_quantity", "INTEGER"),
+                ("checkout_intent", "TEXT"),
+                ("checkout_input", "TEXT"),
+                ("checkout_payment", "TEXT"),
+                ("split_replay_eligible", "INTEGER NOT NULL DEFAULT 0"),
+                ("split_missing_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("split_missing_since", "TEXT"),
+                ("unit_price_fen", "INTEGER"),
                 ("split_lock_until", "TEXT NULL"),
                 ("split_lock_owner", "TEXT NOT NULL DEFAULT ''"),
                 ("unfreeze_out_order_no", "TEXT NOT NULL DEFAULT ''"),
@@ -278,6 +301,9 @@ class Database:
                 if col_name not in order_cols:
                     conn.execute(f"ALTER TABLE orders ADD COLUMN {col_name} {col_def};")
 
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_checkout_intent ON orders(buyer_openid, checkout_intent) WHERE checkout_intent IS NOT NULL")
+            if settings is not None:
+                conn.execute("UPDATE orders SET payment_appid=? WHERE payment_appid='' AND payment_channel='mini'", (settings.wx_appid,))
             # F03 修复：回填旧库未付订单缺失的 order_expires_at
             conn.execute(
                 """
@@ -414,7 +440,7 @@ class Database:
             return max(lo, min(hi, val))
 
         return {
-            "commission_bps": _i("commission_bps", fallback.commission_bps, 0, 3000),
+            "commission_bps": 3000,
             "split_delay_seconds": _i("split_delay_seconds", fallback.split_delay_seconds, 1, 86400 * 25),
             "order_expire_minutes": _i("order_expire_minutes", fallback.order_expire_minutes, 5, 1440),
             "allow_self_purchase_split": _b("allow_self_purchase_split", fallback.allow_self_purchase_split),

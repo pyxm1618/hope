@@ -78,8 +78,9 @@ def verify_wx_paid_payload(
         return False, f"商户订单号不匹配: got={res_out_trade_no}", "", None
 
     res_appid = str(payload.get("appid") or "").strip()
-    if settings.wx_appid and res_appid != settings.wx_appid:
-        return False, f"appid 不匹配: expected={settings.wx_appid} got={res_appid}", "", None
+    expected_appid = order.get("payment_appid") or settings.wx_appid
+    if expected_appid and res_appid != expected_appid:
+        return False, f"appid 不匹配: expected={expected_appid} got={res_appid}", "", None
 
     res_mchid = str(payload.get("mchid") or "").strip()
     if settings.wxpay_mchid and res_mchid != settings.wxpay_mchid:
@@ -215,6 +216,7 @@ def _evaluate_unfreeze_response(
     uf_res: PayResult,
     *,
     unfreeze_out_no: str,
+    merchant_id: str,
     lock_owner: str,
     attempts: int,
     raw_reason: str,
@@ -224,8 +226,8 @@ def _evaluate_unfreeze_response(
     N04 修复：严格按微信支付《解冻剩余资金》异步协议评估解冻结果！
     - 必须 HTTP 200/201 且 transaction_id 与 out_order_no 存在且严格匹配；
     - state == 'PROCESSING' -> 进入 UNFREEZING 并设退避时间，下轮调用 query_profitsharing(unfreeze_out_no) 查终态；
-    - state == 'FINISHED' -> 若有 receivers，必须确认商户资金解冻明细 result == 'SUCCESS' 且无 CLOSED/PENDING 失败项；
-    - 空 JSON / 错单号 / 接收方 CLOSED / 5xx -> 绝不可宣称已解冻终态，保持 UNFREEZING/FAILED 退避复核！
+    - state == 'FINISHED' -> 必须有本商户的资金解冻明细 result == 'SUCCESS' 且无 CLOSED/PENDING 失败项；
+    - 空 JSON / 错单号 / 接收方 CLOSED / 5xx -> 绝不可宣称已解冻终态，保持 UNFREEZING 或待复核并退避！
     """
     now = utc_now_iso()
     order_id = order["id"]
@@ -241,7 +243,7 @@ def _evaluate_unfreeze_response(
 
         # 严格校验单号存在且匹配，拒绝空 JSON {} 或串单响应
         if not resp_tx or resp_tx != order["transaction_id"] or not resp_out_no or resp_out_no != unfreeze_out_no:
-            next_at = _next_retry_iso(attempts) if attempts < 48 else None
+            next_at = _next_retry_iso(attempts)
             err_tag = f"UNFREEZE_MISMATCH: tx={resp_tx} out={resp_out_no}"
             updated = _guarded_update_order(
                 db,
@@ -276,6 +278,7 @@ def _evaluate_unfreeze_response(
                 has_merchant_success = any(
                     isinstance(r, dict)
                     and str(r.get("type") or "") == "MERCHANT_ID"
+                    and str(r.get("account") or "") == merchant_id
                     and str(r.get("result") or "").upper() == "SUCCESS"
                     for r in receivers
                 )
@@ -284,10 +287,6 @@ def _evaluate_unfreeze_response(
                     for r in receivers
                 )
                 receiver_ok = has_merchant_success and not has_any_bad
-            else:
-                # 若应答为标准 FINISHED（已校验 transaction_id 与 out_order_no 严格匹配）且未附带 receivers 字段，确认为解冻完结
-                receiver_ok = receivers is None
-
             if receiver_ok:
                 updated = _guarded_update_order(
                     db,
@@ -330,27 +329,28 @@ def _evaluate_unfreeze_response(
                 }
 
             # FINISHED 但接收方 CLOSED 或明细不合规 -> 绝不标记已解冻终态！
-            bad_tag = f"UNFREEZE_RECEIVER_FAILED: {raw_reason or 'RECEIVER_CLOSED'}"
+            bad_tag = f"UNFREEZE_RECEIVER_FAILED: {raw_reason or 'RECEIVER_UNCONFIRMED'}"
             updated = _guarded_update_order(
                 db,
                 order_id=order_id,
                 lock_owner=lock_owner,
                 sql_set="""
-                    split_status = 'FAILED',
+                    split_status = 'UNFREEZING',
                     unfreeze_out_order_no = ?,
                     unfreeze_is_zero_commission = ?,
                     wx_split_order_id = ?,
                     split_attempts = ?,
                     split_fail_reason = ?,
-                    next_split_at = NULL,
+                    next_split_at = ?,
                     updated_at = ?
                 """,
-                params=(unfreeze_out_no, 1 if is_zero_commission else 0, wx_order_id, attempts, bad_tag[:300], now),
+                params=(unfreeze_out_no, 1 if is_zero_commission else 0, wx_order_id, attempts, bad_tag[:300], _next_retry_iso(attempts), now),
             )
             if not updated:
                 return {"split_status": "STALE_LEASE", "stale_lease": True, "unfreezed": False}
             return {
-                "split_status": "FAILED",
+                "split_status": "UNFREEZING",
+                "next_split_at": _next_retry_iso(attempts),
                 "unfreezed": False,
                 "raw_reason": bad_tag,
                 "reason": translate_wx_split_error(bad_tag),
@@ -484,6 +484,7 @@ def _try_auto_unfreeze_on_permanent_failure(
         order,
         uf_res,
         unfreeze_out_no=unfreeze_out_no,
+        merchant_id=pay_gateway.settings.wxpay_mchid or ("1600001234" if pay_gateway.settings.mock_mode else ""),
         lock_owner=lock_owner,
         attempts=attempts,
         raw_reason=raw_reason,
@@ -506,6 +507,10 @@ def _evaluate_split_response(
     data = res.data or {}
 
     if res.http_status in (200, 201):
+        if not _guarded_update_order(db, order_id=order_id, lock_owner=lock_owner,
+                sql_set="split_missing_count=0, split_missing_since=NULL",
+                params=()):
+            return {"split_status": "STALE_LEASE", "stale_lease": True}
         # N05 修复：transaction_id 与 out_order_no 必须【存在且匹配】，缺失直接拒绝！
         resp_tx = str(data.get("transaction_id") or "").strip()
         resp_out_no = str(data.get("out_order_no") or "").strip()
@@ -521,18 +526,21 @@ def _evaluate_split_response(
                 order_id=order_id,
                 lock_owner=lock_owner,
                 sql_set="""
-                    split_status = 'FAILED',
+                    split_status = 'PROCESSING',
                     split_attempts = ?,
                     split_fail_reason = ?,
-                    next_split_at = NULL,
+                    next_split_at = ?,
                     updated_at = ?
                 """,
-                params=(attempts, mismatch[:300], now),
+                params=(attempts, mismatch[:300], _next_retry_iso(attempts), now),
             )
             if not updated:
                 return {"split_status": "STALE_LEASE", "stale_lease": True}
-            return {"split_status": "FAILED", "raw_reason": mismatch, "reason": translate_wx_split_error(mismatch)}
+            return {"split_status": "PROCESSING", "raw_reason": mismatch, "reason": translate_wx_split_error(mismatch)}
 
+        if not _guarded_update_order(db, order_id=order_id, lock_owner=lock_owner,
+                sql_set="split_replay_eligible=0", params=()):
+            return {"split_status": "STALE_LEASE", "stale_lease": True}
         wx_order_id = data.get("order_id", order.get("wx_split_order_id", ""))
         state = str(data.get("state") or "").upper()
         receivers = data.get("receivers") or []
@@ -563,18 +571,18 @@ def _evaluate_split_response(
                     order_id=order_id,
                     lock_owner=lock_owner,
                     sql_set="""
-                        split_status = 'FAILED',
+                        split_status = 'PROCESSING',
                         wx_split_order_id = ?,
                         split_attempts = ?,
                         split_fail_reason = ?,
-                        next_split_at = NULL,
+                        next_split_at = ?,
                         updated_at = ?
                     """,
-                    params=(wx_order_id, attempts, mismatch[:300], now),
+                    params=(wx_order_id, attempts, mismatch[:300], _next_retry_iso(attempts), now),
                 )
                 if not updated:
                     return {"split_status": "STALE_LEASE", "stale_lease": True}
-                return {"split_status": "FAILED", "raw_reason": mismatch, "reason": translate_wx_split_error(mismatch)}
+                return {"split_status": "PROCESSING", "raw_reason": mismatch, "reason": translate_wx_split_error(mismatch)}
 
             rec_result = str(matched_receiver.get("result") or "").upper()
             fail_reason = str(matched_receiver.get("fail_reason") or "")
@@ -656,9 +664,36 @@ def _evaluate_split_response(
         or "稍后重试" in err_msg
     )
 
-    if is_retryable and attempts < 48:
+    if from_query:
+        # Require successive documented no-record responses, separated by at least
+        # one minute, before retrying the SAME split ID. Any unknown response breaks the sequence.
+        missing = bool(order.get("split_replay_eligible")) and res.http_status == 404 and err_code in ORDER_NOT_EXIST_CODES
+        count = int(order.get("split_missing_count") or 0) + 1 if missing else 0
+        since = (order.get("split_missing_since") or now) if missing else None
+        retry_same = count >= 3 and (datetime.fromisoformat(now) - datetime.fromisoformat(since)).total_seconds() >= 60
+        if not _guarded_update_order(db, order_id=order_id, lock_owner=lock_owner,
+                sql_set="split_missing_count=?, split_missing_since=?",
+                params=(0 if retry_same else count, None if retry_same else since)):
+            return {"split_status": "STALE_LEASE", "stale_lease": True}
+        if retry_same:
+            next_at = _next_retry_iso(attempts)
+            if not _guarded_update_order(db, order_id=order_id, lock_owner=lock_owner,
+                    sql_set="split_status='PENDING', split_fail_reason='RECONCILE_ORIGINAL_ID', next_split_at=?, updated_at=?",
+                    params=(next_at, now)):
+                return {"split_status": "STALE_LEASE", "stale_lease": True}
+            return {"split_status": "PENDING", "retryable": True, "next_split_at": next_at}
+
+    # A failed lookup says nothing about the original transfer. Uncertain
+    # submissions also retain the SAME idempotency key across retries; never
+    # unlock or suggest another payout solely because a counter ran out.
+    if from_query or is_retryable or order.get("split_fail_reason") == "RECONCILE_ORIGINAL_ID":
         next_at = _next_retry_iso(attempts)
-        target_status = "PROCESSING" if from_query else "PENDING"
+        target_status = "PROCESSING" if (from_query or order.get("split_fail_reason") == "RECONCILE_ORIGINAL_ID" or res.http_status >= 500 or err_code in {"PROCESSING", "SYSTEM_ERROR", "NETWORK_ERROR"}) else "PENDING"
+        if target_status == "PROCESSING" and not from_query:
+            if not _guarded_update_order(db, order_id=order_id, lock_owner=lock_owner,
+                    sql_set="split_replay_eligible=1", params=()):
+                return {"split_status": "STALE_LEASE", "stale_lease": True}
+
         updated = _guarded_update_order(
             db,
             order_id=order_id,
@@ -808,6 +843,7 @@ def process_order_split(
                 order,
                 qres,
                 unfreeze_out_no=unfreeze_out_no,
+                merchant_id=pay_gateway.settings.wxpay_mchid or ("1600001234" if pay_gateway.settings.mock_mode else ""),
                 lock_owner=lock_owner,
                 attempts=attempts,
                 raw_reason=order.get("split_fail_reason") or "",
@@ -816,7 +852,7 @@ def process_order_split(
             return {"ok": bool(outcome.get("unfreezed")), **outcome}
 
         # 情况 0b：之前解冻遇网络失败留在 FAILED（定时调度触发，非 force） -> 重试解冻
-        if order["split_status"] == "FAILED" and not force:
+        if order["split_status"] == "FAILED":
             outcome = _try_auto_unfreeze_on_permanent_failure(
                 db,
                 pay_gateway,

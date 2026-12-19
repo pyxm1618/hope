@@ -21,10 +21,10 @@ NOTIFY_REPLAY_WINDOW_SECONDS = 300  # 微信支付官方建议的 5 分钟防重
 # 微信分账失败原因 -> 大白话中文处理建议
 WX_ERROR_EXPLANATIONS: dict[str, str] = {
     "RECEIVER_REAL_NAME_NOT_VERIFIED": "摊主微信号未做实名认证，请联系摊主在微信「我-服务-钱包-身份信息」实名后再处理",
-    "ACCOUNT_ABNORMAL": "摊主微信零钱账户异常或已注销，无法入账，请联系摊主核实账户后线下补发",
+    "ACCOUNT_ABNORMAL": "摊主微信零钱账户异常或已注销，无法入账，请核实账户并等待对账确认",
     "RECEIVER_RECEIPT_LIMIT": "摊主个人微信零钱本月分账收款已达 20 万元上限，无法继续分账",
     "RECEIVER_HIGH_RISK": "微信风控拦截该摊主收款（高风险账户），请联系摊主核实并线下结算",
-    "NO_RELATION": "该摊主未成功加入分账接收方名单，请核实后线下补发或重新建立接收方关系",
+    "NO_RELATION": "该摊主未成功加入分账接收方名单，请核实接收方关系并等待对账确认",
     "NO_AUTH": "商户号未开通分账权限或权限已关闭，请登录微信支付商户平台检查分账状态",
     "RULE_LIMIT": "分账金额超过商户号设置的最大分账比例，请核对微信商户后台是否已设为 30%",
     "COMMISSION_EXCEEDS_30_PERCENT_LIMIT": "本地拦截：该笔订单历史佣金超过 30% 硬上限，已阻止向微信发起超限分账，请人工核对",
@@ -104,7 +104,7 @@ class WeChatPayGateway:
             raise WeChatPayError("微信支付商户私钥必须为 RSA 私钥（不支持 EC/其他算法密钥）", status_code=500)
 
         init_kwargs: dict[str, Any] = {
-            "wechatpay_type": WeChatPayType.MINIPROG,
+            "wechatpay_type": WeChatPayType.JSAPI if s.wx_channel == "h5" else WeChatPayType.MINIPROG,
             "mchid": s.wxpay_mchid,
             "private_key": private_key_pem,
             "cert_serial_no": s.wxpay_cert_serial_no,
@@ -186,7 +186,7 @@ class WeChatPayGateway:
                 time_expire=time_expire,
                 settle_info=settle_info,
                 notify_url=self.settings.notify_url,
-                pay_type=WeChatPayType.MINIPROG,
+                pay_type=WeChatPayType.JSAPI if self.settings.wx_channel == "h5" else WeChatPayType.MINIPROG,
             )
         except Exception as exc:
             raise WeChatPayError(

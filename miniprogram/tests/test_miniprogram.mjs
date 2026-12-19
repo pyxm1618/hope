@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const MINI_DIR = '/Users/pyxm1618/Projects/wx-dist-kit/miniprogram';
+const MINI_DIR = fileURLToPath(new URL('../', import.meta.url));
 
 const storage = new Map();
 let loginCalls = 0;

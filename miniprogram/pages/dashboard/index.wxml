@@ -112,7 +112,7 @@
   <!-- 到账说明与联系老板 -->
   <view class="card help-card">
     <view class="section-title">到账说明与联系老板</view>
-    <view class="help-line">1. 顾客扫您的码付款成功后，<text style="font-weight:700;">{{splitDelayLabel}}</text>由微信支付官方将 {{commissionRate}}% 自动划入您的微信零钱（请注意查看「微信支付」入账通知）。</view>
+    <view class="help-line">1. 顾客扫您的码付款成功后，<text style="font-weight:700;">{{splitDelayLabel}}</text>后系统安排发起 {{commissionRate}}% 分账；实际入账以微信处理结果与零钱账单为准。</view>
     <view class="help-line">2. 请确保当前微信已完成实名认证，否则微信无法向您的零钱分账。</view>
     <view class="help-line">3. 若纸质码淋湿或遗忘，点击上方「出示电子码」即可直接让顾客扫码下单。</view>
     <view class="action-row" style="margin-top: 20rpx;">

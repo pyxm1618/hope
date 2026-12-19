@@ -280,13 +280,13 @@ function formatBeijingTime(isoStr) {
 function formatSplitDelayLabel(seconds) {
   const sec = Number(seconds);
   if (!sec || Number.isNaN(sec) || sec <= 90) {
-    return '约 1 分钟（T+1 结算商户次日到账）';
+    return '约 1 分钟';
   }
   if (sec < 3600) {
-    return `约 ${Math.ceil(sec / 60)} 分钟（T+1 结算商户次日到账）`;
+    return `约 ${Math.ceil(sec / 60)} 分钟`;
   }
   if (sec < 86400) {
-    return `约 ${Math.round(sec / 3600)} 小时（T+1 结算商户次日到账）`;
+    return `约 ${Math.round(sec / 3600)} 小时`;
   }
   return `约 ${Math.round(sec / 86400)} 天`;
 }

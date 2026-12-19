@@ -5,7 +5,7 @@ Page({
     code: '',
     label: '',
     commissionRate: 30,
-    splitDelayLabel: '约 1 分钟（T+1 结算商户次日到账）',
+    splitDelayLabel: '约 1 分钟',
     canBind: true,
     agreedTerms: false,
     displayName: '',

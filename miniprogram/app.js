@@ -7,6 +7,7 @@ function resolveApiBaseUrl() {
     if (typeof wx !== 'undefined' && typeof wx.getAccountInfoSync === 'function') {
       const info = wx.getAccountInfoSync();
       const env = info && info.miniProgram && info.miniProgram.envVersion;
+      if (env === 'develop') return DEV_API_BASE_URL;
       if (env === 'release' || env === 'trial') {
         return PROD_API_BASE_URL;
       }

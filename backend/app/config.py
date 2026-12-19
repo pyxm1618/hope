@@ -89,6 +89,9 @@ class Settings:
     wxpay_public_key_path: Path
     wxpay_cert_dir: Path
 
+    # One deployment / database per identity realm; legacy configurations are mini.
+    wx_channel: str = "mini"
+
     @property
     def notify_url(self) -> str:
         return f"{self.public_base_url.rstrip('/')}/api/pay/notify"
@@ -99,6 +102,8 @@ class Settings:
 
 def validate_production_settings(settings: Settings) -> None:
     """生产模式（MOCK_MODE=false）启动强校验（F20 修复：全面阻断弱密码、重复密钥、非法/内网域名、占位商户参数、短 APIv3 密钥等）。"""
+    if settings.wx_channel not in {"mini", "h5"}:
+        raise ValueError("WX_CHANNEL must be mini or h5")
     if settings.mock_mode:
         return
 
@@ -153,14 +158,16 @@ def validate_production_settings(settings: Settings) -> None:
 
 def load_settings() -> Settings:
     commission_bps = int(os.getenv("COMMISSION_BPS", "3000"))
-    if commission_bps < 0 or commission_bps > 3000:
-        raise ValueError("COMMISSION_BPS must be between 0 and 3000 (0% - 30%)")
+    if commission_bps != 3000:
+        raise ValueError("Hope requires COMMISSION_BPS=3000 (30%)")
 
+    channel = os.getenv("WX_CHANNEL", "mini").strip().lower()
     return Settings(
+        wx_channel=channel,
         mock_mode=_as_bool(os.getenv("MOCK_MODE"), default=True),
         port=int(os.getenv("PORT", "8000")),
         public_base_url=os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/"),
-        db_path=_resolve_path(os.getenv("DB_PATH"), "data/app.db"),
+        db_path=_resolve_path(os.getenv("DB_PATH"), "data/hope-h5.db" if channel == "h5" else "data/app.db"),
         app_secret=os.getenv("APP_SECRET", "dev-secret-change-me"),
         admin_password=os.getenv("ADMIN_PASSWORD", "admin123456"),
         commission_bps=commission_bps,

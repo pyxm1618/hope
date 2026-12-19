@@ -95,7 +95,7 @@ Page({
   async bootstrap(promoCode, fromPreview = false) {
     const seq = ++this._bootSeq;
     this._clearPollTimer();
-    this.setData({ loading: true, errorMsg: '' });
+    this.setData({ loading: true, errorMsg: '', products: [], selectedProduct: null, selectedProductId: null });
     try {
       const loginRes = await ensureLogin(true);
       if (seq !== this._bootSeq || this._unloaded) return;
@@ -126,20 +126,9 @@ Page({
         const products = info.products || [];
         const first = products[0] || null;
 
-        if (info.status === 'DISABLED' || info.is_expired) {
-          app.globalData.currentPromoCode = '';
-          this.setData({
-            loading: false,
-            promoCode: '',
-            promoLabel: '',
-            isOwner: false,
-            products,
-            selectedProductId: first ? first.id : null,
-            selectedProduct: first,
-            mockMode: !!info.mock_mode,
-            errorMsg: '',
-          });
-          return;
+        if (info.status !== 'BOUND' || info.is_expired) {
+          // Never silently turn an invalid vendor scan into an organic purchase.
+          throw new Error('推广码不可用，此次不能下单，请联系摊主或重新扫码');
         }
 
         app.globalData.currentPromoCode = info.code;
@@ -199,7 +188,7 @@ Page({
   },
 
   async handleBuy() {
-    if (this.data.paying) return;
+    if (this.data.paying || this.data.loading || this.data.errorMsg) return;
     if (this.data.privacyNeedAuth) {
       this.setData({ showPrivacyModal: true });
       wx.showToast({ title: '请先阅读并同意隐私保护指引', icon: 'none' });
