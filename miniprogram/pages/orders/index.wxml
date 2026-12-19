@@ -1,0 +1,40 @@
+<view class="container">
+  <view class="card" wx:if="{{loading && orders.length === 0}}">
+    <view style="text-align:center;padding:60rpx 0;color:#6b7280;">正在加载您的订单...</view>
+  </view>
+
+  <block wx:else>
+    <view class="card" wx:if="{{orders.length === 0}}">
+      <view style="text-align:center;padding:60rpx 0;color:#9ca3af;">
+        <view style="font-size:30rpx;margin-bottom:10rpx;">暂无购买记录</view>
+        <view class="muted">购买后可在此随时查看订单及权益有效期</view>
+      </view>
+    </view>
+
+    <view class="card order-card" wx:for="{{orders}}" wx:key="out_trade_no">
+      <view class="row-between">
+        <view class="title">{{item.product_title}}</view>
+        <view class="amount">¥{{item.amountYuan}}</view>
+      </view>
+      <view class="row-between" style="margin-top: 14rpx;">
+        <text class="tag {{item.pay_status === 'PAID' ? 'tag-green' : 'tag-gray'}}">{{item.payStatusText}}</text>
+        <text class="tag {{item.entitlement_status === 'ACTIVE' ? 'tag-green' : 'tag-amber'}}">{{item.entitlement_text}}</text>
+      </view>
+      <view class="muted" style="margin-top: 14rpx;">订单号：{{item.out_trade_no}}</view>
+      <view class="muted" style="margin-top: 4rpx;">下单时间：{{item.displayTimeCn}}</view>
+    </view>
+
+    <view style="padding: 12rpx 0 36rpx; text-align: center;" wx:if="{{orders.length > 0}}">
+      <button
+        class="btn-outline"
+        wx:if="{{hasMore}}"
+        loading="{{loadingMore}}"
+        disabled="{{loadingMore}}"
+        bindtap="loadMore"
+      >
+        加载更多（已显示 {{orders.length}} / {{total}} 笔）
+      </button>
+      <view class="muted" wx:else>已显示全部 {{total}} 笔订单</view>
+    </view>
+  </block>
+</view>
