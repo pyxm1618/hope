@@ -1,0 +1,14 @@
+# 环境配置与微信支付私钥绝不提交到代码仓库
+.env
+backend/.env
+backend/certs/*.pem
+backend/certs/*.p12
+backend/certs/platform_certs/
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
