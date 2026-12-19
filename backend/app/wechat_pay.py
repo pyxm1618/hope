@@ -84,6 +84,8 @@ class WeChatPayGateway:
         self.settings = settings
         self._client: WeChatPay | None = None
         self._mock_split_records: dict[str, dict[str, Any]] = {}
+        self._mock_unsplit_amounts: dict[str, int] = {}
+        self._mock_refund_records: dict[str, dict[str, Any]] = {}
         if not settings.mock_mode:
             self._client = self._build_real_client(settings)
 
@@ -517,6 +519,98 @@ class WeChatPayGateway:
         except Exception as exc:
             raise WeChatPayError(
                 f"解冻剩余资金网络异常: {exc}",
+                status_code=503,
+                raw_body=str(exc),
+                retryable=True,
+            ) from exc
+        return self._parse_response(code, message)
+
+    def query_profitsharing_amounts(self, *, transaction_id: str) -> PayResult:
+        if self.settings.mock_mode:
+            unsplit = self._mock_unsplit_amounts.get(transaction_id, 300)
+            data = {"transaction_id": transaction_id, "unsplit_amount": unsplit, "mock": True}
+            return PayResult(200, json.dumps(data, ensure_ascii=False), data)
+
+        assert self._client is not None
+        try:
+            code, message = self._client.profitsharing_amount_query(transaction_id=transaction_id)
+        except Exception as exc:
+            raise WeChatPayError(
+                f"查询剩余待分金额网络异常: {exc}",
+                status_code=503,
+                raw_body=str(exc),
+                retryable=True,
+            ) from exc
+        return self._parse_response(code, message)
+
+    def create_refund(
+        self,
+        *,
+        out_refund_no: str,
+        refund_fen: int,
+        total_fen: int,
+        transaction_id: str | None = None,
+        out_trade_no: str | None = None,
+        reason: str = "售后核准退款",
+        notify_url: str | None = None,
+    ) -> PayResult:
+        if self.settings.mock_mode:
+            data = {
+                "refund_id": f"MOCK_RF_{out_refund_no}",
+                "out_refund_no": out_refund_no,
+                "transaction_id": transaction_id or "",
+                "out_trade_no": out_trade_no or "",
+                "status": "PROCESSING",
+                "amount": {
+                    "total": int(total_fen),
+                    "refund": int(refund_fen),
+                    "payer_total": int(total_fen),
+                    "payer_refund": int(refund_fen),
+                    "currency": "CNY",
+                },
+                "mock": True,
+            }
+            self._mock_refund_records[out_refund_no] = dict(data)
+            return PayResult(200, json.dumps(data, ensure_ascii=False), data)
+
+        assert self._client is not None
+        try:
+            code, message = self._client.refund(
+                out_refund_no=out_refund_no,
+                amount={"refund": int(refund_fen), "total": int(total_fen), "currency": "CNY"},
+                transaction_id=transaction_id,
+                out_trade_no=out_trade_no,
+                reason=reason[:80],
+                notify_url=notify_url or f"{self.settings.public_base_url.rstrip('/')}/api/pay/refund-notify",
+            )
+        except Exception as exc:
+            raise WeChatPayError(
+                f"发起微信退款网络异常: {exc}",
+                status_code=503,
+                raw_body=str(exc),
+                retryable=True,
+            ) from exc
+        return self._parse_response(code, message)
+
+    def query_refund(self, *, out_refund_no: str) -> PayResult:
+        if self.settings.mock_mode:
+            rec = self._mock_refund_records.get(out_refund_no)
+            if rec:
+                data = dict(rec)
+                if data.get("status") == "PROCESSING":
+                    data["status"] = "SUCCESS"
+                    data["success_time"] = time.strftime("%Y-%m-%dT%H:%M:%S+08:00", time.localtime())
+                    self._mock_refund_records[out_refund_no] = data
+            else:
+                data = {"out_refund_no": out_refund_no, "status": "ABNORMAL", "mock": True}
+            return PayResult(200, json.dumps(data, ensure_ascii=False), data)
+
+        assert self._client is not None
+        try:
+            code, message = self._client.query_refund(out_refund_no=out_refund_no)
+        except Exception as exc:
+            raise WeChatPayError(
+                f"查询微信退款网络异常: {exc}",
                 status_code=503,
                 raw_body=str(exc),
                 retryable=True,
