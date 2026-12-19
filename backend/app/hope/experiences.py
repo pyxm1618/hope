@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from datetime import datetime, timedelta
@@ -13,6 +14,19 @@ from .pg import PgDatabase
 
 OUTCOME_STATUSES = {"ACHIEVED", "PARTIAL", "IN_PROGRESS", "LET_GO"}
 REPORT_TARGET_TYPES = {"FREE_BLESSING", "SEALED_NOTE", "GIFTED_WISH", "SHARED_RESPONSE", "OTHER"}
+
+
+def _acquire_user_privacy_barrier(conn: Any, user_id: int) -> None:
+    """
+    Fixes C06 & C07:
+    Transaction-level advisory lock keyed by user_id.
+    Serializes ALL owner-private writes (draft, seal, opening answer, outcome) against
+    delete_own_private_content WITHOUT acquiring a row-level FOR UPDATE lock on `users`
+    (so it NEVER conflicts with PostgreSQL FK `FOR KEY SHARE` locks on `users`!).
+    """
+    digest = hashlib.sha256(f"hope:user_privacy_barrier:{int(user_id)}".encode("utf-8")).digest()
+    lock_id = int.from_bytes(digest[:8], "big", signed=True)
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (lock_id,))
 
 
 def _draft_aad(seat_id: int, field: str) -> str:
@@ -1086,6 +1100,7 @@ def save_wish_draft(
         raise HTTPException(400, "愿望正文不超过 500 字")
 
     with pg.transaction("api") as conn:
+        _acquire_user_privacy_barrier(conn, user_id)
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
         if seat is None:
             raise HTTPException(404, "席位不存在")
@@ -1352,8 +1367,8 @@ def confirm_seal_wish(
 
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        # Global barrier lock: users -> seats -> wish_drafts -> sealed_wishes
-        conn.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        # Fix C06/C07: advisory user barrier BEFORE seats lock (no FK KEY SHARE deadlock!)
+        _acquire_user_privacy_barrier(conn, user_id)
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
         if seat is None:
             raise HTTPException(404, "席位不存在")
@@ -1692,6 +1707,26 @@ def list_my_wishes(
                 (eid, user_id, exp["unlock_date"]),
             ).fetchone()
 
+            companions_for_notes = []
+            if my_seat is not None and write_active:
+                comp_rows = conn.execute(
+                    """
+                    SELECT holder_user_id, seat_index, role, holder_display_name
+                    FROM seats
+                    WHERE experience_id = %s AND mode = 'SELF_WRITE' AND status = 'CLAIMED'
+                      AND holder_user_id IS NOT NULL AND holder_user_id <> %s
+                    ORDER BY seat_index ASC
+                    """,
+                    (eid, user_id),
+                ).fetchall()
+                companions_for_notes = [
+                    {
+                        "user_id": int(c["holder_user_id"]),
+                        "display_name": c["holder_display_name"] or ("发起人" if c["role"] == "BUYER" else f"同伴 {c['seat_index']}"),
+                    }
+                    for c in comp_rows
+                ]
+
             items.append(
                 {
                     "experience_id": eid,
@@ -1717,6 +1752,7 @@ def list_my_wishes(
                     "authored_gifts_count": authored_gifts_count,
                     "locked_shares_count": locked_shares_count,
                     "sms_reminder_status": sms_sub["status"] if sms_sub else "NOT_SUBSCRIBED",
+                    "companions_for_notes": companions_for_notes,
                     "has_unlockable_content": bool(
                         my_seal is not None
                         or received_notes_count > 0
@@ -1739,9 +1775,11 @@ def open_my_wish(
     revisit_action: str | None = None,
     revisit_new_answer: str = "",
 ) -> dict[str, Any]:
+    """Fixes C07 & I06: acquires user privacy barrier AND uses atomic ON CONFLICT DO NOTHING for concurrent first open."""
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s", (sealed_wish_id,)).fetchone()
+        _acquire_user_privacy_barrier(conn, user_id)
+        sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s FOR SHARE", (sealed_wish_id,)).fetchone()
         if sw is None or sw["deleted_by_owner"]:
             raise HTTPException(404, "愿望记录不存在或已删除")
         if int(sw["owner_user_id"]) != int(user_id):
@@ -1769,29 +1807,30 @@ def open_my_wish(
                 if revisit_action == "ANSWER" and not ans_text:
                     raise HTTPException(400, "请填写你现在的回答，或选择跳过")
                 enc_new = cipher.encrypt_text(ans_text, aad=f"wish_openings:{sealed_wish_id}:{user_id}:new_answer") if revisit_action == "ANSWER" else ""
-                opening = conn.execute(
+                conn.execute(
                     """
                     INSERT INTO wish_openings (
                         sealed_wish_id, owner_user_id, revisit_status,
                         revisit_new_answer_encrypted, opened_at, updated_at
                     )
                     VALUES (%s, %s, %s, %s, %s, %s)
-                    RETURNING *
+                    ON CONFLICT (sealed_wish_id) DO NOTHING
                     """,
                     (sealed_wish_id, user_id, "ANSWERED" if revisit_action == "ANSWER" else "SKIPPED", enc_new, now, now),
-                ).fetchone()
+                )
             else:
-                opening = conn.execute(
+                conn.execute(
                     """
                     INSERT INTO wish_openings (
                         sealed_wish_id, owner_user_id, revisit_status,
                         revisit_new_answer_encrypted, opened_at, updated_at
                     )
                     VALUES (%s, %s, 'NO_QUESTION', '', %s, %s)
-                    RETURNING *
+                    ON CONFLICT (sealed_wish_id) DO NOTHING
                     """,
                     (sealed_wish_id, user_id, now, now),
-                ).fetchone()
+                )
+            opening = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id = %s", (sealed_wish_id,)).fetchone()
             assert opening is not None
 
         outcome = conn.execute("SELECT * FROM wish_outcomes WHERE sealed_wish_id = %s", (sealed_wish_id,)).fetchone()
@@ -1991,7 +2030,9 @@ def record_wish_outcome(
     now = clock.now_utc()
 
     with pg.transaction("api") as conn:
-        sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s", (sealed_wish_id,)).fetchone()
+        # Fix C07: serialize outcome writes against delete_own_private_content!
+        _acquire_user_privacy_barrier(conn, user_id)
+        sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s FOR SHARE", (sealed_wish_id,)).fetchone()
         if sw is None or sw["deleted_by_owner"]:
             raise HTTPException(404, "愿望不存在")
         if int(sw["owner_user_id"]) != int(user_id):
@@ -2155,8 +2196,8 @@ def delete_own_private_content(
     req_no = f"DEL{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 
     with pg.transaction("api") as conn:
-        # Shared user barrier lock -> locks out concurrent confirm_seal_wish!
-        conn.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        # Fix C06/C07: advisory user privacy barrier (serializes draft/seal/open/outcome with zero FK deadlock!)
+        _acquire_user_privacy_barrier(conn, user_id)
         conn.execute("SELECT id FROM seats WHERE holder_user_id = %s ORDER BY id ASC FOR UPDATE", (user_id,))
 
         draft_rows = conn.execute(

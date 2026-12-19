@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import timedelta
 import hmac
-import json
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator
+from urllib.parse import quote
 
+import anyio
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
@@ -36,7 +40,7 @@ from .auth import (
     set_secure_cookie,
     validate_return_path,
 )
-from .cards import build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
+from .cards import JsapiTicketCache, build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
 from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
@@ -70,6 +74,7 @@ from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_
 from .pg import PgDatabase
 from .profit_sharing import (
     complete_manual_offline_refund,
+    handle_refund_notify_resource,
     review_appeal_and_decide,
     submit_after_sales_appeal,
 )
@@ -77,6 +82,7 @@ from .sms import SmsProvider, SmsReminderService
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,96}$")
+MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 
 
 # ---------------- Pydantic Request Models ----------------
@@ -254,6 +260,9 @@ def create_hope_app(
     pay_gw = pay_gateway or WeChatPayGateway(cfg.base)
     ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
     sms_svc = SmsReminderService(pg, cipher, cfg, app_clock, provider=sms_provider)
+    ticket_cache = JsapiTicketCache(cfg)
+    admin_login_lock = threading.Lock()
+    admin_login_failures: dict[str, list[float]] = {}
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -268,9 +277,10 @@ def create_hope_app(
     app.state.hope_pay_gw = pay_gw
     app.state.hope_ai = ai_svc
     app.state.hope_sms = sms_svc
+    app.state.hope_ticket_cache = ticket_cache
 
     def _current_user(request: Request) -> dict[str, Any]:
-        return require_h5_user(request, cfg, check_csrf=True)
+        return require_h5_user(request, cfg, pg=pg, check_csrf=True)
 
     def _require_admin(authorization: str = Header(default="")) -> dict[str, Any]:
         if not authorization.startswith("Bearer "):
@@ -362,7 +372,7 @@ def create_hope_app(
             if not openid:
                 try:
                     prev = verify_token(request.cookies.get(H5_SESSION_COOKIE, ""), cfg.app_secret, "hope_h5_user")
-                    if prev.get("appid") == cfg.wx_appid:
+                    if prev.get("appid") == cfg.wx_appid and prev.get("realm") == cfg.realm_key:
                         openid = str(prev.get("openid", "")).strip()
                 except AuthError:
                     pass
@@ -372,28 +382,57 @@ def create_hope_app(
         else:
             openid = await exchange_wechat_oauth_code(cfg, code)
 
-        now = app_clock.now_utc()
         entry = str(flow["entry"])
         promo_code = str(flow.get("promo", ""))
-        ent_token = ""
-        promo_err = ""
+        nonce_str = str(flow["state"])
 
-        with pg.transaction("api") as conn:
-            user = resolve_or_create_user(conn, cfg, openid=openid, now=now)
-            if entry == "DIRECT_SCAN":
-                issued_tok, err_code, err_msg = issue_promo_entitlement_for_scan(
-                    conn,
-                    buyer_user_id=int(user["id"]),
-                    buyer_openid=openid,
-                    promo_code=promo_code,
-                    now=now,
-                )
-                ent_token = issued_tok or ""
-                promo_err = err_msg or ""
+        def _complete_oauth_in_db() -> tuple[int, str, str]:
+            now = app_clock.now_utc()
+            with pg.transaction("api") as conn:
+                user = resolve_or_create_user(conn, cfg, openid=openid, now=now)
+                uid = int(user["id"])
+
+                # Fix I01: Atomic server-side one-time OAuth nonce consumption!
+                inserted = conn.execute(
+                    """
+                    INSERT INTO oauth_nonces (nonce, entry, promo_code, user_id, entitlement_token, promo_error, consumed_at, expires_at)
+                    VALUES (%s, %s, %s, %s, '', '', %s, %s)
+                    ON CONFLICT (nonce) DO NOTHING
+                    RETURNING nonce
+                    """,
+                    (nonce_str, entry, promo_code, uid, now, now + timedelta(minutes=10)),
+                ).fetchone()
+                if inserted is None:
+                    # Replay of same OAuth callback: return prior result WITHOUT issuing a second promo entitlement!
+                    prior = conn.execute("SELECT user_id, entitlement_token, promo_error FROM oauth_nonces WHERE nonce = %s", (nonce_str,)).fetchone()
+                    if prior is not None and int(prior["user_id"] or 0) == uid:
+                        return uid, str(prior["entitlement_token"]), str(prior["promo_error"])
+                    raise HTTPException(400, "授权链接已使用，请重新扫码或重新进入")
+
+                ent_token = ""
+                promo_err = ""
+                if entry == "DIRECT_SCAN":
+                    issued_tok, _err_code, err_msg = issue_promo_entitlement_for_scan(
+                        conn,
+                        buyer_user_id=uid,
+                        buyer_openid=openid,
+                        promo_code=promo_code,
+                        now=now,
+                    )
+                    ent_token = issued_tok or ""
+                    promo_err = err_msg or ""
+                    conn.execute(
+                        "UPDATE oauth_nonces SET entitlement_token = %s, promo_error = %s WHERE nonce = %s",
+                        (ent_token, promo_err, nonce_str),
+                    )
+                return uid, ent_token, promo_err
+
+        # Fix I03: Run blocking PostgreSQL work in threadpool so async event loop is never blocked!
+        uid, ent_token, promo_err = await anyio.to_thread.run_sync(_complete_oauth_in_db)
 
         cookie_val, _ = issue_h5_session_cookie(
             cfg,
-            user_id=int(user["id"]),
+            user_id=uid,
             openid=openid,
             entry=entry,
             promo_code=promo_code,
@@ -438,7 +477,13 @@ def create_hope_app(
 
     @app.post("/api/hope/jssdk-config")
     def api_jssdk(req: JssdkReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(build_jssdk_signature(cfg, page_url=req.page_url))
+        # Fix I02: fetch/cache real WeChat jsapi_ticket in production, mock in dev/test
+        try:
+            ticket = ticket_cache.get_ticket()
+            sig = build_jssdk_signature(cfg, page_url=req.page_url, jsapi_ticket=ticket)
+        except Exception as exc:
+            raise HTTPException(502, f"获取微信分享配置失败：{exc}") from exc
+        return _json_no_store(sig)
 
     # ---------------- Checkout, Orders, Pay Notify & Appeals ----------------
 
@@ -536,75 +581,45 @@ def create_hope_app(
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:
         raw_body = await request.body()
-        try:
-            event = pay_gw.verify_and_decrypt_notify(dict(request.headers), raw_body)
-        except WeChatPayError as exc:
-            return JSONResponse({"code": "FAIL", "message": str(exc)}, status_code=exc.status_code)
-        resource = event.get("resource") if isinstance(event, dict) else None
-        if not isinstance(resource, dict):
-            return JSONResponse({"code": "FAIL", "message": "Invalid notify payload"}, status_code=400)
-        confirm_payment_from_wx_payload(pg, cfg, app_clock, resource=resource, source="NOTIFY", pool_name="notify")
-        return JSONResponse({"code": "SUCCESS", "message": "成功"})
+        if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
+            return JSONResponse({"code": "FAIL", "message": "Payload too large"}, status_code=413)
+        hdrs = dict(request.headers)
+
+        def _process() -> tuple[int, dict[str, Any]]:
+            try:
+                event = pay_gw.verify_and_decrypt_notify(hdrs, raw_body)
+            except WeChatPayError as exc:
+                return exc.status_code, {"code": "FAIL", "message": str(exc)}
+            resource = event.get("resource") if isinstance(event, dict) else None
+            if not isinstance(resource, dict):
+                return 400, {"code": "FAIL", "message": "Invalid notify payload"}
+            confirm_payment_from_wx_payload(pg, cfg, app_clock, resource=resource, source="NOTIFY", pool_name="notify")
+            return 200, {"code": "SUCCESS", "message": "成功"}
+
+        status_code, payload = await anyio.to_thread.run_sync(_process)
+        return JSONResponse(payload, status_code=status_code)
 
     @app.post("/api/pay/refund-notify")
     async def api_refund_notify(request: Request) -> JSONResponse:
         raw_body = await request.body()
-        try:
-            event = pay_gw.verify_and_decrypt_notify(dict(request.headers), raw_body)
-        except WeChatPayError as exc:
-            return JSONResponse({"code": "FAIL", "message": str(exc)}, status_code=exc.status_code)
-        resource = event.get("resource") if isinstance(event, dict) else None
-        if not isinstance(resource, dict) or not resource.get("out_refund_no"):
-            return JSONResponse({"code": "FAIL", "message": "Invalid refund notify"}, status_code=400)
-        out_refund_no = str(resource["out_refund_no"]).strip()
-        wx_tx_id = str(resource.get("transaction_id") or "").strip()
-        wx_refund_id = str(resource.get("refund_id") or "").strip()
-        status = str(resource.get("refund_status") or "PROCESSING").upper()
-        amt = resource.get("amount") if isinstance(resource.get("amount"), dict) else {}
-        wx_currency = str(amt.get("currency") or "").strip().upper()
-        raw_refund_amt = amt.get("refund")
-        now = app_clock.now_utc()
-        with pg.transaction("notify") as conn:
-            ref_meta = conn.execute("SELECT id, order_id FROM refunds WHERE out_refund_no = %s", (out_refund_no,)).fetchone()
-            if ref_meta is None:
-                return JSONResponse({"code": "SUCCESS", "message": "成功"})
-            # Strict lock order: orders -> refunds -> after_sales_appeals -> profit_sharing_intents
-            ord_row = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
-            ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (ref_meta["id"],)).fetchone()
-            if ord_row and ref and ref["status"] not in ("SUCCESS", "MANUAL_COMPLETED"):
-                if status == "SUCCESS":
-                    valid = (
-                        bool(wx_refund_id)
-                        and (not ord_row["transaction_id"] or wx_tx_id == ord_row["transaction_id"])
-                        and wx_currency == "CNY"
-                        and raw_refund_amt is not None
-                        and not isinstance(raw_refund_amt, bool)
-                        and 0 < int(raw_refund_amt) <= int(ref["requested_fen"])
-                    )
-                    if not valid:
-                        conn.execute(
-                            "UPDATE refunds SET status = 'ABNORMAL', last_error = 'NOTIFY_FIELD_MISMATCH', updated_at = %s WHERE id = %s",
-                            (now, ref["id"]),
-                        )
-                    else:
-                        actual = int(raw_refund_amt)
-                        conn.execute(
-                            "UPDATE refunds SET status = 'SUCCESS', wx_refund_id = %s, actual_refund_fen = %s, succeeded_at = %s, updated_at = %s WHERE id = %s",
-                            (wx_refund_id, actual, now, now, ref["id"]),
-                        )
-                        total_ref = int(
-                            conn.execute(
-                                "SELECT COALESCE(SUM(actual_refund_fen), 0) AS s FROM refunds WHERE order_id = %s AND status IN ('SUCCESS', 'MANUAL_COMPLETED')",
-                                (ref["order_id"],),
-                            ).fetchone()["s"]
-                        )
-                        if total_ref >= int(ord_row["amount_fen"]):
-                            conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now, ref["order_id"]))
-                        if ref["appeal_id"]:
-                            conn.execute("UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s", (now, ref["appeal_id"]))
-                elif status in ("CLOSED", "ABNORMAL"):
-                    conn.execute("UPDATE refunds SET status = %s, updated_at = %s WHERE id = %s", (status, now, ref["id"]))
-        return JSONResponse({"code": "SUCCESS", "message": "成功"})
+        if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
+            return JSONResponse({"code": "FAIL", "message": "Payload too large"}, status_code=413)
+        hdrs = dict(request.headers)
+
+        def _process() -> tuple[int, dict[str, Any]]:
+            try:
+                event = pay_gw.verify_and_decrypt_notify(hdrs, raw_body)
+            except WeChatPayError as exc:
+                return exc.status_code, {"code": "FAIL", "message": str(exc)}
+            resource = event.get("resource") if isinstance(event, dict) else None
+            if not isinstance(resource, dict) or not resource.get("out_refund_no"):
+                return 400, {"code": "FAIL", "message": "Invalid refund notify"}
+            # Fixes C01, C02, C03: use shared transactional refund fact processor!
+            handle_refund_notify_resource(pg, cfg, app_clock, resource=resource)
+            return 200, {"code": "SUCCESS", "message": "成功"}
+
+        status_code, payload = await anyio.to_thread.run_sync(_process)
+        return JSONResponse(payload, status_code=status_code)
 
     if cfg.mock_mode and not cfg.is_production:
         @app.post("/api/hope/mock/pay-success/{out_trade_no}")
@@ -1011,9 +1026,24 @@ def create_hope_app(
         return _json_no_store(get_vendor_dashboard(pg, vendor_openid=str(user["openid"])))
 
     @app.post("/api/hope/admin/login")
-    def api_admin_login(req: AdminLoginReq) -> JSONResponse:
-        if not hmac.compare_digest(req.password, cfg.admin_password):
+    def api_admin_login(req: AdminLoginReq, request: Request) -> JSONResponse:
+        # Fix I08 & NIT: per-IP brute-force rate limit + UTF-8 bytes compare_digest (no non-ASCII 500!)
+        client_ip = request.client.host if request.client else "unknown"
+        now_m = time.monotonic()
+        with admin_login_lock:
+            hist = [t for t in admin_login_failures.get(client_ip, []) if now_m - t < 300]
+            admin_login_failures[client_ip] = hist
+            if len(hist) >= 10:
+                raise HTTPException(429, "管理员登录失败次数过多，请 5 分钟后再试")
+
+        ok = hmac.compare_digest(req.password.encode("utf-8"), cfg.admin_password.encode("utf-8"))
+        if not ok:
+            with admin_login_lock:
+                admin_login_failures.setdefault(client_ip, []).append(now_m)
             raise HTTPException(401, "管理员密码错误")
+
+        with admin_login_lock:
+            admin_login_failures.pop(client_ip, None)
         token = issue_token({"role": "hope_admin", "sub": "admin"}, cfg.app_secret, ttl_seconds=86400)
         return _json_no_store({"token": token})
 
@@ -1034,10 +1064,14 @@ def create_hope_app(
     @app.get("/api/hope/admin/promo-batches/{batch_name}/zip")
     def api_admin_batch_zip(batch_name: str, _admin: dict[str, Any] = Depends(_require_admin)) -> Response:
         raw = export_promo_batch_zip(pg, cfg, batch_name=batch_name)
+        # Fix NIT: safe ASCII fallback + RFC 5987 UTF-8 filename* (supports Chinese batch names without 500!)
+        ascii_safe = re.sub(r"[^A-Za-z0-9._-]", "_", batch_name).strip("_") or "batch"
+        utf8_quoted = quote(f"hope_{batch_name}.zip", safe="")
+        disp = f'attachment; filename="hope_{ascii_safe}.zip"; filename*=UTF-8\'\'{utf8_quoted}'
         return Response(
             content=raw,
             media_type="application/zip",
-            headers={**SECURITY_HEADERS, "Content-Disposition": f'attachment; filename="hope_{batch_name}.zip"'},
+            headers={**SECURITY_HEADERS, "Content-Disposition": disp},
         )
 
     @app.post("/api/hope/admin/promo/{code}/disable")

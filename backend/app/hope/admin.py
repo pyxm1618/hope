@@ -231,7 +231,7 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock) 
             SELECT
                 COUNT(*) FILTER (WHERE status IN ('SUCCESS', 'MANUAL_COMPLETED')) AS completed_refunds,
                 COALESCE(SUM(actual_refund_fen) FILTER (WHERE status IN ('SUCCESS', 'MANUAL_COMPLETED')), 0) AS total_refunded_fen,
-                COALESCE(SUM(company_absorbed_commission_fen) FILTER (WHERE status IN ('SUCCESS', 'MANUAL_COMPLETED')), 0) AS absorbed_commission_fen
+                (SELECT COALESCE(SUM(absorbed_commission_fen), 0) FROM orders) AS absorbed_commission_fen
             FROM refunds
             """
         ).fetchone()

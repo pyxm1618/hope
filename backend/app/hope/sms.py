@@ -511,21 +511,28 @@ class SmsReminderService:
                     )
                     continue
 
-                is_query_only = bool(r["status"] == "UNKNOWN_PENDING_QUERY" or (r["status"] == "SENDING" and r["provider_msg_id"]))
+                # Fix C08: ANY expired SENDING lease MUST be treated as query_only EVEN IF provider_msg_id is empty!
+                # (Never resend after a crash between external send and saving provider_msg_id!)
+                is_query_only = bool(r["status"] in ("UNKNOWN_PENDING_QUERY", "SENDING"))
+                client_ref = str(r["client_msg_ref"] or "").strip()
+                if not is_query_only and not client_ref:
+                    client_ref = f"sms_{r['id']}_{secrets.token_hex(6)}"
                 new_lease_v = int(r["lease_version"]) + 1
                 conn.execute(
                     """
                     UPDATE sms_subscriptions
                     SET status = 'SENDING',
+                        client_msg_ref = %s,
                         lease_owner = %s,
                         lease_until = %s,
                         lease_version = %s,
                         updated_at = %s
                     WHERE id = %s AND lease_version = %s
                     """,
-                    (worker_id, lease_until, new_lease_v, now, r["id"], r["lease_version"]),
+                    (client_ref, worker_id, lease_until, new_lease_v, now, r["id"], r["lease_version"]),
                 )
                 snap = dict(r)
+                snap["client_msg_ref"] = client_ref
                 snap["lease_version"] = new_lease_v
                 snap["query_only"] = is_query_only
                 claimed.append(snap)
@@ -541,9 +548,30 @@ class SmsReminderService:
             )
 
             if sub["query_only"]:
-                # STRICTLY QUERY-ONLY: NEVER resend on UNKNOWN!
-                queried = self.provider.query_delivery_status(provider_msg_id=sub["provider_msg_id"], phone=phone)
+                # STRICTLY QUERY-ONLY: NEVER resend on UNKNOWN or crashed SENDING!
                 now2 = self.clock.now_utc()
+                if not sub["provider_msg_id"]:
+                    # Crashed before provider_msg_id was persisted -> cannot safely resend without risking duplicate!
+                    self._guarded_update(
+                        sub_id, lease_v, consent_v,
+                        status="FAILED_FINAL",
+                        msg_id="",
+                        error="SENDING_CRASH_UNKNOWN_NO_RESEND",
+                        purge_phone=True,
+                        now=now2,
+                    )
+                    with self.pg.transaction("worker") as conn:
+                        conn.execute(
+                            """
+                            INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                            VALUES ('WORKER', %s, 'SMS_CRASH_UNKNOWN_NO_RESEND', 'SMS_SUBSCRIPTION', %s, %s, %s)
+                            """,
+                            (worker_id, str(sub_id), f"client_msg_ref={sub['client_msg_ref']}", now2),
+                        )
+                    results.append({"subscription_id": sub_id, "status": "FAILED_FINAL_CRASH_UNKNOWN"})
+                    continue
+
+                queried = self.provider.query_delivery_status(provider_msg_id=sub["provider_msg_id"], phone=phone)
                 new_q_att = int(sub["query_attempts"]) + 1
                 if queried == "SENT":
                     self._guarded_update(sub_id, lease_v, consent_v, status="SENT", msg_id=sub["provider_msg_id"], error="", purge_phone=True, now=now2)
@@ -565,6 +593,21 @@ class SmsReminderService:
                     )
                     results.append({"subscription_id": sub_id, "status": "UNKNOWN_PENDING_QUERY"})
                 continue
+
+            # Fix C08: Pre-send consent & lease re-check RIGHT BEFORE calling external SMS gateway!
+            with self.pg.transaction("worker") as conn:
+                fresh = conn.execute(
+                    "SELECT status, version, lease_version FROM sms_subscriptions WHERE id = %s",
+                    (sub_id,),
+                ).fetchone()
+                if (
+                    fresh is None
+                    or fresh["status"] != "SENDING"
+                    or int(fresh["version"]) != consent_v
+                    or int(fresh["lease_version"]) != lease_v
+                ):
+                    results.append({"subscription_id": sub_id, "status": "ABORTED_CONSENT_CHANGED"})
+                    continue
 
             # Fresh send path (ACTIVE -> SENDING)
             res = self.provider.send_unlock_reminder(phone, sub["unlock_date"].isoformat(), home_url)

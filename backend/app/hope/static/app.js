@@ -6,7 +6,8 @@
   let selectedSeats = 2;
   let activeSeatId = null;
   let activeExpId = null;
-  let activeCheckoutIntent = null;
+  let studioEpoch = 0;
+  let studioSealed = false;
 
   function toast(msg) {
     const t = $('toast');
@@ -31,6 +32,30 @@
     return prefix + Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
   }
 
+  function checkoutDraftKey() {
+    return 'hope_v1_checkout_' + (session ? session.appid : 'default');
+  }
+  function loadCheckoutDraft() {
+    try { return JSON.parse(sessionStorage.getItem(checkoutDraftKey()) || 'null'); }
+    catch (_) { return null; }
+  }
+  function saveCheckoutDraft(d) {
+    try {
+      if (d) sessionStorage.setItem(checkoutDraftKey(), JSON.stringify(d));
+      else sessionStorage.removeItem(checkoutDraftKey());
+    } catch (_) {}
+  }
+
+  function clearPrivateStudioDom() {
+    studioEpoch += 1;
+    $('draft-text').value = '';
+    $('ai-input').value = '';
+    $('ai-log').replaceChildren();
+    $('ai-options').replaceChildren();
+    $('ai-analysis-box').textContent = '';
+    $('ai-analysis-box').hidden = true;
+  }
+
   async function api(path, method = 'GET', body = undefined) {
     const headers = {};
     if (body !== undefined) {
@@ -52,9 +77,35 @@
   }
 
   function showView(name) {
+    if (name !== 'studio') clearPrivateStudioDom();
     document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
     const target = $('view-' + name);
     if (target) target.hidden = false;
+  }
+
+  async function initWechatShareSdk() {
+    // Fix I02: initialize WeChat JS-SDK top-right share menu when running inside WeChat with wx SDK loaded
+    if (!window.wx || typeof window.wx.config !== 'function') return;
+    try {
+      const cfg = await api('/api/hope/jssdk-config', 'POST', { page_url: location.href.split('#')[0] });
+      window.wx.config({
+        debug: false,
+        appId: cfg.appId,
+        timestamp: cfg.timestamp,
+        nonceStr: cfg.nonceStr,
+        signature: cfg.signature,
+        jsApiList: cfg.jsApiList || ['updateAppMessageShareData', 'updateTimelineShareData'],
+      });
+      window.wx.ready(() => {
+        const shareData = {
+          title: 'HOPE 跨年愿望',
+          desc: '今晚写下一句愿望，明年今天免费开封。',
+          link: new URL('/h5/share', location.origin).href,
+        };
+        if (window.wx.updateAppMessageShareData) window.wx.updateAppMessageShareData(shareData);
+        if (window.wx.updateTimelineShareData) window.wx.updateTimelineShareData(shareData);
+      });
+    } catch (_) {}
   }
 
   function invokeWechatPay(params) {
@@ -63,8 +114,8 @@
         clearTimeout(timer);
         document.removeEventListener('WeixinJSBridgeReady', run);
         window.WeixinJSBridge.invoke('getBrandWCPayRequest', params, res => {
-          if (res.err_msg === 'get_brand_wcpay_request:ok') resolve();
-          else reject(new Error('支付结果确认中，请到订单页查看，切勿重复付款'));
+          if (res.err_msg === 'get_brand_wcpay_request:ok') resolve({ ok: true });
+          else resolve({ ok: false, err_msg: res.err_msg || 'cancel' });
         });
       };
       const timer = setTimeout(() => {
@@ -92,7 +143,7 @@
     } catch (_) {}
   }
 
-  // ---- 1. Checkout ----
+  // ---- 1. Checkout (Fixes C09: never drop checkout_intent on UNPAID or bridge non-ok!) ----
   async function loadCheckout() {
     showView('checkout');
     quote = await api('/api/hope/checkout/quote');
@@ -115,7 +166,6 @@
       btn.innerHTML = `<strong>${esc(t.label)}</strong><br><span class="small muted">含本人 + ${esc(t.giftable_count)} 份可赠 · ${esc(fenToYuan(t.amount_fen))}</span>`;
       btn.onclick = () => {
         selectedSeats = t.seat_count;
-        activeCheckoutIntent = null;
         tl.querySelectorAll('.tier-item').forEach(x => x.classList.remove('selected'));
         btn.classList.add('selected');
       };
@@ -142,24 +192,72 @@
       return toast('请先确认并非重复购买');
     }
     $('btn-pay').disabled = true;
+    const box = $('pay-result');
     try {
-      if (!activeCheckoutIntent) activeCheckoutIntent = randId('ci_');
+      const chosenDate = $('unlock-date').value;
+      const curEntry = quote ? quote.entry_source : 'ORGANIC';
+      let draft = loadCheckoutDraft();
+
+      // Fix C09: If a previous unconfirmed order exists, ALWAYS query it first before creating anything new!
+      if (draft && draft.orderNo) {
+        const prior = await api('/api/hope/orders/' + encodeURIComponent(draft.orderNo));
+        if (['PAID', 'CLOSED', 'REFUNDED', 'ANOMALY_REVIEW'].includes(prior.pay_status)) {
+          saveCheckoutDraft(null);
+          draft = null;
+          if (prior.pay_status === 'PAID') {
+            box.hidden = false;
+            box.innerHTML = `<div class="banner">上一笔订单 ${esc(prior.out_trade_no)} 已支付成功，无须重复付款！</div>`;
+            return;
+          }
+        } else {
+          // Prior order is STILL UNPAID: never create a second order!
+          const sameChoice = (
+            draft.seatCount === selectedSeats &&
+            draft.unlockDate === chosenDate &&
+            draft.entry === curEntry
+          );
+          if (!sameChoice) {
+            box.hidden = false;
+            box.textContent = `原订单 ${prior.out_trade_no} 尚未确认完成，请先处理原单或等待关单后再修改人数/日期，切勿重复付款。`;
+            return;
+          }
+          // Same choice -> reuse exact same checkout_intent!
+        }
+      }
+
+      if (!draft) {
+        draft = {
+          intent: randId('ci_'),
+          orderNo: '',
+          seatCount: selectedSeats,
+          unlockDate: chosenDate,
+          entry: curEntry,
+        };
+        saveCheckoutDraft(draft);
+      }
+
       const ord = await api('/api/hope/orders', 'POST', {
-        seat_count: selectedSeats,
-        unlock_date: $('unlock-date').value,
-        checkout_intent: activeCheckoutIntent,
+        seat_count: draft.seatCount,
+        unlock_date: draft.unlockDate,
+        checkout_intent: draft.intent,
         agreed_after_sales: true,
         confirm_duplicate_purchase: $('confirm-dup').checked,
       });
+      draft.orderNo = ord.out_trade_no;
+      saveCheckoutDraft(draft);
+
       if (ord.mock) {
         await api('/api/hope/mock/pay-success/' + encodeURIComponent(ord.out_trade_no), 'POST', {});
       } else if (ord.pay_params) {
+        // Always proceed to server order query regardless of bridge result (never skip query!)
         await invokeWechatPay({ appId: session.appid, ...ord.pay_params });
       }
+
       const checked = await api('/api/hope/orders/' + encodeURIComponent(ord.out_trade_no));
-      activeCheckoutIntent = null;
-      const box = $('pay-result');
       box.hidden = false;
+      if (['PAID', 'CLOSED', 'REFUNDED', 'ANOMALY_REVIEW'].includes(checked.pay_status)) {
+        saveCheckoutDraft(null);
+      }
       if (checked.pay_status === 'PAID') {
         box.innerHTML = `<div class="banner">支付成功！填写截止：${esc(checked.write_deadline_at)} · 开封日：${esc(checked.unlock_date)}</div>`;
         const row = document.createElement('div');
@@ -172,8 +270,11 @@
         b2.onclick = () => loadHome();
         row.append(b1, b2);
         box.append(row);
+      } else if (checked.pay_status === 'CLOSED') {
+        box.textContent = '原订单已关闭，再次点击可重新下单。';
       } else {
-        box.textContent = '支付结果正在确认，请稍后在“订单售后”查看，请勿重复付款。';
+        // Keep draft intact in sessionStorage while UNPAID!
+        box.textContent = `订单 ${checked.out_trade_no} 支付结果正在确认，请勿重复付款；可稍后在“订单售后”中查看。`;
       }
     } catch (e) {
       toast(e.message);
@@ -182,7 +283,7 @@
     }
   };
 
-  // ---- 2. My Wishes ("我的愿望") ----
+  // ---- 2. My Wishes ("我的愿望" — Fix I05: independent notes, live responses & SMS cancel!) ----
   async function loadHome() {
     showView('home');
     const data = await api('/api/hope/wishes/mine');
@@ -221,15 +322,54 @@
         b.onclick = () => loadSentSeats(item.experience_id);
         actions.append(b);
       }
+      // Fix I05: Independent sealed notes & live shared responses available even AFTER own wish is sealed!
+      if (item.write_window_active && item.companions_for_notes && item.companions_for_notes.length) {
+        const bNote = document.createElement('button');
+        bNote.className = 'btn small'; bNote.textContent = '给同伴寄密封便笺';
+        bNote.onclick = async () => {
+          const comp = item.companions_for_notes[0];
+          const sender = prompt('你的署名：', '我') || '同伴';
+          const body = prompt(`写给 ${comp.display_name} 的密封便笺（开封日才看得见）：`);
+          if (!body) return;
+          try {
+            await api(`/api/hope/experiences/${item.experience_id}/notes`, 'POST', {
+              recipient_user_id: comp.user_id, sender_display_name: sender, body,
+            });
+            toast('密封便笺已确认寄出！');
+          } catch (e) { toast(e.message); }
+        };
+        actions.append(bNote);
+
+        const bLive = document.createElement('button');
+        bLive.className = 'btn small'; bLive.textContent = '查看同伴分享';
+        bLive.onclick = async () => {
+          try {
+            const live = await api(`/api/hope/experiences/${item.experience_id}/shared-live`);
+            if (!live.items.length) return toast('暂无同伴正在分享的愿望句子');
+            const s = live.items[0];
+            const reply = prompt(`${s.author_display_name} 分享给你：「${s.sentence}」\n\n写下你的回应（仅双方可见）：`);
+            if (!reply) return;
+            await api(`/api/hope/shared/${s.shared_sentence_id}/respond`, 'POST', { body: reply });
+            toast('回应已记录！');
+          } catch (e) { toast(e.message); }
+        };
+        actions.append(bLive);
+      }
       if (item.is_unlocked) {
         const b = document.createElement('button');
         b.className = 'btn primary small'; b.textContent = '免费开封';
         b.onclick = () => loadUnlock(item.experience_id, item.sealed_wish_id);
         actions.append(b);
-      } else if (item.has_unlockable_content) {
+      }
+      // Fix I05: Keep "取消短信提醒" available whenever ACTIVE even on/after unlock date!
+      if (item.sms_reminder_status === 'ACTIVE') {
         const b = document.createElement('button');
-        b.className = 'btn small';
-        b.textContent = item.sms_reminder_status === 'ACTIVE' ? '取消短信提醒' : '订阅开封短信';
+        b.className = 'btn small'; b.textContent = '取消短信提醒';
+        b.onclick = () => toggleSmsReminder(item.experience_id, 'ACTIVE');
+        actions.append(b);
+      } else if (!item.is_unlocked && item.has_unlockable_content) {
+        const b = document.createElement('button');
+        b.className = 'btn small'; b.textContent = '订阅开封短信';
         b.onclick = () => toggleSmsReminder(item.experience_id, item.sms_reminder_status);
         actions.append(b);
       }
@@ -264,38 +404,47 @@
   $('btn-delete-mine').onclick = async () => {
     if (!confirm('确认删除你的私密愿望正文、草稿与问答记录？不影响他人已收到的独立内容与依法留存的交易记录。')) return;
     try {
+      clearPrivateStudioDom();
       const res = await api('/api/hope/privacy/delete-mine', 'POST', { impact_acknowledged: true });
       toast('已完成删除，受理编号：' + res.request_no);
       loadHome();
     } catch (e) { toast(e.message); }
   };
 
-  // ---- 3. Wish Studio ----
+  // ---- 3. Wish Studio (Fixes C10: complete private DOM clear, disable tabs on seal, epoch guard!) ----
+  function lockStudioAsSealed(res) {
+    studioSealed = true;
+    clearPrivateStudioDom();
+    $('tab-ai').disabled = true;
+    $('tab-hand').disabled = true;
+    $('studio-ai-panel').hidden = true;
+    $('studio-draft-panel').hidden = true;
+    $('studio-sealed-panel').hidden = false;
+    $('sealed-ticket-meta').textContent = `编号：${res.ticket_no} · 开封日：${res.unlock_date} · 封存时剩余 ${res.remaining_days_at_seal} 天`;
+    $('sealed-ticket-img').src = res.ticket_png_url || `/api/hope/tickets/${res.sealed_wish_id}/png`;
+    $('blessing-qr-img').src = res.blessing_qr_url || `/api/hope/cards/qr.png?kind=blessing&token=${encodeURIComponent(res.blessing_card_token)}`;
+    $('blessing-link').textContent = res.blessing_share_url || new URL(`/h5/b/${res.blessing_card_token}`, location.origin).href;
+  }
+
   async function openStudio(seatId, expId) {
+    clearPrivateStudioDom();
     activeSeatId = seatId;
     activeExpId = expId;
+    studioSealed = false;
+    const myEpoch = studioEpoch;
     showView('studio');
-    $('ai-log').replaceChildren();
-    $('ai-options').replaceChildren();
     const d = await api(`/api/hope/seats/${seatId}/draft`);
+    if (myEpoch !== studioEpoch) return;
     if (d.status === 'SEALED') {
-      $('studio-ai-panel').hidden = true;
-      $('studio-draft-panel').hidden = true;
-      $('studio-sealed-panel').hidden = false;
-      $('sealed-ticket-meta').textContent = `编号：${d.ticket_no} · 开封日：${d.unlock_date} · 封存时剩余 ${d.remaining_days_at_seal} 天`;
-      $('sealed-ticket-img').src = `/api/hope/tickets/${d.sealed_wish_id || 0}/png`;
-      // fetch exact sealed_wish_id from mine
-      const mine = await api('/api/hope/wishes/mine');
-      const cur = mine.items.find(x => x.my_seat_id === seatId);
-      if (cur && cur.sealed_wish_id) $('sealed-ticket-img').src = `/api/hope/tickets/${cur.sealed_wish_id}/png`;
-      $('blessing-qr-img').src = `/api/hope/cards/qr.png?kind=blessing&token=${encodeURIComponent(d.blessing_card_token)}`;
-      $('blessing-link').textContent = new URL(`/h5/b/${d.blessing_card_token}`, location.origin).href;
+      lockStudioAsSealed(d);
       return;
     }
-    if (d.status === 'EXPIRED') {
-      toast('24 小时填写期已结束，无法继续填写');
+    if (d.status === 'EXPIRED' || d.status === 'DELETED') {
+      toast('该愿望已过期或已删除，无法继续编辑');
       return loadHome();
     }
+    $('tab-ai').disabled = false;
+    $('tab-hand').disabled = false;
     $('studio-sealed-panel').hidden = true;
     $('studio-draft-panel').hidden = false;
     $('studio-ai-panel').hidden = false;
@@ -328,6 +477,7 @@
     }
 
     const live = await api(`/api/hope/experiences/${expId}/shared-live`);
+    if (myEpoch !== studioEpoch || studioSealed) return;
     $('incoming-shared-box').hidden = !live.items.length;
     $('incoming-shared-list').replaceChildren(...live.items.map(s => {
       const box = document.createElement('div');
@@ -348,27 +498,42 @@
     }));
   }
 
-  $('tab-ai').onclick = () => { $('tab-ai').classList.add('active'); $('tab-hand').classList.remove('active'); $('studio-ai-panel').hidden = false; };
-  $('tab-hand').onclick = () => { $('tab-hand').classList.add('active'); $('tab-ai').classList.remove('active'); $('studio-ai-panel').hidden = true; };
+  $('tab-ai').onclick = () => {
+    if (studioSealed) return;
+    $('tab-ai').classList.add('active');
+    $('tab-hand').classList.remove('active');
+    $('studio-ai-panel').hidden = false;
+  };
+  $('tab-hand').onclick = () => {
+    if (studioSealed) return;
+    $('tab-hand').classList.add('active');
+    $('tab-ai').classList.remove('active');
+    $('studio-ai-panel').hidden = true;
+  };
 
   async function sendAi(finishNow) {
+    if (studioSealed) return;
     const text = $('ai-input').value.trim();
     if (!text && !finishNow) return toast('请先写一句想法');
+    const myEpoch = studioEpoch;
+    const mySeat = activeSeatId;
     try {
       if (text) {
         const u = document.createElement('div'); u.className = 'msg user'; u.textContent = text;
         $('ai-log').append(u);
       }
-      const res = await api(`/api/hope/seats/${activeSeatId}/ai/turn`, 'POST', {
+      const res = await api(`/api/hope/seats/${mySeat}/ai/turn`, 'POST', {
         request_id: randId('ai_'), user_input: text, finish_now: finishNow,
       });
+      // Fix C10: drop stale late response if user navigated, sealed, or switched seat!
+      if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
       $('ai-input').value = '';
       if (res.type === 'ask') {
         const m = document.createElement('div'); m.className = 'msg ai'; m.textContent = res.question;
         $('ai-log').append(m);
         $('ai-options').replaceChildren(...(res.options || []).map(opt => {
           const c = document.createElement('button'); c.className = 'btn small'; c.textContent = opt;
-          c.onclick = () => { $('ai-input').value = opt; };
+          c.onclick = () => { if (!studioSealed) $('ai-input').value = opt; };
           return c;
         }));
       } else if (res.type === 'draft') {
@@ -385,6 +550,7 @@
   $('btn-ai-finish').onclick = () => sendAi(true);
 
   $('btn-save-draft').onclick = async () => {
+    if (studioSealed) return;
     try {
       const r = await api(`/api/hope/seats/${activeSeatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
       toast(r.shares_invalidated ? '草稿已更新（原分享与回应已失效，新稿默认私密）' : '草稿已保存');
@@ -392,8 +558,12 @@
   };
 
   async function switchTone(tone) {
+    if (studioSealed) return;
+    const myEpoch = studioEpoch;
+    const mySeat = activeSeatId;
     try {
-      const r = await api(`/api/hope/seats/${activeSeatId}/ai/tone`, 'POST', { request_id: randId('tn_'), target_tone: tone });
+      const r = await api(`/api/hope/seats/${mySeat}/ai/tone`, 'POST', { request_id: randId('tn_'), target_tone: tone });
+      if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
       $('draft-text').value = r.candidate_wish;
       toast('已完成换语气（每席限一次）');
     } catch (e) { toast(e.message); }
@@ -402,28 +572,29 @@
   $('btn-tone-firm').onclick = () => switchTone('firm');
 
   $('btn-confirm-seal').onclick = async () => {
+    if (studioSealed) return;
     if (!confirm('确认封存这句愿望？封存后连本人也不可修改或提前查看。')) return;
     try {
       await api(`/api/hope/seats/${activeSeatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
       const res = await api(`/api/hope/seats/${activeSeatId}/seal`, 'POST', { confirmed_explicitly: true });
-      // Clear live draft state immediately on seal!
-      $('draft-text').value = '';
-      $('ai-log').replaceChildren();
-      $('studio-ai-panel').hidden = true;
-      $('studio-draft-panel').hidden = true;
-      $('studio-sealed-panel').hidden = false;
-      $('sealed-ticket-meta').textContent = `编号：${res.ticket_no} · 开封日：${res.unlock_date} · 封存时剩余 ${res.remaining_days_at_seal} 天`;
-      $('sealed-ticket-img').src = res.ticket_png_url;
-      $('blessing-qr-img').src = res.blessing_qr_url;
-      $('blessing-link').textContent = res.blessing_share_url;
+      lockStudioAsSealed(res);
       toast('愿望已封存！');
     } catch (e) { toast(e.message); }
   };
 
-  // ---- 4. Sent Seats ----
+  // ---- 4. Sent Seats (Fix I05: show saveable inline QR card!) ----
+  function showShareCard(title, qrUrl, shareUrl) {
+    $('share-card-title').textContent = title;
+    $('share-card-qr').src = qrUrl;
+    $('share-card-url').textContent = shareUrl;
+    $('share-card-modal').hidden = false;
+  }
+  $('btn-close-card').onclick = () => { $('share-card-modal').hidden = true; };
+
   async function loadSentSeats(expId) {
     activeExpId = expId;
     showView('sent');
+    $('share-card-modal').hidden = true;
     const data = await api(`/api/hope/experiences/${expId}/sent`);
     $('sent-meta').textContent = `共同开封日：${data.unlock_date} · 填写截止：${data.write_deadline_at}`;
     const list = $('sent-seats-list');
@@ -444,13 +615,22 @@
             const r = await api(`/api/hope/seats/${s.seat_id}/invite`, 'POST', {
               sender_display_name: sender, recipient_label: label, attached_note_body: note,
             });
-            alert('请私发给对方：\n' + r.share_url);
+            showShareCard('自填邀请卡（请私发给朋友）', r.qr_png_url, r.share_url);
             loadSentSeats(expId);
           } catch (e) { toast(e.message); }
         };
         row.append(bInv);
 
         if (s.active_invite_token) {
+          const bShow = document.createElement('button');
+          bShow.className = 'btn small'; bShow.textContent = '查看邀请二维码';
+          bShow.onclick = () => showShareCard(
+            '自填邀请卡（请私发给朋友）',
+            `/api/hope/cards/qr.png?kind=invite&token=${encodeURIComponent(s.active_invite_token)}`,
+            new URL(`/h5/c/${s.active_invite_token}`, location.origin).href
+          );
+          row.append(bShow);
+
           const bRev = document.createElement('button');
           bRev.className = 'btn small'; bRev.textContent = '撤回邀请';
           bRev.onclick = async () => {
@@ -472,7 +652,7 @@
             const r = await api(`/api/hope/seats/${s.seat_id}/gift`, 'POST', {
               author_display_name: sender, recipient_label: label, body,
             });
-            alert('礼物已封存！可随时送出或到期再送：\n' + r.share_url);
+            showShareCard('代写礼物卡（可立即送或到期再送）', r.qr_png_url, r.share_url);
             loadSentSeats(expId);
           } catch (e) { toast(e.message); }
         };
@@ -480,11 +660,21 @@
       }
 
       if (s.gift && !s.gift.is_bound) {
+        if (s.gift.active_card_token) {
+          const bGShow = document.createElement('button');
+          bGShow.className = 'btn small'; bGShow.textContent = '查看礼物二维码';
+          bGShow.onclick = () => showShareCard(
+            '代写礼物卡（核对短码后绑定收件人）',
+            `/api/hope/cards/qr.png?kind=gift&token=${encodeURIComponent(s.gift.active_card_token)}`,
+            new URL(`/h5/g/${s.gift.active_card_token}`, location.origin).href
+          );
+          row.append(bGShow);
+        }
         const bRe = document.createElement('button');
         bRe.className = 'btn small'; bRe.textContent = '重发礼物卡';
         bRe.onclick = async () => {
           const r = await api(`/api/hope/gifts/${s.gift.gift_id}/reissue`, 'POST', {});
-          alert('新礼物卡链接：\n' + r.share_url);
+          showShareCard('新代写礼物卡', r.qr_png_url, r.share_url);
           loadSentSeats(expId);
         };
         row.append(bRe);
@@ -638,7 +828,7 @@
     const renderBlock = (title, arr, fmt) => {
       if (!arr || !arr.length) return;
       const b = document.createElement('div'); b.className = 'subcard';
-      b.innerHTML = `<h3>${title}</h3>` + arr.map(fmt).join('');
+      b.innerHTML = `<h3>${esc(title)}</h3>` + arr.map(fmt).join('');
       out.append(b);
     };
     renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
@@ -707,7 +897,6 @@
       + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong></div>`).join('');
   }
 
-  // Re-validate state on browser back/forward (no stale draft/preview cache!)
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
   document.querySelectorAll('[data-nav]').forEach(btn => {
@@ -724,6 +913,7 @@
     try {
       session = await api('/api/hope/session');
       if (session.is_vendor) $('nav-vendor').hidden = false;
+      initWechatShareSdk();
       const params = new URLSearchParams(location.search);
       const view = params.get('view') || (session.entry === 'ORGANIC' ? 'home' : 'checkout');
       const token = params.get('token') || '';

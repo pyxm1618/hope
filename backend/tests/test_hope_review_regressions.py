@@ -190,7 +190,8 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
             finally:
                 pay_gw.query_refund = orig_qr  # type: ignore[assignment]
 
-            # Complete refund cleanly via mock gateway -> remaining 1000 fen supports 300 fen cap -> split RESUMES (I06)!
+            # Complete refund cleanly via mock gateway -> reject open ap2 so ALL holds clear -> remaining 1000 fen supports 300 fen cap -> split RESUMES (I06/I07)!
+            review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="REJECT", resolution_note="超额驳回")
             with pg.transaction("worker") as conn:
                 conn.execute("UPDATE refunds SET status = 'PROCESSING' WHERE out_refund_no = %s", (d1["refund"]["out_refund_no"],))
                 conn.execute("UPDATE background_jobs SET status = 'PENDING', run_after = %s, attempts = 1 WHERE dedupe_key = %s", (clock.now_utc(), f"refund:{d1['refund']['out_refund_no']}"))

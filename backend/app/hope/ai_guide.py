@@ -425,14 +425,46 @@ class AIGuideService:
                 ),
             )
 
-    def _safe_fallback_response(self, *, seat_id: int, orig_plain: str, followup_count: int, error_code: str, message: str) -> dict[str, Any]:
-        """Fix B09: ALWAYS verify seat is NOT sealed before returning preserved_input on any error/fallback path!"""
-        with self.pg.transaction("api") as conn:
-            if conn.execute("SELECT 1 FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone():
+    def _safe_fallback_response(
+        self,
+        *,
+        seat_id: int,
+        orig_plain: str,
+        followup_count: int,
+        error_code: str,
+        message: str,
+        conn: Any = None,
+    ) -> dict[str, Any]:
+        """
+        Fixes B09, I04 & I06:
+        - Reuses active DB connection if provided (zero nested pool checkout!).
+        - Re-verifies BOTH not sealed AND still within 24h write window before returning preserved_input!
+        """
+        now_chk = self.clock.now_utc()
+
+        def _check(c: Any) -> None:
+            if c.execute("SELECT 1 FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone():
                 raise HTTPException(409, "愿望已封存，不可再查看原稿或继续 AI 引导")
-            dr = conn.execute("SELECT status FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
-            if dr is not None and dr["status"] != "EDITING":
-                raise HTTPException(409, "愿望草稿已封存或过期")
+            dr = c.execute("SELECT status, experience_id FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
+            if dr is not None:
+                if dr["status"] != "EDITING":
+                    raise HTTPException(409, "愿望草稿已封存或过期")
+                exp_row = c.execute("SELECT paid_at FROM experiences WHERE id = %s", (dr["experience_id"],)).fetchone()
+                if exp_row is None or not is_within_write_window(exp_row["paid_at"], now_chk):
+                    raise HTTPException(403, "24 小时填写期已结束，无法继续查看或编辑草稿")
+            else:
+                seat_row = c.execute("SELECT experience_id FROM seats WHERE id = %s", (seat_id,)).fetchone()
+                if seat_row:
+                    exp_row = c.execute("SELECT paid_at FROM experiences WHERE id = %s", (seat_row["experience_id"],)).fetchone()
+                    if exp_row is None or not is_within_write_window(exp_row["paid_at"], now_chk):
+                        raise HTTPException(403, "24 小时填写期已结束")
+
+        if conn is not None:
+            _check(conn)
+        else:
+            with self.pg.transaction("api") as c:
+                _check(c)
+
         return {
             "type": "fallback_handwritten",
             "error_code": error_code,
@@ -697,6 +729,7 @@ class AIGuideService:
                         followup_count=int(draft["followup_count"]),
                         error_code="EMPTY_QUESTION",
                         message="AI 未生成有效问题，已保留你的原话，可直接手写。",
+                        conn=conn,
                     )
                 options = [str(o).strip()[:60] for o in (payload.get("options") or []) if str(o).strip()][:4]
                 new_followups = int(draft["followup_count"]) + 1

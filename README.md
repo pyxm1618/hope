@@ -19,22 +19,25 @@ cd backend
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+pip install pytest  # 仅开发测试需要
+cp -n .env.example .env  # 仅首次复制，不覆盖已有部署配置；本地默认 PUBLIC_BASE_URL=http://127.0.0.1:8000
 
 # 启动 H5 + API 服务
-APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true DATABASE_URL=postgresql://localhost/hope_dev \
+APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.1:8000 \
+  DATABASE_URL=postgresql://localhost/hope_dev \
   uvicorn app.hope.server:app --host 127.0.0.1 --port 8000
 
 # 另开终端启动独立后台任务进程（分账、超时关单、退款轮询、到期清理与短信提醒）
-APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true DATABASE_URL=postgresql://localhost/hope_dev \
+APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.1:8000 \
+  DATABASE_URL=postgresql://localhost/hope_dev \
   python -m app.hope.worker
 ```
 
 ---
 
-## 原交易与分销底座（SQLite 兼容演示）
+## 原交易与分销底座（SQLite 兼容演示，与 HOPE V1 独立）
 
-原 `app.main:app` 仅保留给交易演示与历史小程序对照（见 `Docs/README.md`）。
+原 `app.main:app` 仅保留给旧交易演示与历史小程序对照（见 `Docs/README.md`）。以下说明仅适用于旧交易底座（30% 比例分佣），**HOPE V1 一律使用固定 ¥3（300 分）分账与 PostgreSQL**。
 
 ## 本机联调（不收真钱）
 

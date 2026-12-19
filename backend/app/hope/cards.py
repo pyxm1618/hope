@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import io
 import secrets
+import threading
 import time
 from typing import Any
 
+import httpx
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
 
@@ -87,6 +89,52 @@ def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
     return buf.getvalue()
+
+
+class JsapiTicketCache:
+    """Fix I02: Fetches and caches Official Account jsapi_ticket in memory for production JS-SDK signing."""
+
+    def __init__(self, cfg: HopeSettings) -> None:
+        self.cfg = cfg
+        self._lock = threading.Lock()
+        self._ticket = ""
+        self._expires_at = 0.0
+
+    def get_ticket(self) -> str:
+        if self.cfg.mock_mode:
+            return "mock_jsapi_ticket"
+        now = time.monotonic()
+        with self._lock:
+            if self._ticket and now < self._expires_at - 120:
+                return self._ticket
+
+        # External WeChat API call OUTSIDE lock
+        with httpx.Client(timeout=6.0) as client:
+            tok_resp = client.get(
+                "https://api.weixin.qq.com/cgi-bin/token",
+                params={"grant_type": "client_credential", "appid": self.cfg.wx_appid, "secret": self.cfg.base.wx_appsecret},
+            )
+            tok_resp.raise_for_status()
+            tok_data = tok_resp.json()
+            access_token = str(tok_data.get("access_token") or "")
+            if not access_token:
+                raise RuntimeError("获取微信 access_token 失败")
+
+            t_resp = client.get(
+                "https://api.weixin.qq.com/cgi-bin/ticket/getticket",
+                params={"access_token": access_token, "type": "jsapi"},
+            )
+            t_resp.raise_for_status()
+            t_data = t_resp.json()
+            ticket = str(t_data.get("ticket") or "")
+            ttl = int(t_data.get("expires_in") or 7200)
+            if not ticket:
+                raise RuntimeError("获取微信 jsapi_ticket 失败")
+
+        with self._lock:
+            self._ticket = ticket
+            self._expires_at = time.monotonic() + ttl
+            return self._ticket
 
 
 def build_jssdk_signature(cfg: HopeSettings, *, page_url: str, jsapi_ticket: str = "") -> dict[str, Any]:

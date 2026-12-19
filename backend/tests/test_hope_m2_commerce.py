@@ -388,10 +388,17 @@ def test_split_receiver_verification_and_refund_lifecycle():
         finally:
             pay_gw.request_profitsharing = orig_req  # type: ignore[assignment]
 
-        # > 365 days appeal is still accepted and routed to MANUAL_OFFLINE with manual voucher!
+        # > 365 days appeal on an organic order is still accepted and routed to MANUAL_OFFLINE with manual voucher!
+        o4 = create_order(
+            pg, pay_gw, cfg, clock,
+            buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+            seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_r4_old",
+            agreed_after_sales=True, entry_source="ORGANIC",
+        )
+        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o4, cfg, buyer["openid"], clock.now_bj()))
         clock.advance(days=370)
         ap_old = submit_after_sales_appeal(
-            pg, clock, order_out_trade_no=o3["out_trade_no"], appellant_user_id=buyer["id"],
+            pg, clock, order_out_trade_no=o4["out_trade_no"], appellant_user_id=buyer["id"],
             reason_code="LONG_TERM_FULFILLMENT", reason_detail="超过 365 天仍需售后处理",
         )
         assert ap_old["exceeds_365_days"] is True

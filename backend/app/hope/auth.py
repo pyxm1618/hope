@@ -243,6 +243,7 @@ def issue_h5_session_cookie(
         "uid": int(user_id),
         "openid": openid,
         "appid": cfg.wx_appid,
+        "realm": cfg.realm_key,
         "csrf": csrf,
         "entry": entry,
         "promo": promo_code if entry == "DIRECT_SCAN" else "",
@@ -253,14 +254,30 @@ def issue_h5_session_cookie(
     return token, payload
 
 
-def require_h5_user(request: Request, cfg: HopeSettings, *, check_csrf: bool = True) -> dict[str, Any]:
+def require_h5_user(
+    request: Request,
+    cfg: HopeSettings,
+    *,
+    pg: PgDatabase | None = None,
+    check_csrf: bool = True,
+) -> dict[str, Any]:
     raw_cookie = request.cookies.get(H5_SESSION_COOKIE, "")
     try:
         user = verify_token(raw_cookie, cfg.app_secret, "hope_h5_user")
     except AuthError as exc:
         raise HTTPException(401, "请从微信重新进入") from exc
-    if user.get("appid") != cfg.wx_appid:
-        raise HTTPException(401, "授权身份与当前服务号不符，请重新进入")
+    if user.get("appid") != cfg.wx_appid or user.get("realm") != cfg.realm_key:
+        raise HTTPException(401, "授权身份与当前服务号或环境域不符，请重新进入")
+    if pg is not None:
+        env_mode = "mock" if cfg.mock_mode else "live"
+        appid = cfg.wx_appid or "mock_appid"
+        with pg.transaction("api") as conn:
+            row = conn.execute(
+                "SELECT id FROM users WHERE id = %s AND openid = %s AND env_mode = %s AND appid = %s",
+                (int(user["uid"]), str(user["openid"]), env_mode, appid),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(401, "登录会话已失效，请重新从微信进入")
     if check_csrf and request.method not in {"GET", "HEAD", "OPTIONS"}:
         csrf = request.headers.get("X-Hope-CSRF", "")
         if not csrf or not secrets.compare_digest(csrf, str(user.get("csrf", ""))):

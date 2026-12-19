@@ -365,11 +365,21 @@ def create_order(
                 if ent["status"] == "CONSUMED":
                     raise HTTPException(409, "本次扫码推广资格已使用（一码一次扫码仅计一笔新购），如需再次购买请重新扫码或从首页购买")
                 if ent["status"] == "LOCKED":
-                    # Check if locked by this exact checkout_intent (concurrent retry race!)
+                    # Fix I06: Verify FULL params (seat_count, unlock_date, entry_source) before returning locked order!
                     if ent["locked_order_id"]:
                         locked_ord = conn.execute("SELECT * FROM orders WHERE id = %s", (ent["locked_order_id"],)).fetchone()
                         if locked_ord and locked_ord["checkout_intent"] == checkout_intent:
-                            return _serialize_order_checkout(locked_ord, cfg)
+                            same_params = (
+                                int(locked_ord["seat_count"]) == int(seat_count)
+                                and locked_ord["unlock_date"] == unlock_date
+                                and locked_ord["entry_source"] == entry_source
+                            )
+                            if same_params:
+                                return _serialize_order_checkout(locked_ord, cfg)
+                            raise HTTPException(
+                                409,
+                                f"原订单 {locked_ord['out_trade_no']} 参数与当前选择不同，请先确认或关闭原订单",
+                            )
                     raise HTTPException(409, "本次扫码资格已被另一笔待支付订单占用，请先完成或取消原订单")
                 if ent["status"] != "ACTIVE" or ent["expires_at"] <= now:
                     conn.execute(

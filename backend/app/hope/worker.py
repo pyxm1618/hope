@@ -10,7 +10,7 @@ from ..wechat_pay import WeChatPayGateway
 from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import cleanup_expired_experience
-from .jobs import claim_due_jobs, complete_job, reschedule_job
+from .jobs import claim_due_jobs, complete_job, escalate_exhausted_job, reschedule_job
 from .orders import expire_and_close_order_job
 from .pg import PgDatabase
 from .profit_sharing import execute_profit_share_job, execute_refund_job
@@ -35,14 +35,18 @@ def run_worker_cycle(
     limit: int = 5,
 ) -> dict[str, Any]:
     """
-    Execute one bounded worker cycle across all job types + due SMS reminders.
     Fix I04:
-    - Bounded batch size (default 5) so 60s leases don't expire mid-batch.
-    - Exponential backoff on unhandled exception / CLOSE_RETRY (never run_after=now!).
+    - Claims limit=1 job immediately before executing it (up to `limit` iterations per cycle)
+      so EVERY single job receives a full fresh 60s lease!
+    - When reschedule_job reports exhausted=True on an unhandled exception, escalates the
+      financial record via escalate_exhausted_job so nothing is stranded in PROCESSING!
     """
-    claimed = claim_due_jobs(pg, worker_id=worker_id, clock=clock, lease_seconds=60, limit=limit)
     processed: list[dict[str, Any]] = []
-    for job in claimed:
+    for _ in range(max(1, limit)):
+        claimed = claim_due_jobs(pg, worker_id=worker_id, clock=clock, lease_seconds=60, limit=1)
+        if not claimed:
+            break
+        job = claimed[0]
         try:
             if job.job_type == "PROFIT_SHARE":
                 out = execute_profit_share_job(pg, pay_gw, cfg, clock, job)
@@ -72,13 +76,23 @@ def run_worker_cycle(
                 complete_job(pg, job, clock=clock)
         except Exception as exc:
             logger.exception("Worker failed job id=%s type=%s: %s", job.id, job.job_type, exc)
-            reschedule_job(
+            _, exhausted = reschedule_job(
                 pg,
                 job,
                 run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
                 last_error=str(exc)[:500],
                 clock=clock,
             )
+            if exhausted:
+                escalate_exhausted_job(
+                    pg,
+                    job_type=job.job_type,
+                    dedupe_key=job.dedupe_key,
+                    payload=job.payload,
+                    worker_id=worker_id,
+                    clock=clock,
+                    reason=f"UNHANDLED_EXCEPTION_EXHAUSTED:{str(exc)[:300]}",
+                )
             processed.append({"job_id": job.id, "type": job.job_type, "error": str(exc)})
 
     sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit)
