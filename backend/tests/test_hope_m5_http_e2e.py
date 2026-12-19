@@ -260,3 +260,151 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert met["funnel"]["buyer_sealed"] == 1
             assert met["funnel"]["companion_sealed"] == 1
             assert met["funnel"]["opened_wishes"] == 2
+
+
+def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendor():
+    """
+    Covers remaining Tech §7 edge cases:
+    - Out-of-order CLOSED notify after PAID never regresses state
+    - Paid order with invalid unlock_date for actual paid_at -> ANOMALY_REVIEW (no silent date mutation, no auto split)
+    - Worker crash mid-split (status=PROCESSING) recovers by querying original out_order_no, NEVER creating a second split
+    - Cross-vendor QR swap never alters prior order's distributor snapshot
+    """
+    from app.hope.jobs import claim_due_jobs
+    from app.hope.orders import confirm_payment_from_wx_payload
+    from app.hope.profit_sharing import execute_profit_share_job
+    from app.wechat_pay import PayResult
+
+    start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
+    with isolated_test_schema() as dsn:
+        clock = Clock(start)
+        cfg = make_test_hope_settings(dsn)
+        app = create_hope_app(cfg, clock=clock, ai_provider=MockAIGuideProvider(), sms_provider=MockSmsProvider())
+
+        with (
+            TestClient(app, base_url=cfg.public_base_url) as admin_c,
+            TestClient(app, base_url=cfg.public_base_url) as v1_c,
+            TestClient(app, base_url=cfg.public_base_url) as v2_c,
+            TestClient(app, base_url=cfg.public_base_url) as buyer_c,
+        ):
+            tok = admin_c.post("/api/hope/admin/login", json={"password": cfg.admin_password}).json()["token"]
+            admin_h = {"Authorization": f"Bearer {tok}"}
+            batch = admin_c.post(
+                "/api/hope/admin/promo-batches",
+                headers=admin_h,
+                json={"batch_name": "EDGE", "prefix": "ED", "count": 2},
+            ).json()["items"]
+
+            s_v1 = _enter(v1_c, f"/h5/vendor/activate/{batch[0]['activation_token']}", "wx_v1")
+            assert v1_c.post(
+                "/api/hope/vendor/activate",
+                headers=_csrf(s_v1),
+                json={"activation_token": batch[0]["activation_token"], "display_name": "V1", "real_name": "甲"},
+            ).status_code == 200
+
+            s_v2 = _enter(v2_c, f"/h5/vendor/activate/{batch[1]['activation_token']}", "wx_v2")
+            assert v2_c.post(
+                "/api/hope/vendor/activate",
+                headers=_csrf(s_v2),
+                json={"activation_token": batch[1]["activation_token"], "display_name": "V2", "real_name": "乙"},
+            ).status_code == 200
+
+            # 1) Buyer scans V1 and creates order 1 -> swaps to scan V2 -> order 1 STILL belongs to V1!
+            b_v1 = _enter(buyer_c, f"/q/{batch[0]['code']}", "wx_b_edge")
+            o1 = buyer_c.post(
+                "/api/hope/orders",
+                headers=_csrf(b_v1),
+                json={"seat_count": 2, "unlock_date": "2027-06-24", "checkout_intent": "ci_v1_ord", "agreed_after_sales": True},
+            ).json()
+
+            b_v2 = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
+            o2 = buyer_c.post(
+                "/api/hope/orders",
+                headers=_csrf(b_v2),
+                json={"seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v2_ord", "agreed_after_sales": True},
+            ).json()
+
+            # Order 1 paid at 2026-12-25 00:00:05 with unlock_date=2027-06-24 (< 6 months from Dec 25!) -> ANOMALY_REVIEW!
+            res_anom = confirm_payment_from_wx_payload(
+                app.state.hope_pg,
+                cfg,
+                clock,
+                resource={
+                    "appid": cfg.wx_appid,
+                    "mchid": cfg.wxpay_mchid,
+                    "out_trade_no": o1["out_trade_no"],
+                    "transaction_id": "TX_ANOM_001",
+                    "trade_state": "SUCCESS",
+                    "payer": {"openid": "wx_b_edge"},
+                    "amount": {"total": 1000, "payer_total": 1000, "currency": "CNY"},
+                    "success_time": datetime(2026, 12, 25, 0, 0, 5, tzinfo=BJ_TZ).isoformat(),
+                },
+            )
+            assert res_anom["pay_status"] == "ANOMALY_REVIEW"
+            assert "UNLOCK_DATE_INVALID_FOR_PAID_AT" in res_anom["anomaly_reason"]
+
+            # Order 2 paid normally -> out-of-order CLOSED notify MUST NOT regress PAID!
+            confirm_payment_from_wx_payload(
+                app.state.hope_pg,
+                cfg,
+                clock,
+                resource={
+                    "appid": cfg.wx_appid,
+                    "mchid": cfg.wxpay_mchid,
+                    "out_trade_no": o2["out_trade_no"],
+                    "transaction_id": "TX_O2_001",
+                    "trade_state": "SUCCESS",
+                    "payer": {"openid": "wx_b_edge"},
+                    "amount": {"total": 1000, "payer_total": 1000, "currency": "CNY"},
+                    "success_time": start.isoformat(),
+                },
+            )
+            out_of_order = confirm_payment_from_wx_payload(
+                app.state.hope_pg,
+                cfg,
+                clock,
+                resource={
+                    "out_trade_no": o2["out_trade_no"],
+                    "trade_state": "CLOSED",
+                },
+            )
+            assert out_of_order["pay_status"] == "PAID"
+
+            # Verify V1 & V2 snapshots untouched (O1 -> wx_v1, O2 -> wx_v2)
+            with app.state.hope_pg.transaction("api") as conn:
+                r1 = conn.execute("SELECT distributor_openid FROM orders WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()
+                r2 = conn.execute("SELECT distributor_openid FROM orders WHERE out_trade_no = %s", (o2["out_trade_no"],)).fetchone()
+                assert r1["distributor_openid"] == "wx_v1"
+                assert r2["distributor_openid"] == "wx_v2"
+                # Anomaly order MUST NOT have a split intent!
+                assert conn.execute("SELECT COUNT(*) AS c FROM profit_sharing_intents WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()["c"] == 0
+
+            # 2) Simulate worker crash mid-split (intent stuck in PROCESSING after lease expires)
+            # Recovery MUST call query_profitsharing on SAME out_order_no and NEVER call request_profitsharing again!
+            clock.advance(seconds=70)
+            with app.state.hope_pg.transaction("worker") as conn:
+                intent = conn.execute(
+                    "UPDATE profit_sharing_intents SET status = 'PROCESSING', attempts = 1 WHERE out_trade_no = %s RETURNING out_order_no",
+                    (o2["out_trade_no"],),
+                ).fetchone()
+                out_order_no = intent["out_order_no"]
+
+            pay_gw = app.state.hope_pay_gw
+            pay_gw.register_mock_expected(
+                out_order_no=out_order_no,
+                transaction_id="TX_O2_001",
+                receiver_type="PERSONAL_OPENID",
+                account="wx_v2",
+                amount=300,
+            )
+            req_called = []
+            orig_req = pay_gw.request_profitsharing
+            pay_gw.request_profitsharing = lambda **kw: (req_called.append(kw), PayResult(500, "", {}))[1]  # type: ignore[assignment]
+            try:
+                jobs = claim_due_jobs(app.state.hope_pg, job_types=["PROFIT_SHARE"], worker_id="w_rec", clock=clock)
+                assert len(jobs) == 1
+                out = execute_profit_share_job(app.state.hope_pg, pay_gw, cfg, clock, jobs[0])
+                assert out["outcome"] == "SUCCESS"
+                assert req_called == []  # Queried original out_order_no, NEVER re-issued a split request!
+            finally:
+                pay_gw.request_profitsharing = orig_req  # type: ignore[assignment]
