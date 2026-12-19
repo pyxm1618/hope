@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi.testclient import TestClient
+
+from app.hope.ai_guide import MockAIGuideProvider
+from app.hope.clock import BJ_TZ, Clock
+from app.hope.router import create_hope_app
+from app.hope.sms import MockSmsProvider
+from app.hope.worker import run_worker_cycle
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+
+
+def _enter(client: TestClient, path: str, openid: str) -> dict:
+    sep = "&" if "?" in path else "?"
+    r = client.get(f"{path}{sep}mock_openid={openid}")
+    assert r.status_code == 200
+    assert "no-store" in r.headers.get("cache-control", "")
+    s = client.get("/api/hope/session")
+    assert s.status_code == 200
+    return s.json()
+
+
+def _csrf(sess: dict) -> dict[str, str]:
+    return {"X-Hope-CSRF": sess["csrf"]}
+
+
+def test_full_hope_v1_http_e2e_lifecycle():
+    """
+    Full HTTP end-to-end verification across separate WeChat browser clients:
+    Admin -> Vendor private activation -> Buyer scans QR -> Pays ¥15 (3 seats) ->
+    Fixed ¥3 split executes -> Buyer uses AI & seals -> Seat 2 async self-write + mutual notes ->
+    Seat 3 gifted wish delayed 1 year -> Free blessing -> Next-year unlock (delete chat / new browser) ->
+    Revisit question -> Side-by-side compare -> Outcome -> Vendor dashboard -> Admin reconciliation.
+    """
+    start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
+    with isolated_test_schema() as dsn:
+        clock = Clock(start)
+        cfg = make_test_hope_settings(dsn)
+        sms_prov = MockSmsProvider()
+        ai_prov = MockAIGuideProvider()
+        app = create_hope_app(cfg, clock=clock, ai_provider=ai_prov, sms_provider=sms_prov)
+
+        with (
+            TestClient(app, base_url=cfg.public_base_url) as admin_c,
+            TestClient(app, base_url=cfg.public_base_url) as vendor_c,
+            TestClient(app, base_url=cfg.public_base_url) as xiaolin_c,
+            TestClient(app, base_url=cfg.public_base_url) as aning_c,
+            TestClient(app, base_url=cfg.public_base_url) as sister_c,
+            TestClient(app, base_url=cfg.public_base_url) as friend_c,
+            TestClient(app, base_url=cfg.public_base_url) as stranger_c,
+        ):
+            # Health & static H5 SPA assets
+            assert admin_c.get("/healthz").json()["ok"] is True
+            assert admin_c.get("/h5/static/styles.css").status_code == 200
+            assert admin_c.get("/h5/static/app.js").status_code == 200
+
+            # 1) Admin logs in & generates promo batch (public QR + separate private activation link)
+            tok = admin_c.post("/api/hope/admin/login", json={"password": cfg.admin_password}).json()["token"]
+            admin_h = {"Authorization": f"Bearer {tok}"}
+            batch = admin_c.post(
+                "/api/hope/admin/promo-batches",
+                headers=admin_h,
+                json={"batch_name": "NY26", "prefix": "NY", "count": 1},
+            ).json()["items"]
+            promo_code = batch[0]["code"]
+            act_token = batch[0]["activation_token"]
+
+            # Public /q/{code} BEFORE vendor activation CANNOT activate and CANNOT silently downgrade to organic!
+            bad_scan = _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")
+            assert bad_scan["has_promo_entitlement"] is False
+            assert bad_scan["promo_error"]
+            r_bad_ord = xiaolin_c.post(
+                "/api/hope/orders",
+                headers=_csrf(bad_scan),
+                json={"seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "agreed_after_sales": True},
+            )
+            assert r_bad_ord.status_code == 400
+
+            # 2) Vendor activates via PRIVATE activation URL
+            v_sess = _enter(vendor_c, f"/h5/vendor/activate/{act_token}", "wx_vendor_ny")
+            assert vendor_c.post(
+                "/api/hope/vendor/activate",
+                headers=_csrf(v_sess),
+                json={"activation_token": act_token, "display_name": "跨年摊主", "phone": "13800138001", "real_name": "王五"},
+            ).status_code == 200
+
+            # 3) Xiaolin scans active vendor QR -> quotes -> pays ¥15 (3 seats) -> CSRF enforced!
+            lin_sess = _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")
+            assert lin_sess["has_promo_entitlement"] is True
+            # Missing CSRF rejected
+            assert xiaolin_c.post("/api/hope/orders", json={"seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "agreed_after_sales": True}).status_code == 403
+
+            q = xiaolin_c.get("/api/hope/checkout/quote").json()
+            assert q["promo_status"] == "VALID"
+            ord_res = xiaolin_c.post(
+                "/api/hope/orders",
+                headers=_csrf(lin_sess),
+                json={"seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "agreed_after_sales": True},
+            ).json()
+            assert ord_res["amount_fen"] == 1500
+            assert ord_res["commission_fen"] == 300
+
+            pay_res = xiaolin_c.post(
+                f"/api/hope/mock/pay-success/{ord_res['out_trade_no']}",
+                headers=_csrf(lin_sess),
+                json={},
+            ).json()
+            assert pay_res["pay_status"] == "PAID"
+            exp_id = pay_res["experience_id"]
+
+            # 4) Xiaolin sends seat 2 invite + sealed note to Aning, seals seat 3 as gifted wish for Sister
+            sent = xiaolin_c.get(f"/api/hope/experiences/{exp_id}/sent").json()["seats"]
+            assert len(sent) == 2
+            inv = xiaolin_c.post(
+                f"/api/hope/seats/{sent[0]['seat_id']}/invite",
+                headers=_csrf(lin_sess),
+                json={"sender_display_name": "小林", "recipient_label": "阿宁", "attached_note_body": "等你登台，我坐第一排"},
+            ).json()
+            assert xiaolin_c.get(inv["qr_png_url"]).content[:8] == b"\x89PNG\r\n\x1a\n"
+
+            gift = xiaolin_c.post(
+                f"/api/hope/seats/{sent[1]['seat_id']}/gift",
+                headers=_csrf(lin_sess),
+                json={"author_display_name": "小林", "recipient_label": "妹妹", "body": "我希望你明年拿到理想 offer！"},
+            ).json()
+
+            # 5) Xiaolin uses AI to refine own wish & seals it
+            lin_mine = xiaolin_c.get("/api/hope/wishes/mine").json()["items"][0]
+            lin_seat_id = lin_mine["my_seat_id"]
+            t1 = xiaolin_c.post(
+                f"/api/hope/seats/{lin_seat_id}/ai/turn",
+                headers=_csrf(lin_sess),
+                json={"request_id": "t1", "user_input": "想换工作，也想有时间陪家人"},
+            ).json()
+            assert t1["type"] == "ask"
+            t2 = xiaolin_c.post(
+                f"/api/hope/seats/{lin_seat_id}/ai/turn",
+                headers=_csrf(lin_sess),
+                json={"request_id": "t2", "user_input": "能保住周末就不换了，答应带妈妈去看海", "finish_now": True},
+            ).json()
+            assert t2["type"] == "draft"
+            lin_seal = xiaolin_c.post(
+                f"/api/hope/seats/{lin_seat_id}/seal",
+                headers=_csrf(lin_sess),
+                json={"confirmed_explicitly": True},
+            ).json()
+            # Ticket PNG is valid PNG & owner-only
+            t_png = xiaolin_c.get(lin_seal["ticket_png_url"])
+            assert t_png.status_code == 200 and t_png.content[:8] == b"\x89PNG\r\n\x1a\n"
+            assert "看海".encode("utf-8") not in t_png.content
+
+            # 6) Friend leaves a free blessing on Xiaolin's blessing card
+            fr_sess = _enter(friend_c, f"/h5/b/{lin_seal['blessing_card_token']}", "wx_friend_ny")
+            assert friend_c.post(
+                f"/api/hope/blessings/{lin_seal['blessing_card_token']}",
+                headers=_csrf(fr_sess),
+                json={"author_display_name": "老周", "body": "祝一路顺风！", "confirmed_recipient": True},
+            ).status_code == 200
+
+            # 7) Next day noon: Aning opens invite, claims seat, leaves mutual note, seals handwritten wish
+            clock.set(datetime(2026, 12, 25, 12, 0, 0, tzinfo=BJ_TZ))
+            ning_sess = _enter(aning_c, f"/h5/c/{inv['token']}", "wx_aning")
+            assert aning_c.get(f"/api/hope/invites/{inv['token']}").json()["status"] == "CLAIMABLE"
+            claim = aning_c.post(
+                f"/api/hope/invites/{inv['token']}/claim",
+                headers=_csrf(ning_sess),
+                json={"claimer_display_name": "阿宁"},
+            ).json()
+            assert claim["attached_note_bound"] is True
+
+            assert aning_c.post(
+                f"/api/hope/experiences/{exp_id}/notes",
+                headers=_csrf(ning_sess),
+                json={"recipient_user_id": lin_sess["user_id"], "sender_display_name": "阿宁", "body": "感谢你的支持！"},
+            ).status_code == 200
+            aning_c.put(f"/api/hope/seats/{claim['seat_id']}/draft", headers=_csrf(ning_sess), json={"wish_text": "完成第一次个人独奏"})
+            ning_seal = aning_c.post(
+                f"/api/hope/seats/{claim['seat_id']}/seal",
+                headers=_csrf(ning_sess),
+                json={"confirmed_explicitly": True},
+            ).json()
+
+            # Worker executes fixed ¥3 split on ¥15 order!
+            run_worker_cycle(app.state.hope_pg, app.state.hope_pay_gw, app.state.hope_sms, cfg, clock)
+            vd = vendor_c.get("/api/hope/vendor/dashboard").json()
+            assert vd["summary"]["settled_commission_fen"] == 300
+            assert vd["orders"][0]["order_amount_fen"] == 1500
+            assert vd["orders"][0]["commission_fen"] == 300
+            assert vd["orders"][0]["payout_status"] == "已到账"
+
+            # 8) Jump 1 full year to 2027-12-24 00:05 BJ!
+            # Simulate BOTH users deleted chats / switched phones -> clear all browser cookies & re-enter via /h5!
+            clock.set(datetime(2027, 12, 24, 0, 5, 0, tzinfo=BJ_TZ))
+            xiaolin_c.cookies.clear()
+            aning_c.cookies.clear()
+            lin_s2 = _enter(xiaolin_c, "/h5", "wx_xiaolin")
+            ning_s2 = _enter(aning_c, "/h5", "wx_aning")
+
+            # Xiaolin first open -> gets ONLY revisit question -> answers -> sees full wish + note + blessing!
+            lin_step1 = xiaolin_c.post(
+                f"/api/hope/wishes/{lin_seal['sealed_wish_id']}/open",
+                headers=_csrf(lin_s2),
+                json={},
+            ).json()
+            assert lin_step1["stage"] == "REVISIT_QUESTION"
+            assert "final_wish" not in lin_step1
+
+            lin_step2 = xiaolin_c.post(
+                f"/api/hope/wishes/{lin_seal['sealed_wish_id']}/open",
+                headers=_csrf(lin_s2),
+                json={"revisit_action": "ANSWER", "revisit_new_answer": "已经休假带妈妈去看海啦"},
+            ).json()
+            assert lin_step2["stage"] == "OPENED"
+            assert lin_step2["revisit_new_answer"] == "已经休假带妈妈去看海啦"
+
+            lin_items = xiaolin_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
+            assert lin_items["received_notes"][0]["body"] == "感谢你的支持！"
+            assert lin_items["free_blessings"][0]["body"] == "祝一路顺风！"
+
+            # Xiaolin reissues gifted wish card to Sister on unlock day -> short code confirm -> Sister opens!
+            reissued = xiaolin_c.post(f"/api/hope/gifts/{gift['gift_id']}/reissue", headers=_csrf(lin_s2), json={}).json()
+            sis_sess = _enter(sister_c, f"/h5/g/{reissued['card_token']}", "wx_sister")
+            apply_res = sister_c.post(
+                f"/api/hope/gifts/card/{reissued['card_token']}/apply",
+                headers=_csrf(sis_sess),
+                json={"applicant_display_name": "妹妹"},
+            ).json()
+            assert xiaolin_c.post(
+                f"/api/hope/gifts/claims/{apply_res['claim_request_id']}/confirm",
+                headers=_csrf(lin_s2),
+                json={"verify_code": apply_res["verify_code"]},
+            ).json()["can_open_immediately"] is True
+            sis_items = sister_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
+            assert sis_items["gifts"][0]["body"] == "我希望你明年拿到理想 offer！"
+
+            # Aning opens handwritten wish directly & reads Xiaolin's note
+            ning_open = aning_c.post(
+                f"/api/hope/wishes/{ning_seal['sealed_wish_id']}/open",
+                headers=_csrf(ning_s2),
+                json={},
+            ).json()
+            assert ning_open["stage"] == "OPENED" and ning_open["revisit_status"] == "NO_QUESTION"
+            ning_items = aning_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
+            assert ning_items["received_notes"][0]["body"] == "等你登台，我坐第一排"
+
+            # Stranger scanning /h5 sees ZERO wishes and gets 403 on ticket/wish!
+            _enter(stranger_c, "/h5", "wx_stranger_ny")
+            assert stranger_c.get("/api/hope/wishes/mine").json()["items"] == []
+            assert stranger_c.get(lin_seal["ticket_png_url"]).status_code == 403
+
+            # Admin reconciliation & metrics check
+            rec = admin_c.get("/api/hope/admin/reconciliation", headers=admin_h).json()
+            assert rec["orders"]["paid_orders"] == 1
+            assert rec["orders"]["gross_paid_fen"] == 1500
+            assert rec["splits"]["actual_split_fen"] == 300
+            assert rec["diff_expected_minus_actual_split_fen"] == 0
+            met = admin_c.get("/api/hope/admin/metrics", headers=admin_h).json()
+            assert met["funnel"]["buyer_sealed"] == 1
+            assert met["funnel"]["companion_sealed"] == 1
+            assert met["funnel"]["opened_wishes"] == 2

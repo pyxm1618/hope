@@ -1,0 +1,742 @@
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  let session = null;
+  let quote = null;
+  let selectedSeats = 2;
+  let activeSeatId = null;
+  let activeExpId = null;
+  let activeCheckoutIntent = null;
+
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { t.hidden = true; }, 4500);
+  }
+
+  function fenToYuan(f) { return '¥' + (Number(f) / 100).toFixed(2); }
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function randId(prefix) {
+    const b = new Uint8Array(12);
+    crypto.getRandomValues(b);
+    return prefix + Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function api(path, method = 'GET', body = undefined) {
+    const headers = {};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      if (session && session.csrf) headers['X-Hope-CSRF'] = session.csrf;
+    } else if (method !== 'GET' && session && session.csrf) {
+      headers['X-Hope-CSRF'] = session.csrf;
+    }
+    const resp = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请重试');
+    return data;
+  }
+
+  function showView(name) {
+    document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
+    const target = $('view-' + name);
+    if (target) target.hidden = false;
+  }
+
+  function invokeWechatPay(params) {
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        clearTimeout(timer);
+        document.removeEventListener('WeixinJSBridgeReady', run);
+        window.WeixinJSBridge.invoke('getBrandWCPayRequest', params, res => {
+          if (res.err_msg === 'get_brand_wcpay_request:ok') resolve();
+          else reject(new Error('支付结果确认中，请到订单页查看，切勿重复付款'));
+        });
+      };
+      const timer = setTimeout(() => {
+        document.removeEventListener('WeixinJSBridgeReady', run);
+        reject(new Error('请在微信客户端内完成支付'));
+      }, 5000);
+      if (window.WeixinJSBridge) run();
+      else document.addEventListener('WeixinJSBridgeReady', run);
+    });
+  }
+
+  function playGentleChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 528;
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.6);
+    } catch (_) {}
+  }
+
+  // ---- 1. Checkout ----
+  async function loadCheckout() {
+    showView('checkout');
+    quote = await api('/api/hope/checkout/quote');
+    const banner = $('promo-banner');
+    if (quote.promo_message) {
+      banner.textContent = quote.promo_message;
+      banner.hidden = false;
+    } else if (session.promo_error) {
+      banner.textContent = session.promo_error;
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+
+    const tl = $('tier-list');
+    tl.replaceChildren(...quote.tiers.map(t => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tier-item' + (t.seat_count === selectedSeats ? ' selected' : '');
+      btn.innerHTML = `<strong>${esc(t.label)}</strong><br><span class="small muted">含本人 + ${esc(t.giftable_count)} 份可赠 · ${esc(fenToYuan(t.amount_fen))}</span>`;
+      btn.onclick = () => {
+        selectedSeats = t.seat_count;
+        activeCheckoutIntent = null;
+        tl.querySelectorAll('.tier-item').forEach(x => x.classList.remove('selected'));
+        btn.classList.add('selected');
+      };
+      return btn;
+    }));
+
+    const dInput = $('unlock-date');
+    dInput.min = quote.unlock_date_min;
+    dInput.max = quote.unlock_date_max;
+    if (!dInput.value || dInput.value < quote.unlock_date_min || dInput.value > quote.unlock_date_max) {
+      dInput.value = quote.unlock_date_default;
+    }
+    $('unlock-hint').textContent = `可选范围：${quote.unlock_date_min} 至 ${quote.unlock_date_max}（默认次年同月同日）`;
+    $('midnight-notice').hidden = !quote.spans_midnight;
+    $('midnight-notice').textContent = quote.midnight_notice || '';
+    $('after-sales-notice').textContent = quote.after_sales_notice;
+    $('dup-warn-wrap').hidden = !quote.duplicate_purchase_warning;
+    $('btn-pay').disabled = (quote.entry_source === 'DIRECT_SCAN' && ['INVALID', 'EXPIRED', 'CONSUMED'].includes(quote.promo_status));
+  }
+
+  $('btn-pay').onclick = async () => {
+    if (!$('agree-terms').checked) return toast('请先勾选确认售后与封存规则');
+    if (quote && quote.duplicate_purchase_warning && !$('confirm-dup').checked) {
+      return toast('请先确认并非重复购买');
+    }
+    $('btn-pay').disabled = true;
+    try {
+      if (!activeCheckoutIntent) activeCheckoutIntent = randId('ci_');
+      const ord = await api('/api/hope/orders', 'POST', {
+        seat_count: selectedSeats,
+        unlock_date: $('unlock-date').value,
+        checkout_intent: activeCheckoutIntent,
+        agreed_after_sales: true,
+        confirm_duplicate_purchase: $('confirm-dup').checked,
+      });
+      if (ord.mock) {
+        await api('/api/hope/mock/pay-success/' + encodeURIComponent(ord.out_trade_no), 'POST', {});
+      } else if (ord.pay_params) {
+        await invokeWechatPay({ appId: session.appid, ...ord.pay_params });
+      }
+      const checked = await api('/api/hope/orders/' + encodeURIComponent(ord.out_trade_no));
+      activeCheckoutIntent = null;
+      const box = $('pay-result');
+      box.hidden = false;
+      if (checked.pay_status === 'PAID') {
+        box.innerHTML = `<div class="banner">支付成功！填写截止：${esc(checked.write_deadline_at)} · 开封日：${esc(checked.unlock_date)}</div>`;
+        const row = document.createElement('div');
+        row.className = 'row';
+        const b1 = document.createElement('button');
+        b1.className = 'btn primary'; b1.textContent = '开始写我的愿望';
+        b1.onclick = () => loadHome();
+        const b2 = document.createElement('button');
+        b2.className = 'btn'; b2.textContent = '送给朋友';
+        b2.onclick = () => loadHome();
+        row.append(b1, b2);
+        box.append(row);
+      } else {
+        box.textContent = '支付结果正在确认，请稍后在“订单售后”查看，请勿重复付款。';
+      }
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      $('btn-pay').disabled = false;
+    }
+  };
+
+  // ---- 2. My Wishes ("我的愿望") ----
+  async function loadHome() {
+    showView('home');
+    const data = await api('/api/hope/wishes/mine');
+    const list = $('my-wishes-list');
+    if (!data.items.length) {
+      list.innerHTML = '<p class="muted">还没有愿望记录，点击上方「许愿选购」开启你的跨年愿望。</p>';
+      return;
+    }
+    list.replaceChildren(...data.items.map(item => {
+      const card = document.createElement('div');
+      card.className = 'subcard';
+      card.innerHTML = `
+        <div class="row between">
+          <strong>开封日 ${esc(item.unlock_date)}</strong>
+          <span class="small muted">${item.is_unlocked ? '已到期 · 免费开封' : `还剩 ${esc(item.remaining_days)} 天`}</span>
+        </div>
+        <div class="small muted">我的愿望：${esc(item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(item.sms_reminder_status)}</div>
+      `;
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      if (item.my_seat_id && item.my_wish_status === 'EDITING') {
+        const b = document.createElement('button');
+        b.className = 'btn primary small'; b.textContent = '继续写愿望';
+        b.onclick = () => openStudio(item.my_seat_id, item.experience_id);
+        actions.append(b);
+      }
+      if (item.sealed_wish_id && !item.is_unlocked) {
+        const b = document.createElement('button');
+        b.className = 'btn small'; b.textContent = '查看纪念票 / 祝福卡';
+        b.onclick = () => openStudio(item.my_seat_id, item.experience_id);
+        actions.append(b);
+      }
+      if (item.is_buyer) {
+        const b = document.createElement('button');
+        b.className = 'btn small'; b.textContent = '我送出的愿望';
+        b.onclick = () => loadSentSeats(item.experience_id);
+        actions.append(b);
+      }
+      if (item.is_unlocked) {
+        const b = document.createElement('button');
+        b.className = 'btn primary small'; b.textContent = '免费开封';
+        b.onclick = () => loadUnlock(item.experience_id, item.sealed_wish_id);
+        actions.append(b);
+      } else if (item.has_unlockable_content) {
+        const b = document.createElement('button');
+        b.className = 'btn small';
+        b.textContent = item.sms_reminder_status === 'ACTIVE' ? '取消短信提醒' : '订阅开封短信';
+        b.onclick = () => toggleSmsReminder(item.experience_id, item.sms_reminder_status);
+        actions.append(b);
+      }
+      card.append(actions);
+      return card;
+    }));
+  }
+
+  async function toggleSmsReminder(expId, currentStatus) {
+    try {
+      if (currentStatus === 'ACTIVE') {
+        await api(`/api/hope/experiences/${expId}/sms-reminder`, 'DELETE');
+        toast('已取消开封短信并清理手机号');
+        return loadHome();
+      }
+      const phone = prompt('请输入本人 11 位手机号（不订阅也不影响按时开封）：');
+      if (!phone) return;
+      await api('/api/hope/sms/verify-code', 'POST', { phone });
+      const code = prompt('验证码已发送，请输入 6 位短信验证码：');
+      if (!code) return;
+      await api(`/api/hope/experiences/${expId}/sms-reminder`, 'POST', { phone, code });
+      toast('已订阅开封日短信提醒');
+      loadHome();
+    } catch (e) { toast(e.message); }
+  }
+
+  $('btn-share-acquire').onclick = () => {
+    const url = new URL('/h5/share', location.origin).href;
+    $('share-acquire-out').textContent = '复制无佣金分享链接：' + url;
+  };
+  $('btn-renew-wish').onclick = () => { location.href = '/h5/renew'; };
+  $('btn-delete-mine').onclick = async () => {
+    if (!confirm('确认删除你的私密愿望正文、草稿与问答记录？不影响他人已收到的独立内容与依法留存的交易记录。')) return;
+    try {
+      const res = await api('/api/hope/privacy/delete-mine', 'POST', { impact_acknowledged: true });
+      toast('已完成删除，受理编号：' + res.request_no);
+      loadHome();
+    } catch (e) { toast(e.message); }
+  };
+
+  // ---- 3. Wish Studio ----
+  async function openStudio(seatId, expId) {
+    activeSeatId = seatId;
+    activeExpId = expId;
+    showView('studio');
+    $('ai-log').replaceChildren();
+    $('ai-options').replaceChildren();
+    const d = await api(`/api/hope/seats/${seatId}/draft`);
+    if (d.status === 'SEALED') {
+      $('studio-ai-panel').hidden = true;
+      $('studio-draft-panel').hidden = true;
+      $('studio-sealed-panel').hidden = false;
+      $('sealed-ticket-meta').textContent = `编号：${d.ticket_no} · 开封日：${d.unlock_date} · 封存时剩余 ${d.remaining_days_at_seal} 天`;
+      $('sealed-ticket-img').src = `/api/hope/tickets/${d.sealed_wish_id || 0}/png`;
+      // fetch exact sealed_wish_id from mine
+      const mine = await api('/api/hope/wishes/mine');
+      const cur = mine.items.find(x => x.my_seat_id === seatId);
+      if (cur && cur.sealed_wish_id) $('sealed-ticket-img').src = `/api/hope/tickets/${cur.sealed_wish_id}/png`;
+      $('blessing-qr-img').src = `/api/hope/cards/qr.png?kind=blessing&token=${encodeURIComponent(d.blessing_card_token)}`;
+      $('blessing-link').textContent = new URL(`/h5/b/${d.blessing_card_token}`, location.origin).href;
+      return;
+    }
+    if (d.status === 'EXPIRED') {
+      toast('24 小时填写期已结束，无法继续填写');
+      return loadHome();
+    }
+    $('studio-sealed-panel').hidden = true;
+    $('studio-draft-panel').hidden = false;
+    $('studio-ai-panel').hidden = false;
+    $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${d.write_deadline_at} · 已追问 ${d.followup_count}/4 次`;
+    $('draft-text').value = d.current_wish || '';
+    if (d.ai_analysis) {
+      $('ai-analysis-box').hidden = false;
+      $('ai-analysis-box').textContent = 'AI 简析（仅供参考）：' + d.ai_analysis;
+    } else {
+      $('ai-analysis-box').hidden = true;
+    }
+
+    const sc = $('share-companions');
+    if (d.eligible_companions && d.eligible_companions.length) {
+      sc.replaceChildren(...d.eligible_companions.map(c => {
+        const b = document.createElement('button');
+        b.className = 'btn small';
+        b.textContent = '给 ' + c.display_name + ' 看这一句';
+        b.onclick = async () => {
+          try {
+            await api(`/api/hope/seats/${seatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
+            await api(`/api/hope/seats/${seatId}/share`, 'POST', { target_user_id: c.user_id });
+            toast('已分享给 ' + c.display_name);
+          } catch (e) { toast(e.message); }
+        };
+        return b;
+      }));
+    } else {
+      sc.textContent = '暂无已领取的自填同伴可分享。';
+    }
+
+    const live = await api(`/api/hope/experiences/${expId}/shared-live`);
+    $('incoming-shared-box').hidden = !live.items.length;
+    $('incoming-shared-list').replaceChildren(...live.items.map(s => {
+      const box = document.createElement('div');
+      box.className = 'notice-box';
+      box.innerHTML = `<strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」`;
+      const btn = document.createElement('button');
+      btn.className = 'btn small'; btn.textContent = '当场回应一句';
+      btn.onclick = async () => {
+        const body = prompt('写下你的回应（仅你们双方可见）：');
+        if (!body) return;
+        try {
+          await api(`/api/hope/shared/${s.shared_sentence_id}/respond`, 'POST', { body });
+          toast('回应已记录');
+        } catch (e) { toast(e.message); }
+      };
+      box.append(btn);
+      return box;
+    }));
+  }
+
+  $('tab-ai').onclick = () => { $('tab-ai').classList.add('active'); $('tab-hand').classList.remove('active'); $('studio-ai-panel').hidden = false; };
+  $('tab-hand').onclick = () => { $('tab-hand').classList.add('active'); $('tab-ai').classList.remove('active'); $('studio-ai-panel').hidden = true; };
+
+  async function sendAi(finishNow) {
+    const text = $('ai-input').value.trim();
+    if (!text && !finishNow) return toast('请先写一句想法');
+    try {
+      if (text) {
+        const u = document.createElement('div'); u.className = 'msg user'; u.textContent = text;
+        $('ai-log').append(u);
+      }
+      const res = await api(`/api/hope/seats/${activeSeatId}/ai/turn`, 'POST', {
+        request_id: randId('ai_'), user_input: text, finish_now: finishNow,
+      });
+      $('ai-input').value = '';
+      if (res.type === 'ask') {
+        const m = document.createElement('div'); m.className = 'msg ai'; m.textContent = res.question;
+        $('ai-log').append(m);
+        $('ai-options').replaceChildren(...(res.options || []).map(opt => {
+          const c = document.createElement('button'); c.className = 'btn small'; c.textContent = opt;
+          c.onclick = () => { $('ai-input').value = opt; };
+          return c;
+        }));
+      } else if (res.type === 'draft') {
+        $('ai-analysis-box').hidden = false;
+        $('ai-analysis-box').textContent = 'AI 简析：' + res.analysis;
+        $('draft-text').value = res.candidate_wish;
+        toast('已整理出候选愿望，可自由修改或确认封存');
+      } else {
+        toast(res.message || 'AI 暂不可用，已保留原话，可直接手写');
+      }
+    } catch (e) { toast(e.message); }
+  }
+  $('btn-ai-send').onclick = () => sendAi(false);
+  $('btn-ai-finish').onclick = () => sendAi(true);
+
+  $('btn-save-draft').onclick = async () => {
+    try {
+      const r = await api(`/api/hope/seats/${activeSeatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
+      toast(r.shares_invalidated ? '草稿已更新（原分享与回应已失效，新稿默认私密）' : '草稿已保存');
+    } catch (e) { toast(e.message); }
+  };
+
+  async function switchTone(tone) {
+    try {
+      const r = await api(`/api/hope/seats/${activeSeatId}/ai/tone`, 'POST', { request_id: randId('tn_'), target_tone: tone });
+      $('draft-text').value = r.candidate_wish;
+      toast('已完成换语气（每席限一次）');
+    } catch (e) { toast(e.message); }
+  }
+  $('btn-tone-gentle').onclick = () => switchTone('gentle');
+  $('btn-tone-firm').onclick = () => switchTone('firm');
+
+  $('btn-confirm-seal').onclick = async () => {
+    if (!confirm('确认封存这句愿望？封存后连本人也不可修改或提前查看。')) return;
+    try {
+      await api(`/api/hope/seats/${activeSeatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
+      const res = await api(`/api/hope/seats/${activeSeatId}/seal`, 'POST', { confirmed_explicitly: true });
+      // Clear live draft state immediately on seal!
+      $('draft-text').value = '';
+      $('ai-log').replaceChildren();
+      $('studio-ai-panel').hidden = true;
+      $('studio-draft-panel').hidden = true;
+      $('studio-sealed-panel').hidden = false;
+      $('sealed-ticket-meta').textContent = `编号：${res.ticket_no} · 开封日：${res.unlock_date} · 封存时剩余 ${res.remaining_days_at_seal} 天`;
+      $('sealed-ticket-img').src = res.ticket_png_url;
+      $('blessing-qr-img').src = res.blessing_qr_url;
+      $('blessing-link').textContent = res.blessing_share_url;
+      toast('愿望已封存！');
+    } catch (e) { toast(e.message); }
+  };
+
+  // ---- 4. Sent Seats ----
+  async function loadSentSeats(expId) {
+    activeExpId = expId;
+    showView('sent');
+    const data = await api(`/api/hope/experiences/${expId}/sent`);
+    $('sent-meta').textContent = `共同开封日：${data.unlock_date} · 填写截止：${data.write_deadline_at}`;
+    const list = $('sent-seats-list');
+    list.replaceChildren(...data.seats.map(s => {
+      const card = document.createElement('div');
+      card.className = 'subcard';
+      card.innerHTML = `<strong>${esc(s.display_label)}</strong> · ${esc(s.usage_status)} ${s.write_window_ended ? '（填写期已结束）' : ''}`
+        + (s.buyer_private_memo ? `<div class="small muted">我的备注：${esc(s.buyer_private_memo)}</div>` : '');
+      const row = document.createElement('div'); row.className = 'row';
+      if (!s.is_used && !s.write_window_ended) {
+        const bInv = document.createElement('button');
+        bInv.className = 'btn primary small'; bInv.textContent = s.active_invite_token ? '重新生成邀请卡' : '请你写（发邀请+夹便笺）';
+        bInv.onclick = async () => {
+          const sender = prompt('你的署名：', '我') || '朋友';
+          const label = prompt('对方称呼（可选）：', s.display_label) || '';
+          const note = prompt('给对方夹一张密封便笺（可选，开封日才看得见）：', '') || '';
+          try {
+            const r = await api(`/api/hope/seats/${s.seat_id}/invite`, 'POST', {
+              sender_display_name: sender, recipient_label: label, attached_note_body: note,
+            });
+            alert('请私发给对方：\n' + r.share_url);
+            loadSentSeats(expId);
+          } catch (e) { toast(e.message); }
+        };
+        row.append(bInv);
+
+        if (s.active_invite_token) {
+          const bRev = document.createElement('button');
+          bRev.className = 'btn small'; bRev.textContent = '撤回邀请';
+          bRev.onclick = async () => {
+            await api(`/api/hope/seats/${s.seat_id}/invite/revoke`, 'POST', {});
+            toast('已撤回邀请并作废旧卡及旧便笺');
+            loadSentSeats(expId);
+          };
+          row.append(bRev);
+        }
+
+        const bGift = document.createElement('button');
+        bGift.className = 'btn small'; bGift.textContent = '我替你许愿（代写封存）';
+        bGift.onclick = async () => {
+          const sender = prompt('你的署名：', '我') || '朋友';
+          const label = prompt('收礼人称呼：', '') || '';
+          const body = prompt('写下「我希望你……」：', '');
+          if (!body) return;
+          try {
+            const r = await api(`/api/hope/seats/${s.seat_id}/gift`, 'POST', {
+              author_display_name: sender, recipient_label: label, body,
+            });
+            alert('礼物已封存！可随时送出或到期再送：\n' + r.share_url);
+            loadSentSeats(expId);
+          } catch (e) { toast(e.message); }
+        };
+        row.append(bGift);
+      }
+
+      if (s.gift && !s.gift.is_bound) {
+        const bRe = document.createElement('button');
+        bRe.className = 'btn small'; bRe.textContent = '重发礼物卡';
+        bRe.onclick = async () => {
+          const r = await api(`/api/hope/gifts/${s.gift.gift_id}/reissue`, 'POST', {});
+          alert('新礼物卡链接：\n' + r.share_url);
+          loadSentSeats(expId);
+        };
+        row.append(bRe);
+        (s.gift.pending_claims || []).forEach(c => {
+          const bC = document.createElement('button');
+          bC.className = 'btn primary small'; bC.textContent = `确认 ${c.applicant_display_name} 的收礼申请`;
+          bC.onclick = async () => {
+            const code = prompt('请输入收件人页面显示的 6 位核对短码：');
+            if (!code) return;
+            try {
+              await api(`/api/hope/gifts/claims/${c.claim_request_id}/confirm`, 'POST', { verify_code: code });
+              toast('已完成礼物收件人绑定！');
+              loadSentSeats(expId);
+            } catch (e) { toast(e.message); }
+          };
+          row.append(bC);
+        });
+      }
+      card.append(row);
+      return card;
+    }));
+  }
+
+  // ---- 5. Invite / Gift / Blessing / Unlock / Orders / Vendor ----
+  async function loadInviteView(token) {
+    showView('invite');
+    $('btn-unbox-sound').onclick = playGentleChime;
+    $('btn-unbox-skip').onclick = async () => {
+      $('invite-unbox').hidden = true;
+      const box = $('invite-detail');
+      box.hidden = false;
+      const info = await api('/api/hope/invites/' + encodeURIComponent(token));
+      box.innerHTML = `<p><strong>${esc(info.sender_display_name || '朋友')}</strong>：${esc(info.already_paid_notice || '')}</p>
+        <p class="small muted">开封日：${esc(info.unlock_date || '-')} · 填写截止：${esc(info.write_deadline_at || '-')}</p>`;
+      if (info.status === 'CLAIMABLE') {
+        const btn = document.createElement('button');
+        btn.className = 'btn primary full'; btn.textContent = '确认领取这份愿望名额（免费）';
+        btn.onclick = async () => {
+          const name = prompt('填写你的署名（可选）：', info.recipient_label || '') || '';
+          const res = await api('/api/hope/invites/' + encodeURIComponent(token) + '/claim', 'POST', { claimer_display_name: name });
+          toast('领取成功！现在去写愿望吧');
+          openStudio(res.seat_id, res.experience_id);
+        };
+        box.append(btn);
+      } else if (info.status === 'ALREADY_MINE') {
+        const btn = document.createElement('button');
+        btn.className = 'btn primary full'; btn.textContent = '进入我的愿望';
+        btn.onclick = () => openStudio(info.seat_id, info.experience_id);
+        box.append(btn);
+      } else {
+        const p = document.createElement('p'); p.className = 'warn-text'; p.textContent = info.reason || '邀请已失效';
+        box.append(p);
+      }
+    };
+  }
+
+  async function loadGiftView(token) {
+    showView('gift');
+    const info = await api('/api/hope/gifts/card/' + encodeURIComponent(token));
+    const box = $('gift-detail');
+    box.innerHTML = `<p>来自：${esc(info.author_display_name || '朋友')} · 开封日：${esc(info.unlock_date || '-')}</p>`;
+    if (info.status === 'APPLICABLE') {
+      const btn = document.createElement('button');
+      btn.className = 'btn primary full'; btn.textContent = '申请收下这份礼物（生成核对短码）';
+      btn.onclick = async () => {
+        const name = prompt('你的称呼（方便赠送人识别）：', '') || '';
+        const res = await api(`/api/hope/gifts/card/${encodeURIComponent(token)}/apply`, 'POST', { applicant_display_name: name });
+        const b = document.createElement('div'); b.className = 'banner';
+        b.innerHTML = `你的 6 位核对短码：<strong>${esc(res.verify_code)}</strong><br>${esc(res.notice)}`;
+        box.append(b);
+      };
+      box.append(btn);
+    } else {
+      const p = document.createElement('p'); p.className = 'muted';
+      p.textContent = info.reason || '已绑定，请前往「我的愿望」查看';
+      box.append(p);
+    }
+  }
+
+  async function loadBlessingView(token) {
+    showView('blessing');
+    const info = await api('/api/hope/blessings/' + encodeURIComponent(token));
+    const box = $('blessing-detail');
+    if (info.status !== 'OPEN') {
+      box.innerHTML = `<p class="muted">${esc(info.reason || '祝福收集已截止')}</p>`;
+      return;
+    }
+    box.innerHTML = `<p>收件人：<strong>${esc(info.recipient_display_name)}</strong> · 开封日：${esc(info.unlock_date)}</p>
+      <input id="bls-name" placeholder="你的署名" />
+      <textarea id="bls-body" rows="3" placeholder="写一句祝福，开封日零点对方会拆开"></textarea>
+      <label class="check"><input type="checkbox" id="bls-ok" /><span>我确认收件人无误</span></label>
+      <button id="bls-submit" class="btn primary full">封存这份祝福（免费）</button>`;
+    $('bls-submit').onclick = async () => {
+      try {
+        await api('/api/hope/blessings/' + encodeURIComponent(token), 'POST', {
+          author_display_name: $('bls-name').value,
+          body: $('bls-body').value,
+          confirmed_recipient: $('bls-ok').checked,
+        });
+        box.innerHTML = '<div class="banner">你的祝福已封存！</div>';
+      } catch (e) { toast(e.message); }
+    };
+  }
+
+  async function loadUnlock(expId, sealedWishId) {
+    showView('unlock');
+    const out = $('unlock-content');
+    out.replaceChildren();
+    if (sealedWishId) {
+      const w = await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {});
+      if (w.stage === 'REVISIT_QUESTION') {
+        const card = document.createElement('div');
+        card.className = 'subcard';
+        card.innerHTML = `<h3>先用现在的想法，回答当年这道题</h3><p><strong>${esc(w.revisit_question)}</strong></p>
+          <textarea id="revisit-ans" rows="3" placeholder="写下你现在的回答……"></textarea>`;
+        const row = document.createElement('div'); row.className = 'row';
+        const b1 = document.createElement('button'); b1.className = 'btn primary'; b1.textContent = '提交并打开愿望';
+        b1.onclick = async () => {
+          await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {
+            revisit_action: 'ANSWER', revisit_new_answer: $('revisit-ans').value,
+          });
+          loadUnlock(expId, sealedWishId);
+        };
+        const b2 = document.createElement('button'); b2.className = 'btn'; b2.textContent = '跳过，直接打开';
+        b2.onclick = async () => {
+          await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', { revisit_action: 'SKIP' });
+          loadUnlock(expId, sealedWishId);
+        };
+        row.append(b1, b2); card.append(row); out.append(card);
+        return;
+      }
+      const wCard = document.createElement('div');
+      wCard.className = 'subcard';
+      wCard.innerHTML = `<h3>当年封存的愿望</h3><p><strong>${esc(w.final_wish)}</strong></p>`
+        + (w.revisit_question ? `<div class="notice-box">原题：${esc(w.revisit_question)}<br>当年回答：${esc(w.revisit_old_answer)}<br>现在回答：${esc(w.revisit_new_answer || '（已跳过）')}</div>` : '')
+        + (w.ai_analysis ? `<p class="small muted">当年简析（AI 辅助）：${esc(w.ai_analysis)}</p>` : '');
+      const oRow = document.createElement('div'); oRow.className = 'row';
+      [['ACHIEVED', '已实现'], ['PARTIAL', '部分实现'], ['IN_PROGRESS', '仍在努力'], ['LET_GO', '不再想实现']].forEach(([st, lb]) => {
+        const b = document.createElement('button'); b.className = 'btn small'; b.textContent = lb;
+        b.onclick = async () => {
+          const refl = prompt('写一句只有自己可见的感想（可选）：', '') || '';
+          await api(`/api/hope/wishes/${sealedWishId}/outcome`, 'POST', { outcome_status: st, reflection: refl });
+          toast('已记录结局（仅本人可见）');
+        };
+        oRow.append(b);
+      });
+      wCard.append(oRow); out.append(wCard);
+    }
+
+    const items = await api(`/api/hope/experiences/${expId}/open-items`);
+    const renderBlock = (title, arr, fmt) => {
+      if (!arr || !arr.length) return;
+      const b = document.createElement('div'); b.className = 'subcard';
+      b.innerHTML = `<h3>${title}</h3>` + arr.map(fmt).join('');
+      out.append(b);
+    };
+    renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
+    renderBlock('代写愿望礼物', items.gifts, g => `<p><strong>${esc(g.author_display_name)}</strong>：${esc(g.body)}</p>`);
+    renderBlock('共同约定（分享句与回应）', items.shared_sentences, s =>
+      `<p><strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」</p>` +
+      (s.responses || []).map(r => `<p class="small muted">回应：${esc(r.body)}</p>`).join(''));
+    renderBlock('朋友留下的免费祝福', items.free_blessings, f => `<p><strong>${esc(f.author_display_name)}</strong>：${esc(f.body)}</p>`);
+  }
+
+  async function loadOrders() {
+    showView('orders');
+    const data = await api('/api/hope/orders/mine');
+    const list = $('orders-list');
+    if (!data.items.length) { list.textContent = '暂无订单记录。'; return; }
+    list.replaceChildren(...data.items.map(o => {
+      const card = document.createElement('div'); card.className = 'subcard';
+      card.innerHTML = `<strong>${esc(o.out_trade_no)}</strong> · ${esc(o.seat_count)}人 · ${esc(fenToYuan(o.amount_fen))} · ${esc(o.pay_status)}
+        <div class="small muted">开封日：${esc(o.unlock_date)}</div>`;
+      if (['PAID', 'ANOMALY_REVIEW'].includes(o.pay_status)) {
+        const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '发起售后申诉';
+        b.onclick = async () => {
+          const detail = prompt('请填写申诉原因（如重复扣款、误扣、未按约交付）：');
+          if (!detail) return;
+          const r = await api(`/api/hope/orders/${encodeURIComponent(o.out_trade_no)}/appeals`, 'POST', {
+            reason_code: 'CUSTOMER_APPEAL', reason_detail: detail,
+          });
+          toast('申诉已受理，编号：' + r.appeal_no);
+          loadOrders();
+        };
+        card.append(b);
+      }
+      (o.appeals || []).forEach(a => {
+        const p = document.createElement('div'); p.className = 'small muted';
+        p.textContent = `申诉 ${a.appeal_no}：${a.status} ${a.resolution_note || ''}`;
+        card.append(p);
+      });
+      return card;
+    }));
+  }
+
+  async function loadVendor(activateToken = '') {
+    showView('vendor');
+    const box = $('vendor-body');
+    if (activateToken) {
+      box.innerHTML = `<input id="v-name" placeholder="摊主称呼" />
+        <input id="v-real" placeholder="实名姓名（用于分账核验）" />
+        <input id="v-phone" placeholder="联系手机号" />
+        <button id="v-act" class="btn primary full">完成身份核验并绑定摊主码</button>`;
+      $('v-act').onclick = async () => {
+        try {
+          await api('/api/hope/vendor/activate', 'POST', {
+            activation_token: activateToken,
+            display_name: $('v-name').value,
+            real_name: $('v-real').value,
+            phone: $('v-phone').value,
+          });
+          toast('摊主码激活成功！');
+          loadVendor();
+        } catch (e) { toast(e.message); }
+      };
+      return;
+    }
+    const d = await api('/api/hope/vendor/dashboard');
+    box.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(d.summary.pending_verify_count)}</p>`
+      + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong></div>`).join('');
+  }
+
+  // Re-validate state on browser back/forward (no stale draft/preview cache!)
+  window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+
+  document.querySelectorAll('[data-nav]').forEach(btn => {
+    btn.onclick = () => {
+      const target = btn.getAttribute('data-nav');
+      if (target === 'checkout') loadCheckout();
+      else if (target === 'home') loadHome();
+      else if (target === 'orders') loadOrders();
+      else if (target === 'vendor') loadVendor();
+    };
+  });
+
+  async function boot() {
+    try {
+      session = await api('/api/hope/session');
+      if (session.is_vendor) $('nav-vendor').hidden = false;
+      const params = new URLSearchParams(location.search);
+      const view = params.get('view') || (session.entry === 'ORGANIC' ? 'home' : 'checkout');
+      const token = params.get('token') || '';
+      if (view === 'invite' && token) await loadInviteView(token);
+      else if (view === 'gift' && token) await loadGiftView(token);
+      else if (view === 'blessing' && token) await loadBlessingView(token);
+      else if (view === 'vendor_activate' && token) await loadVendor(token);
+      else if (view === 'home') await loadHome();
+      else if (view === 'orders') await loadOrders();
+      else await loadCheckout();
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  boot();
+})();

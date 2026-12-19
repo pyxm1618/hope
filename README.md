@@ -1,6 +1,40 @@
-# Hope · 微信扫码交易与分账底座
+# HOPE 跨年愿望
 
-同一套后端支持微信内 H5（本项目主线）和原有小程序（兼容模式）。这是支付与分销底座，不含许愿、邀请名额或年度订阅业务。每个订单卖一个套餐；数量并非参与者人数。测试商品价格仅用于联调。
+完整产品需求、技术设计与上线验收见：
+- [`Docs/README.md`](Docs/README.md)
+- [`Docs/product-requirements.md`](Docs/product-requirements.md)
+- [`Docs/technical-design.md`](Docs/technical-design.md)
+
+## HOPE V1 本地运行（PostgreSQL + 微信 H5 + 独立后台任务）
+
+1. 准备 PostgreSQL 数据库（生产目标 PostgreSQL 18；本地集成测试兼容 14–18）：
+```sh
+createdb hope_dev
+createdb hope_test
+```
+
+2. 安装依赖并启动 HOPE V1 服务与后台 Worker：
+```sh
+cd backend
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+
+# 启动 H5 + API 服务
+APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true DATABASE_URL=postgresql://localhost/hope_dev \
+  uvicorn app.hope.server:app --host 127.0.0.1 --port 8000
+
+# 另开终端启动独立后台任务进程（分账、超时关单、退款轮询、到期清理与短信提醒）
+APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true DATABASE_URL=postgresql://localhost/hope_dev \
+  python -m app.hope.worker
+```
+
+---
+
+## 原交易与分销底座（SQLite 兼容演示）
+
+原 `app.main:app` 仅保留给交易演示与历史小程序对照（见 `Docs/README.md`）。
 
 ## 本机联调（不收真钱）
 
@@ -29,7 +63,8 @@ WX_CHANNEL=h5 MOCK_MODE=true uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 从仓库根目录运行：
 ```sh
-(cd backend && .venv/bin/python -m pytest -q)
+(cd backend && TEST_DATABASE_URL=postgresql://localhost/hope_test .venv/bin/python -m pytest -q)
 node miniprogram/tests/test_miniprogram.mjs
 node --check backend/app/h5.js
+node --check backend/app/hope/static/app.js
 ```

@@ -1,0 +1,1064 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import hmac
+import json
+import re
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field
+
+from ..wechat_auth import AuthError, issue_token, verify_token
+from ..wechat_pay import WeChatPayError, WeChatPayGateway
+from .admin import (
+    create_promo_batch,
+    disable_promo_code,
+    export_promo_batch_zip,
+    get_daily_reconciliation,
+    get_funnel_metrics,
+    get_vendor_dashboard,
+)
+from .ai_guide import AIGuideProvider, AIGuideService
+from .auth import (
+    H5_OAUTH_COOKIE,
+    H5_SESSION_COOKIE,
+    SECURITY_HEADERS,
+    activate_vendor_code,
+    build_oauth_redirect,
+    exchange_wechat_oauth_code,
+    issue_h5_session_cookie,
+    issue_promo_entitlement_for_scan,
+    require_h5_user,
+    resolve_or_create_user,
+    set_secure_cookie,
+    validate_return_path,
+)
+from .cards import build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
+from .clock import Clock
+from .config import HopeSettings, load_hope_settings, validate_hope_settings
+from .experiences import (
+    apply_for_gift_claim,
+    confirm_claim_invite,
+    confirm_gift_claim,
+    confirm_seal_wish,
+    create_self_write_invite,
+    delete_own_private_content,
+    get_or_init_draft,
+    list_live_shared_sentences_for_target,
+    list_my_wishes,
+    list_sent_seats,
+    open_experience_items,
+    open_my_wish,
+    preview_blessing_card,
+    preview_gift_card,
+    preview_self_write_invite,
+    record_wish_outcome,
+    reissue_gift_card,
+    respond_to_shared_sentence,
+    revoke_self_write_invite,
+    save_wish_draft,
+    seal_gifted_wish,
+    send_sealed_note,
+    share_sentence_with_companion,
+    submit_content_report,
+    submit_free_blessing,
+)
+from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_quote, sync_order_with_wechat
+from .pg import PgDatabase
+from .profit_sharing import (
+    complete_manual_offline_refund,
+    review_appeal_and_decide,
+    submit_after_sales_appeal,
+)
+from .sms import SmsProvider, SmsReminderService
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,96}$")
+
+
+# ---------------- Pydantic Request Models ----------------
+
+
+class CreateOrderReq(BaseModel):
+    seat_count: int = Field(ge=2, le=6)
+    unlock_date: str
+    checkout_intent: str = Field(min_length=4, max_length=64)
+    agreed_after_sales: bool = False
+    confirm_duplicate_purchase: bool = False
+
+
+class SubmitAppealReq(BaseModel):
+    reason_code: str = "OTHER"
+    reason_detail: str = Field(min_length=1, max_length=1000)
+    evidence: list[str] = Field(default_factory=list)
+
+
+class ReviewAppealReq(BaseModel):
+    decision: str  # APPROVE_REFUND | REJECT
+    approved_refund_fen: int | None = None
+    resolution_note: str = ""
+
+
+class ManualRefundCompleteReq(BaseModel):
+    actual_refund_fen: int = Field(gt=0)
+    manual_voucher: str = Field(min_length=1, max_length=500)
+
+
+class CreateInviteReq(BaseModel):
+    sender_display_name: str = ""
+    recipient_label: str = ""
+    buyer_private_memo: str = ""
+    attached_note_body: str = ""
+
+
+class ClaimInviteReq(BaseModel):
+    claimer_display_name: str = ""
+
+
+class SendNoteReq(BaseModel):
+    recipient_user_id: int
+    sender_display_name: str = ""
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class SealGiftReq(BaseModel):
+    author_display_name: str = ""
+    recipient_label: str = ""
+    buyer_private_memo: str = ""
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class ApplyGiftReq(BaseModel):
+    applicant_display_name: str = ""
+
+
+class ConfirmGiftClaimReq(BaseModel):
+    verify_code: str = Field(min_length=4, max_length=12)
+
+
+class SaveDraftReq(BaseModel):
+    wish_text: str = Field(max_length=500)
+    original_input: str | None = None
+    mode: str | None = None
+
+
+class AITurnReq(BaseModel):
+    request_id: str = Field(min_length=2, max_length=64)
+    user_input: str = ""
+    finish_now: bool = False
+
+
+class AIToneReq(BaseModel):
+    request_id: str = Field(min_length=2, max_length=64)
+    target_tone: str = "gentle"
+
+
+class ShareSentenceReq(BaseModel):
+    target_user_id: int
+
+
+class RespondSharedReq(BaseModel):
+    body: str = Field(min_length=1, max_length=500)
+
+
+class ConfirmSealReq(BaseModel):
+    confirmed_explicitly: bool = False
+    final_wish_override: str | None = None
+
+
+class SubmitBlessingReq(BaseModel):
+    author_display_name: str = ""
+    body: str = Field(min_length=1, max_length=500)
+    confirmed_recipient: bool = False
+
+
+class OpenWishReq(BaseModel):
+    revisit_action: str | None = None
+    revisit_new_answer: str = ""
+
+
+class RecordOutcomeReq(BaseModel):
+    outcome_status: str
+    reflection: str = ""
+
+
+class SmsCodeReq(BaseModel):
+    phone: str
+
+
+class SmsSubscribeReq(BaseModel):
+    phone: str
+    code: str
+
+
+class ReportReq(BaseModel):
+    target_type: str
+    target_id: int
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class DeleteMineReq(BaseModel):
+    impact_acknowledged: bool = False
+
+
+class VendorActivateReq(BaseModel):
+    activation_token: str
+    display_name: str
+    phone: str = ""
+    real_name: str = ""
+
+
+class AdminLoginReq(BaseModel):
+    password: str
+
+
+class PromoBatchReq(BaseModel):
+    batch_name: str = "DEFAULT"
+    prefix: str = "HP"
+    count: int = Field(ge=1, le=200)
+    expires_in_days: int | None = None
+
+
+class DisablePromoReq(BaseModel):
+    reason: str = ""
+
+
+class JssdkReq(BaseModel):
+    page_url: str
+
+
+def _json_no_store(data: Any, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(content=data, status_code=status_code, headers=SECURITY_HEADERS)
+
+
+def create_hope_app(
+    settings: HopeSettings | None = None,
+    *,
+    clock: Clock | None = None,
+    pay_gateway: WeChatPayGateway | None = None,
+    ai_provider: AIGuideProvider | None = None,
+    sms_provider: SmsProvider | None = None,
+    run_migrations: bool = True,
+) -> FastAPI:
+    cfg = settings or load_hope_settings()
+    validate_hope_settings(cfg)
+    app_clock = clock or Clock()
+    if not cfg.mock_mode and app_clock.is_fixed:
+        raise ValueError("生产模式禁止注入测试时钟")
+
+    pg = PgDatabase(cfg, clock=app_clock, run_migrations=run_migrations)
+    cipher = cfg.build_cipher()
+    pay_gw = pay_gateway or WeChatPayGateway(cfg.base)
+    ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
+    sms_svc = SmsReminderService(pg, cipher, cfg, app_clock, provider=sms_provider)
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        pg.close()
+
+    app = FastAPI(title="HOPE 跨年愿望 V1", docs_url=None if not cfg.mock_mode else "/docs", lifespan=_lifespan)
+    app.state.hope_cfg = cfg
+    app.state.hope_pg = pg
+    app.state.hope_clock = app_clock
+    app.state.hope_cipher = cipher
+    app.state.hope_pay_gw = pay_gw
+    app.state.hope_ai = ai_svc
+    app.state.hope_sms = sms_svc
+
+    def _current_user(request: Request) -> dict[str, Any]:
+        return require_h5_user(request, cfg, check_csrf=True)
+
+    def _require_admin(authorization: str = Header(default="")) -> dict[str, Any]:
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(401, "需要管理员登录凭证")
+        token = authorization[7:].strip()
+        try:
+            return verify_token(token, cfg.app_secret, expected_role="hope_admin")
+        except AuthError as exc:
+            raise HTTPException(401, str(exc)) from exc
+
+    # ---------------- Health ----------------
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, Any]:
+        with pg.transaction("api") as conn:
+            conn.execute("SELECT 1")
+        return {"ok": True, "channel": cfg.wx_channel, "app_env": cfg.app_env}
+
+    # ---------------- Isolated Entry Routes & OAuth ----------------
+
+    def _oauth_entry(entry: str, *, promo_code: str = "", return_to: str = "/h5/app", mock_openid: str = "") -> RedirectResponse:
+        redirect_url, flow_cookie = build_oauth_redirect(
+            cfg, entry=entry, promo_code=promo_code, return_to=return_to, mock_openid=mock_openid
+        )
+        resp = RedirectResponse(redirect_url, status_code=303, headers=SECURITY_HEADERS)
+        set_secure_cookie(resp, H5_OAUTH_COOKIE, flow_cookie, max_age=300, cfg=cfg)
+        return resp
+
+    @app.get("/q/{code}")
+    def entry_qr(code: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+        return _oauth_entry("DIRECT_SCAN", promo_code=code, return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5")
+    def entry_home(mock_openid: str = Query(default="")) -> RedirectResponse:
+        return _oauth_entry("ORGANIC", return_to="/h5/app?view=home", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/share")
+    def entry_share(mock_openid: str = Query(default="")) -> RedirectResponse:
+        return _oauth_entry("SHARE", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/renew")
+    def entry_renew(mock_openid: str = Query(default="")) -> RedirectResponse:
+        return _oauth_entry("RENEWAL", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/c/{token}")
+    def entry_invite(token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+        if not SAFE_TOKEN_RE.fullmatch(token):
+            raise HTTPException(400, "邀请卡参数无效")
+        return _oauth_entry("INVITE", return_to=f"/h5/app?view=invite&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/g/{token}")
+    def entry_gift(token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+        if not SAFE_TOKEN_RE.fullmatch(token):
+            raise HTTPException(400, "礼物卡参数无效")
+        return _oauth_entry("GIFT", return_to=f"/h5/app?view=gift&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/b/{token}")
+    def entry_blessing(token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+        if not SAFE_TOKEN_RE.fullmatch(token):
+            raise HTTPException(400, "祝福卡参数无效")
+        return _oauth_entry("BLESSING", return_to=f"/h5/app?view=blessing&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/vendor/activate/{activation_token}")
+    def entry_vendor_activate(activation_token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+        if not SAFE_TOKEN_RE.fullmatch(activation_token):
+            raise HTTPException(400, "摊主激活参数无效")
+        return _oauth_entry(
+            "VENDOR_ACTIVATE",
+            return_to=f"/h5/app?view=vendor_activate&token={activation_token}",
+            mock_openid=mock_openid if cfg.mock_mode else "",
+        )
+
+    @app.get("/h5/oauth/callback")
+    async def oauth_callback(request: Request, state: str = "", code: str = "") -> RedirectResponse:
+        try:
+            flow = verify_token(request.cookies.get(H5_OAUTH_COOKIE, ""), cfg.app_secret, "hope_oauth")
+        except AuthError as exc:
+            raise HTTPException(400, "网页授权已过期，请重新扫码或重新打开链接") from exc
+        if (
+            not code
+            or not state
+            or not hmac.compare_digest(str(flow.get("state", "")), state)
+            or flow.get("appid") != cfg.wx_appid
+        ):
+            raise HTTPException(400, "微信授权校验失败，请重新进入")
+
+        if cfg.mock_mode:
+            openid = str(flow.get("mock_openid", "")).strip()
+            if not openid:
+                try:
+                    prev = verify_token(request.cookies.get(H5_SESSION_COOKIE, ""), cfg.app_secret, "hope_h5_user")
+                    if prev.get("appid") == cfg.wx_appid:
+                        openid = str(prev.get("openid", "")).strip()
+                except AuthError:
+                    pass
+            if not openid:
+                import secrets as _sec
+                openid = "mock_h5_" + _sec.token_hex(8)
+        else:
+            openid = await exchange_wechat_oauth_code(cfg, code)
+
+        now = app_clock.now_utc()
+        entry = str(flow["entry"])
+        promo_code = str(flow.get("promo", ""))
+        ent_token = ""
+        promo_err = ""
+
+        with pg.transaction("api") as conn:
+            user = resolve_or_create_user(conn, cfg, openid=openid, now=now)
+            if entry == "DIRECT_SCAN":
+                issued_tok, err_code, err_msg = issue_promo_entitlement_for_scan(
+                    conn,
+                    buyer_user_id=int(user["id"]),
+                    buyer_openid=openid,
+                    promo_code=promo_code,
+                    now=now,
+                )
+                ent_token = issued_tok or ""
+                promo_err = err_msg or ""
+
+        cookie_val, _ = issue_h5_session_cookie(
+            cfg,
+            user_id=int(user["id"]),
+            openid=openid,
+            entry=entry,
+            promo_code=promo_code,
+            promo_entitlement_token=ent_token,
+            promo_error=promo_err,
+        )
+        target = validate_return_path(str(flow.get("return_to", "/h5/app")))
+        resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
+        resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
+        set_secure_cookie(resp, H5_SESSION_COOKIE, cookie_val, max_age=1800, cfg=cfg)
+        return resp
+
+    @app.get("/h5/app")
+    def h5_app_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html", headers=SECURITY_HEADERS)
+
+    @app.get("/h5/static/{filename}")
+    def h5_static(filename: str) -> FileResponse:
+        if filename not in {"styles.css", "app.js"}:
+            raise HTTPException(404, "静态资源不存在")
+        media = "text/css" if filename.endswith(".css") else "application/javascript"
+        return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
+
+    @app.get("/api/hope/session")
+    def api_session(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        with pg.transaction("api") as conn:
+            is_vendor = (
+                conn.execute("SELECT 1 FROM distributors WHERE openid = %s", (user["openid"],)).fetchone() is not None
+            )
+        return _json_no_store(
+            {
+                "user_id": int(user["uid"]),
+                "entry": user["entry"],
+                "csrf": user["csrf"],
+                "appid": cfg.wx_appid,
+                "mock": cfg.mock_mode,
+                "has_promo_entitlement": bool(user.get("promo_entitlement")),
+                "promo_error": user.get("promo_error", ""),
+                "is_vendor": is_vendor,
+            }
+        )
+
+    @app.post("/api/hope/jssdk-config")
+    def api_jssdk(req: JssdkReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(build_jssdk_signature(cfg, page_url=req.page_url))
+
+    # ---------------- Checkout, Orders, Pay Notify & Appeals ----------------
+
+    @app.get("/api/hope/checkout/quote")
+    def api_quote(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
+        data = get_checkout_quote(
+            pg,
+            cfg,
+            app_clock,
+            buyer_user_id=int(user["uid"]),
+            buyer_openid=str(user["openid"]),
+            entry_source=entry_source,
+            promo_entitlement_token=str(user.get("promo_entitlement", "")),
+        )
+        return _json_no_store(data)
+
+    @app.post("/api/hope/orders")
+    def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
+        data = create_order(
+            pg,
+            pay_gw,
+            cfg,
+            app_clock,
+            buyer_user_id=int(user["uid"]),
+            buyer_openid=str(user["openid"]),
+            seat_count=req.seat_count,
+            unlock_date_str=req.unlock_date,
+            checkout_intent=req.checkout_intent,
+            agreed_after_sales=req.agreed_after_sales,
+            entry_source=entry_source,
+            promo_entitlement_token=str(user.get("promo_entitlement", "")),
+            confirm_duplicate_purchase=req.confirm_duplicate_purchase,
+        )
+        return _json_no_store(data)
+
+    @app.get("/api/hope/orders/mine")
+    def api_my_orders(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        with pg.transaction("api") as conn:
+            rows = conn.execute(
+                """
+                SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
+                       o.unlock_date, o.paid_at, o.write_deadline_at, o.created_at,
+                       e.id AS experience_id
+                FROM orders o
+                LEFT JOIN experiences e ON e.order_id = o.id
+                WHERE o.buyer_user_id = %s
+                ORDER BY o.created_at DESC
+                LIMIT 50
+                """,
+                (int(user["uid"]),),
+            ).fetchall()
+            items = []
+            for r in rows:
+                appeals = conn.execute(
+                    "SELECT appeal_no, status, reason_code, resolution_note, created_at FROM after_sales_appeals WHERE order_id = %s ORDER BY created_at DESC",
+                    (r["id"],),
+                ).fetchall()
+                items.append(
+                    {
+                        "out_trade_no": r["out_trade_no"],
+                        "seat_count": int(r["seat_count"]),
+                        "amount_fen": int(r["amount_fen"]),
+                        "pay_status": r["pay_status"],
+                        "unlock_date": r["unlock_date"].isoformat(),
+                        "paid_at": r["paid_at"].isoformat() if r["paid_at"] else None,
+                        "write_deadline_at": r["write_deadline_at"].isoformat() if r["write_deadline_at"] else None,
+                        "experience_id": int(r["experience_id"]) if r["experience_id"] else None,
+                        "appeals": [
+                            {
+                                "appeal_no": a["appeal_no"],
+                                "status": a["status"],
+                                "reason_code": a["reason_code"],
+                                "resolution_note": a["resolution_note"],
+                                "created_at": a["created_at"].isoformat(),
+                            }
+                            for a in appeals
+                        ],
+                    }
+                )
+        return _json_no_store({"items": items})
+
+    @app.get("/api/hope/orders/{out_trade_no}")
+    def api_get_order(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        with pg.transaction("api") as conn:
+            row = conn.execute("SELECT buyer_user_id FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "订单不存在")
+            if int(row["buyer_user_id"]) != int(user["uid"]):
+                raise HTTPException(403, "无权查看该订单")
+        data = sync_order_with_wechat(pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no)
+        return _json_no_store(data)
+
+    @app.post("/api/pay/notify")
+    async def api_pay_notify(request: Request) -> JSONResponse:
+        raw_body = await request.body()
+        try:
+            event = pay_gw.verify_and_decrypt_notify(dict(request.headers), raw_body)
+        except WeChatPayError as exc:
+            return JSONResponse({"code": "FAIL", "message": str(exc)}, status_code=exc.status_code)
+        resource = event.get("resource") if isinstance(event, dict) else None
+        if not isinstance(resource, dict):
+            return JSONResponse({"code": "FAIL", "message": "Invalid notify payload"}, status_code=400)
+        confirm_payment_from_wx_payload(pg, cfg, app_clock, resource=resource, source="NOTIFY", pool_name="notify")
+        return JSONResponse({"code": "SUCCESS", "message": "成功"})
+
+    @app.post("/api/pay/refund-notify")
+    async def api_refund_notify(request: Request) -> JSONResponse:
+        raw_body = await request.body()
+        try:
+            event = pay_gw.verify_and_decrypt_notify(dict(request.headers), raw_body)
+        except WeChatPayError as exc:
+            return JSONResponse({"code": "FAIL", "message": str(exc)}, status_code=exc.status_code)
+        resource = event.get("resource") if isinstance(event, dict) else None
+        if not isinstance(resource, dict) or not resource.get("out_refund_no"):
+            return JSONResponse({"code": "FAIL", "message": "Invalid refund notify"}, status_code=400)
+        out_refund_no = str(resource["out_refund_no"])
+        status = str(resource.get("refund_status", "PROCESSING")).upper()
+        amt = resource.get("amount") if isinstance(resource.get("amount"), dict) else {}
+        now = app_clock.now_utc()
+        with pg.transaction("notify") as conn:
+            ref = conn.execute("SELECT * FROM refunds WHERE out_refund_no = %s FOR UPDATE", (out_refund_no,)).fetchone()
+            if ref and ref["status"] not in ("SUCCESS", "MANUAL_COMPLETED"):
+                if status == "SUCCESS":
+                    actual = int(amt.get("refund") or ref["requested_fen"])
+                    conn.execute(
+                        "UPDATE refunds SET status = 'SUCCESS', actual_refund_fen = %s, succeeded_at = %s, updated_at = %s WHERE id = %s",
+                        (actual, now, now, ref["id"]),
+                    )
+                    ord_row = conn.execute("SELECT amount_fen FROM orders WHERE id = %s FOR UPDATE", (ref["order_id"],)).fetchone()
+                    total_ref = int(
+                        conn.execute(
+                            "SELECT COALESCE(SUM(actual_refund_fen), 0) AS s FROM refunds WHERE order_id = %s AND status IN ('SUCCESS', 'MANUAL_COMPLETED')",
+                            (ref["order_id"],),
+                        ).fetchone()["s"]
+                    )
+                    if ord_row and total_ref >= int(ord_row["amount_fen"]):
+                        conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now, ref["order_id"]))
+                    if ref["appeal_id"]:
+                        conn.execute("UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s", (now, ref["appeal_id"]))
+                elif status in ("CLOSED", "ABNORMAL"):
+                    conn.execute("UPDATE refunds SET status = %s, updated_at = %s WHERE id = %s", (status, now, ref["id"]))
+        return JSONResponse({"code": "SUCCESS", "message": "成功"})
+
+    if cfg.mock_mode and not cfg.is_production:
+        @app.post("/api/hope/mock/pay-success/{out_trade_no}")
+        def api_mock_pay_success(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+            with pg.transaction("api") as conn:
+                order = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+                if order is None:
+                    raise HTTPException(404, "订单不存在")
+                if int(order["buyer_user_id"]) != int(user["uid"]):
+                    raise HTTPException(403, "无权操作他人订单")
+                payload = {
+                    "appid": cfg.wx_appid,
+                    "mchid": cfg.wxpay_mchid,
+                    "out_trade_no": out_trade_no,
+                    "transaction_id": f"MOCK_TX_{out_trade_no}",
+                    "trade_state": "SUCCESS",
+                    "payer": {"openid": order["buyer_openid"]},
+                    "amount": {"total": int(order["amount_fen"]), "payer_total": int(order["amount_fen"]), "currency": "CNY"},
+                    "success_time": app_clock.now_bj().replace(microsecond=0).isoformat(),
+                }
+            res = confirm_payment_from_wx_payload(pg, cfg, app_clock, resource=payload, source="MOCK_PAY", pool_name="api")
+            return _json_no_store(res)
+
+    @app.post("/api/hope/orders/{out_trade_no}/appeals")
+    def api_submit_appeal(out_trade_no: str, req: SubmitAppealReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        res = submit_after_sales_appeal(
+            pg,
+            app_clock,
+            order_out_trade_no=out_trade_no,
+            appellant_user_id=int(user["uid"]),
+            reason_code=req.reason_code,
+            reason_detail=req.reason_detail,
+            evidence=req.evidence,
+        )
+        return _json_no_store(res)
+
+    # ---------------- Experiences, Invites, Notes, Gifts, Studio, Opening ----------------
+
+    @app.get("/api/hope/wishes/mine")
+    def api_my_wishes(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(list_my_wishes(pg, app_clock, user_id=int(user["uid"])))
+
+    @app.get("/api/hope/experiences/{experience_id}/sent")
+    def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id, cipher=cipher)
+        )
+
+    @app.post("/api/hope/seats/{seat_id}/invite")
+    def api_create_invite(seat_id: int, req: CreateInviteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        res = create_self_write_invite(
+            pg,
+            cipher,
+            app_clock,
+            buyer_user_id=int(user["uid"]),
+            seat_id=seat_id,
+            sender_display_name=req.sender_display_name,
+            recipient_label=req.recipient_label,
+            buyer_private_memo=req.buyer_private_memo,
+            attached_note_body=req.attached_note_body,
+        )
+        res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/c/{res['token']}"
+        res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=invite&token={res['token']}"
+        return _json_no_store(res)
+
+    @app.post("/api/hope/seats/{seat_id}/invite/revoke")
+    def api_revoke_invite(seat_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(revoke_self_write_invite(pg, app_clock, buyer_user_id=int(user["uid"]), seat_id=seat_id))
+
+    @app.get("/api/hope/invites/{token}")
+    def api_preview_invite(token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(preview_self_write_invite(pg, app_clock, token=token, viewer_user_id=int(user["uid"])))
+
+    @app.post("/api/hope/invites/{token}/claim")
+    def api_claim_invite(token: str, req: ClaimInviteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            confirm_claim_invite(
+                pg,
+                cipher,
+                app_clock,
+                token=token,
+                claimer_user_id=int(user["uid"]),
+                claimer_display_name=req.claimer_display_name,
+            )
+        )
+
+    @app.post("/api/hope/experiences/{experience_id}/notes")
+    def api_send_note(experience_id: int, req: SendNoteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            send_sealed_note(
+                pg,
+                cipher,
+                app_clock,
+                experience_id=experience_id,
+                sender_user_id=int(user["uid"]),
+                recipient_user_id=req.recipient_user_id,
+                sender_display_name=req.sender_display_name,
+                body=req.body,
+            )
+        )
+
+    @app.post("/api/hope/seats/{seat_id}/gift")
+    def api_seal_gift(seat_id: int, req: SealGiftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        res = seal_gifted_wish(
+            pg,
+            cipher,
+            app_clock,
+            buyer_user_id=int(user["uid"]),
+            seat_id=seat_id,
+            author_display_name=req.author_display_name,
+            recipient_label=req.recipient_label,
+            buyer_private_memo=req.buyer_private_memo,
+            body=req.body,
+        )
+        res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/g/{res['card_token']}"
+        res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=gift&token={res['card_token']}"
+        return _json_no_store(res)
+
+    @app.post("/api/hope/gifts/{gift_id}/reissue")
+    def api_reissue_gift(gift_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        res = reissue_gift_card(pg, app_clock, buyer_user_id=int(user["uid"]), gift_id=gift_id)
+        res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/g/{res['card_token']}"
+        res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=gift&token={res['card_token']}"
+        return _json_no_store(res)
+
+    @app.get("/api/hope/gifts/card/{card_token}")
+    def api_preview_gift(card_token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(preview_gift_card(pg, app_clock, card_token=card_token, viewer_user_id=int(user["uid"])))
+
+    @app.post("/api/hope/gifts/card/{card_token}/apply")
+    def api_apply_gift(card_token: str, req: ApplyGiftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            apply_for_gift_claim(
+                pg,
+                app_clock,
+                card_token=card_token,
+                applicant_user_id=int(user["uid"]),
+                applicant_display_name=req.applicant_display_name,
+            )
+        )
+
+    @app.post("/api/hope/gifts/claims/{claim_request_id}/confirm")
+    def api_confirm_gift(claim_request_id: int, req: ConfirmGiftClaimReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            confirm_gift_claim(
+                pg,
+                app_clock,
+                buyer_user_id=int(user["uid"]),
+                claim_request_id=claim_request_id,
+                verify_code=req.verify_code,
+            )
+        )
+
+    @app.get("/api/hope/seats/{seat_id}/draft")
+    def api_get_draft(seat_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(get_or_init_draft(pg, cipher, app_clock, user_id=int(user["uid"]), seat_id=seat_id))
+
+    @app.put("/api/hope/seats/{seat_id}/draft")
+    def api_save_draft(seat_id: int, req: SaveDraftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            save_wish_draft(
+                pg,
+                cipher,
+                app_clock,
+                user_id=int(user["uid"]),
+                seat_id=seat_id,
+                wish_text=req.wish_text,
+                original_input=req.original_input,
+                mode=req.mode,
+            )
+        )
+
+    @app.post("/api/hope/seats/{seat_id}/ai/turn")
+    def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            ai_svc.submit_turn(
+                user_id=int(user["uid"]),
+                seat_id=seat_id,
+                request_id=req.request_id,
+                user_input=req.user_input,
+                finish_now=req.finish_now,
+            )
+        )
+
+    @app.post("/api/hope/seats/{seat_id}/ai/tone")
+    def api_ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            ai_svc.switch_tone_once(
+                user_id=int(user["uid"]),
+                seat_id=seat_id,
+                target_tone=req.target_tone,
+                request_id=req.request_id,
+            )
+        )
+
+    @app.post("/api/hope/seats/{seat_id}/share")
+    def api_share_sentence(seat_id: int, req: ShareSentenceReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            share_sentence_with_companion(
+                pg,
+                cipher,
+                app_clock,
+                author_user_id=int(user["uid"]),
+                seat_id=seat_id,
+                target_user_id=req.target_user_id,
+            )
+        )
+
+    @app.get("/api/hope/experiences/{experience_id}/shared-live")
+    def api_live_shared(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            {"items": list_live_shared_sentences_for_target(pg, cipher, app_clock, viewer_user_id=int(user["uid"]), experience_id=experience_id)}
+        )
+
+    @app.post("/api/hope/shared/{shared_sentence_id}/respond")
+    def api_respond_shared(shared_sentence_id: int, req: RespondSharedReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            respond_to_shared_sentence(
+                pg,
+                cipher,
+                app_clock,
+                responder_user_id=int(user["uid"]),
+                shared_sentence_id=shared_sentence_id,
+                body=req.body,
+            )
+        )
+
+    @app.post("/api/hope/seats/{seat_id}/seal")
+    def api_confirm_seal(seat_id: int, req: ConfirmSealReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        res = confirm_seal_wish(
+            pg,
+            cipher,
+            app_clock,
+            user_id=int(user["uid"]),
+            seat_id=seat_id,
+            confirmed_explicitly=req.confirmed_explicitly,
+            final_wish_override=req.final_wish_override,
+        )
+        res["ticket_png_url"] = f"/api/hope/tickets/{res['sealed_wish_id']}/png"
+        res["blessing_share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/b/{res['blessing_card_token']}"
+        res["blessing_qr_url"] = f"/api/hope/cards/qr.png?kind=blessing&token={res['blessing_card_token']}"
+        return _json_no_store(res)
+
+    @app.get("/api/hope/blessings/{token}")
+    def api_preview_blessing(token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(preview_blessing_card(pg, app_clock, blessing_card_token=token))
+
+    @app.post("/api/hope/blessings/{token}")
+    def api_submit_blessing(token: str, req: SubmitBlessingReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            submit_free_blessing(
+                pg,
+                cipher,
+                app_clock,
+                blessing_card_token=token,
+                author_user_id=int(user["uid"]),
+                author_display_name=req.author_display_name,
+                body=req.body,
+                confirmed_recipient=req.confirmed_recipient,
+            )
+        )
+
+    @app.post("/api/hope/wishes/{sealed_wish_id}/open")
+    def api_open_wish(sealed_wish_id: int, req: OpenWishReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            open_my_wish(
+                pg,
+                cipher,
+                app_clock,
+                user_id=int(user["uid"]),
+                sealed_wish_id=sealed_wish_id,
+                revisit_action=req.revisit_action,
+                revisit_new_answer=req.revisit_new_answer,
+            )
+        )
+
+    @app.get("/api/hope/experiences/{experience_id}/open-items")
+    def api_open_items(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            open_experience_items(pg, cipher, app_clock, user_id=int(user["uid"]), experience_id=experience_id)
+        )
+
+    @app.post("/api/hope/wishes/{sealed_wish_id}/outcome")
+    def api_record_outcome(sealed_wish_id: int, req: RecordOutcomeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            record_wish_outcome(
+                pg,
+                cipher,
+                app_clock,
+                user_id=int(user["uid"]),
+                sealed_wish_id=sealed_wish_id,
+                outcome_status=req.outcome_status,
+                reflection=req.reflection,
+            )
+        )
+
+    @app.get("/api/hope/tickets/{sealed_wish_id}/png")
+    def api_ticket_png(sealed_wish_id: int, user: dict[str, Any] = Depends(_current_user)) -> Response:
+        with pg.transaction("api") as conn:
+            sw = conn.execute(
+                "SELECT owner_user_id, ticket_no, unlock_date, remaining_days_at_seal, deleted_by_owner FROM sealed_wishes WHERE id = %s",
+                (sealed_wish_id,),
+            ).fetchone()
+            if sw is None or sw["deleted_by_owner"]:
+                raise HTTPException(404, "纪念票不存在")
+            if int(sw["owner_user_id"]) != int(user["uid"]):
+                raise HTTPException(403, "无权下载他人纪念票")
+        png = render_commemorative_ticket_png(
+            ticket_no=sw["ticket_no"],
+            unlock_date=sw["unlock_date"].isoformat(),
+            remaining_days=int(sw["remaining_days_at_seal"]),
+            home_url=f"{cfg.public_base_url.rstrip('/')}/h5",
+        )
+        return Response(content=png, media_type="image/png", headers=SECURITY_HEADERS)
+
+    @app.get("/api/hope/cards/qr.png")
+    def api_card_qr_png(
+        kind: str = Query(...),
+        token: str = Query(default=""),
+        user: dict[str, Any] = Depends(_current_user),
+    ) -> Response:
+        base = cfg.public_base_url.rstrip("/")
+        if kind == "home_reminder":
+            url = f"{base}/h5"
+            header, sub = "HOPE Unlock Reminder", "Scan in WeChat to open My Wishes"
+        elif kind in ("invite", "gift", "blessing"):
+            if not SAFE_TOKEN_RE.fullmatch(token):
+                raise HTTPException(400, "卡片标识格式无效")
+            prefix = {"invite": "c", "gift": "g", "blessing": "b"}[kind]
+            url = f"{base}/h5/{prefix}/{token}"
+            header = {"invite": "HOPE Wish Invite", "gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
+            sub = "Private card - open in WeChat"
+        else:
+            raise HTTPException(400, "不支持的卡片类型")
+        png = render_share_card_qr_png(url=url, header=header, subtitle=sub)
+        return Response(content=png, media_type="image/png", headers=SECURITY_HEADERS)
+
+    # ---------------- SMS Reminders, Reports & Privacy Deletion ----------------
+
+    @app.post("/api/hope/sms/verify-code")
+    def api_sms_code(req: SmsCodeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(sms_svc.request_verification_code(user_id=int(user["uid"]), phone=req.phone))
+
+    @app.post("/api/hope/experiences/{experience_id}/sms-reminder")
+    def api_sms_subscribe(experience_id: int, req: SmsSubscribeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            sms_svc.subscribe_unlock_reminder(
+                user_id=int(user["uid"]),
+                experience_id=experience_id,
+                phone=req.phone,
+                code=req.code,
+            )
+        )
+
+    @app.delete("/api/hope/experiences/{experience_id}/sms-reminder")
+    def api_sms_cancel(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(sms_svc.cancel_unlock_reminder(user_id=int(user["uid"]), experience_id=experience_id))
+
+    @app.post("/api/hope/reports")
+    def api_report(req: ReportReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            submit_content_report(
+                pg,
+                app_clock,
+                reporter_user_id=int(user["uid"]),
+                target_type=req.target_type,
+                target_id=req.target_id,
+                reason=req.reason,
+            )
+        )
+
+    @app.post("/api/hope/privacy/delete-mine")
+    def api_delete_mine(req: DeleteMineReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            delete_own_private_content(
+                pg,
+                app_clock,
+                user_id=int(user["uid"]),
+                impact_acknowledged=req.impact_acknowledged,
+            )
+        )
+
+    # ---------------- Vendor & Admin Operations ----------------
+
+    @app.post("/api/hope/vendor/activate")
+    def api_vendor_activate(req: VendorActivateReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(
+            activate_vendor_code(
+                pg,
+                pay_gw,
+                cipher,
+                app_clock,
+                activation_token=req.activation_token,
+                user_id=int(user["uid"]),
+                openid=str(user["openid"]),
+                display_name=req.display_name,
+                phone=req.phone,
+                real_name=req.real_name,
+            )
+        )
+
+    @app.get("/api/hope/vendor/dashboard")
+    def api_vendor_dashboard(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(get_vendor_dashboard(pg, vendor_openid=str(user["openid"])))
+
+    @app.post("/api/hope/admin/login")
+    def api_admin_login(req: AdminLoginReq) -> JSONResponse:
+        if not hmac.compare_digest(req.password, cfg.admin_password):
+            raise HTTPException(401, "管理员密码错误")
+        token = issue_token({"role": "hope_admin", "sub": "admin"}, cfg.app_secret, ttl_seconds=86400)
+        return _json_no_store({"token": token})
+
+    @app.post("/api/hope/admin/promo-batches")
+    def api_admin_create_batch(req: PromoBatchReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        items = create_promo_batch(
+            pg,
+            cfg,
+            app_clock,
+            batch_name=req.batch_name,
+            prefix=req.prefix,
+            count=req.count,
+            expires_in_days=req.expires_in_days,
+            operator_id=str(admin.get("sub", "admin")),
+        )
+        return _json_no_store({"items": items})
+
+    @app.get("/api/hope/admin/promo-batches/{batch_name}/zip")
+    def api_admin_batch_zip(batch_name: str, _admin: dict[str, Any] = Depends(_require_admin)) -> Response:
+        raw = export_promo_batch_zip(pg, cfg, batch_name=batch_name)
+        return Response(
+            content=raw,
+            media_type="application/zip",
+            headers={**SECURITY_HEADERS, "Content-Disposition": f'attachment; filename="hope_{batch_name}.zip"'},
+        )
+
+    @app.post("/api/hope/admin/promo/{code}/disable")
+    def api_admin_disable_promo(code: str, req: DisablePromoReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(
+            disable_promo_code(pg, app_clock, code=code, reason=req.reason, operator_id=str(admin.get("sub", "admin")))
+        )
+
+    @app.post("/api/hope/admin/appeals/{appeal_no}/review")
+    def api_admin_review_appeal(appeal_no: str, req: ReviewAppealReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(
+            review_appeal_and_decide(
+                pg,
+                pay_gw,
+                cfg,
+                app_clock,
+                appeal_no=appeal_no,
+                reviewer_id=str(admin.get("sub", "admin")),
+                decision=req.decision,
+                approved_refund_fen=req.approved_refund_fen,
+                resolution_note=req.resolution_note,
+            )
+        )
+
+    @app.post("/api/hope/admin/refunds/{out_refund_no}/manual-complete")
+    def api_admin_manual_refund(out_refund_no: str, req: ManualRefundCompleteReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(
+            complete_manual_offline_refund(
+                pg,
+                app_clock,
+                out_refund_no=out_refund_no,
+                actual_refund_fen=req.actual_refund_fen,
+                manual_voucher=req.manual_voucher,
+                operator_id=str(admin.get("sub", "admin")),
+            )
+        )
+
+    @app.get("/api/hope/admin/reconciliation")
+    def api_admin_reconciliation(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(get_daily_reconciliation(pg, operator_id=str(admin.get("sub", "admin")), clock=app_clock))
+
+    @app.get("/api/hope/admin/metrics")
+    def api_admin_metrics(_admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(get_funnel_metrics(pg))
+
+    return app
