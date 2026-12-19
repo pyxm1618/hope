@@ -1,0 +1,994 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>空码分销与微信自动分账 · 老板总后台</title>
+  <style>
+    :root { --bg:#f5f7fb; --card:#fff; --text:#111827; --muted:#6b7280; --primary:#07c160; --danger:#ef4444; --border:#e5e7eb; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif; background:var(--bg); color:var(--text); }
+    .container { max-width:1240px; margin:0 auto; padding:24px 16px 60px; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:20px; }
+    .topbar h1 { font-size:20px; margin:0; }
+    .badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+    .badge-green { background:#dcfce7; color:#15803d; }
+    .badge-amber { background:#fef3c7; color:#b45309; }
+    .badge-gray { background:#f3f4f6; color:#4b5563; }
+    .badge-red { background:#fee2e2; color:#b91c1c; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; box-shadow:0 2px 8px rgba(0,0,0,.03); }
+    .card h2 { font-size:16px; margin:0 0 14px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+    .field { display:flex; flex-direction:column; gap:6px; }
+    .field label { font-size:12px; color:var(--muted); }
+    input, select { padding:9px 12px; border:1px solid var(--border); border-radius:8px; font-size:14px; min-width:120px; background:#fff; }
+    button { padding:9px 16px; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
+    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-outline { background:#fff; color:var(--text); border:1px solid var(--border); }
+    .btn-sm { padding:5px 10px; font-size:12px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
+    th { color:var(--muted); font-weight:600; background:#fafafa; }
+    .login-box { max-width:380px; margin:100px auto; }
+    .hidden { display:none !important; }
+    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
+    .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+    .tab { padding:8px 16px; border-radius:8px; cursor:pointer; border:1px solid var(--border); background:#fff; font-weight:600; font-size:14px; }
+    .tab.active { background:#111827; color:#fff; border-color:#111827; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:12px; margin-bottom:16px; }
+    .kpi { background:#f9fafb; border:1px solid var(--border); border-radius:10px; padding:14px 16px; }
+    .kpi-label { font-size:12px; color:var(--muted); }
+    .kpi-val { font-size:24px; font-weight:800; margin-top:6px; }
+    .pager { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:14px; font-size:13px; color:var(--muted); }
+    .qr-modal { position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; z-index:50; }
+    .qr-modal-card { background:#fff; padding:24px; border-radius:16px; text-align:center; max-width:360px; width:90%; }
+    .qr-modal-card img { width:240px; height:auto; margin:12px 0; border:1px solid var(--border); border-radius:8px; }
+    .toast { position:fixed; top:20px; right:20px; padding:10px 16px; border-radius:8px; color:#fff; font-size:13px; font-weight:600; z-index:100; box-shadow:0 6px 18px rgba(0,0,0,.15); }
+    .toast-ok { background:#15803d; }
+    .toast-err { background:#dc2626; }
+    .log-body { max-width:340px; word-break:break-all; font-size:12px; color:#4b5563; max-height:72px; overflow:auto; }
+    .settings-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast hidden"></div>
+
+  <div class="container">
+    <div id="loginView" class="card login-box">
+      <h2>老板总后台登录</h2>
+      <div class="field" style="margin-bottom:14px;">
+        <label>管理员密码（在 .env 的 ADMIN_PASSWORD 配置）</label>
+        <input id="adminPassword" type="password" placeholder="请输入管理员密码" autocomplete="current-password" />
+      </div>
+      <button class="btn-primary" style="width:100%;" onclick="login()">登录后台</button>
+      <p id="loginErr" style="color:#ef4444;font-size:13px;margin:10px 0 0;"></p>
+    </div>
+
+    <div id="mainView" class="hidden">
+      <div class="topbar">
+        <div>
+          <h1>空码分销 + 微信 30% 自动分账 · 老板总后台</h1>
+          <div style="margin-top:6px;font-size:12px;color:#6b7280;" id="envInfo"></div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-outline" onclick="refreshAll()">刷新全部</button>
+          <button class="btn-outline" onclick="logout()">退出登录</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" id="tabOverview" onclick="switchTab('overview')">经营大盘与排行</button>
+        <button class="tab" id="tabProducts" onclick="switchTab('products')">商品与多档定价</button>
+        <button class="tab" id="tabCodes" onclick="switchTab('codes')">空码与摊主管理</button>
+        <button class="tab" id="tabOrders" onclick="switchTab('orders')">订单与分账日志</button>
+        <button class="tab" id="tabSettings" onclick="switchTab('settings')">全局参数设置</button>
+      </div>
+
+      <!-- TAB 1: 经营大盘 -->
+      <div id="panelOverview">
+        <div class="card">
+          <div class="topbar" style="margin-bottom:14px;">
+            <h2 style="margin:0;">经营财务概览</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <select id="overviewDays" onchange="loadOverview()">
+                <option value="0">累计全部</option>
+                <option value="1">今天（北京时间）</option>
+                <option value="7">近 7 天</option>
+                <option value="30">近 30 天</option>
+              </select>
+              <button class="btn-outline" onclick="exportOrdersCsv()">导出订单对账 CSV</button>
+            </div>
+          </div>
+          <div class="kpi-grid" id="kpiGrid"></div>
+        </div>
+
+        <div class="card">
+          <h2>摊主带货业绩排行榜</h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>排名</th>
+                  <th>摊主称呼</th>
+                  <th>联系手机</th>
+                  <th>推广码</th>
+                  <th>成交单数</th>
+                  <th>带来营收</th>
+                  <th>已分账佣金</th>
+                </tr>
+              </thead>
+              <tbody id="rankingTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: 商品与多档定价 -->
+      <div id="panelProducts" class="hidden">
+        <div class="card">
+          <h2 id="prodFormTitle">新增 / 编辑商品档位（改价立刻生效，无需重新发版小程序）</h2>
+          <input type="hidden" id="prodId" value="" />
+          <div class="row">
+            <div class="field">
+              <label>商品名称</label>
+              <input id="prodTitle" placeholder="如：体验档 · 1元套餐" style="min-width:200px;" />
+            </div>
+            <div class="field">
+              <label>售价（元）</label>
+              <input id="prodPriceYuan" type="number" step="0.01" min="0.01" placeholder="1.00" style="width:110px;min-width:110px;" />
+            </div>
+            <div class="field">
+              <label>权益有效期</label>
+              <select id="prodValidityType" onchange="toggleValidityInputs()">
+                <option value="PERMANENT">永久有效</option>
+                <option value="DAYS">购买后 N 天有效</option>
+                <option value="FIXED_DATE">固定截止日期</option>
+              </select>
+            </div>
+            <div class="field hidden" id="prodDaysWrap">
+              <label>有效天数</label>
+              <input id="prodValidityDays" type="number" min="1" value="7" style="width:100px;min-width:100px;" />
+            </div>
+            <div class="field hidden" id="prodUntilWrap">
+              <label>截止日期 (YYYY-MM-DD)</label>
+              <input id="prodValidityUntil" placeholder="2027-01-05" style="width:150px;" />
+            </div>
+            <div class="field">
+              <label>排序（越小越靠前）</label>
+              <input id="prodSort" type="number" value="10" style="width:90px;min-width:90px;" />
+            </div>
+            <div class="field">
+              <label>状态</label>
+              <select id="prodActive">
+                <option value="true">上架销售</option>
+                <option value="false">下架隐藏</option>
+              </select>
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px;">
+            <div class="field" style="flex:1;min-width:260px;">
+              <label>商品简介（顾客下单页可见）</label>
+              <input id="prodSubtitle" placeholder="一句话说明权益内容" />
+            </div>
+            <button class="btn-primary" onclick="saveProduct()">保存商品</button>
+            <button class="btn-outline" onclick="resetProductForm()">重置为新增</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>当前商品档位列表</h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>档位名称</th>
+                  <th>简介</th>
+                  <th>售价</th>
+                  <th>权益有效期</th>
+                  <th>排序</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="productsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: 空码与摊主管理 -->
+      <div id="panelCodes" class="hidden">
+        <div class="card">
+          <h2>批量生成预制空码（1 摊主 = 1 码，无口令，扫码即永久绑定）</h2>
+          <div class="row">
+            <div class="field">
+              <label>编号前缀</label>
+              <input id="genPrefix" value="A" style="width:90px;min-width:90px;" />
+            </div>
+            <div class="field">
+              <label>生成数量 (1-500)</label>
+              <input id="genCount" type="number" value="10" min="1" max="500" style="width:110px;min-width:110px;" />
+            </div>
+            <div class="field">
+              <label>批次名称（支持中文）</label>
+              <input id="genBatch" placeholder="如 圣诞第一批" />
+            </div>
+            <div class="field">
+              <label>推广码过期日（选填）</label>
+              <input id="genExpiresDate" placeholder="如 2027-01-05，留空永不过期" style="min-width:210px;" />
+            </div>
+            <button class="btn-primary" onclick="generateCodes()">批量生成空码</button>
+            <button class="btn-outline" onclick="exportZip(true)">打包下载当前批次 ZIP</button>
+            <button class="btn-outline" onclick="exportZip(false)">打包下载全部 ZIP</button>
+          </div>
+          <p id="genMsg" style="font-size:13px;color:#15803d;margin:10px 0 0;"></p>
+        </div>
+
+        <div class="card">
+          <h2 id="codesHeading">推广码列表</h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>批次</th>
+                  <th>有效期</th>
+                  <th>状态</th>
+                  <th>绑定摊主（永久锁定）</th>
+                  <th>成交单数</th>
+                  <th>已分账佣金</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="codesTbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span id="codesPagerInfo"></span>
+            <button class="btn-outline btn-sm" onclick="changeCodesPage(-1)">上一页</button>
+            <button class="btn-outline btn-sm" onclick="changeCodesPage(1)">下一页</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>已注册摊主档案</h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>称呼</th>
+                  <th>手机号</th>
+                  <th>专属码</th>
+                  <th>分账接收方状态</th>
+                  <th>成交单数</th>
+                  <th>累计营收</th>
+                  <th>累计已到账佣金</th>
+                </tr>
+              </thead>
+              <tbody id="distTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: 订单与分账日志 -->
+      <div id="panelOrders" class="hidden">
+        <div class="card">
+          <div class="topbar" style="margin-bottom:12px;">
+            <h2 id="ordersHeading" style="margin:0;">订单与自动分账监控</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <select id="filterPayStatus" onchange="ordersPage=0;loadOrders()">
+                <option value="">全部支付状态</option>
+                <option value="PAID">已支付</option>
+                <option value="UNPAID">待支付</option>
+                <option value="CLOSED">已关闭</option>
+              </select>
+              <select id="filterSplitStatus" onchange="ordersPage=0;loadOrders()">
+                <option value="">全部分账状态</option>
+                <option value="SUCCESS">分账成功</option>
+                <option value="PENDING">待分账</option>
+                <option value="PROCESSING">处理中</option>
+                <option value="FAILED_ALL">全部异常(失败+终态)</option>
+                <option value="FAILED">失败(可重试)</option>
+                <option value="FAILED_CLOSED">终态已解冻</option>
+              </select>
+              <input id="filterPromoCode" placeholder="按推广码筛选" style="min-width:130px;" onchange="ordersPage=0;loadOrders()" />
+              <button class="btn-outline btn-sm" onclick="cleanupExpiredOrders()">立即清理过期未付单</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>商户订单号</th>
+                  <th>商品档位</th>
+                  <th>推广码 / 摊主</th>
+                  <th>实付</th>
+                  <th>分账佣金</th>
+                  <th>支付状态</th>
+                  <th>分账状态</th>
+                  <th>人话诊断 / 下次重试</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="ordersTbody"></tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span id="ordersPagerInfo"></span>
+            <button class="btn-outline btn-sm" onclick="changeOrdersPage(-1)">上一页</button>
+            <button class="btn-outline btn-sm" onclick="changeOrdersPage(1)">下一页</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>最近微信分账接口调用日志</h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>商户订单号</th>
+                  <th>分账单号</th>
+                  <th>动作</th>
+                  <th>HTTP</th>
+                  <th>微信响应内容</th>
+                </tr>
+              </thead>
+              <tbody id="logsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 5: 全局参数设置 -->
+      <div id="panelSettings" class="hidden">
+        <div class="card">
+          <h2>全局运行参数（保存后立即生效，无需重启服务器）</h2>
+          <div class="settings-grid">
+            <div class="field">
+              <label>全员统一分账比例（%，上限 30%，支持两位小数）</label>
+              <input id="setCommissionPct" type="number" step="0.01" min="0" max="30" />
+            </div>
+            <div class="field">
+              <label>支付后首次分账延迟（秒，微信要求至少 60 秒）</label>
+              <input id="setSplitDelay" type="number" min="1" />
+            </div>
+            <div class="field">
+              <label>未支付订单超时自动关单（分钟）</label>
+              <input id="setOrderExpire" type="number" min="5" />
+            </div>
+            <div class="field">
+              <label>允许摊主扫自己码自购返佣</label>
+              <select id="setAllowSelf">
+                <option value="false">禁止（生产推荐）</option>
+                <option value="true">允许（仅单机测试）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>老板联系微信号（展示在摊主工作台）</label>
+              <input id="setSupportWechat" />
+            </div>
+            <div class="field">
+              <label>老板联系电话（展示在摊主工作台）</label>
+              <input id="setSupportPhone" />
+            </div>
+            <div class="field">
+              <label>微信订阅消息模板 ID（摊主实时成交通知）</label>
+              <input id="setSubTemplate" placeholder="在小程序后台订阅消息申请后填入" />
+            </div>
+            <div class="field">
+              <label>订阅消息字段映射（商品,实付,佣金,单号）</label>
+              <input id="setSubFields" placeholder="thing1,amount2,amount3,character_string4" />
+            </div>
+            <div class="field">
+              <label>微信小程序「发货信息管理」自动报备</label>
+              <select id="setShippingUpload">
+                <option value="false">关闭</option>
+                <option value="true">开启（防交易保障压款）</option>
+              </select>
+            </div>
+          </div>
+          <div style="margin-top:18px;">
+            <button class="btn-primary" onclick="saveSettings()">保存全局配置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="qrModal" class="qr-modal hidden" onclick="closeQrModal()">
+    <div class="qr-modal-card" onclick="event.stopPropagation()">
+      <h3 id="qrTitle" style="margin:0;"></h3>
+      <img id="qrImg" src="" alt="QR" />
+      <div id="qrUrlText" class="mono" style="color:#6b7280;word-break:break-all;margin-bottom:12px;"></div>
+      <button class="btn-primary" onclick="closeQrModal()">关闭</button>
+    </div>
+  </div>
+
+  <script>
+    let adminToken = localStorage.getItem('wx_dist_admin_token') || '';
+    let mockMode = false;
+    let lastQrObjectUrl = '';
+    let codesPage = 0, codesTotal = 0;
+    let ordersPage = 0, ordersTotal = 0;
+    const PAGE_SIZE = 50;
+    let productsCache = [];
+
+    function escapeHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast ' + (isError ? 'toast-err' : 'toast-ok');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    function fenToYuan(fen) {
+      return '¥' + ((Number(fen) || 0) / 100).toFixed(2);
+    }
+
+    function renderEnvInfo(meta) {
+      mockMode = !!meta.mock_mode;
+      const badgeClass = mockMode ? 'badge-amber' : 'badge-green';
+      const badgeText = mockMode ? 'MOCK 联调模式' : '生产实盘模式';
+      const rt = meta.runtime || {};
+      document.getElementById('envInfo').innerHTML =
+        `模式: <span class="badge ${badgeClass}">${badgeText}</span>` +
+        ` &nbsp;|&nbsp; 域名: <span class="mono">${escapeHtml(meta.public_base_url)}</span>` +
+        ` &nbsp;|&nbsp; 统一分账比例: <b>${escapeHtml(meta.commission_rate_percent)}%</b>` +
+        ` &nbsp;|&nbsp; 分账延迟: <b>${escapeHtml(rt.split_delay_seconds || 65)}秒</b>` +
+        ` &nbsp;|&nbsp; 自购返佣: <b>${rt.allow_self_purchase_split ? '允许' : '禁止'}</b>`;
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+      if (adminToken) headers['X-Admin-Token'] = adminToken;
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        logout();
+        throw new Error(data.detail || '未登录或会话已过期');
+      }
+      if (!res.ok) throw new Error(data.detail || `请求失败(${res.status})`);
+      return data;
+    }
+
+    async function fetchAuthorizedBlob(path) {
+      const res = await fetch(path, { headers: { 'X-Admin-Token': adminToken } });
+      if (res.status === 401) {
+        logout();
+        throw new Error('管理员会话已过期，请重新登录');
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || `下载失败(${res.status})`);
+      }
+      return res.blob();
+    }
+
+    async function login() {
+      const password = document.getElementById('adminPassword').value;
+      document.getElementById('loginErr').textContent = '';
+      try {
+        const res = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password }) });
+        adminToken = res.token;
+        localStorage.setItem('wx_dist_admin_token', adminToken);
+        renderEnvInfo(res);
+        await showMain();
+      } catch (e) {
+        document.getElementById('loginErr').textContent = e.message;
+      }
+    }
+
+    function logout() {
+      adminToken = '';
+      localStorage.removeItem('wx_dist_admin_token');
+      document.getElementById('mainView').classList.add('hidden');
+      document.getElementById('loginView').classList.remove('hidden');
+    }
+
+    async function showMain() {
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('mainView').classList.remove('hidden');
+      await refreshAll();
+    }
+
+    function switchTab(tab) {
+      const all = ['overview', 'products', 'codes', 'orders', 'settings'];
+      all.forEach(t => {
+        const cap = t.charAt(0).toUpperCase() + t.slice(1);
+        document.getElementById('tab' + cap).classList.toggle('active', t === tab);
+        document.getElementById('panel' + cap).classList.toggle('hidden', t !== tab);
+      });
+    }
+
+    function statusBadge(st) {
+      const map = {
+        UNBOUND: ['badge-gray', '未绑定'],
+        BOUND: ['badge-green', '已绑定'],
+        DISABLED: ['badge-red', '已停用'],
+        UNPAID: ['badge-gray', '待支付'],
+        PAID: ['badge-green', '已支付'],
+        CLOSED: ['badge-red', '已关闭'],
+        REFUNDED: ['badge-gray', '已退款'],
+        NONE: ['badge-gray', '不分账'],
+        PENDING: ['badge-amber', '待分账'],
+        PROCESSING: ['badge-amber', '分账处理中'],
+        UNFREEZING: ['badge-amber', '解冻确认中'],
+        SUCCESS: ['badge-green', '分账成功'],
+        FAILED: ['badge-red', '分账失败'],
+        FAILED_CLOSED: ['badge-red', '终态已解冻'],
+        UNFREEZED: ['badge-gray', '已解冻'],
+      };
+      const [cls, text] = map[st] || ['badge-gray', st];
+      return `<span class="badge ${cls}">${escapeHtml(text)}</span>`;
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([loadOverview(), loadProducts(), loadCodes(), loadDistributors(), loadOrders(), loadSettings()]);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    // ---- TAB 1: 大盘 ----
+    async function loadOverview() {
+      const days = document.getElementById('overviewDays').value;
+      const res = await api(`/api/admin/overview?days=${encodeURIComponent(days)}`);
+      const s = res.summary;
+      const hasFailed = Number(s.split_failed_orders) > 0;
+      document.getElementById('kpiGrid').innerHTML = `
+        <div class="kpi"><div class="kpi-label">已付总营收</div><div class="kpi-val">${fenToYuan(s.gross_fen)}</div></div>
+        <div class="kpi"><div class="kpi-label">已分账给摊主</div><div class="kpi-val" style="color:#07c160;">${fenToYuan(s.split_settled_fen)}</div></div>
+        <div class="kpi"><div class="kpi-label">待分账金额</div><div class="kpi-val" style="color:#b45309;">${fenToYuan(s.split_pending_fen)}</div></div>
+        <div class="kpi" style="${hasFailed ? 'border-color:#fca5a5;background:#fef2f2;cursor:pointer;' : ''}" ${hasFailed ? 'onclick="jumpToFailedOrders()"' : ''}>
+          <div class="kpi-label">分账异常单（待处理）</div>
+          <div class="kpi-val" style="color:${hasFailed ? '#dc2626' : '#111827'};">${escapeHtml(s.split_failed_orders)} 单${hasFailed ? ' · ' + fenToYuan(s.split_failed_fen) : ''}</div>
+        </div>
+        <div class="kpi"><div class="kpi-label">预估微信手续费(0.6%)</div><div class="kpi-val">${fenToYuan(s.est_wx_fee_fen)}</div></div>
+        <div class="kpi"><div class="kpi-label">老板预估净收入</div><div class="kpi-val" style="color:#111827;">${fenToYuan(s.est_net_fen)}</div></div>
+        <div class="kpi"><div class="kpi-label">成交单 / 已绑码</div><div class="kpi-val">${escapeHtml(s.paid_orders)}单 / ${escapeHtml(s.bound_codes)}码</div></div>
+      `;
+      document.getElementById('rankingTbody').innerHTML = (res.ranking || []).map((r, i) => `
+        <tr>
+          <td><b>#${i + 1}</b></td>
+          <td>${escapeHtml(r.display_name)}</td>
+          <td class="mono">${escapeHtml(r.phone || '-')}</td>
+          <td class="mono">${escapeHtml(r.promo_code || '-')}</td>
+          <td>${escapeHtml(r.order_count)}</td>
+          <td><b>${fenToYuan(r.gmv_fen)}</b></td>
+          <td style="color:#07c160;font-weight:700;">${fenToYuan(r.settled_commission_fen)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:24px;">暂无成交数据</td></tr>';
+    }
+
+    function jumpToFailedOrders() {
+      switchTab('orders');
+      document.getElementById('filterSplitStatus').value = 'FAILED_ALL';
+      ordersPage = 0;
+      loadOrders().catch(e => showToast(e.message, true));
+    }
+
+    async function exportOrdersCsv() {
+      try {
+        const days = document.getElementById('overviewDays').value || '0';
+        const blob = await fetchAuthorizedBlob(`/api/admin/orders/export-csv?days=${encodeURIComponent(days)}`);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `orders_reconcile_${days}d.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast('对账单 CSV 已开始下载');
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    // ---- TAB 2: 商品 ----
+    function toggleValidityInputs() {
+      const vt = document.getElementById('prodValidityType').value;
+      document.getElementById('prodDaysWrap').classList.toggle('hidden', vt !== 'DAYS');
+      document.getElementById('prodUntilWrap').classList.toggle('hidden', vt !== 'FIXED_DATE');
+    }
+
+    function resetProductForm() {
+      document.getElementById('prodId').value = '';
+      document.getElementById('prodFormTitle').textContent = '新增商品档位';
+      document.getElementById('prodTitle').value = '';
+      document.getElementById('prodSubtitle').value = '';
+      document.getElementById('prodPriceYuan').value = '';
+      document.getElementById('prodValidityType').value = 'PERMANENT';
+      document.getElementById('prodValidityDays').value = '7';
+      document.getElementById('prodValidityUntil').value = '';
+      document.getElementById('prodSort').value = '10';
+      document.getElementById('prodActive').value = 'true';
+      toggleValidityInputs();
+    }
+
+    async function loadProducts() {
+      const res = await api('/api/admin/products');
+      productsCache = res.items || [];
+      document.getElementById('productsTbody').innerHTML = productsCache.map(p => `
+        <tr>
+          <td class="mono">${escapeHtml(p.id)}</td>
+          <td><b>${escapeHtml(p.title)}</b></td>
+          <td style="max-width:260px;color:#6b7280;">${escapeHtml(p.subtitle)}</td>
+          <td><b>¥${escapeHtml(p.price_yuan)}</b></td>
+          <td>${escapeHtml(p.validity_label)}</td>
+          <td>${escapeHtml(p.sort_order)}</td>
+          <td><span class="badge ${p.is_active ? 'badge-green' : 'badge-gray'}">${p.is_active ? '上架中' : '已下架'}</span></td>
+          <td><button class="btn-outline btn-sm" data-act="edit-prod" data-id="${escapeHtml(p.id)}">编辑</button></td>
+        </tr>
+      `).join('');
+    }
+
+    document.getElementById('productsTbody').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-act="edit-prod"]');
+      if (!btn) return;
+      const p = productsCache.find(x => String(x.id) === String(btn.dataset.id));
+      if (!p) return;
+      document.getElementById('prodId').value = p.id;
+      document.getElementById('prodFormTitle').textContent = `编辑商品档位 #${p.id}`;
+      document.getElementById('prodTitle').value = p.title;
+      document.getElementById('prodSubtitle').value = p.subtitle;
+      document.getElementById('prodPriceYuan').value = p.price_yuan;
+      document.getElementById('prodValidityType').value = p.validity_type;
+      document.getElementById('prodValidityDays').value = p.validity_days || 7;
+      document.getElementById('prodValidityUntil').value = p.validity_until || '';
+      document.getElementById('prodSort').value = p.sort_order;
+      document.getElementById('prodActive').value = p.is_active ? 'true' : 'false';
+      toggleValidityInputs();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    async function saveProduct() {
+      try {
+        const id = document.getElementById('prodId').value.trim();
+        const rawPrice = document.getElementById('prodPriceYuan').value.trim();
+        const priceFen = Math.round(Number(rawPrice) * 100);
+        if (!rawPrice || Number.isNaN(priceFen) || priceFen < 1) {
+          showToast('请填写正确的售价（至少 0.01 元）', true);
+          return;
+        }
+        const rawSort = document.getElementById('prodSort').value.trim();
+        const sortOrder = rawSort === '' ? 100 : Number(rawSort);
+        if (Number.isNaN(sortOrder) || sortOrder < 0) {
+          showToast('排序必须为 >= 0 的整数', true);
+          return;
+        }
+        const validityType = document.getElementById('prodValidityType').value;
+        const rawDays = document.getElementById('prodValidityDays').value.trim();
+        const validityDays = rawDays === '' ? 0 : Number(rawDays);
+        const validityUntil = document.getElementById('prodValidityUntil').value.trim();
+        if (validityType === 'DAYS' && (Number.isNaN(validityDays) || validityDays < 1)) {
+          showToast('有效天数必须 >= 1', true);
+          return;
+        }
+        if (validityType === 'FIXED_DATE' && !/^\d{4}-\d{2}-\d{2}$/.test(validityUntil)) {
+          showToast('请填写正确的截止日期（YYYY-MM-DD）', true);
+          return;
+        }
+        const payload = {
+          title: document.getElementById('prodTitle').value.trim(),
+          subtitle: document.getElementById('prodSubtitle').value.trim(),
+          price_fen: priceFen,
+          validity_type: validityType,
+          validity_days: validityType === 'DAYS' ? validityDays : 0,
+          validity_until: validityType === 'FIXED_DATE' ? validityUntil : '',
+          sort_order: sortOrder,
+          is_active: document.getElementById('prodActive').value === 'true',
+        };
+        if (id) {
+          await api(`/api/admin/products/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+          showToast('商品档位已更新');
+        } else {
+          await api('/api/admin/products', { method: 'POST', body: JSON.stringify(payload) });
+          showToast('商品档位已新增');
+        }
+        resetProductForm();
+        await loadProducts();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    // ---- TAB 3: 空码与摊主 ----
+    async function loadCodes() {
+      const offset = codesPage * PAGE_SIZE;
+      const res = await api(`/api/admin/codes?limit=${PAGE_SIZE}&offset=${offset}`);
+      codesTotal = res.total;
+      document.getElementById('codesHeading').textContent = `推广码列表（共 ${res.total} 个）`;
+      document.getElementById('codesPagerInfo').textContent = `第 ${codesPage + 1} 页 / 共 ${Math.max(1, Math.ceil(res.total / PAGE_SIZE))} 页`;
+      document.getElementById('codesTbody').innerHTML = res.items.map(c => {
+        const distHtml = c.display_name
+          ? `${escapeHtml(c.display_name)}<br/><span class="mono" style="color:#6b7280">${escapeHtml((c.distributor_openid || '').slice(-10))}</span>`
+          : '-';
+        const expText = c.expires_at ? (c.is_expired ? '已过期' : c.expires_at.slice(0, 10)) : '长期有效';
+        return `
+        <tr>
+          <td class="mono"><b>${escapeHtml(c.label || c.code)}</b><br/><span style="color:#9ca3af">${escapeHtml(c.code)}</span></td>
+          <td>${escapeHtml(c.batch_name || '-')}</td>
+          <td class="mono">${escapeHtml(expText)}</td>
+          <td>${statusBadge(c.status)}</td>
+          <td>${distHtml}</td>
+          <td>${escapeHtml(c.paid_orders)}</td>
+          <td><b>${fenToYuan(c.settled_commission_fen)}</b></td>
+          <td style="white-space:nowrap;">
+            <button class="btn-outline btn-sm" data-act="preview" data-code="${escapeHtml(c.code)}" data-label="${escapeHtml(c.label || c.code)}" data-url="${escapeHtml(c.qr_url)}">看码</button>
+            ${c.status !== 'DISABLED'
+              ? `<button class="btn-outline btn-sm" data-act="status" data-code="${escapeHtml(c.code)}" data-status="DISABLE">停用</button>`
+              : `<button class="btn-outline btn-sm" data-act="status" data-code="${escapeHtml(c.code)}" data-status="ENABLE">启用</button>`}
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="8" style="text-align:center;color:#9ca3af;padding:24px;">暂无空码，请先批量生成</td></tr>';
+    }
+
+    function changeCodesPage(delta) {
+      const maxPage = Math.max(0, Math.ceil(codesTotal / PAGE_SIZE) - 1);
+      const next = Math.min(maxPage, Math.max(0, codesPage + delta));
+      if (next !== codesPage) {
+        codesPage = next;
+        loadCodes().catch(e => showToast(e.message, true));
+      }
+    }
+
+    async function loadDistributors() {
+      const res = await api('/api/admin/distributors');
+      document.getElementById('distTbody').innerHTML = (res.items || []).map(d => `
+        <tr>
+          <td><b>${escapeHtml(d.display_name)}</b><br/><span class="mono" style="color:#6b7280">${escapeHtml(d.openid.slice(-10))}</span></td>
+          <td class="mono">${escapeHtml(d.phone || '-')}</td>
+          <td class="mono">${escapeHtml(d.promo_code || '-')}</td>
+          <td><span class="badge ${d.receiver_added ? 'badge-green' : 'badge-red'}">${d.receiver_added ? '已加微信分账名单' : '未添加'}</span></td>
+          <td>${escapeHtml(d.paid_orders)}</td>
+          <td>${fenToYuan(d.gmv_fen)}</td>
+          <td style="color:#07c160;font-weight:700;">${fenToYuan(d.settled_commission_fen)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:24px;">暂无摊主绑定</td></tr>';
+    }
+
+    document.getElementById('codesTbody').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-act]');
+      if (!btn) return;
+      try {
+        if (btn.dataset.act === 'preview') await previewQr(btn.dataset.code, btn.dataset.label || btn.dataset.code, btn.dataset.url);
+        else if (btn.dataset.act === 'status') await changeCodeStatus(btn.dataset.code, btn.dataset.status);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+
+    async function generateCodes() {
+      try {
+        const count = Number(document.getElementById('genCount').value) || 10;
+        const prefix = document.getElementById('genPrefix').value.trim() || 'A';
+        const batch_name = document.getElementById('genBatch').value.trim();
+        const expires_date = document.getElementById('genExpiresDate').value.trim();
+        const res = await api('/api/admin/codes/generate', {
+          method: 'POST',
+          body: JSON.stringify({ count, prefix, batch_name, expires_date }),
+        });
+        document.getElementById('genMsg').textContent = `成功生成 ${res.count} 个空码（批次：${res.batch_name}）`;
+        document.getElementById('genBatch').value = res.batch_name;
+        codesPage = 0;
+        showToast(`已生成 ${res.count} 个空码`);
+        await loadCodes();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function exportZip(currentBatchOnly) {
+      try {
+        const batch = document.getElementById('genBatch').value.trim();
+        if (currentBatchOnly && !batch) {
+          showToast('请先在“批次名称”输入框填写要导出的批次名', true);
+          return;
+        }
+        const qs = currentBatchOnly ? ('?batch_name=' + encodeURIComponent(batch)) : '';
+        const blob = await fetchAuthorizedBlob('/api/admin/codes/export-zip' + qs);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `promo_qrcodes_${currentBatchOnly ? batch : 'all'}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast('二维码压缩包已开始下载');
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    async function previewQr(code, label, url) {
+      const blob = await fetchAuthorizedBlob(`/api/admin/codes/${encodeURIComponent(code)}/qr.png`);
+      if (lastQrObjectUrl) URL.revokeObjectURL(lastQrObjectUrl);
+      lastQrObjectUrl = URL.createObjectURL(blob);
+      document.getElementById('qrTitle').textContent = '空码编号：' + label;
+      document.getElementById('qrImg').src = lastQrObjectUrl;
+      document.getElementById('qrUrlText').textContent = url;
+      document.getElementById('qrModal').classList.remove('hidden');
+    }
+
+    function closeQrModal() {
+      document.getElementById('qrModal').classList.add('hidden');
+    }
+
+    async function changeCodeStatus(code, action) {
+      if (!confirm(`确认对 ${code} 执行 ${action} 吗？`)) return;
+      await api(`/api/admin/codes/${encodeURIComponent(code)}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      showToast(`已对 ${code} 执行 ${action}`);
+      await loadCodes();
+    }
+
+    // ---- TAB 4: 订单与分账 ----
+    async function loadOrders() {
+      const offset = ordersPage * PAGE_SIZE;
+      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      const ps = document.getElementById('filterPayStatus').value;
+      const ss = document.getElementById('filterSplitStatus').value;
+      const pc = document.getElementById('filterPromoCode').value.trim();
+      if (ps) qs.set('pay_status', ps);
+      if (ss) qs.set('split_status', ss);
+      if (pc) qs.set('promo_code', pc);
+
+      const res = await api('/api/admin/orders?' + qs.toString());
+      ordersTotal = res.total;
+      document.getElementById('ordersHeading').textContent = `订单与自动分账监控（共 ${res.total} 笔）`;
+      document.getElementById('ordersPagerInfo').textContent = `第 ${ordersPage + 1} 页 / 共 ${Math.max(1, Math.ceil(res.total / PAGE_SIZE))} 页`;
+
+      document.getElementById('ordersTbody').innerHTML = res.items.map(o => {
+        const canRetry = o.pay_status === 'PAID' && o.profit_sharing_enabled && !['SUCCESS', 'UNFREEZED', 'FAILED_CLOSED'].includes(o.split_status);
+        const failInfo = o.split_fail_readable || o.split_fail_reason || (o.next_split_at_cn ? '下次尝试: ' + o.next_split_at_cn : '-');
+        const distName = o.distributor_name || (o.distributor_openid ? o.distributor_openid.slice(-10) : '-');
+        return `
+        <tr>
+          <td class="mono">${escapeHtml(o.out_trade_no)}<br/><span style="color:#9ca3af">${escapeHtml(o.created_at_cn || o.created_at)}</span></td>
+          <td>${escapeHtml(o.product_title)}</td>
+          <td><span class="mono">${escapeHtml(o.promo_code || '-')}</span><br/><span style="color:#6b7280">${escapeHtml(distName)}</span></td>
+          <td>${fenToYuan(o.amount_fen)}</td>
+          <td><b>${fenToYuan(o.commission_fen)}</b></td>
+          <td>${statusBadge(o.pay_status)}</td>
+          <td>${statusBadge(o.split_status)}</td>
+          <td style="max-width:240px;word-break:break-all;font-size:12px;color:#6b7280;">${escapeHtml(failInfo)}</td>
+          <td style="white-space:nowrap;">
+            ${canRetry ? `<button class="btn-primary btn-sm" data-act="retry" data-order="${escapeHtml(o.out_trade_no)}">立即分账/重试</button>` : ''}
+            ${(mockMode && o.pay_status === 'UNPAID') ? `<button class="btn-outline btn-sm" data-act="mockpay" data-order="${escapeHtml(o.out_trade_no)}">模拟付款</button>` : ''}
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="9" style="text-align:center;color:#9ca3af;padding:24px;">暂无订单</td></tr>';
+
+      document.getElementById('logsTbody').innerHTML = (res.logs || []).map(l => `
+        <tr>
+          <td class="mono">${escapeHtml(l.created_at_cn || l.created_at)}</td>
+          <td class="mono">${escapeHtml(l.out_trade_no)}</td>
+          <td class="mono">${escapeHtml(l.out_order_no)}</td>
+          <td><span class="badge badge-gray">${escapeHtml(l.action)}</span></td>
+          <td class="mono">${escapeHtml(l.http_status)}</td>
+          <td><div class="log-body mono">${escapeHtml(l.response_body)}</div></td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" style="text-align:center;color:#9ca3af;padding:24px;">暂无分账日志</td></tr>';
+    }
+
+    function changeOrdersPage(delta) {
+      const maxPage = Math.max(0, Math.ceil(ordersTotal / PAGE_SIZE) - 1);
+      const next = Math.min(maxPage, Math.max(0, ordersPage + delta));
+      if (next !== ordersPage) {
+        ordersPage = next;
+        loadOrders().catch(e => showToast(e.message, true));
+      }
+    }
+
+    document.getElementById('ordersTbody').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-act]');
+      if (!btn) return;
+      try {
+        if (btn.dataset.act === 'retry') {
+          const res = await api(`/api/admin/orders/${encodeURIComponent(btn.dataset.order)}/retry-split`, { method: 'POST' });
+          showToast('分账结果：' + (res.split_status || res.reason || '已处理'), !res.ok);
+          await loadOrders();
+        } else if (btn.dataset.act === 'mockpay') {
+          const res = await api(`/api/mock/pay-success/${encodeURIComponent(btn.dataset.order)}?trigger_split_now=true`, { method: 'POST' });
+          showToast('模拟付款成功：' + ((res.split_result && res.split_result.split_status) || '已完成'));
+          await refreshAll();
+        }
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+
+    async function cleanupExpiredOrders() {
+      try {
+        const res = await api('/api/admin/orders/cleanup-expired', { method: 'POST' });
+        showToast(`已处理 ${res.actions.length} 笔超时未支付订单`);
+        await loadOrders();
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    // ---- TAB 5: 全局配置 ----
+    async function loadSettings() {
+      const res = await api('/api/admin/settings');
+      const s = res.settings;
+      // F30 修复：保留 2 位小数精度，2999 bps 准确回显为 29.99，绝不静默四舍五入成 30.0
+      document.getElementById('setCommissionPct').value = (s.commission_bps / 100).toFixed(2);
+      document.getElementById('setSplitDelay').value = s.split_delay_seconds;
+      document.getElementById('setOrderExpire').value = s.order_expire_minutes;
+      document.getElementById('setAllowSelf').value = s.allow_self_purchase_split ? 'true' : 'false';
+      document.getElementById('setSupportWechat').value = s.support_wechat || '';
+      document.getElementById('setSupportPhone').value = s.support_phone || '';
+      document.getElementById('setSubTemplate').value = s.wx_subscribe_template_id || '';
+      document.getElementById('setSubFields').value = s.wx_subscribe_fields || 'thing1,amount2,amount3,character_string4';
+      document.getElementById('setShippingUpload').value = s.enable_wx_shipping_upload ? 'true' : 'false';
+    }
+
+    async function saveSettings() {
+      try {
+        const rawPct = document.getElementById('setCommissionPct').value.trim();
+        const bps = Math.round(Number(rawPct) * 100);
+        if (!rawPct || Number.isNaN(bps) || bps < 0 || bps > 3000) {
+          showToast('分账比例必须为 0 ~ 30 之间的有效数字', true);
+          return;
+        }
+        const rawDelay = document.getElementById('setSplitDelay').value.trim();
+        const splitDelay = Number(rawDelay);
+        if (!rawDelay || Number.isNaN(splitDelay) || splitDelay < 1) {
+          showToast('分账延迟必须为 >= 1 的整数秒', true);
+          return;
+        }
+        const rawExp = document.getElementById('setOrderExpire').value.trim();
+        const orderExpire = Number(rawExp);
+        if (!rawExp || Number.isNaN(orderExpire) || orderExpire < 5) {
+          showToast('未支付关单时间必须为 >= 5 分钟', true);
+          return;
+        }
+        await api('/api/admin/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            commission_bps: bps,
+            split_delay_seconds: splitDelay,
+            order_expire_minutes: orderExpire,
+            allow_self_purchase_split: document.getElementById('setAllowSelf').value === 'true',
+            support_wechat: document.getElementById('setSupportWechat').value.trim(),
+            support_phone: document.getElementById('setSupportPhone').value.trim(),
+            wx_subscribe_template_id: document.getElementById('setSubTemplate').value.trim(),
+            wx_subscribe_fields: document.getElementById('setSubFields').value.trim() || 'thing1,amount2,amount3,character_string4',
+            enable_wx_shipping_upload: document.getElementById('setShippingUpload').value === 'true',
+          }),
+        });
+        const meta = await api('/api/admin/me');
+        renderEnvInfo(meta);
+        showToast('全局配置已保存并立即生效');
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    }
+
+    if (adminToken) {
+      api('/api/admin/me').then(meta => {
+        renderEnvInfo(meta);
+        return showMain();
+      }).catch(() => logout());
+    }
+  </script>
+</body>
+</html>

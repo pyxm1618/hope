@@ -1,0 +1,81 @@
+<view class="container">
+  <view class="card">
+    <view class="header">
+      <text class="tag tag-amber">全新未绑定推广码</text>
+      <view class="code-big">{{label || code}}</view>
+      <view class="muted">
+        绑定后，此二维码将<text style="color:#111827;font-weight:700;">永久锁定</text>归属于您当前微信账号（每个微信号仅绑定 1 个码，绑定后不可解绑）。他人扫码下单付款后，系统自动将 <text style="color:#07c160;font-weight:700;">{{commissionRate}}%</text> 佣金划入您的微信零钱。
+      </view>
+    </view>
+
+    <view class="form-item">
+      <view class="label">您的称呼 / 摊位名（选填，方便记账）</view>
+      <input
+        class="input"
+        placeholder="如：王哥鲜花摊"
+        value="{{displayName}}"
+        bindinput="onInputName"
+      />
+    </view>
+
+    <view class="form-item">
+      <view class="label">联系手机号（选填，方便异常时联系）</view>
+      <input
+        class="input"
+        type="number"
+        placeholder="请输入手机号"
+        value="{{phone}}"
+        bindinput="onInputPhone"
+      />
+    </view>
+
+    <view class="form-item">
+      <view class="label">微信实名姓名（选填，填写则会校验实名一致性）</view>
+      <input
+        class="input"
+        placeholder="留空则直接分账到当前微信零钱"
+        value="{{realName}}"
+        bindinput="onInputRealName"
+      />
+    </view>
+
+    <view class="auth-box" bindtap="toggleAgreeTerms">
+      <view class="checkbox {{agreedTerms ? 'checkbox-checked' : ''}}">
+        <text wx:if="{{agreedTerms}}">✓</text>
+      </view>
+      <view class="auth-text">
+        我已阅读并同意<text style="font-weight:700;color:#111827;">《分销合作与微信自动收款授权说明》</text>：授权平台将我的微信账号添加为微信支付分账接收方，用于自动接收每笔 {{commissionRate}}% 的推广佣金（付款后{{splitDelayLabel}}自动划入微信零钱）。
+      </view>
+    </view>
+
+    <view class="err" wx:if="{{errorMsg}}">{{errorMsg}}</view>
+
+    <button
+      class="btn-primary"
+      loading="{{submitting}}"
+      disabled="{{submitting || !canBind || !agreedTerms}}"
+      bindtap="handleBind"
+    >
+      确认永久绑定并开通自动收款
+    </button>
+  </view>
+
+  <!-- F18 修复：绑定页独立隐私授权弹窗（收集称呼/手机号/实名前必须同意） -->
+  <view class="privacy-mask" wx:if="{{showPrivacyModal}}">
+    <view class="privacy-card">
+      <view class="privacy-title">用户隐私保护提示</view>
+      <view class="privacy-desc">
+        绑定推广码及提交联系方式/实名信息前，请先阅读并同意
+        <text class="privacy-link" bindtap="openPrivacyContract">{{privacyContractName}}</text>。
+      </view>
+      <view class="privacy-actions">
+        <button class="btn-outline flex-btn" bindtap="handleDisagreePrivacy">暂不同意</button>
+        <button
+          class="btn-primary flex-btn"
+          open-type="agreePrivacyAuthorization"
+          bindagreeprivacyauthorization="handleAgreePrivacy"
+        >同意并继续</button>
+      </view>
+    </view>
+  </view>
+</view>
