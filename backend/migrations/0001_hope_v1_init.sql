@@ -1,4 +1,4 @@
--- HOPE V1 PostgreSQL schema (compatible with PostgreSQL 14-18)
+-- HOPE V1 PostgreSQL schema (compatible with PostgreSQL 14-18; production target PostgreSQL 18)
 -- Business timezone: Asia/Shanghai
 -- Money: integer fen; Instants: timestamptz; Unlock date: date
 
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 CREATE TABLE IF NOT EXISTS users (
     id BIGSERIAL PRIMARY KEY,
-    env_mode TEXT NOT NULL, -- mock | live
+    env_mode TEXT NOT NULL CHECK (env_mode IN ('mock', 'live')),
     appid TEXT NOT NULL,
     openid TEXT NOT NULL,
     display_alias TEXT NOT NULL DEFAULT '',
@@ -97,14 +97,14 @@ CREATE TABLE IF NOT EXISTS orders (
     distributor_openid TEXT NOT NULL DEFAULT '',
     receiver_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     pricing_version TEXT NOT NULL DEFAULT 'HOPE_V1_2026',
-    commission_rule_version TEXT NOT NULL DEFAULT 'NONE', -- FIXED_300_V1 | NONE
+    commission_rule_version TEXT NOT NULL DEFAULT 'NONE' CHECK (commission_rule_version IN ('NONE', 'FIXED_300_V1')),
     after_sales_terms_version TEXT NOT NULL,
     after_sales_agreed_at TIMESTAMPTZ NOT NULL,
     seat_count SMALLINT NOT NULL CHECK (seat_count BETWEEN 2 AND 6),
     quantity SMALLINT NOT NULL DEFAULT 1 CHECK (quantity = 1),
-    amount_fen INTEGER NOT NULL CHECK (amount_fen IN (1000, 1500, 2000, 2500, 3000)),
+    amount_fen INTEGER NOT NULL,
     payer_total_fen INTEGER NULL,
-    currency TEXT NOT NULL DEFAULT 'CNY',
+    currency TEXT NOT NULL DEFAULT 'CNY' CHECK (currency = 'CNY'),
     commission_fen INTEGER NOT NULL DEFAULT 0 CHECK (commission_fen IN (0, 300)),
     profit_sharing_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     payment_channel TEXT NOT NULL DEFAULT 'h5',
@@ -121,8 +121,43 @@ CREATE TABLE IF NOT EXISTS orders (
     pay_params_json JSONB NULL,
     prepay_error TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    -- Enforce exact tier pricing formula: 1000 + 500 * (seat_count - 2)
+    CONSTRAINT ck_orders_pricing_formula CHECK (amount_fen = 1000 + 500 * (seat_count - 2)),
+    -- Enforce commission, rule version, entry source, profit_sharing flag & attribution snapshot consistency
+    CONSTRAINT ck_orders_commission_invariants CHECK (
+        (
+            commission_fen = 0
+            AND commission_rule_version = 'NONE'
+            AND profit_sharing_enabled = FALSE
+        )
+        OR (
+            commission_fen = 300
+            AND commission_rule_version = 'FIXED_300_V1'
+            AND profit_sharing_enabled = TRUE
+            AND entry_source = 'DIRECT_SCAN'
+            AND promo_entitlement_id IS NOT NULL
+            AND distributor_id IS NOT NULL
+            AND distributor_openid <> ''
+            AND receiver_snapshot_json <> '{}'::jsonb
+        )
+    ),
+    -- PAID orders must carry full payment evidence
+    CONSTRAINT ck_orders_paid_evidence CHECK (
+        pay_status <> 'PAID'
+        OR (
+            transaction_id IS NOT NULL
+            AND transaction_id <> ''
+            AND paid_at IS NOT NULL
+            AND write_deadline_at IS NOT NULL
+        )
+    )
 );
+
+-- Link promo_entitlements order references via deferred/standard foreign keys
+ALTER TABLE promo_entitlements
+    ADD CONSTRAINT fk_promo_entitlements_locked_order FOREIGN KEY (locked_order_id) REFERENCES orders(id),
+    ADD CONSTRAINT fk_promo_entitlements_consumed_order FOREIGN KEY (consumed_order_id) REFERENCES orders(id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_buyer_checkout_intent
     ON orders (buyer_user_id, checkout_intent);
@@ -149,9 +184,9 @@ CREATE TABLE IF NOT EXISTS profit_sharing_intents (
     transaction_id TEXT NOT NULL,
     out_order_no TEXT NOT NULL UNIQUE,
     unfreeze_out_order_no TEXT NULL UNIQUE,
-    rule_version TEXT NOT NULL DEFAULT 'FIXED_300_V1',
-    receiver_type TEXT NOT NULL DEFAULT 'PERSONAL_OPENID',
-    receiver_openid TEXT NOT NULL,
+    rule_version TEXT NOT NULL DEFAULT 'FIXED_300_V1' CHECK (rule_version = 'FIXED_300_V1'),
+    receiver_type TEXT NOT NULL DEFAULT 'PERSONAL_OPENID' CHECK (receiver_type = 'PERSONAL_OPENID'),
+    receiver_openid TEXT NOT NULL CHECK (receiver_openid <> ''),
     amount_fen INTEGER NOT NULL CHECK (amount_fen = 300),
     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (
         status IN ('PENDING', 'PAUSED', 'PROCESSING', 'SUCCESS', 'FAILED', 'UNFREEZING', 'UNFROZEN', 'CANCELLED', 'MANUAL_REVIEW')
@@ -166,7 +201,12 @@ CREATE TABLE IF NOT EXISTS profit_sharing_intents (
     actual_arrival_at TIMESTAMPTZ NULL,
     last_error TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    -- SUCCESS strictly requires receiver detail evidence
+    CONSTRAINT ck_psi_success_evidence CHECK (
+        status <> 'SUCCESS'
+        OR (receiver_success_at IS NOT NULL AND wx_detail_id <> '')
+    )
 );
 
 CREATE TABLE IF NOT EXISTS profit_sharing_logs (
@@ -213,8 +253,8 @@ CREATE TABLE IF NOT EXISTS refunds (
     requested_fen INTEGER NOT NULL CHECK (requested_fen > 0),
     actual_refund_fen INTEGER NULL,
     split_already_succeeded BOOLEAN NOT NULL DEFAULT FALSE,
-    company_absorbed_commission_fen INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'PROCESSING' CHECK (
+    company_absorbed_commission_fen INTEGER NOT NULL DEFAULT 0 CHECK (company_absorbed_commission_fen IN (0, 300)),
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (
         status IN ('PENDING', 'PROCESSING', 'SUCCESS', 'CLOSED', 'ABNORMAL', 'MANUAL_COMPLETED')
     ),
     manual_voucher TEXT NOT NULL DEFAULT '',
@@ -222,7 +262,11 @@ CREATE TABLE IF NOT EXISTS refunds (
     requested_at TIMESTAMPTZ NOT NULL,
     succeeded_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_refunds_success_evidence CHECK (
+        status NOT IN ('SUCCESS', 'MANUAL_COMPLETED')
+        OR (actual_refund_fen IS NOT NULL AND actual_refund_fen > 0 AND succeeded_at IS NOT NULL)
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_refunds_order ON refunds (order_id, created_at DESC);
@@ -237,7 +281,8 @@ CREATE TABLE IF NOT EXISTS experiences (
     paid_at TIMESTAMPTZ NOT NULL,
     write_deadline_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (id, unlock_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_experiences_unlock_date ON experiences (unlock_date);
@@ -245,30 +290,78 @@ CREATE INDEX IF NOT EXISTS idx_experiences_unlock_date ON experiences (unlock_da
 CREATE TABLE IF NOT EXISTS seats (
     id BIGSERIAL PRIMARY KEY,
     experience_id BIGINT NOT NULL REFERENCES experiences(id),
-    seat_index SMALLINT NOT NULL CHECK (seat_index >= 1),
+    seat_index SMALLINT NOT NULL CHECK (seat_index BETWEEN 1 AND 6),
     role TEXT NOT NULL CHECK (role IN ('BUYER', 'COMPANION')),
     mode TEXT NOT NULL DEFAULT 'UNASSIGNED' CHECK (mode IN ('SELF_WRITE', 'GIFT_BY_BUYER', 'UNASSIGNED')),
     status TEXT NOT NULL DEFAULT 'AVAILABLE' CHECK (status IN ('AVAILABLE', 'INVITED', 'CLAIMED', 'GIFT_SEALED', 'EXPIRED')),
     holder_user_id BIGINT NULL REFERENCES users(id),
     holder_display_name TEXT NOT NULL DEFAULT '',
-    buyer_private_memo TEXT NOT NULL DEFAULT '',
+    buyer_private_memo_encrypted TEXT NOT NULL DEFAULT '',
     version INTEGER NOT NULL DEFAULT 1,
     claimed_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    UNIQUE (experience_id, seat_index)
+    UNIQUE (experience_id, seat_index),
+    UNIQUE (id, experience_id),
+    UNIQUE (id, experience_id, mode),
+    -- Buyer seat is strictly seat_index=1, SELF_WRITE, CLAIMED, with non-null holder
+    CONSTRAINT ck_seats_role_invariants CHECK (
+        (
+            role = 'BUYER'
+            AND seat_index = 1
+            AND mode = 'SELF_WRITE'
+            AND status = 'CLAIMED'
+            AND holder_user_id IS NOT NULL
+        )
+        OR (
+            role = 'COMPANION'
+            AND seat_index BETWEEN 2 AND 6
+        )
+    )
 );
 
+-- Enforce single BUYER seat per experience
+CREATE UNIQUE INDEX IF NOT EXISTS uq_seats_single_buyer
+    ON seats (experience_id)
+    WHERE role = 'BUYER';
+
+-- Enforce one person holds at most one seat per experience
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seats_experience_holder
     ON seats (experience_id, holder_user_id)
     WHERE holder_user_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_seats_holder ON seats (holder_user_id) WHERE holder_user_id IS NOT NULL;
 
+-- Enforce seat_index <= experiences.seat_count and buyer holder matches experiences.buyer_user_id
+CREATE OR REPLACE FUNCTION fn_enforce_seat_capacity() RETURNS TRIGGER AS $$
+DECLARE
+    exp_seat_count SMALLINT;
+    exp_buyer_id BIGINT;
+BEGIN
+    SELECT seat_count, buyer_user_id INTO exp_seat_count, exp_buyer_id
+    FROM experiences WHERE id = NEW.experience_id;
+    IF exp_seat_count IS NULL THEN
+        RAISE EXCEPTION 'Experience % not found', NEW.experience_id;
+    END IF;
+    IF NEW.seat_index > exp_seat_count THEN
+        RAISE EXCEPTION 'seat_index % exceeds experience seat_count %', NEW.seat_index, exp_seat_count;
+    END IF;
+    IF NEW.role = 'BUYER' AND NEW.holder_user_id <> exp_buyer_id THEN
+        RAISE EXCEPTION 'BUYER seat holder must match experience buyer_user_id';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_seats_capacity ON seats;
+CREATE TRIGGER trg_seats_capacity
+    BEFORE INSERT OR UPDATE ON seats
+    FOR EACH ROW EXECUTE FUNCTION fn_enforce_seat_capacity();
+
 CREATE TABLE IF NOT EXISTS seat_invites (
     id BIGSERIAL PRIMARY KEY,
-    seat_id BIGINT NOT NULL REFERENCES seats(id),
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
+    seat_id BIGINT NOT NULL,
+    experience_id BIGINT NOT NULL,
     seat_version INTEGER NOT NULL,
     token TEXT NOT NULL UNIQUE,
     sender_user_id BIGINT NOT NULL REFERENCES users(id),
@@ -279,7 +372,8 @@ CREATE TABLE IF NOT EXISTS seat_invites (
     claimed_at TIMESTAMPTZ NULL,
     revoked_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (seat_id, experience_id) REFERENCES seats(id, experience_id)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seat_invites_active_seat
@@ -315,8 +409,9 @@ CREATE INDEX IF NOT EXISTS idx_sealed_notes_recipient
 
 CREATE TABLE IF NOT EXISTS gifted_wishes (
     id BIGSERIAL PRIMARY KEY,
-    seat_id BIGINT NOT NULL UNIQUE REFERENCES seats(id),
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
+    seat_id BIGINT NOT NULL UNIQUE,
+    experience_id BIGINT NOT NULL,
+    seat_mode TEXT NOT NULL DEFAULT 'GIFT_BY_BUYER' CHECK (seat_mode = 'GIFT_BY_BUYER'),
     author_user_id BIGINT NOT NULL REFERENCES users(id),
     author_display_name TEXT NOT NULL DEFAULT '',
     recipient_label TEXT NOT NULL DEFAULT '',
@@ -327,7 +422,8 @@ CREATE TABLE IF NOT EXISTS gifted_wishes (
     sealed_at TIMESTAMPTZ NOT NULL,
     bound_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (seat_id, experience_id, seat_mode) REFERENCES seats(id, experience_id, mode)
 );
 
 CREATE INDEX IF NOT EXISTS idx_gifted_wishes_recipient
@@ -353,8 +449,9 @@ CREATE INDEX IF NOT EXISTS idx_gift_claim_requests_gift
 
 CREATE TABLE IF NOT EXISTS wish_drafts (
     id BIGSERIAL PRIMARY KEY,
-    seat_id BIGINT NOT NULL UNIQUE REFERENCES seats(id),
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
+    seat_id BIGINT NOT NULL UNIQUE,
+    experience_id BIGINT NOT NULL,
+    seat_mode TEXT NOT NULL DEFAULT 'SELF_WRITE' CHECK (seat_mode = 'SELF_WRITE'),
     owner_user_id BIGINT NOT NULL REFERENCES users(id),
     draft_version INTEGER NOT NULL DEFAULT 1,
     mode TEXT NOT NULL DEFAULT 'HANDWRITTEN' CHECK (mode IN ('HANDWRITTEN', 'AI_GUIDED')),
@@ -370,7 +467,8 @@ CREATE TABLE IF NOT EXISTS wish_drafts (
     ai_finished BOOLEAN NOT NULL DEFAULT FALSE,
     status TEXT NOT NULL DEFAULT 'EDITING' CHECK (status IN ('EDITING', 'SEALED', 'EXPIRED_PURGED')),
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (seat_id, experience_id, seat_mode) REFERENCES seats(id, experience_id, mode)
 );
 
 CREATE TABLE IF NOT EXISTS ai_turns (
@@ -382,8 +480,8 @@ CREATE TABLE IF NOT EXISTS ai_turns (
     role TEXT NOT NULL CHECK (role IN ('USER_INITIAL', 'AI_ASK', 'USER_ANSWER', 'AI_DRAFT', 'AI_TONE_REWRITE')),
     followup_index SMALLINT NOT NULL DEFAULT 0,
     content_encrypted TEXT NOT NULL,
-    options_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    options_encrypted TEXT NOT NULL DEFAULT '',
+    metadata_encrypted TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL,
     UNIQUE (seat_id, request_id)
 );
@@ -409,8 +507,8 @@ CREATE TABLE IF NOT EXISTS ai_usage_ledger (
 
 CREATE TABLE IF NOT EXISTS shared_sentences (
     id BIGSERIAL PRIMARY KEY,
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
-    seat_id BIGINT NOT NULL REFERENCES seats(id),
+    experience_id BIGINT NOT NULL,
+    seat_id BIGINT NOT NULL,
     author_user_id BIGINT NOT NULL REFERENCES users(id),
     target_user_id BIGINT NOT NULL REFERENCES users(id),
     draft_version INTEGER NOT NULL,
@@ -418,7 +516,8 @@ CREATE TABLE IF NOT EXISTS shared_sentences (
     status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'LOCKED', 'INVALIDATED')),
     invalidated_reason TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (seat_id, experience_id) REFERENCES seats(id, experience_id)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_shared_sentences_active_pair
@@ -445,8 +544,9 @@ CREATE INDEX IF NOT EXISTS idx_shared_responses_sentence
 
 CREATE TABLE IF NOT EXISTS sealed_wishes (
     id BIGSERIAL PRIMARY KEY,
-    seat_id BIGINT NOT NULL UNIQUE REFERENCES seats(id),
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
+    seat_id BIGINT NOT NULL UNIQUE,
+    experience_id BIGINT NOT NULL,
+    seat_mode TEXT NOT NULL DEFAULT 'SELF_WRITE' CHECK (seat_mode = 'SELF_WRITE'),
     owner_user_id BIGINT NOT NULL REFERENCES users(id),
     ticket_no TEXT NOT NULL UNIQUE,
     blessing_card_token TEXT NOT NULL UNIQUE,
@@ -464,7 +564,12 @@ CREATE TABLE IF NOT EXISTS sealed_wishes (
     remaining_days_at_seal INTEGER NOT NULL,
     deleted_by_owner BOOLEAN NOT NULL DEFAULT FALSE,
     deleted_at TIMESTAMPTZ NULL,
-    created_at TIMESTAMPTZ NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (id, owner_user_id),
+    -- Enforces same seat belongs to same experience and is SELF_WRITE (mutually exclusive with gifted_wishes!)
+    FOREIGN KEY (seat_id, experience_id, seat_mode) REFERENCES seats(id, experience_id, mode),
+    -- Enforces unlock_date strictly equals experience's shared unlock_date
+    FOREIGN KEY (experience_id, unlock_date) REFERENCES experiences(id, unlock_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sealed_wishes_owner_unlock
@@ -473,14 +578,15 @@ CREATE INDEX IF NOT EXISTS idx_sealed_wishes_owner_unlock
 CREATE TABLE IF NOT EXISTS free_blessings (
     id BIGSERIAL PRIMARY KEY,
     sealed_wish_id BIGINT NOT NULL REFERENCES sealed_wishes(id),
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
+    experience_id BIGINT NOT NULL,
     recipient_user_id BIGINT NOT NULL REFERENCES users(id),
     author_user_id BIGINT NOT NULL REFERENCES users(id),
     author_display_name TEXT NOT NULL DEFAULT '',
     body_encrypted TEXT NOT NULL,
     unlock_date DATE NOT NULL,
     confirmed_at TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (experience_id, unlock_date) REFERENCES experiences(id, unlock_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_free_blessings_recipient
@@ -488,22 +594,24 @@ CREATE INDEX IF NOT EXISTS idx_free_blessings_recipient
 
 CREATE TABLE IF NOT EXISTS wish_openings (
     id BIGSERIAL PRIMARY KEY,
-    sealed_wish_id BIGINT NOT NULL UNIQUE REFERENCES sealed_wishes(id),
-    owner_user_id BIGINT NOT NULL REFERENCES users(id),
+    sealed_wish_id BIGINT NOT NULL UNIQUE,
+    owner_user_id BIGINT NOT NULL,
     revisit_status TEXT NOT NULL CHECK (revisit_status IN ('ANSWERED', 'SKIPPED', 'NO_QUESTION')),
     revisit_new_answer_encrypted TEXT NOT NULL DEFAULT '',
     opened_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (sealed_wish_id, owner_user_id) REFERENCES sealed_wishes(id, owner_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS wish_outcomes (
     id BIGSERIAL PRIMARY KEY,
-    sealed_wish_id BIGINT NOT NULL UNIQUE REFERENCES sealed_wishes(id),
-    owner_user_id BIGINT NOT NULL REFERENCES users(id),
+    sealed_wish_id BIGINT NOT NULL UNIQUE,
+    owner_user_id BIGINT NOT NULL,
     outcome_status TEXT NOT NULL CHECK (outcome_status IN ('ACHIEVED', 'PARTIAL', 'IN_PROGRESS', 'LET_GO')),
     reflection_encrypted TEXT NOT NULL DEFAULT '',
     recorded_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (sealed_wish_id, owner_user_id) REFERENCES sealed_wishes(id, owner_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS sms_verifications (
@@ -524,7 +632,7 @@ CREATE INDEX IF NOT EXISTS idx_sms_verifications_user
 
 CREATE TABLE IF NOT EXISTS sms_subscriptions (
     id BIGSERIAL PRIMARY KEY,
-    experience_id BIGINT NOT NULL REFERENCES experiences(id),
+    experience_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL REFERENCES users(id),
     purpose TEXT NOT NULL DEFAULT 'UNLOCK_REMINDER',
     unlock_date DATE NOT NULL,
@@ -540,7 +648,9 @@ CREATE TABLE IF NOT EXISTS sms_subscriptions (
     phone_purged_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    UNIQUE (experience_id, user_id, purpose, unlock_date)
+    UNIQUE (experience_id, user_id, purpose, unlock_date),
+    -- Enforces unlock_date strictly matches experience's shared unlock_date (prevents dedup bypass!)
+    FOREIGN KEY (experience_id, unlock_date) REFERENCES experiences(id, unlock_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sms_subscriptions_due
@@ -574,16 +684,17 @@ CREATE TABLE IF NOT EXISTS deletion_requests (
     request_no TEXT NOT NULL UNIQUE,
     user_id BIGINT NOT NULL REFERENCES users(id),
     scope TEXT NOT NULL DEFAULT 'OWN_PRIVATE_CONTENT',
-    impact_acknowledged BOOLEAN NOT NULL DEFAULT TRUE,
-    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('PENDING', 'COMPLETED')),
+    impact_acknowledged BOOLEAN NOT NULL CHECK (impact_acknowledged = TRUE),
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED')),
     deleted_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     executed_at TIMESTAMPTZ NULL,
-    created_at TIMESTAMPTZ NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT ck_deletion_completed_time CHECK (status <> 'COMPLETED' OR executed_at IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS audit_events (
     id BIGSERIAL PRIMARY KEY,
-    actor_type TEXT NOT NULL, -- SYSTEM | ADMIN | USER | WORKER
+    actor_type TEXT NOT NULL,
     actor_id TEXT NOT NULL,
     event_type TEXT NOT NULL,
     resource_type TEXT NOT NULL DEFAULT '',
@@ -602,8 +713,8 @@ CREATE TABLE IF NOT EXISTS background_jobs (
     payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'PAUSED')),
     run_after TIMESTAMPTZ NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    max_attempts INTEGER NOT NULL DEFAULT 12,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    max_attempts INTEGER NOT NULL DEFAULT 12 CHECK (max_attempts >= 1),
     lease_owner TEXT NOT NULL DEFAULT '',
     lease_until TIMESTAMPTZ NULL,
     lease_version BIGINT NOT NULL DEFAULT 0,

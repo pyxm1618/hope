@@ -44,6 +44,7 @@ def list_sent_seats(
     *,
     buyer_user_id: int,
     experience_id: int,
+    cipher: FieldCipher | None = None,
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
@@ -55,7 +56,7 @@ def list_sent_seats(
         seats = conn.execute(
             """
             SELECT id, seat_index, role, mode, status, holder_user_id, holder_display_name,
-                   buyer_private_memo, version, claimed_at
+                   buyer_private_memo_encrypted, version, claimed_at
             FROM seats
             WHERE experience_id = %s AND role = 'COMPANION'
             ORDER BY seat_index ASC
@@ -116,13 +117,19 @@ def list_sent_seats(
                 or f"同伴 {s['seat_index']}"
             )
 
+            memo_plain = (
+                cipher.decrypt_text(s["buyer_private_memo_encrypted"], aad=f"seat_memo:{seat_id}:{buyer_user_id}")
+                if (cipher is not None and s["buyer_private_memo_encrypted"])
+                else ""
+            )
+
             # Buyer NEVER sees companion's writing progress, seal status, or phone!
             items.append(
                 {
                     "seat_id": seat_id,
                     "seat_index": int(s["seat_index"]),
                     "display_label": display_label,
-                    "buyer_private_memo": s["buyer_private_memo"],
+                    "buyer_private_memo": memo_plain,
                     "mode": s["mode"],
                     "usage_status": usage_label,
                     "is_used": used,
@@ -213,14 +220,15 @@ def create_self_write_invite(
             )
 
         new_version = int(seat["version"]) + 1
+        memo_enc = cipher.encrypt_text(buyer_private_memo, aad=f"seat_memo:{seat_id}:{buyer_user_id}") if buyer_private_memo else ""
         conn.execute(
             """
             UPDATE seats
             SET mode = 'SELF_WRITE', status = 'INVITED',
-                buyer_private_memo = %s, version = %s, updated_at = %s
+                buyer_private_memo_encrypted = %s, version = %s, updated_at = %s
             WHERE id = %s
             """,
-            (buyer_private_memo, new_version, now, seat_id),
+            (memo_enc, new_version, now, seat_id),
         )
 
         token = "inv_" + secrets.token_urlsafe(20)
@@ -605,14 +613,19 @@ def seal_gifted_wish(
                 (now, old["id"]),
             )
 
+        memo_enc = (
+            cipher.encrypt_text(buyer_private_memo.strip()[:80], aad=f"seat_memo:{seat_id}:{buyer_user_id}")
+            if buyer_private_memo.strip()
+            else ""
+        )
         conn.execute(
             """
             UPDATE seats
             SET mode = 'GIFT_BY_BUYER', status = 'GIFT_SEALED',
-                buyer_private_memo = %s, version = version + 1, updated_at = %s
+                buyer_private_memo_encrypted = %s, version = version + 1, updated_at = %s
             WHERE id = %s
             """,
-            (buyer_private_memo.strip()[:80], now, seat_id),
+            (memo_enc, now, seat_id),
         )
 
         card_token = "gft_" + secrets.token_urlsafe(20)

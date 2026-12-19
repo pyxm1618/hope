@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
 
-from ..config import Settings, _as_bool, load_settings, validate_production_settings
+from ..config import Settings, load_settings, validate_production_settings
 from .crypto import FieldCipher
 
 FIXED_COMMISSION_FEN = 300
@@ -14,9 +13,12 @@ AFTER_SALES_TERMS_VERSION = "HOPE_AFTERSALES_V1_2026"
 PROMO_ENTITLEMENT_TTL_SECONDS = 1800
 SESSION_TTL_SECONDS = 1800
 
+ALLOWED_APP_ENVS = {"development", "test", "staging", "production"}
+ALLOWED_SMS_PROVIDERS = {"mock", "tencent"}
+
 
 def price_fen_for_seats(seat_count: int) -> int:
-    if not isinstance(seat_count, int) or seat_count < 2 or seat_count > 6:
+    if not isinstance(seat_count, int) or isinstance(seat_count, bool) or seat_count < 2 or seat_count > 6:
         raise ValueError("seat_count must be an integer between 2 and 6")
     return 1000 + 500 * (seat_count - 2)
 
@@ -24,6 +26,7 @@ def price_fen_for_seats(seat_count: int) -> int:
 @dataclass(frozen=True)
 class HopeSettings:
     base: Settings
+    app_env: str
     database_url: str
     api_pool_min: int
     api_pool_max: int
@@ -54,6 +57,10 @@ class HopeSettings:
     @property
     def mock_mode(self) -> bool:
         return self.base.mock_mode
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env in {"production", "staging"} or not self.base.mock_mode
 
     @property
     def wx_channel(self) -> str:
@@ -96,17 +103,20 @@ class HopeSettings:
 
 
 def validate_hope_settings(cfg: HopeSettings) -> None:
+    if cfg.app_env not in ALLOWED_APP_ENVS:
+        raise ValueError(f"APP_ENV 必须为 {sorted(ALLOWED_APP_ENVS)} 之一")
+    if cfg.app_env in {"production", "staging"} and cfg.mock_mode:
+        raise ValueError("生产/预发环境 (APP_ENV=production/staging) 严禁开启 MOCK_MODE=true")
     if cfg.fixed_commission_fen != FIXED_COMMISSION_FEN:
         raise ValueError(f"HOPE V1 固定分账佣金必须为 {FIXED_COMMISSION_FEN} 分 (¥3.00)")
-    if cfg.merchant_max_split_bps < 3000 or cfg.merchant_max_split_bps > 3000:
-        # WeChat standard profit sharing max ratio for individual receivers is typically <= 30% (3000 bps)
-        # Allow 3000..10000 only if merchant actually holds higher cap, forbid < 3000 since 300/1000 = 30%.
-        if cfg.merchant_max_split_bps < 3000:
-            raise ValueError("商户最大分账比例不得低于 30% (3000 bps)，否则 10 元订单无法足额分出 3 元")
+    if cfg.merchant_max_split_bps < 3000 or cfg.merchant_max_split_bps > 10000:
+        raise ValueError("商户最大分账比例必须在 3000-10000 bps 之间，否则 10 元订单无法足额分出 3 元")
     if not cfg.database_url.startswith(("postgresql://", "postgres://")):
         raise ValueError("HOPE V1 必须配置 PostgreSQL DATABASE_URL")
     if cfg.order_expire_minutes < 5 or cfg.order_expire_minutes > 60:
         raise ValueError("ORDER_EXPIRE_MINUTES 必须在 5-60 分钟之间")
+    if cfg.sms_provider not in ALLOWED_SMS_PROVIDERS:
+        raise ValueError(f"SMS_PROVIDER 必须为 {sorted(ALLOWED_SMS_PROVIDERS)} 之一，收到: {cfg.sms_provider!r}")
 
     if not cfg.mock_mode:
         validate_production_settings(cfg.base)
@@ -114,33 +124,33 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
             raise ValueError("HOPE V1 生产模式要求 WX_CHANNEL=h5")
         if not cfg.encryption_keys_raw.strip():
             raise ValueError("生产模式必须配置 HOPE_ENCRYPTION_KEYS（32字节 AES-256-GCM 密钥）")
-        # Validate encryption key format eagerly
         cfg.build_cipher()
         if not cfg.kimi_api_key:
             raise ValueError("生产模式必须配置 KIMI_API_KEY（禁止静默降级为模拟 AI）")
-        if cfg.sms_provider == "mock":
-            raise ValueError("生产模式禁止使用模拟短信通道 (SMS_PROVIDER=mock)")
-        if cfg.sms_provider == "tencent":
-            missing = [
-                k for k, v in [
-                    ("SMS_SECRET_ID", cfg.sms_secret_id),
-                    ("SMS_SECRET_KEY", cfg.sms_secret_key),
-                    ("SMS_APP_ID", cfg.sms_app_id),
-                    ("SMS_SIGN_NAME", cfg.sms_sign_name),
-                    ("SMS_TEMPLATE_ID_VERIFY", cfg.sms_template_id_verify),
-                    ("SMS_TEMPLATE_ID_UNLOCK", cfg.sms_template_id_unlock),
-                ]
-                if not v
+        if cfg.sms_provider != "tencent":
+            raise ValueError("生产模式必须使用真实的 SMS_PROVIDER=tencent（禁止模拟或空短信配置）")
+        missing = [
+            k for k, v in [
+                ("SMS_SECRET_ID", cfg.sms_secret_id),
+                ("SMS_SECRET_KEY", cfg.sms_secret_key),
+                ("SMS_APP_ID", cfg.sms_app_id),
+                ("SMS_SIGN_NAME", cfg.sms_sign_name),
+                ("SMS_TEMPLATE_ID_VERIFY", cfg.sms_template_id_verify),
+                ("SMS_TEMPLATE_ID_UNLOCK", cfg.sms_template_id_unlock),
             ]
-            if missing:
-                raise ValueError(f"生产模式缺少腾讯云短信配置: {', '.join(missing)}")
+            if not v
+        ]
+        if missing:
+            raise ValueError(f"生产模式缺少腾讯云短信配置: {', '.join(missing)}")
 
 
-def load_hope_settings(base: Settings | None = None) -> HopeSettings:
+def load_hope_settings(base: Settings | None = None, *, validate: bool = True) -> HopeSettings:
     s = base or load_settings()
+    app_env = os.getenv("APP_ENV", "development" if s.mock_mode else "production").strip().lower()
     fixed_fen = int(os.getenv("FIXED_COMMISSION_FEN", str(FIXED_COMMISSION_FEN)))
     cfg = HopeSettings(
         base=s,
+        app_env=app_env,
         database_url=os.getenv("DATABASE_URL", "postgresql://localhost/hope_dev").strip(),
         api_pool_min=max(1, int(os.getenv("PG_API_POOL_MIN", "2"))),
         api_pool_max=max(4, int(os.getenv("PG_API_POOL_MAX", "12"))),
@@ -165,4 +175,6 @@ def load_hope_settings(base: Settings | None = None) -> HopeSettings:
         sms_template_id_verify=os.getenv("SMS_TEMPLATE_ID_VERIFY", "").strip(),
         sms_template_id_unlock=os.getenv("SMS_TEMPLATE_ID_UNLOCK", "").strip(),
     )
+    if validate:
+        validate_hope_settings(cfg)
     return cfg

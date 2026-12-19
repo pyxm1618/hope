@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import os
+import secrets
+from contextlib import contextmanager
+from typing import Iterator
+from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
+
+import psycopg
+
+from app.config import Settings
+from app.hope.config import HopeSettings, load_hope_settings
+
+DEFAULT_TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hope_test")
+
+
+def _assert_safe_test_db_url(db_url: str) -> str:
+    """
+    Safety guard: refuse to run integration tests against any database whose name
+    does not end with '_test'. NEVER drops the 'public' schema!
+    """
+    parsed = urlparse(db_url)
+    db_name = (parsed.path or "").lstrip("/")
+    if not db_name.endswith("_test"):
+        raise RuntimeError(
+            f"Refusing to run destructive integration test against non-test database {db_name!r}; "
+            "TEST_DATABASE_URL must target a database ending with '_test'"
+        )
+    return db_url
+
+
+def _with_search_path(db_url: str, schema: str) -> str:
+    parsed = urlparse(db_url)
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    existing_opts = params.get("options", "").strip()
+    sp_opt = f"-c search_path={schema}"
+    params["options"] = f"{existing_opts} {sp_opt}".strip() if existing_opts else sp_opt
+    return urlunparse(parsed._replace(query=urlencode(params, quote_via=quote)))
+
+
+@contextmanager
+def isolated_test_schema(base_url: str = DEFAULT_TEST_DB_URL) -> Iterator[str]:
+    """
+    Create an isolated random schema 'hope_test_<hex>' inside the verified *_test database,
+    yield a PostgreSQL DSN with search_path pinned to that schema, and drop ONLY that
+    ephemeral schema on exit. Never touches 'public'.
+    """
+    safe_base = _assert_safe_test_db_url(base_url)
+    schema = f"hope_test_{secrets.token_hex(6)}"
+    with psycopg.connect(safe_base, autocommit=True) as conn:
+        conn.execute(f"CREATE SCHEMA {schema}")
+    try:
+        yield _with_search_path(safe_base, schema)
+    finally:
+        with psycopg.connect(safe_base, autocommit=True) as conn:
+            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+def make_test_hope_settings(database_url: str, **overrides) -> HopeSettings:
+    base_overrides = overrides.pop("base_overrides", {})
+    base_kwargs = dict(
+        mock_mode=True,
+        port=8000,
+        public_base_url="http://127.0.0.1:8000",
+        db_path=os.devnull,
+        app_secret="test-secret-key-for-hope-123456",
+        admin_password="admin-test-password-123",
+        commission_bps=3000,
+        allow_self_purchase_split=False,
+        split_delay_seconds=65,
+        order_expire_minutes=15,
+        support_wechat="hope_cs",
+        support_phone="13800138000",
+        wx_appid="wx1234567890abcdef",
+        wx_appsecret="mock_secret",
+        wx_subscribe_template_id="",
+        wx_subscribe_fields="",
+        enable_wx_shipping_upload=False,
+        wxpay_mchid="1600001234",
+        wxpay_apiv3_key="1" * 32,
+        wxpay_cert_serial_no="SERIAL123456",
+        wxpay_private_key_path=os.devnull,
+        wxpay_public_key_id="",
+        wxpay_public_key_path=os.devnull,
+        wxpay_cert_dir=os.devnull,
+        wx_channel="h5",
+    )
+    base_kwargs.update(base_overrides)
+    base = Settings(**base_kwargs)
+    cfg = load_hope_settings(base, validate=False)
+    data = {f.name: getattr(cfg, f.name) for f in cfg.__dataclass_fields__.values()}
+    data["app_env"] = "test"
+    data["database_url"] = database_url
+    data.update(overrides)
+    return HopeSettings(**data)

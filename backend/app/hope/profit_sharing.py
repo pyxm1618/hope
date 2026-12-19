@@ -10,7 +10,14 @@ from fastapi import HTTPException
 from ..wechat_pay import WeChatPayError, WeChatPayGateway, translate_wx_split_error
 from .clock import Clock
 from .config import COMMISSION_RULE_VERSION, FIXED_COMMISSION_FEN, HopeSettings
-from .jobs import ClaimedJob, complete_job, enqueue_job, fail_job, pause_job_by_dedupe_key, reschedule_job
+from .jobs import (
+    ClaimedJob,
+    complete_job_in_tx,
+    enqueue_job,
+    fail_job_in_tx,
+    pause_job_by_dedupe_key,
+    reschedule_job_in_tx,
+)
 from .pg import PgDatabase
 
 RETRYABLE_WX_CODES = {"ORDER_NOT_READY", "PROCESSING", "FREQUENCY_LIMITED", "SYSTEMERROR", "RATELIMIT_EXCEEDED"}
@@ -133,7 +140,7 @@ def execute_profit_share_job(
             return {"outcome": "MISSING"}
 
         if intent["status"] in ("SUCCESS", "CANCELLED", "UNFROZEN", "MANUAL_REVIEW"):
-            complete_job(pg, job, clock=clock)
+            complete_job_in_tx(conn, job, now=now)
             return {"outcome": intent["status"]}
 
         if intent["status"] == "PAUSED" or order["pay_status"] != "PAID":
@@ -148,7 +155,7 @@ def execute_profit_share_job(
             return {"outcome": "PAUSED"}
 
         if now < intent["eligible_at"]:
-            reschedule_job(pg, job, run_after=intent["eligible_at"], last_error="NOT_YET_ELIGIBLE", clock=clock)
+            reschedule_job_in_tx(conn, job, run_after=intent["eligible_at"], last_error="NOT_YET_ELIGIBLE", now=now)
             return {"outcome": "RESCHEDULED_ELIGIBLE"}
 
         if intent["unfreeze_executed"]:
@@ -160,7 +167,7 @@ def execute_profit_share_job(
                 """,
                 (now, intent["id"]),
             )
-            fail_job(pg, job, last_error="ALREADY_UNFROZEN", clock=clock)
+            fail_job_in_tx(conn, job, last_error="ALREADY_UNFROZEN", now=now)
             return {"outcome": "MANUAL_REVIEW"}
 
         # Check commercial rule & ratio cap again before sending
@@ -175,7 +182,7 @@ def execute_profit_share_job(
                 "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', last_error = %s, updated_at = %s WHERE id = %s",
                 (reason, now, intent["id"]),
             )
-            fail_job(pg, job, last_error=reason, clock=clock)
+            fail_job_in_tx(conn, job, last_error=reason, now=now)
             return {"outcome": "MANUAL_REVIEW", "reason": reason}
 
         # Check no active refund is running on this order
@@ -280,13 +287,13 @@ def execute_profit_share_job(
                 "UPDATE profit_sharing_intents SET last_error = %s, updated_at = %s WHERE id = %s",
                 (translate_wx_split_error(str(exc))[:500], now_err, snap["intent_id"]),
             )
-        reschedule_job(
-            pg,
-            job,
-            run_after=now_err + timedelta(seconds=_backoff_seconds(job.attempts)),
-            last_error=str(exc),
-            clock=clock,
-        )
+            reschedule_job_in_tx(
+                conn,
+                job,
+                run_after=now_err + timedelta(seconds=_backoff_seconds(job.attempts)),
+                last_error=str(exc),
+                now=now_err,
+            )
         return {"outcome": "RETRY", "error": str(exc)}
 
     # Evaluate HTTP / WeChat response
@@ -312,13 +319,13 @@ def execute_profit_share_job(
                     "UPDATE profit_sharing_intents SET last_error = %s, updated_at = %s WHERE id = %s",
                     (translate_wx_split_error(f"{code}:{msg}")[:500], now_done, snap["intent_id"]),
                 )
-            reschedule_job(
-                pg,
-                job,
-                run_after=now_done + timedelta(seconds=_backoff_seconds(job.attempts)),
-                last_error=f"{code}:{msg}",
-                clock=clock,
-            )
+                reschedule_job_in_tx(
+                    conn,
+                    job,
+                    run_after=now_done + timedelta(seconds=_backoff_seconds(job.attempts)),
+                    last_error=f"{code}:{msg}",
+                    now=now_done,
+                )
             return {"outcome": "RETRY", "code": code}
         return _mark_manual_review(pg, job, snap, action_logs, f"{code}:{msg}", clock)
 
@@ -344,64 +351,61 @@ def execute_profit_share_job(
                 now=now_done,
             )
         if outcome == "SUCCESS":
-            conn.execute(
-                """
-                UPDATE profit_sharing_intents
-                SET status = 'SUCCESS',
-                    wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
-                    wx_detail_id = COALESCE(NULLIF(%s, ''), wx_detail_id),
-                    unfreeze_executed = TRUE,
-                    receiver_success_at = COALESCE(receiver_success_at, %s),
-                    last_error = '',
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (wx_order_id, detail_id, now_done, now_done, snap["intent_id"]),
-            )
+            if complete_job_in_tx(conn, job, now=now_done):
+                conn.execute(
+                    """
+                    UPDATE profit_sharing_intents
+                    SET status = 'SUCCESS',
+                        wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
+                        wx_detail_id = COALESCE(NULLIF(%s, ''), wx_detail_id),
+                        unfreeze_executed = TRUE,
+                        receiver_success_at = COALESCE(receiver_success_at, %s),
+                        last_error = '',
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (wx_order_id, detail_id, now_done, now_done, snap["intent_id"]),
+                )
         elif outcome == "PROCESSING":
-            conn.execute(
-                """
-                UPDATE profit_sharing_intents
-                SET status = 'PROCESSING',
-                    wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
-                    last_error = %s,
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (wx_order_id, reason[:500], now_done, snap["intent_id"]),
-            )
+            if reschedule_job_in_tx(
+                conn,
+                job,
+                run_after=now_done + timedelta(seconds=_backoff_seconds(job.attempts)),
+                last_error=reason,
+                now=now_done,
+            ):
+                conn.execute(
+                    """
+                    UPDATE profit_sharing_intents
+                    SET status = 'PROCESSING',
+                        wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
+                        last_error = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (wx_order_id, reason[:500], now_done, snap["intent_id"]),
+                )
         else:
-            conn.execute(
-                """
-                UPDATE profit_sharing_intents
-                SET status = 'MANUAL_REVIEW',
-                    wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
-                    last_error = %s,
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (wx_order_id, translate_wx_split_error(reason)[:500], now_done, snap["intent_id"]),
-            )
-            conn.execute(
-                """
-                INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
-                VALUES ('WORKER', %s, 'SPLIT_MANUAL_REVIEW_ALERT', 'ORDER', %s, %s, %s)
-                """,
-                (job.lease_owner, snap["out_trade_no"], reason[:500], now_done),
-            )
+            if fail_job_in_tx(conn, job, last_error=reason, now=now_done):
+                conn.execute(
+                    """
+                    UPDATE profit_sharing_intents
+                    SET status = 'MANUAL_REVIEW',
+                        wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
+                        last_error = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (wx_order_id, translate_wx_split_error(reason)[:500], now_done, snap["intent_id"]),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                    VALUES ('WORKER', %s, 'SPLIT_MANUAL_REVIEW_ALERT', 'ORDER', %s, %s, %s)
+                    """,
+                    (job.lease_owner, snap["out_trade_no"], reason[:500], now_done),
+                )
 
-    if outcome == "SUCCESS":
-        complete_job(pg, job, clock=clock)
-    elif outcome == "PROCESSING":
-        reschedule_job(
-            pg,
-            job,
-            run_after=now_done + timedelta(seconds=_backoff_seconds(job.attempts)),
-            last_error=reason,
-            clock=clock,
-        )
-    else:
-        fail_job(pg, job, last_error=reason, clock=clock)
     return {"outcome": outcome, "detail_id": detail_id, "reason": reason}
 
 
@@ -428,18 +432,18 @@ def _mark_manual_review(
                 response_body=body,
                 now=now,
             )
-        conn.execute(
-            "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', last_error = %s, updated_at = %s WHERE id = %s",
-            (translated, now, snap["intent_id"]),
-        )
-        conn.execute(
-            """
-            INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
-            VALUES ('WORKER', %s, 'SPLIT_MANUAL_REVIEW_ALERT', 'ORDER', %s, %s, %s)
-            """,
-            (job.lease_owner, snap["out_trade_no"], reason[:500], now),
-        )
-    fail_job(pg, job, last_error=reason, clock=clock)
+        if fail_job_in_tx(conn, job, last_error=reason, now=now):
+            conn.execute(
+                "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', last_error = %s, updated_at = %s WHERE id = %s",
+                (translated, now, snap["intent_id"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                VALUES ('WORKER', %s, 'SPLIT_MANUAL_REVIEW_ALERT', 'ORDER', %s, %s, %s)
+                """,
+                (job.lease_owner, snap["out_trade_no"], reason[:500], now),
+            )
     return {"outcome": "MANUAL_REVIEW", "reason": reason}
 
 
@@ -749,10 +753,10 @@ def execute_refund_job(
     with pg.transaction("worker") as conn:
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_pk,)).fetchone()
         if ref is None:
-            complete_job(pg, job, clock=clock)
+            complete_job_in_tx(conn, job, now=now)
             return {"outcome": "MISSING"}
         if ref["status"] in ("SUCCESS", "CLOSED", "ABNORMAL", "MANUAL_COMPLETED"):
-            complete_job(pg, job, clock=clock)
+            complete_job_in_tx(conn, job, now=now)
             return {"outcome": ref["status"]}
         order = conn.execute("SELECT * FROM orders WHERE id = %s", (ref["order_id"],)).fetchone()
         assert order is not None
@@ -782,13 +786,14 @@ def execute_refund_job(
 
     now2 = clock.now_utc()
     if res.http_status not in (200, 201):
-        reschedule_job(
-            pg,
-            job,
-            run_after=now2 + timedelta(seconds=_backoff_seconds(job.attempts)),
-            last_error=res.raw_body[:500],
-            clock=clock,
-        )
+        with pg.transaction("worker") as conn:
+            reschedule_job_in_tx(
+                conn,
+                job,
+                run_after=now2 + timedelta(seconds=_backoff_seconds(job.attempts)),
+                last_error=res.raw_body[:500],
+                now=now2,
+            )
         return {"outcome": "RETRY", "http_status": res.http_status}
 
     wx_status = str(res.data.get("status", "PROCESSING")).upper()
@@ -798,64 +803,60 @@ def execute_refund_job(
 
     with pg.transaction("worker") as conn:
         if wx_status == "SUCCESS":
-            actual_int = int(actual_refund) if actual_refund is not None else snap["requested_fen"]
-            conn.execute(
-                """
-                UPDATE refunds
-                SET status = 'SUCCESS', wx_refund_id = COALESCE(NULLIF(%s, ''), wx_refund_id),
-                    actual_refund_fen = %s, succeeded_at = COALESCE(succeeded_at, %s),
-                    last_error = '', updated_at = %s
-                WHERE id = %s
-                """,
-                (wx_refund_id, actual_int, now2, now2, snap["refund_pk"]),
-            )
-            total_refunded = int(
+            if complete_job_in_tx(conn, job, now=now2):
+                actual_int = int(actual_refund) if actual_refund is not None else snap["requested_fen"]
                 conn.execute(
-                    "SELECT COALESCE(SUM(actual_refund_fen), 0) AS s FROM refunds WHERE order_id = %s AND status IN ('SUCCESS', 'MANUAL_COMPLETED')",
-                    (snap["order_id"],),
-                ).fetchone()["s"]
-            )
-            if total_refunded >= snap["total_fen"]:
-                conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now2, snap["order_id"]))
-            if snap["appeal_id"]:
-                conn.execute(
-                    "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
-                    (now2, snap["appeal_id"]),
+                    """
+                    UPDATE refunds
+                    SET status = 'SUCCESS', wx_refund_id = COALESCE(NULLIF(%s, ''), wx_refund_id),
+                        actual_refund_fen = %s, succeeded_at = COALESCE(succeeded_at, %s),
+                        last_error = '', updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (wx_refund_id, actual_int, now2, now2, snap["refund_pk"]),
                 )
+                total_refunded = int(
+                    conn.execute(
+                        "SELECT COALESCE(SUM(actual_refund_fen), 0) AS s FROM refunds WHERE order_id = %s AND status IN ('SUCCESS', 'MANUAL_COMPLETED')",
+                        (snap["order_id"],),
+                    ).fetchone()["s"]
+                )
+                if total_refunded >= snap["total_fen"]:
+                    conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now2, snap["order_id"]))
+                if snap["appeal_id"]:
+                    conn.execute(
+                        "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
+                        (now2, snap["appeal_id"]),
+                    )
         elif wx_status in ("CLOSED", "ABNORMAL"):
-            conn.execute(
-                """
-                UPDATE refunds
-                SET status = %s, wx_refund_id = COALESCE(NULLIF(%s, ''), wx_refund_id),
-                    last_error = %s, updated_at = %s
-                WHERE id = %s
-                """,
-                (wx_status, wx_refund_id, res.raw_body[:500], now2, snap["refund_pk"]),
-            )
+            if fail_job_in_tx(conn, job, last_error=f"WX_REFUND_{wx_status}", now=now2):
+                conn.execute(
+                    """
+                    UPDATE refunds
+                    SET status = %s, wx_refund_id = COALESCE(NULLIF(%s, ''), wx_refund_id),
+                        last_error = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (wx_status, wx_refund_id, res.raw_body[:500], now2, snap["refund_pk"]),
+                )
         else:
-            conn.execute(
-                """
-                UPDATE refunds
-                SET status = 'PROCESSING', wx_refund_id = COALESCE(NULLIF(%s, ''), wx_refund_id),
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (wx_refund_id, now2, snap["refund_pk"]),
-            )
+            if reschedule_job_in_tx(
+                conn,
+                job,
+                run_after=now2 + timedelta(seconds=10),
+                last_error="REFUND_PROCESSING_POLL",
+                now=now2,
+            ):
+                conn.execute(
+                    """
+                    UPDATE refunds
+                    SET status = 'PROCESSING', wx_refund_id = COALESCE(NULLIF(%s, ''), wx_refund_id),
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (wx_refund_id, now2, snap["refund_pk"]),
+                )
 
-    if wx_status == "SUCCESS":
-        complete_job(pg, job, clock=clock)
-    elif wx_status in ("CLOSED", "ABNORMAL"):
-        fail_job(pg, job, last_error=f"WX_REFUND_{wx_status}", clock=clock)
-    else:
-        # Acceptance != success: schedule follow-up query!
-        reschedule_job(
-            pg,
-            job,
-            run_after=now2 + timedelta(seconds=10),
-            last_error="REFUND_PROCESSING_POLL",
-            clock=clock,
-        )
     return {"outcome": wx_status, "out_refund_no": snap["out_refund_no"]}
 
 

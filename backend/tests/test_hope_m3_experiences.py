@@ -5,14 +5,13 @@ import threading
 from datetime import datetime
 from typing import Any
 
-import psycopg
+from contextlib import contextmanager
+
 import pytest
 from fastapi import HTTPException
 
-from app.config import Settings
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ, Clock
-from app.hope.config import HopeSettings, load_hope_settings
 from app.hope.experiences import (
     apply_for_gift_claim,
     cleanup_expired_experience,
@@ -43,51 +42,21 @@ from app.hope.experiences import (
 from app.hope.orders import confirm_payment_from_wx_payload, create_order
 from app.hope.pg import PgDatabase
 from app.wechat_pay import WeChatPayGateway
-
-TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hope_test")
-
-
-def _reset_schema() -> None:
-    with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 
 
+@contextmanager
 def _setup(start_bj: datetime):
-    _reset_schema()
-    clock = Clock(start_bj)
-    base = Settings(
-        mock_mode=True,
-        port=8000,
-        public_base_url="http://127.0.0.1:8000",
-        db_path=os.devnull,  # type: ignore[arg-type]
-        app_secret="test-secret-key-for-hope-123456",
-        admin_password="admin-test-password-123",
-        commission_bps=3000,
-        allow_self_purchase_split=False,
-        split_delay_seconds=65,
-        order_expire_minutes=15,
-        support_wechat="hope_cs",
-        support_phone="13800138000",
-        wx_appid="wx1234567890abcdef",
-        wx_appsecret="mock_secret",
-        wx_subscribe_template_id="",
-        wx_subscribe_fields="",
-        enable_wx_shipping_upload=False,
-        wxpay_mchid="1600001234",
-        wxpay_apiv3_key="1" * 32,
-        wxpay_cert_serial_no="SERIAL123456",
-        wxpay_private_key_path=os.devnull,  # type: ignore[arg-type]
-        wxpay_public_key_id="",
-        wxpay_public_key_path=os.devnull,  # type: ignore[arg-type]
-        wxpay_cert_dir=os.devnull,  # type: ignore[arg-type]
-        wx_channel="h5",
-    )
-    cfg = load_hope_settings(base)
-    cfg = HopeSettings(**{**{f.name: getattr(cfg, f.name) for f in cfg.__dataclass_fields__.values()}, "database_url": TEST_DB_URL})
-    pg = PgDatabase(cfg, clock=clock)
-    pay_gw = WeChatPayGateway(cfg.base)
-    cipher = cfg.build_cipher()
-    return pg, pay_gw, cfg, cipher, clock
+    with isolated_test_schema() as dsn:
+        clock = Clock(start_bj)
+        cfg = make_test_hope_settings(dsn)
+        pg = PgDatabase(cfg, clock=clock)
+        pay_gw = WeChatPayGateway(cfg.base)
+        cipher = cfg.build_cipher()
+        try:
+            yield pg, pay_gw, cfg, cipher, clock
+        finally:
+            pg.close()
 
 
 def _buy_experience(pg, pay_gw, cfg, clock, buyer: dict[str, Any], seat_count: int = 2, unlock: str = "2027-12-24", intent: str = "ci_1") -> dict[str, Any]:
@@ -117,8 +86,7 @@ def _buy_experience(pg, pay_gw, cfg, clock, buyer: dict[str, Any], seat_count: i
 def test_async_two_person_journey_and_isolation():
     """PRD flagship scenario: Xiaolin & Aning asynchronous write, seal, notes, free blessings, and next-year unlock."""
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, cipher, clock = _setup(start)
-    try:
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
         with pg.transaction("api") as conn:
             xiaolin = resolve_or_create_user(conn, cfg, openid="wx_xiaolin", now=clock.now_utc())
             aning = resolve_or_create_user(conn, cfg, openid="wx_aning", now=clock.now_utc())
@@ -256,14 +224,11 @@ def test_async_two_person_journey_and_isolation():
             open_my_wish(pg, cipher, clock, user_id=xiaolin["id"], sealed_wish_id=lin_seal["sealed_wish_id"])
         aning_still_ok = open_experience_items(pg, cipher, clock, user_id=aning["id"], experience_id=exp_id)
         assert aning_still_ok["received_notes"][0]["body"] == "等你第一次登台，我坐第一排"
-    finally:
-        pg.close()
 
 
 def test_concurrent_claim_race_and_revoke_voids_note():
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, cipher, clock = _setup(start)
-    try:
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_b", now=clock.now_utc())
             u1 = resolve_or_create_user(conn, cfg, openid="wx_u1", now=clock.now_utc())
@@ -310,14 +275,11 @@ def test_concurrent_claim_race_and_revoke_voids_note():
         clock.set(datetime(2027, 12, 24, 0, 0, 0, tzinfo=BJ_TZ))
         items = open_experience_items(pg, cipher, clock, user_id=winner_id, experience_id=paid["experience_id"])
         assert items["received_notes"] == []
-    finally:
-        pg.close()
 
 
 def test_gifted_wish_delayed_delivery_and_short_code_binding():
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, cipher, clock = _setup(start)
-    try:
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_gb", now=clock.now_utc())
             recipient = resolve_or_create_user(conn, cfg, openid="wx_gr", now=clock.now_utc())
@@ -360,15 +322,12 @@ def test_gifted_wish_delayed_delivery_and_short_code_binding():
         r_items = open_experience_items(pg, cipher, clock, user_id=recipient["id"], experience_id=exp_id)
         assert len(r_items["gifts"]) == 1 and r_items["gifts"][0]["body"] == "我希望你考上理想的大学！"
         assert open_experience_items(pg, cipher, clock, user_id=eavesdropper["id"], experience_id=exp_id)["gifts"] == []
-    finally:
-        pg.close()
 
 
 def test_voluntary_share_invalidation_and_expiry_matrix():
     """Tests PRD §2: share sentence -> respond -> edit invalidates -> unsealed expiry invalidates share but preserves notes."""
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, cipher, clock = _setup(start)
-    try:
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
         with pg.transaction("api") as conn:
             u_a = resolve_or_create_user(conn, cfg, openid="wx_sa", now=clock.now_utc())
             u_b = resolve_or_create_user(conn, cfg, openid="wx_sb", now=clock.now_utc())
@@ -432,5 +391,3 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         assert all(s["sentence"] != "B未封存的草稿" for s in a_open["shared_sentences"])
         assert any(sn["status_label"] == "未领取，便笺未送达" for sn in a_open["sent_notes_status"])
         assert open_experience_items(pg, cipher, clock, user_id=u_c["id"], experience_id=exp_id)["received_notes"] == []
-    finally:
-        pg.close()

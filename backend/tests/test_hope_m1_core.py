@@ -4,78 +4,33 @@ import base64
 import os
 import threading
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 
-from app.config import Settings
 from app.hope.clock import (
     BJ_TZ,
     Clock,
     add_calendar_months,
     checkout_unlock_date_window,
+    end_of_bj_day_utc,
+    is_quote_valid,
     is_unlock_date_valid_for_paid_at,
     is_unlocked,
     is_within_write_window,
     unlock_date_bounds_for_bj_day,
 )
-from app.hope.config import (
-    HopeSettings,
-    load_hope_settings,
-    price_fen_for_seats,
-    validate_hope_settings,
-)
+from app.hope.config import price_fen_for_seats, validate_hope_settings
 from app.hope.crypto import CryptoError, FieldCipher
 from app.hope.jobs import claim_due_jobs, complete_job, enqueue_job, reschedule_job
 from app.hope.pg import PgDatabase
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 
 
-TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hope_test")
-
-
-def _reset_schema(db_url: str) -> None:
-    with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
-
-
-def _make_settings(db_url: str = TEST_DB_URL, **overrides) -> HopeSettings:
-    base = Settings(
-        mock_mode=True,
-        port=8000,
-        public_base_url="http://127.0.0.1:8000",
-        db_path=os.devnull,  # type: ignore[arg-type]
-        app_secret="test-secret-key-for-hope-123456",
-        admin_password="admin-test-password-123",
-        commission_bps=3000,
-        allow_self_purchase_split=False,
-        split_delay_seconds=65,
-        order_expire_minutes=15,
-        support_wechat="hope_cs",
-        support_phone="13800138000",
-        wx_appid="wx1234567890abcdef",
-        wx_appsecret="mock_secret",
-        wx_subscribe_template_id="",
-        wx_subscribe_fields="",
-        enable_wx_shipping_upload=False,
-        wxpay_mchid="1600001234",
-        wxpay_apiv3_key="1" * 32,
-        wxpay_cert_serial_no="SERIAL123456",
-        wxpay_private_key_path=os.devnull,  # type: ignore[arg-type]
-        wxpay_public_key_id="",
-        wxpay_public_key_path=os.devnull,  # type: ignore[arg-type]
-        wxpay_cert_dir=os.devnull,  # type: ignore[arg-type]
-        wx_channel="h5",
-    )
-    cfg = load_hope_settings(base)
-    data = {f.name: getattr(cfg, f.name) for f in cfg.__dataclass_fields__.values()}
-    data["database_url"] = db_url
-    data.update(overrides)
-    return HopeSettings(**data)
-
-
-def test_calendar_rules_and_midnight_intersection():
+def test_calendar_rules_midnight_dst_and_naive_rejection():
     # Technical design §7 required calendar cases:
-    # 2027-12-24 -> default 2028-12-24
     min1, max1, def1 = unlock_date_bounds_for_bj_day(date(2027, 12, 24))
     assert def1 == date(2028, 12, 24)
     assert min1 == date(2028, 6, 24)
@@ -94,155 +49,311 @@ def test_calendar_rules_and_midnight_intersection():
     assert def3 == date(2027, 8, 31)
     assert add_calendar_months(date(2026, 8, 31), 6) == date(2027, 2, 28)
 
-    # Midnight-crossing checkout: 2026-12-24 23:59:30 BJ with 15 min window -> spans to 2026-12-25
+    # Exclusive quote cutoff at Beijing midnight
+    cutoff = end_of_bj_day_utc(date(2026, 12, 24))
+    assert is_quote_valid(cutoff, datetime(2026, 12, 24, 23, 59, 59, tzinfo=BJ_TZ)) is True
+    assert is_quote_valid(cutoff, datetime(2026, 12, 25, 0, 0, 0, tzinfo=BJ_TZ)) is False
+
+    # Midnight-crossing checkout: 2026-12-24 23:59:30 BJ with 15 min window
     t_cross = datetime(2026, 12, 24, 23, 59, 30, tzinfo=BJ_TZ).astimezone(timezone.utc)
     c_min, c_max, c_def, spans = checkout_unlock_date_window(t_cross, pay_window_minutes=15)
     assert spans is True
-    assert c_min == date(2027, 6, 25)  # 2027-06-24 is rejected!
+    assert c_min == date(2027, 6, 25)
     assert c_max == date(2029, 12, 24)
     assert c_def == date(2027, 12, 24)
 
-    # Actual paid at 2026-12-25 00:00:05 BJ -> 2027-12-24 still valid, 2027-06-24 invalid
+    # Actual paid at 2026-12-25 00:00:05 BJ
     t_paid = datetime(2026, 12, 25, 0, 0, 5, tzinfo=BJ_TZ).astimezone(timezone.utc)
     assert is_unlock_date_valid_for_paid_at(date(2027, 12, 24), t_paid) is True
     assert is_unlock_date_valid_for_paid_at(date(2027, 6, 24), t_paid) is False
 
-    # Write window: [paid_at, paid_at + 24h)
-    assert is_within_write_window(t_paid, t_paid) is True
-    assert is_within_write_window(t_paid, t_paid + timedelta(hours=23, minutes=59, seconds=59)) is True
-    assert is_within_write_window(t_paid, t_paid + timedelta(hours=24)) is False
+    # Write window strictly 24 real hours even across DST-bearing aware timezone (e.g. America/New_York spring forward)
+    ny = ZoneInfo("America/New_York")
+    dst_paid = datetime(2026, 3, 7, 12, 0, 0, tzinfo=ny)
+    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=23, minutes=59)) is True
+    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=24)) is False
+
+    # Naive datetimes MUST be rejected across all time helpers
+    naive = datetime(2027, 12, 24, 0, 0, 0)
+    with pytest.raises(ValueError):
+        is_unlocked(date(2027, 12, 24), naive)
+    with pytest.raises(ValueError):
+        is_within_write_window(naive, t_paid)
+    with pytest.raises(ValueError):
+        checkout_unlock_date_window(naive)
 
     # Unlock strictly at 00:00 Beijing time
-    before_unlock = datetime(2027, 12, 23, 23, 59, 59, tzinfo=BJ_TZ).astimezone(timezone.utc)
-    at_unlock = datetime(2027, 12, 24, 0, 0, 0, tzinfo=BJ_TZ).astimezone(timezone.utc)
-    assert is_unlocked(date(2027, 12, 24), before_unlock) is False
-    assert is_unlocked(date(2027, 12, 24), at_unlock) is True
+    assert is_unlocked(date(2027, 12, 24), datetime(2027, 12, 23, 23, 59, 59, tzinfo=BJ_TZ)) is False
+    assert is_unlocked(date(2027, 12, 24), datetime(2027, 12, 24, 0, 0, 0, tzinfo=BJ_TZ)) is True
 
 
-def test_pricing_and_config_validation():
+def test_pricing_and_strict_production_config_validation():
     assert [price_fen_for_seats(n) for n in range(2, 7)] == [1000, 1500, 2000, 2500, 3000]
     with pytest.raises(ValueError):
         price_fen_for_seats(1)
     with pytest.raises(ValueError):
         price_fen_for_seats(7)
-
-    bad_comm = _make_settings(fixed_commission_fen=200)
     with pytest.raises(ValueError):
-        validate_hope_settings(bad_comm)
+        price_fen_for_seats(True)  # type: ignore[arg-type]
 
-    bad_ratio = _make_settings(merchant_max_split_bps=2500)
+    # Production environment rejects mock_mode=True
+    with pytest.raises(ValueError, match="严禁开启 MOCK_MODE"):
+        validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", app_env="production"))
+
+    # Fixed commission != 300 rejected
     with pytest.raises(ValueError):
-        validate_hope_settings(bad_ratio)
+        validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", fixed_commission_fen=200))
+
+    # Merchant max ratio < 30% rejected
+    with pytest.raises(ValueError):
+        validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", merchant_max_split_bps=2500))
+
+    # Unknown / empty SMS provider rejected (no bypass!)
+    for bad_sms in ("", "none", "unknown"):
+        with pytest.raises(ValueError, match="SMS_PROVIDER"):
+            validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", sms_provider=bad_sms))
+
+    # SQLite URL rejected
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        validate_hope_settings(make_test_hope_settings("sqlite:///tmp/test.db"))
 
 
-def test_cipher_roundtrip_aad_and_key_rotation():
+def test_cipher_mandatory_aad_rotation_and_hmac_versioning():
     k1 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
     k2 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
 
+    # Duplicate key_id rejected
+    with pytest.raises(CryptoError, match="Duplicate"):
+        FieldCipher.from_config_string(f"k1={k1},k1={k2}")
+
     c1 = FieldCipher.from_config_string(f"k1={k1}")
+    # Empty AAD rejected
+    with pytest.raises(CryptoError, match="AAD"):
+        c1.encrypt_text("secret", aad="")
+
     ct = c1.encrypt_text("明年带妈妈去看海", aad="seat:1")
     assert ct.startswith("v1:k1:")
     assert "看海" not in ct
     assert c1.decrypt_text(ct, aad="seat:1") == "明年带妈妈去看海"
-
     with pytest.raises(CryptoError):
         c1.decrypt_text(ct, aad="seat:2")
 
-    # Rotate primary to k2 while keeping k1 for decryption
+    # Malformed base64 wrapped as CryptoError (never raw binascii.Error)
+    with pytest.raises(CryptoError):
+        c1.decrypt_text("v1:k1:!!!not-base64!!!", aad="seat:1")
+
+    # Phone & code hashes survive primary key rotation!
+    ph1 = c1.hash_phone("13800138000")
+    ch1 = c1.hash_code("654321", salt=f"smsv:1:{ph1}")
+    with pytest.raises(CryptoError):
+        c1.hash_phone("+86 13800138000")  # Strict 11-digit mainland CN phone
+
     c2 = FieldCipher.from_config_string(f"k2={k2},k1={k1}")
     assert c2.decrypt_text(ct, aad="seat:1") == "明年带妈妈去看海"
-    ct2 = c2.encrypt_text("新愿望", aad="seat:1")
-    assert ct2.startswith("v1:k2:")
-    assert c2.decrypt_text(ct2, aad="seat:1") == "新愿望"
+    assert ph1 in c2.phone_hash_candidates("13800138000")
+    assert c2.verify_code_hash("654321", f"smsv:1:{ph1}", ch1) is True
+    assert c2.verify_code_hash("000000", f"smsv:1:{ph1}", ch1) is False
 
 
-def test_pg_migrations_realm_guard_and_skip_locked_jobs():
-    _reset_schema(TEST_DB_URL)
-    clock = Clock(datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ))
-    cfg = _make_settings()
-    pg = PgDatabase(cfg, clock=clock)
-    try:
-        # Re-running migrate is strictly idempotent
-        assert pg.migrate() == []
+def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
+    with isolated_test_schema() as test_dsn:
+        clock = Clock(datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ))
+        cfg = make_test_hope_settings(test_dsn)
 
-        # Different realm is blocked
-        other_cfg = _make_settings(
-            base=Settings(**{**cfg.base.__dict__, "wx_appid": "wxabcdef1234567890"})
-        )
-        with pytest.raises(ValueError, match="身份/商户或环境不符"):
-            PgDatabase(other_cfg, clock=clock)
+        # Missing migrations directory must fail loudly
+        with pytest.raises(FileNotFoundError):
+            PgDatabase(cfg, clock=clock, migrations_dir=Path("/nonexistent/migrations/dir"))
 
-        # Enqueue 3 due jobs and 1 future job
-        now = clock.now_utc()
-        with pg.transaction("api") as conn:
-            for i in range(3):
+        pg = PgDatabase(cfg, clock=clock)
+        try:
+            assert pg.migrate() == []
+
+            # Different realm is blocked EVEN WHEN run_migrations=False!
+            other_cfg = make_test_hope_settings(
+                test_dsn,
+                base_overrides={"wx_appid": "wxabcdef1234567890"},
+            )
+            with pytest.raises(ValueError, match="身份/商户或环境不符"):
+                PgDatabase(other_cfg, clock=clock, run_migrations=False)
+
+            # Same realm with run_migrations=False succeeds cleanly
+            pg_readonly_mig = PgDatabase(cfg, clock=clock, run_migrations=False)
+            pg_readonly_mig.close()
+
+            # ---- Job Queue: SKIP LOCKED, backoff preservation, & budget exhaustion ----
+            now = clock.now_utc()
+            with pg.transaction("api") as conn:
+                for i in range(3):
+                    enqueue_job(
+                        conn,
+                        job_type="PROFIT_SHARE",
+                        dedupe_key=f"split:order:{i}",
+                        payload={"order_id": i},
+                        run_after=now,
+                        now=now,
+                        max_attempts=2,
+                    )
+                # Backoff preservation: reschedule future job, then duplicate enqueue with earlier run_after MUST NOT pull it forward!
                 enqueue_job(
                     conn,
                     job_type="PROFIT_SHARE",
-                    dedupe_key=f"split:order:{i}",
-                    payload={"order_id": i},
-                    run_after=now,
+                    dedupe_key="split:backoff",
+                    payload={"order_id": 99},
+                    run_after=now + timedelta(seconds=120),
                     now=now,
+                    max_attempts=3,
                 )
-            # Duplicate dedupe_key must not create a second row
-            enqueue_job(
-                conn,
-                job_type="PROFIT_SHARE",
-                dedupe_key="split:order:0",
-                payload={"order_id": 0},
-                run_after=now,
-                now=now,
-            )
-            enqueue_job(
-                conn,
-                job_type="PROFIT_SHARE",
-                dedupe_key="split:order:future",
-                payload={"order_id": 99},
-                run_after=now + timedelta(seconds=65),
-                now=now,
-            )
+                enqueue_job(
+                    conn,
+                    job_type="PROFIT_SHARE",
+                    dedupe_key="split:backoff",
+                    payload={"order_id": 99},
+                    run_after=now,  # Earlier timestamp must be ignored!
+                    now=now,
+                    max_attempts=3,
+                )
+                # Conflicting job_type on same dedupe_key rejected
+                with pytest.raises(ValueError, match="job_type"):
+                    enqueue_job(
+                        conn,
+                        job_type="OTHER_JOB",
+                        dedupe_key="split:backoff",
+                        payload={},
+                        run_after=now,
+                        now=now,
+                    )
 
-        # Concurrent workers claiming with FOR UPDATE SKIP LOCKED get disjoint sets
-        results: list[list[str]] = [[], []]
-        barrier = threading.Barrier(2)
+            # Concurrent workers get disjoint job sets
+            results: list[list[str]] = [[], []]
+            barrier = threading.Barrier(2)
 
-        def worker(idx: int) -> None:
-            barrier.wait()
-            jobs = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id=f"w{idx}", clock=clock, limit=2)
-            results[idx] = [j.dedupe_key for j in jobs]
+            def worker(idx: int) -> None:
+                barrier.wait()
+                jobs = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id=f"w{idx}", clock=clock, limit=2)
+                results[idx] = [j.dedupe_key for j in jobs]
 
-        t1 = threading.Thread(target=worker, args=(0,))
-        t2 = threading.Thread(target=worker, args=(1,))
-        t1.start()
-        t2.start()
-        t1.join()
-        t2.join()
+            t1 = threading.Thread(target=worker, args=(0,))
+            t2 = threading.Thread(target=worker, args=(1,))
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+            combined = results[0] + results[1]
+            assert len(combined) == 3 and len(set(combined)) == 3
+            assert "split:backoff" not in combined
 
-        combined = results[0] + results[1]
-        assert len(combined) == 3
-        assert len(set(combined)) == 3
-        assert "split:order:future" not in combined
+            # Simulate worker crash: expire lease -> reclaim attempt 2 -> expire lease again -> MUST retire to FAILED (never attempt 3!)
+            clock.advance(seconds=65)
+            reclaimed = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_r2", clock=clock, limit=10)
+            assert len(reclaimed) == 3 and all(j.attempts == 2 for j in reclaimed)
 
-        # Stale lease cannot overwrite after lease expiry and reclaim
-        clock.advance(seconds=65)
-        reclaimed = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_reclaim", clock=clock, limit=10)
-        reclaimed_keys = {j.dedupe_key for j in reclaimed}
-        assert "split:order:future" in reclaimed_keys
-        assert "split:order:0" in reclaimed_keys
+            clock.advance(seconds=65)
+            after_budget = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_r3", clock=clock, limit=10)
+            # Only split:backoff is now due (130s > 120s); the 3 exhausted jobs MUST NOT be reclaimed!
+            assert [j.dedupe_key for j in after_budget] == ["split:backoff"]
+            with pg.transaction("api") as conn:
+                failed_cnt = conn.execute(
+                    "SELECT COUNT(*) AS c FROM background_jobs WHERE dedupe_key LIKE 'split:order:%' AND status = 'FAILED'"
+                ).fetchone()["c"]
+                audit_cnt = conn.execute(
+                    "SELECT COUNT(*) AS c FROM audit_events WHERE event_type = 'JOB_BUDGET_EXHAUSTED'"
+                ).fetchone()["c"]
+                assert failed_cnt == 3 and audit_cnt == 3
 
-        # Complete reclaimed job and verify stale lease_version fails
-        j0 = next(j for j in reclaimed if j.dedupe_key == "split:order:0")
-        stale = type(j0)(
-            id=j0.id,
-            job_type=j0.job_type,
-            dedupe_key=j0.dedupe_key,
-            payload=j0.payload,
-            attempts=j0.attempts,
-            max_attempts=j0.max_attempts,
-            lease_version=j0.lease_version - 1,
-            lease_owner="old_worker",
-        )
-        assert reschedule_job(pg, stale, run_after=clock.now_utc(), last_error="stale", clock=clock) is False
-        assert complete_job(pg, j0, clock=clock) is True
-    finally:
-        pg.close()
+            # ---- DB Invariant Negative Tests ----
+            with pg.transaction("api") as conn:
+                u = conn.execute(
+                    "INSERT INTO users (env_mode, appid, openid, created_at, updated_at) VALUES ('mock', %s, 'u_inv', %s, %s) RETURNING id",
+                    (cfg.wx_appid, now, now),
+                ).fetchone()["id"]
+                u2 = conn.execute(
+                    "INSERT INTO users (env_mode, appid, openid, created_at, updated_at) VALUES ('mock', %s, 'u_inv2', %s, %s) RETURNING id",
+                    (cfg.wx_appid, now, now),
+                ).fetchone()["id"]
+
+            # 1) Wrong pricing formula (6 seats at 1000 fen) rejected by DB CHECK
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with pg.transaction("api") as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO orders (
+                            out_trade_no, buyer_user_id, buyer_openid, checkout_intent, entry_source,
+                            after_sales_terms_version, after_sales_agreed_at, seat_count, amount_fen,
+                            payment_appid, payment_mchid, unlock_date, quote_valid_until, order_expires_at,
+                            created_at, updated_at
+                        )
+                        VALUES ('BAD_PRICE', %s, 'u_inv', 'ci_bad_p', 'ORGANIC', 'v1', %s, 6, 1000, %s, %s, '2027-12-24', %s, %s, %s, %s)
+                        """,
+                        (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now),
+                    )
+
+            # 2) ORGANIC order with 300 fen commission rejected by DB CHECK
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with pg.transaction("api") as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO orders (
+                            out_trade_no, buyer_user_id, buyer_openid, checkout_intent, entry_source,
+                            after_sales_terms_version, after_sales_agreed_at, seat_count, amount_fen,
+                            commission_fen, commission_rule_version, profit_sharing_enabled,
+                            payment_appid, payment_mchid, unlock_date, quote_valid_until, order_expires_at,
+                            created_at, updated_at
+                        )
+                        VALUES ('BAD_COMM', %s, 'u_inv', 'ci_bad_c', 'ORGANIC', 'v1', %s, 2, 1000, 300, 'FIXED_300_V1', TRUE, %s, %s, '2027-12-24', %s, %s, %s, %s)
+                        """,
+                        (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now),
+                    )
+
+            # 3) Seat capacity trigger blocks 3rd seat on a 2-seat experience & duplicate BUYER seat
+            with pg.transaction("api") as conn:
+                oid = conn.execute(
+                    """
+                    INSERT INTO orders (
+                        out_trade_no, transaction_id, buyer_user_id, buyer_openid, checkout_intent, entry_source,
+                        after_sales_terms_version, after_sales_agreed_at, seat_count, amount_fen,
+                        payment_appid, payment_mchid, unlock_date, quote_valid_until, order_expires_at,
+                        pay_status, paid_at, write_deadline_at, created_at, updated_at
+                    )
+                    VALUES ('OK_ORD', 'TX_OK', %s, 'u_inv', 'ci_ok', 'ORGANIC', 'v1', %s, 2, 1000, %s, %s, '2027-12-24', %s, %s, 'PAID', %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now + timedelta(hours=24), now, now),
+                ).fetchone()["id"]
+                eid = conn.execute(
+                    """
+                    INSERT INTO experiences (experience_no, order_id, buyer_user_id, seat_count, unlock_date, paid_at, write_deadline_at, created_at, updated_at)
+                    VALUES ('EXP_OK', %s, %s, 2, '2027-12-24', %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (oid, u, now, now + timedelta(hours=24), now, now),
+                ).fetchone()["id"]
+                conn.execute(
+                    """
+                    INSERT INTO seats (experience_id, seat_index, role, mode, status, holder_user_id, claimed_at, created_at, updated_at)
+                    VALUES (%s, 1, 'BUYER', 'SELF_WRITE', 'CLAIMED', %s, %s, %s, %s)
+                    """,
+                    (eid, u, now, now, now),
+                )
+
+            with pytest.raises(psycopg.errors.RaiseException, match="exceeds experience seat_count"):
+                with pg.transaction("api") as conn:
+                    conn.execute(
+                        "INSERT INTO seats (experience_id, seat_index, role, created_at, updated_at) VALUES (%s, 3, 'COMPANION', %s, %s)",
+                        (eid, now, now),
+                    )
+
+            # 4) Mismatched unlock_date on sms_subscriptions rejected by composite FK
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                with pg.transaction("api") as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO sms_subscriptions (
+                            experience_id, user_id, unlock_date, phone_hash, phone_encrypted,
+                            consented_at, created_at, updated_at
+                        )
+                        VALUES (%s, %s, '2028-01-01', 'h', 'e', %s, %s, %s)
+                        """,
+                        (eid, u2, now, now, now),
+                    )
+        finally:
+            pg.close()

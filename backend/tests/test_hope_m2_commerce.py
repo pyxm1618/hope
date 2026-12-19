@@ -4,14 +4,12 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-import psycopg
 import pytest
 from fastapi import HTTPException
 
-from app.config import Settings
 from app.hope.auth import activate_vendor_code, issue_promo_entitlement_for_scan, resolve_or_create_user
 from app.hope.clock import BJ_TZ, Clock
-from app.hope.config import FIXED_COMMISSION_FEN, HopeSettings, load_hope_settings
+from app.hope.config import FIXED_COMMISSION_FEN, HopeSettings
 from app.hope.jobs import claim_due_jobs
 from app.hope.orders import (
     confirm_payment_from_wx_payload,
@@ -28,57 +26,28 @@ from app.hope.profit_sharing import (
     submit_after_sales_appeal,
 )
 from app.wechat_pay import PayResult, WeChatPayGateway
-
-TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hope_test")
-
-
-def _reset_schema(db_url: str) -> None:
-    with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 
 
-def _make_settings(**overrides) -> HopeSettings:
-    base = Settings(
-        mock_mode=True,
-        port=8000,
-        public_base_url="http://127.0.0.1:8000",
-        db_path=os.devnull,  # type: ignore[arg-type]
-        app_secret="test-secret-key-for-hope-123456",
-        admin_password="admin-test-password-123",
-        commission_bps=3000,
-        allow_self_purchase_split=False,
-        split_delay_seconds=65,
-        order_expire_minutes=15,
-        support_wechat="hope_cs",
-        support_phone="13800138000",
-        wx_appid="wx1234567890abcdef",
-        wx_appsecret="mock_secret",
-        wx_subscribe_template_id="",
-        wx_subscribe_fields="",
-        enable_wx_shipping_upload=False,
-        wxpay_mchid="1600001234",
-        wxpay_apiv3_key="1" * 32,
-        wxpay_cert_serial_no="SERIAL123456",
-        wxpay_private_key_path=os.devnull,  # type: ignore[arg-type]
-        wxpay_public_key_id="",
-        wxpay_public_key_path=os.devnull,  # type: ignore[arg-type]
-        wxpay_cert_dir=os.devnull,  # type: ignore[arg-type]
-        wx_channel="h5",
-    )
-    cfg = load_hope_settings(base)
-    data = {f.name: getattr(cfg, f.name) for f in cfg.__dataclass_fields__.values()}
-    data["database_url"] = TEST_DB_URL
-    data.update(overrides)
-    return HopeSettings(**data)
-
-
-def _setup_env(start_bj: datetime) -> tuple[PgDatabase, WeChatPayGateway, HopeSettings, Clock]:
-    _reset_schema(TEST_DB_URL)
+def _setup_env(dsn: str, start_bj: datetime) -> tuple[PgDatabase, WeChatPayGateway, HopeSettings, Clock]:
     clock = Clock(start_bj)
-    cfg = _make_settings()
+    cfg = make_test_hope_settings(dsn)
     pg = PgDatabase(cfg, clock=clock)
     pay_gw = WeChatPayGateway(cfg.base)
     return pg, pay_gw, cfg, clock
+
+
+from contextlib import contextmanager
+
+
+@contextmanager
+def _env(start_bj: datetime):
+    with isolated_test_schema() as dsn:
+        pg, pay_gw, cfg, clock = _setup_env(dsn, start_bj)
+        try:
+            yield pg, pay_gw, cfg, clock
+        finally:
+            pg.close()
 
 
 def _seed_bound_vendor(pg: PgDatabase, pay_gw: WeChatPayGateway, cfg: HopeSettings, clock: Clock, openid: str, code: str) -> dict[str, Any]:
@@ -128,8 +97,7 @@ def _wx_paid_payload(order: dict[str, Any], cfg: HopeSettings, buyer_openid: str
 
 def test_pricing_fixed_300_split_and_single_use_entitlement():
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, clock = _setup_env(start)
-    try:
+    with _env(start) as (pg, pay_gw, cfg, clock):
         vendor = _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_vendor_1", "HOPE001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_buyer_1", now=clock.now_utc())
@@ -255,16 +223,13 @@ def test_pricing_fixed_300_split_and_single_use_entitlement():
             intents = conn.execute("SELECT amount_fen, status, wx_detail_id FROM profit_sharing_intents").fetchall()
             assert len(intents) == 2
             assert all(r["amount_fen"] == 300 and r["status"] == "SUCCESS" and r["wx_detail_id"] for r in intents)
-    finally:
-        pg.close()
 
 
 def test_midnight_crossing_and_delayed_notify_immediate_split():
     # Scenario A: Paid 2026-12-24 23:59:00, notify arrives 2026-12-25 00:02:00 (+180s)
     # -> write_deadline = 2026-12-25 23:59:00, unlock = 2027-12-24, split queued IMMEDIATELY (no extra 65s wait!)
     t_create = datetime(2026, 12, 24, 23, 58, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, clock = _setup_env(t_create)
-    try:
+    with _env(t_create) as (pg, pay_gw, cfg, clock):
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_mid", "MID001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_b_mid", now=clock.now_utc())
@@ -308,14 +273,11 @@ def test_midnight_crossing_and_delayed_notify_immediate_split():
         due = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_mid", clock=clock)
         assert len(due) == 1
         assert execute_profit_share_job(pg, pay_gw, cfg, clock, due[0])["outcome"] == "SUCCESS"
-    finally:
-        pg.close()
 
 
 def test_split_receiver_verification_and_refund_lifecycle():
     start = datetime(2026, 12, 24, 20, 0, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, clock = _setup_env(start)
-    try:
+    with _env(start) as (pg, pay_gw, cfg, clock):
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_ref", "REF001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_b_ref", now=clock.now_utc())
@@ -444,14 +406,11 @@ def test_split_receiver_verification_and_refund_lifecycle():
             actual_refund_fen=1000, manual_voucher="BANK_TX_20271230_001", operator_id="admin1",
         )
         assert done_manual["status"] == "MANUAL_COMPLETED"
-    finally:
-        pg.close()
 
 
 def test_unpaid_expiry_releases_entitlement_within_ttl():
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
-    pg, pay_gw, cfg, clock = _setup_env(start)
-    try:
+    with _env(start) as (pg, pay_gw, cfg, clock):
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_exp", "EXP001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_b_exp", now=clock.now_utc())
@@ -479,5 +438,3 @@ def test_unpaid_expiry_releases_entitlement_within_ttl():
             agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=ent,
         )
         assert o2["commission_fen"] == 300
-    finally:
-        pg.close()
