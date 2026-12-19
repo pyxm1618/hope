@@ -249,12 +249,13 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         # Disabling promo code doesn't disturb existing order
         disable_promo_code(pg, clock, code=batch[0]["code"], reason="活动结束", operator_id="admin1")
 
-        # Jump to unlock date -> worker cycle 1 returns UNKNOWN, cycle 2 queries status and marks SENT WITHOUT re-sending!
+        # Jump to unlock date -> worker cycle 1 enters UNKNOWN_PENDING_QUERY, after backoff cycle 2 queries status and marks SENT WITHOUT re-sending!
         clock.set(datetime(2027, 12, 24, 0, 1, 0, tzinfo=BJ_TZ))
         w_sms1 = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock)
-        assert w_sms1["sms"][0]["status"] == "UNKNOWN"
+        assert w_sms1["sms"][0]["status"] == "UNKNOWN_PENDING_QUERY"
         assert len(sms_prov.sent_reminders) == 1
 
+        clock.advance(seconds=35)
         w_sms2 = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock)
         assert w_sms2["sms"][0]["status"] == "SENT_CONFIRMED_BY_QUERY"
         assert len(sms_prov.sent_reminders) == 1  # NO duplicate SMS sent!

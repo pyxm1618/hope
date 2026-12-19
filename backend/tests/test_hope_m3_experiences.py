@@ -151,10 +151,15 @@ def test_async_two_person_journey_and_isolation():
         claimed = confirm_claim_invite(pg, cipher, clock, token=inv["token"], claimer_user_id=aning["id"], claimer_display_name="阿宁")
         assert claimed["attached_note_bound"] is True
 
-        # Buyer now sees "已使用", STILL cannot see Aning's progress or secret
+        # Buyer now sees "已使用", STILL cannot see Aning's progress, seal status, or phone (exact field whitelist!)
         sent2 = list_sent_seats(pg, clock, buyer_user_id=xiaolin["id"], experience_id=exp_id)
-        assert sent2["seats"][0]["usage_status"] == "已使用"
-        assert "wish" not in str(sent2).lower() or "sealed" not in sent2["seats"][0]
+        seat_view = sent2["seats"][0]
+        assert seat_view["usage_status"] == "已使用"
+        assert set(seat_view.keys()) == {
+            "seat_id", "seat_index", "display_label", "buyer_private_memo",
+            "mode", "usage_status", "is_used", "write_window_ended",
+            "unlock_date", "active_invite_token", "gift",
+        }
 
         # Aning sends a mutual sealed note back to Xiaolin (even though Xiaolin already sealed!)
         send_sealed_note(

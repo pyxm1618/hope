@@ -201,13 +201,18 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock) 
             """
             SELECT
                 COUNT(*) AS total_orders,
-                COUNT(*) FILTER (WHERE pay_status = 'PAID') AS paid_orders,
-                COUNT(*) FILTER (WHERE pay_status = 'REFUNDED') AS refunded_orders,
-                COUNT(*) FILTER (WHERE pay_status = 'ANOMALY_REVIEW') AS anomaly_orders,
-                COALESCE(SUM(amount_fen) FILTER (WHERE pay_status IN ('PAID', 'REFUNDED')), 0) AS gross_paid_fen,
-                COALESCE(SUM(payer_total_fen) FILTER (WHERE pay_status IN ('PAID', 'REFUNDED')), 0) AS payer_total_fen,
-                COALESCE(SUM(commission_fen) FILTER (WHERE pay_status IN ('PAID', 'REFUNDED') AND profit_sharing_enabled), 0) AS expected_split_fen
-            FROM orders
+                COUNT(*) FILTER (WHERE o.pay_status = 'PAID') AS paid_orders,
+                COUNT(*) FILTER (WHERE o.pay_status = 'REFUNDED') AS refunded_orders,
+                COUNT(*) FILTER (WHERE o.pay_status = 'ANOMALY_REVIEW') AS anomaly_orders,
+                COALESCE(SUM(o.amount_fen) FILTER (WHERE o.pay_status IN ('PAID', 'REFUNDED')), 0) AS gross_paid_fen,
+                COALESCE(SUM(o.payer_total_fen) FILTER (WHERE o.pay_status IN ('PAID', 'REFUNDED')), 0) AS payer_total_fen,
+                COALESCE(SUM(o.commission_fen) FILTER (
+                    WHERE o.pay_status IN ('PAID', 'REFUNDED')
+                      AND o.profit_sharing_enabled
+                      AND COALESCE(psi.status, 'PENDING') <> 'CANCELLED'
+                ), 0) AS expected_split_fen
+            FROM orders o
+            LEFT JOIN profit_sharing_intents psi ON psi.order_id = o.id
             """
         ).fetchone()
         split_stats = conn.execute(

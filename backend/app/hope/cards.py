@@ -91,10 +91,12 @@ def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
 
 def build_jssdk_signature(cfg: HopeSettings, *, page_url: str, jsapi_ticket: str = "") -> dict[str, Any]:
     """Generate WeChat JS-SDK config payload for top-right share menu."""
+    if not cfg.mock_mode and not jsapi_ticket.strip():
+        raise ValueError("生产模式生成 JS-SDK 签名必须提供有效的 jsapi_ticket")
     nonce_str = secrets.token_hex(8)
     timestamp = int(time.time())
     clean_url = page_url.split("#", 1)[0]
-    ticket = jsapi_ticket or ("mock_jsapi_ticket" if cfg.mock_mode else "")
+    ticket = jsapi_ticket.strip() if jsapi_ticket.strip() else "mock_jsapi_ticket"
     raw = f"jsapi_ticket={ticket}&noncestr={nonce_str}&timestamp={timestamp}&url={clean_url}"
     signature = hashlib.sha1(raw.encode("utf-8")).hexdigest()
     return {

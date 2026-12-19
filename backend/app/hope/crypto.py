@@ -11,7 +11,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-CN_PHONE_STRICT_RE = re.compile(r"^1[3-9]\d{9}$")
+CN_PHONE_STRICT_RE = re.compile(r"^1[3-9][0-9]{9}$", re.ASCII)
 
 
 class CryptoError(Exception):

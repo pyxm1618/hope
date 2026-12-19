@@ -16,14 +16,19 @@ DEFAULT_TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hop
 
 def _assert_safe_test_db_url(db_url: str) -> str:
     """
-    Safety guard: refuse to run integration tests against any database whose name
-    does not end with '_test'. NEVER drops the 'public' schema!
+    Safety guard (fixes I08):
+    1) Reject URI query param override (?dbname=...) unless it also ends with '_test'.
+    2) Verify ACTUAL connected database via PostgreSQL `SELECT current_database()` ends with '_test'
+       BEFORE running ANY DDL! Never drops 'public'.
     """
     parsed = urlparse(db_url)
-    db_name = (parsed.path or "").lstrip("/")
-    if not db_name.endswith("_test"):
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    override_db = params.get("dbname", "").strip()
+    path_db = (parsed.path or "").lstrip("/")
+    effective_url_db = override_db or path_db
+    if not effective_url_db.endswith("_test"):
         raise RuntimeError(
-            f"Refusing to run destructive integration test against non-test database {db_name!r}; "
+            f"Refusing to run integration test against non-test database {effective_url_db!r}; "
             "TEST_DATABASE_URL must target a database ending with '_test'"
         )
     return db_url
@@ -48,12 +53,17 @@ def isolated_test_schema(base_url: str = DEFAULT_TEST_DB_URL) -> Iterator[str]:
     safe_base = _assert_safe_test_db_url(base_url)
     schema = f"hope_test_{secrets.token_hex(6)}"
     with psycopg.connect(safe_base, autocommit=True) as conn:
+        actual_db = conn.execute("SELECT current_database()").fetchone()[0]
+        if not str(actual_db).endswith("_test"):
+            raise RuntimeError(f"Connected database {actual_db!r} does not end with '_test'; aborting DDL")
         conn.execute(f"CREATE SCHEMA {schema}")
     try:
         yield _with_search_path(safe_base, schema)
     finally:
         with psycopg.connect(safe_base, autocommit=True) as conn:
-            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+            actual_db = conn.execute("SELECT current_database()").fetchone()[0]
+            if str(actual_db).endswith("_test"):
+                conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
 
 
 def make_test_hope_settings(database_url: str, **overrides) -> HopeSettings:

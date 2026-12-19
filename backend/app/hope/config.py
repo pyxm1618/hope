@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -111,10 +112,20 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         raise ValueError(f"HOPE V1 固定分账佣金必须为 {FIXED_COMMISSION_FEN} 分 (¥3.00)")
     if cfg.merchant_max_split_bps < 3000 or cfg.merchant_max_split_bps > 10000:
         raise ValueError("商户最大分账比例必须在 3000-10000 bps 之间，否则 10 元订单无法足额分出 3 元")
+    if cfg.estimated_fee_bps < 0 or cfg.estimated_fee_bps >= 10000:
+        raise ValueError("ESTIMATED_FEE_BPS 必须在 [0, 10000) 之间")
+    if cfg.split_delay_seconds < 0 or cfg.split_delay_seconds > 86400:
+        raise ValueError("SPLIT_DELAY_SECONDS 必须在 [0, 86400] 秒之间")
+    if not isinstance(cfg.kimi_timeout_seconds, (int, float)) or not math.isfinite(cfg.kimi_timeout_seconds) or not (1.0 <= cfg.kimi_timeout_seconds <= 120.0):
+        raise ValueError("KIMI_TIMEOUT_SECONDS 必须为 1.0 至 120.0 之间的有限数值")
+    if cfg.ai_max_concurrency < 1 or cfg.ai_max_concurrency > 100:
+        raise ValueError("AI_MAX_CONCURRENCY 必须在 1-100 之间")
     if not cfg.database_url.startswith(("postgresql://", "postgres://")):
         raise ValueError("HOPE V1 必须配置 PostgreSQL DATABASE_URL")
-    if cfg.order_expire_minutes < 5 or cfg.order_expire_minutes > 60:
-        raise ValueError("ORDER_EXPIRE_MINUTES 必须在 5-60 分钟之间")
+    if cfg.order_expire_minutes != 15 and not cfg.mock_mode:
+        raise ValueError("HOPE V1 生产模式微信支付窗口固定为 15 分钟 (ORDER_EXPIRE_MINUTES=15)")
+    if cfg.order_expire_minutes < 5 or cfg.order_expire_minutes > 30:
+        raise ValueError("ORDER_EXPIRE_MINUTES 必须在 5-30 分钟之间")
     if cfg.sms_provider not in ALLOWED_SMS_PROVIDERS:
         raise ValueError(f"SMS_PROVIDER 必须为 {sorted(ALLOWED_SMS_PROVIDERS)} 之一，收到: {cfg.sms_provider!r}")
 
@@ -122,11 +133,15 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         validate_production_settings(cfg.base)
         if cfg.base.wx_channel != "h5":
             raise ValueError("HOPE V1 生产模式要求 WX_CHANNEL=h5")
+        if cfg.split_delay_seconds < 60:
+            raise ValueError("生产模式 SPLIT_DELAY_SECONDS 不得低于 60 秒（默认 65 秒）")
         if not cfg.encryption_keys_raw.strip():
             raise ValueError("生产模式必须配置 HOPE_ENCRYPTION_KEYS（32字节 AES-256-GCM 密钥）")
         cfg.build_cipher()
         if not cfg.kimi_api_key:
             raise ValueError("生产模式必须配置 KIMI_API_KEY（禁止静默降级为模拟 AI）")
+        if not cfg.kimi_base_url.startswith("https://"):
+            raise ValueError("生产模式 KIMI_BASE_URL 必须使用 https://，禁止明文传输私密文本与密钥")
         if cfg.sms_provider != "tencent":
             raise ValueError("生产模式必须使用真实的 SMS_PROVIDER=tencent（禁止模拟或空短信配置）")
         missing = [

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import signal
 import time
+from datetime import timedelta
 from typing import Any
 
 from ..wechat_pay import WeChatPayGateway
@@ -18,6 +19,11 @@ from .sms import SmsReminderService
 logger = logging.getLogger("hope.worker")
 
 
+def _worker_backoff_seconds(attempts: int) -> int:
+    schedule = [15, 30, 60, 120, 300, 600]
+    return schedule[min(max(0, attempts - 1), len(schedule) - 1)]
+
+
 def run_worker_cycle(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -26,9 +32,14 @@ def run_worker_cycle(
     clock: Clock,
     *,
     worker_id: str = "hope-worker-1",
-    limit: int = 20,
+    limit: int = 5,
 ) -> dict[str, Any]:
-    """Execute one bounded worker cycle across all job types + due SMS reminders."""
+    """
+    Execute one bounded worker cycle across all job types + due SMS reminders.
+    Fix I04:
+    - Bounded batch size (default 5) so 60s leases don't expire mid-batch.
+    - Exponential backoff on unhandled exception / CLOSE_RETRY (never run_after=now!).
+    """
     claimed = claim_due_jobs(pg, worker_id=worker_id, clock=clock, lease_seconds=60, limit=limit)
     processed: list[dict[str, Any]] = []
     for job in claimed:
@@ -38,13 +49,19 @@ def run_worker_cycle(
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "ORDER_EXPIRE_SYNC":
                 st = expire_and_close_order_job(pg, pay_gw, cfg, clock, out_trade_no=str(job.payload["out_trade_no"]))
-                if st == "NOT_YET_EXPIRED":
-                    reschedule_job(pg, job, run_after=clock.now_utc(), last_error="NOT_YET_EXPIRED", clock=clock)
+                if st in ("NOT_YET_EXPIRED", "CLOSE_RETRY"):
+                    reschedule_job(
+                        pg,
+                        job,
+                        run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
+                        last_error=st,
+                        clock=clock,
+                    )
                 else:
                     complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": st})
             elif job.job_type == "REFUND_EXECUTE":
-                out = execute_refund_job(pg, pay_gw, clock, job)
+                out = execute_refund_job(pg, pay_gw, clock, job, cfg=cfg)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
                 out = cleanup_expired_experience(pg, clock, experience_id=int(job.payload["experience_id"]))
@@ -58,13 +75,13 @@ def run_worker_cycle(
             reschedule_job(
                 pg,
                 job,
-                run_after=clock.now_utc(),
+                run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
                 last_error=str(exc)[:500],
                 clock=clock,
             )
             processed.append({"job_id": job.id, "type": job.job_type, "error": str(exc)})
 
-    sms_results = sms_svc.dispatch_due_reminders(limit=limit)
+    sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit)
     return {"jobs": processed, "sms": sms_results}
 
 

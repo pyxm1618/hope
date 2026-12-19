@@ -15,6 +15,15 @@ OUTCOME_STATUSES = {"ACHIEVED", "PARTIAL", "IN_PROGRESS", "LET_GO"}
 REPORT_TARGET_TYPES = {"FREE_BLESSING", "SEALED_NOTE", "GIFTED_WISH", "SHARED_RESPONSE", "OTHER"}
 
 
+def _draft_aad(seat_id: int, field: str) -> str:
+    """Fix I02: distinct per-field AAD prevents cross-field ciphertext swapping."""
+    return f"wish_drafts:{seat_id}:{field}"
+
+
+def _seal_aad(seat_id: int, owner_user_id: int, field: str) -> str:
+    return f"sealed_wishes:{seat_id}:{owner_user_id}:{field}"
+
+
 def _require_experience(conn: Any, experience_id: int) -> dict[str, Any]:
     exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (experience_id,)).fetchone()
     if exp is None:
@@ -97,9 +106,10 @@ def list_sent_seats(
                     SELECT id, applicant_display_name, status, expires_at, created_at
                     FROM gift_claim_requests
                     WHERE gifted_wish_id = %s AND status = 'PENDING' AND expires_at > %s
+                      AND card_token = %s
                     ORDER BY created_at DESC
                     """,
-                    (gift["id"], now),
+                    (gift["id"], now, gift["active_card_token"] or ""),
                 ).fetchall()
                 pending_claims = [
                     {
@@ -118,7 +128,7 @@ def list_sent_seats(
             )
 
             memo_plain = (
-                cipher.decrypt_text(s["buyer_private_memo_encrypted"], aad=f"seat_memo:{seat_id}:{buyer_user_id}")
+                cipher.decrypt_text(s["buyer_private_memo_encrypted"], aad=f"seats:{seat_id}:{buyer_user_id}:memo")
                 if (cipher is not None and s["buyer_private_memo_encrypted"])
                 else ""
             )
@@ -184,6 +194,7 @@ def create_self_write_invite(
     attached_note_body = attached_note_body.strip()[:1000]
 
     with pg.transaction("api") as conn:
+        # Lock order: seats -> seat_invites
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
         if seat is None:
             raise HTTPException(404, "席位不存在")
@@ -199,9 +210,8 @@ def create_self_write_invite(
         if seat["status"] == "GIFT_SEALED":
             raise HTTPException(409, "该名额已封存为代写礼物，无法改为自填邀请")
 
-        # Revoke any prior ACTIVE invite & void its attached note (换人必须重新写，旧卡和旧便笺作废!)
         old_invites = conn.execute(
-            "SELECT id FROM seat_invites WHERE seat_id = %s AND status = 'ACTIVE'",
+            "SELECT id FROM seat_invites WHERE seat_id = %s AND status = 'ACTIVE' FOR UPDATE",
             (seat_id,),
         ).fetchall()
         for old in old_invites:
@@ -220,7 +230,7 @@ def create_self_write_invite(
             )
 
         new_version = int(seat["version"]) + 1
-        memo_enc = cipher.encrypt_text(buyer_private_memo, aad=f"seat_memo:{seat_id}:{buyer_user_id}") if buyer_private_memo else ""
+        memo_enc = cipher.encrypt_text(buyer_private_memo, aad=f"seats:{seat_id}:{buyer_user_id}:memo") if buyer_private_memo else ""
         conn.execute(
             """
             UPDATE seats
@@ -248,7 +258,7 @@ def create_self_write_invite(
 
         has_note = False
         if attached_note_body:
-            enc_body = cipher.encrypt_text(attached_note_body, aad=f"note_inv:{inv['id']}")
+            enc_body = cipher.encrypt_text(attached_note_body, aad=f"sealed_notes:inv:{inv['id']}:body")
             conn.execute(
                 """
                 INSERT INTO sealed_notes (
@@ -296,7 +306,7 @@ def revoke_self_write_invite(
             raise HTTPException(400, "该席位当前没有进行中的邀请")
 
         old_invites = conn.execute(
-            "SELECT id FROM seat_invites WHERE seat_id = %s AND status = 'ACTIVE'",
+            "SELECT id FROM seat_invites WHERE seat_id = %s AND status = 'ACTIVE' FOR UPDATE",
             (seat_id,),
         ).fetchall()
         for old in old_invites:
@@ -332,7 +342,6 @@ def preview_self_write_invite(
     token: str,
     viewer_user_id: int,
 ) -> dict[str, Any]:
-    """Previewing an invite NEVER claims the seat and NEVER exposes note content."""
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         inv = conn.execute("SELECT * FROM seat_invites WHERE token = %s", (token.strip(),)).fetchone()
@@ -376,11 +385,7 @@ def confirm_claim_invite(
     claimer_user_id: int,
     claimer_display_name: str = "",
 ) -> dict[str, Any]:
-    """
-    Atomically claim a self-write seat.
-    Locking order: seats FOR UPDATE -> seat_invites FOR UPDATE to eliminate deadlocks.
-    Concurrent claimers race on the exact same seat row; strictly ONE succeeds.
-    """
+    """Global lock order: seats -> seat_invites (matches cleanup_expired_experience!)."""
     now = clock.now_utc()
     claimer_display_name = claimer_display_name.strip()[:40]
 
@@ -397,7 +402,6 @@ def confirm_claim_invite(
         assert seat is not None and inv is not None
         exp = _require_experience(conn, int(seat["experience_id"]))
 
-        # Repeat claim by same user returns own seat idempotently
         if inv["status"] == "CLAIMED" and inv["claimed_by_user_id"] == claimer_user_id:
             return {
                 "seat_id": int(seat["id"]),
@@ -417,7 +421,6 @@ def confirm_claim_invite(
         if seat["status"] != "INVITED" or int(seat["version"]) != int(inv["seat_version"]):
             raise HTTPException(409, "该席位状态已变化，无法领取（未扣费）")
 
-        # One person can hold at most ONE seat per experience (buyer cannot claim companion seat!)
         existing_seat = conn.execute(
             "SELECT id FROM seats WHERE experience_id = %s AND holder_user_id = %s",
             (exp["id"], claimer_user_id),
@@ -448,17 +451,16 @@ def confirm_claim_invite(
             (claimer_user_id, now, now, inv["id"]),
         )
 
-        # Bind any attached sealed note to claimer & re-encrypt under pair AAD
         pending_note = conn.execute(
             "SELECT id, sender_user_id, body_encrypted FROM sealed_notes WHERE attached_invite_id = %s AND status = 'PENDING_CLAIM' FOR UPDATE",
             (inv["id"],),
         ).fetchone()
         attached_note_bound = False
         if pending_note is not None:
-            plain = cipher.decrypt_text(pending_note["body_encrypted"], aad=f"note_inv:{inv['id']}")
+            plain = cipher.decrypt_text(pending_note["body_encrypted"], aad=f"sealed_notes:inv:{inv['id']}:body")
             re_enc = cipher.encrypt_text(
                 plain,
-                aad=f"note:{exp['id']}:{pending_note['sender_user_id']}:{claimer_user_id}",
+                aad=f"sealed_notes:{exp['id']}:{pending_note['sender_user_id']}:{claimer_user_id}:body",
             )
             conn.execute(
                 """
@@ -505,7 +507,6 @@ def send_sealed_note(
         exp = _require_experience(conn, experience_id)
         _check_write_window(exp, now)
 
-        # Both sender and recipient must be claimed SELF_WRITE members (buyer or claimed companion)
         members = conn.execute(
             """
             SELECT holder_user_id FROM seats
@@ -528,7 +529,7 @@ def send_sealed_note(
         if existing is not None:
             raise HTTPException(409, "你已给这位同伴留过密封便笺，确认寄出后不可修改或重复寄送")
 
-        enc = cipher.encrypt_text(body, aad=f"note:{experience_id}:{sender_user_id}:{recipient_user_id}")
+        enc = cipher.encrypt_text(body, aad=f"sealed_notes:{experience_id}:{sender_user_id}:{recipient_user_id}:body")
         row = conn.execute(
             """
             INSERT INTO sealed_notes (
@@ -593,9 +594,8 @@ def seal_gifted_wish(
         if seat["status"] == "GIFT_SEALED":
             raise HTTPException(409, "该名额已封存代写礼物，封存后不可修改")
 
-        # If previously INVITED, revoke old invite & void old note
         old_invites = conn.execute(
-            "SELECT id FROM seat_invites WHERE seat_id = %s AND status = 'ACTIVE'",
+            "SELECT id FROM seat_invites WHERE seat_id = %s AND status = 'ACTIVE' FOR UPDATE",
             (seat_id,),
         ).fetchall()
         for old in old_invites:
@@ -614,7 +614,7 @@ def seal_gifted_wish(
             )
 
         memo_enc = (
-            cipher.encrypt_text(buyer_private_memo.strip()[:80], aad=f"seat_memo:{seat_id}:{buyer_user_id}")
+            cipher.encrypt_text(buyer_private_memo.strip()[:80], aad=f"seats:{seat_id}:{buyer_user_id}:memo")
             if buyer_private_memo.strip()
             else ""
         )
@@ -630,7 +630,7 @@ def seal_gifted_wish(
 
         card_token = "gft_" + secrets.token_urlsafe(20)
         card_expires = now + timedelta(days=7)
-        enc_body = cipher.encrypt_text(body, aad=f"gift:{exp['id']}:{seat_id}")
+        enc_body = cipher.encrypt_text(body, aad=f"gifted_wishes:{exp['id']}:{seat_id}:body")
         gift = conn.execute(
             """
             INSERT INTO gifted_wishes (
@@ -673,12 +673,15 @@ def reissue_gift_card(
     buyer_user_id: int,
     gift_id: int,
 ) -> dict[str, Any]:
-    """Buyer can reissue a fresh short-lived gift card anytime (even 1 year later!) until bound."""
+    """Lock order: seats -> gifted_wishes -> gift_claim_requests."""
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        gift = conn.execute("SELECT * FROM gifted_wishes WHERE id = %s FOR UPDATE", (gift_id,)).fetchone()
-        if gift is None:
+        g_meta = conn.execute("SELECT seat_id FROM gifted_wishes WHERE id = %s", (gift_id,)).fetchone()
+        if g_meta is None:
             raise HTTPException(404, "代写礼物不存在")
+        conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (g_meta["seat_id"],))
+        gift = conn.execute("SELECT * FROM gifted_wishes WHERE id = %s FOR UPDATE", (gift_id,)).fetchone()
+        assert gift is not None
         if int(gift["author_user_id"]) != int(buyer_user_id):
             raise HTTPException(403, "仅赠送人可重发礼物卡")
         if gift["recipient_user_id"] is not None:
@@ -712,7 +715,6 @@ def preview_gift_card(
     card_token: str,
     viewer_user_id: int,
 ) -> dict[str, Any]:
-    """Never exposes gift body; holding a link never grants read access before sender-confirmed binding."""
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         gift = conn.execute("SELECT * FROM gifted_wishes WHERE active_card_token = %s", (card_token.strip(),)).fetchone()
@@ -744,15 +746,16 @@ def apply_for_gift_claim(
     applicant_user_id: int,
     applicant_display_name: str = "",
 ) -> dict[str, Any]:
-    """Recipient applies to claim gift; returns 6-digit short code to verify with sender."""
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        gift = conn.execute(
-            "SELECT * FROM gifted_wishes WHERE active_card_token = %s FOR UPDATE",
-            (card_token.strip(),),
-        ).fetchone()
-        if gift is None:
+        g_meta = conn.execute("SELECT id, seat_id FROM gifted_wishes WHERE active_card_token = %s", (card_token.strip(),)).fetchone()
+        if g_meta is None:
             raise HTTPException(404, "礼物卡不存在或已失效，请联系赠送人重发")
+        conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (g_meta["seat_id"],))
+        gift = conn.execute("SELECT * FROM gifted_wishes WHERE id = %s FOR UPDATE", (g_meta["id"],)).fetchone()
+        assert gift is not None
+        if gift["active_card_token"] != card_token.strip():
+            raise HTTPException(404, "礼物卡已更换，请向赠送人索取新卡片")
         if gift["recipient_user_id"] is not None:
             if int(gift["recipient_user_id"]) == int(applicant_user_id):
                 return {"gift_id": int(gift["id"]), "status": "ALREADY_BOUND"}
@@ -761,6 +764,14 @@ def apply_for_gift_claim(
             raise HTTPException(410, "该礼物卡已过期，请联系赠送人重新发送")
         if int(gift["author_user_id"]) == int(applicant_user_id):
             raise HTTPException(400, "赠送人本人不能领取自己送出的礼物")
+
+        # Check one-seat-per-person-per-experience early
+        existing = conn.execute(
+            "SELECT id FROM seats WHERE experience_id = %s AND holder_user_id = %s",
+            (gift["experience_id"], applicant_user_id),
+        ).fetchone()
+        if existing is not None:
+            raise HTTPException(409, "你在本单中已占有一份愿望名额，每人每单只能占一份")
 
         verify_code = _gen_verify_code()
         expires_at = now + timedelta(hours=24)
@@ -802,30 +813,69 @@ def confirm_gift_claim(
     claim_request_id: int,
     verify_code: str,
 ) -> dict[str, Any]:
-    """Sender verifies short code and binds unique recipient; invalidates all other claims and card."""
+    """
+    Fixes B07:
+    - Strict lock order: seats -> gifted_wishes -> gift_claim_requests (FOR UPDATE)!
+    - Re-reads claim request AFTER acquiring locks and verifies status='PENDING', not expired,
+      AND card_token matches gift.active_card_token (invalidated claims can NEVER bind!).
+    - Enforces one-person-one-seat-per-experience by checking & binding seats.holder_user_id atomically!
+    """
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        req = conn.execute("SELECT * FROM gift_claim_requests WHERE id = %s", (claim_request_id,)).fetchone()
-        if req is None:
-            raise HTTPException(404, "领取申请不存在")
-        gift = conn.execute(
-            "SELECT * FROM gifted_wishes WHERE id = %s FOR UPDATE",
-            (req["gifted_wish_id"],),
+        meta = conn.execute(
+            """
+            SELECT r.id AS req_id, r.gifted_wish_id, g.seat_id, g.experience_id
+            FROM gift_claim_requests r
+            JOIN gifted_wishes g ON g.id = r.gifted_wish_id
+            WHERE r.id = %s
+            """,
+            (claim_request_id,),
         ).fetchone()
-        assert gift is not None
+        if meta is None:
+            raise HTTPException(404, "领取申请不存在")
+
+        # Strict lock order: seats (all seats of this experience or target seat) -> gifted_wishes -> gift_claim_requests
+        seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (meta["seat_id"],)).fetchone()
+        gift = conn.execute("SELECT * FROM gifted_wishes WHERE id = %s FOR UPDATE", (meta["gifted_wish_id"],)).fetchone()
+        req = conn.execute("SELECT * FROM gift_claim_requests WHERE id = %s FOR UPDATE", (meta["req_id"],)).fetchone()
+        assert seat is not None and gift is not None and req is not None
+
         if int(gift["author_user_id"]) != int(buyer_user_id):
             raise HTTPException(403, "仅赠送人可确认收件人绑定")
         if gift["recipient_user_id"] is not None:
             raise HTTPException(409, "该礼物已完成绑定，不可重复绑定")
         if req["status"] != "PENDING":
-            raise HTTPException(409, "该领取申请已失效")
+            raise HTTPException(409, "该领取申请已作废或失效，请让对方使用最新礼物卡重新申请")
+        if not gift["active_card_token"] or req["card_token"] != gift["active_card_token"]:
+            conn.execute("UPDATE gift_claim_requests SET status = 'INVALIDATED', updated_at = %s WHERE id = %s", (now, req["id"]))
+            raise HTTPException(409, "该申请对应的旧礼物卡已失效，请让对方用最新卡片重新申请")
         if req["expires_at"] <= now:
             conn.execute("UPDATE gift_claim_requests SET status = 'EXPIRED', updated_at = %s WHERE id = %s", (now, req["id"]))
             raise HTTPException(410, "该领取申请已过期，请让对方重新申请")
         if not secrets.compare_digest(str(req["verify_code"]), verify_code.strip()):
             raise HTTPException(400, "核对短码不匹配，请与收件人重新核对")
 
+        # Enforce one person = at most ONE seat/gift per experience!
+        existing_holder = conn.execute(
+            "SELECT id FROM seats WHERE experience_id = %s AND holder_user_id = %s",
+            (gift["experience_id"], req["applicant_user_id"]),
+        ).fetchone()
+        if existing_holder is not None:
+            raise HTTPException(409, "该收件人在本单中已占有一份愿望名额，每人每单只能占一份")
+
         exp = _require_experience(conn, int(gift["experience_id"]))
+        conn.execute(
+            """
+            UPDATE seats
+            SET holder_user_id = %s,
+                holder_display_name = COALESCE(NULLIF(%s, ''), holder_display_name),
+                claimed_at = %s,
+                version = version + 1,
+                updated_at = %s
+            WHERE id = %s
+            """,
+            (req["applicant_user_id"], req["applicant_display_name"], now, now, seat["id"]),
+        )
         conn.execute(
             """
             UPDATE gifted_wishes
@@ -870,26 +920,47 @@ def get_or_init_draft(
     user_id: int,
     seat_id: int,
 ) -> dict[str, Any]:
+    """
+    Fix B09: Consistent locked snapshot on seat -> check sealed_wishes AND draft.status == 'SEALED'
+    so a concurrent seal can NEVER return EDITING or leak draft body!
+    """
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        seat = conn.execute("SELECT * FROM seats WHERE id = %s", (seat_id,)).fetchone()
+        seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR SHARE", (seat_id,)).fetchone()
         if seat is None:
             raise HTTPException(404, "席位不存在")
         if seat["holder_user_id"] != user_id or seat["mode"] != "SELF_WRITE":
             raise HTTPException(403, "无权访问该席位草稿")
         exp = _require_experience(conn, int(seat["experience_id"]))
 
-        sealed = conn.execute("SELECT ticket_no, unlock_date, remaining_days_at_seal, blessing_card_token FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone()
+        sealed = conn.execute(
+            "SELECT id, ticket_no, unlock_date, remaining_days_at_seal, blessing_card_token, deleted_by_owner FROM sealed_wishes WHERE seat_id = %s",
+            (seat_id,),
+        ).fetchone()
         if sealed is not None:
-            # Sealed: NEVER return draft/wish text before unlock!
+            if sealed["deleted_by_owner"]:
+                return {"seat_id": seat_id, "experience_id": int(exp["id"]), "status": "DELETED"}
             return {
                 "seat_id": seat_id,
                 "experience_id": int(exp["id"]),
+                "sealed_wish_id": int(sealed["id"]),
                 "status": "SEALED",
                 "ticket_no": sealed["ticket_no"],
                 "unlock_date": sealed["unlock_date"].isoformat(),
                 "remaining_days_at_seal": int(sealed["remaining_days_at_seal"]),
                 "blessing_card_token": sealed["blessing_card_token"],
+            }
+
+        draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
+        if draft is not None and draft["status"] == "SEALED":
+            raise HTTPException(409, "愿望已封存，不可预览或修改")
+        if draft is not None and draft["status"] == "EXPIRED_PURGED":
+            return {
+                "seat_id": seat_id,
+                "experience_id": int(exp["id"]),
+                "status": "EXPIRED",
+                "write_deadline_at": exp["write_deadline_at"].isoformat(),
+                "unlock_date": exp["unlock_date"].isoformat(),
             }
 
         if not is_within_write_window(exp["paid_at"], now):
@@ -901,7 +972,6 @@ def get_or_init_draft(
                 "unlock_date": exp["unlock_date"].isoformat(),
             }
 
-        draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
         if draft is None:
             draft = conn.execute(
                 """
@@ -910,13 +980,15 @@ def get_or_init_draft(
                     mode, status, created_at, updated_at
                 )
                 VALUES (%s, %s, %s, 1, 'HANDWRITTEN', 'EDITING', %s, %s)
+                ON CONFLICT (seat_id) DO UPDATE SET updated_at = wish_drafts.updated_at
                 RETURNING *
                 """,
                 (seat_id, exp["id"], user_id, now, now),
             ).fetchone()
             assert draft is not None
+            if draft["status"] != "EDITING":
+                raise HTTPException(409, "愿望已封存或已过期")
 
-        aad = f"draft:{seat_id}"
         shares = conn.execute(
             """
             SELECT ss.id, ss.target_user_id, ss.draft_version, ss.status,
@@ -928,7 +1000,6 @@ def get_or_init_draft(
             (seat_id, draft["draft_version"]),
         ).fetchall()
 
-        # Eligible companions to share with (other claimed SELF_WRITE members)
         companions = conn.execute(
             """
             SELECT holder_user_id, seat_index, role, holder_display_name
@@ -946,10 +1017,10 @@ def get_or_init_draft(
             "status": "EDITING",
             "draft_version": int(draft["draft_version"]),
             "mode": draft["mode"],
-            "original_input": cipher.decrypt_text(draft["original_input_encrypted"], aad=aad),
-            "current_wish": cipher.decrypt_text(draft["current_wish_encrypted"], aad=aad),
-            "ai_analysis": cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=aad),
-            "ai_candidate": cipher.decrypt_text(draft["ai_candidate_encrypted"], aad=aad),
+            "original_input": cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")),
+            "current_wish": cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")),
+            "ai_analysis": cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")),
+            "ai_candidate": cipher.decrypt_text(draft["ai_candidate_encrypted"], aad=_draft_aad(seat_id, "ai_candidate")),
             "followup_count": int(draft["followup_count"]),
             "tone_switch_used": bool(draft["tone_switch_used"]),
             "ai_finished": bool(draft["ai_finished"]),
@@ -973,6 +1044,31 @@ def get_or_init_draft(
         }
 
 
+def invalidate_active_shares_in_tx(conn: Any, *, seat_id: int, reason: str, now: datetime) -> bool:
+    """Shared transactional helper: any draft text modification invalidates active shares & responses."""
+    cur = conn.execute(
+        """
+        UPDATE shared_sentences
+        SET status = 'INVALIDATED', invalidated_reason = %s, updated_at = %s
+        WHERE seat_id = %s AND status = 'ACTIVE'
+        """,
+        (reason, now, seat_id),
+    )
+    if cur.rowcount > 0:
+        conn.execute(
+            """
+            UPDATE shared_responses
+            SET status = 'INVALIDATED', updated_at = %s
+            WHERE shared_sentence_id IN (
+                SELECT id FROM shared_sentences WHERE seat_id = %s AND status = 'INVALIDATED'
+            ) AND status = 'ACTIVE'
+            """,
+            (now, seat_id),
+        )
+        return True
+    return False
+
+
 def save_wish_draft(
     pg: PgDatabase,
     cipher: FieldCipher,
@@ -984,10 +1080,6 @@ def save_wish_draft(
     original_input: str | None = None,
     mode: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Save/modify draft. If wish_text changes, increments draft_version and invalidates
-    all prior shared_sentences and shared_responses (new draft defaults private!).
-    """
     now = clock.now_utc()
     wish_text = wish_text.strip()
     if len(wish_text) > 500:
@@ -1006,10 +1098,10 @@ def save_wish_draft(
             raise HTTPException(409, "愿望已封存，不可修改")
 
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()
-        aad = f"draft:{seat_id}"
         if draft is None:
-            enc_wish = cipher.encrypt_text(wish_text, aad=aad)
-            enc_orig = cipher.encrypt_text((original_input if original_input is not None else wish_text).strip()[:1000], aad=aad)
+            enc_wish = cipher.encrypt_text(wish_text, aad=_draft_aad(seat_id, "current_wish"))
+            orig_val = (original_input if original_input is not None else wish_text).strip()[:1000]
+            enc_orig = cipher.encrypt_text(orig_val, aad=_draft_aad(seat_id, "original_input"))
             new_mode = mode if mode in ("HANDWRITTEN", "AI_GUIDED") else "HANDWRITTEN"
             row = conn.execute(
                 """
@@ -1028,39 +1120,19 @@ def save_wish_draft(
         if draft["status"] != "EDITING":
             raise HTTPException(409, "草稿已关闭，不可修改")
 
-        old_wish = cipher.decrypt_text(draft["current_wish_encrypted"], aad=aad)
+        old_wish = cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish"))
         changed = old_wish != wish_text
         new_version = int(draft["draft_version"]) + (1 if changed else 0)
         new_mode = mode if mode in ("HANDWRITTEN", "AI_GUIDED") else draft["mode"]
-        enc_wish = cipher.encrypt_text(wish_text, aad=aad)
-        enc_orig = (
-            cipher.encrypt_text(original_input.strip()[:1000], aad=aad)
-            if original_input is not None
-            else (draft["original_input_encrypted"] or enc_wish)
-        )
+        enc_wish = cipher.encrypt_text(wish_text, aad=_draft_aad(seat_id, "current_wish"))
+        if original_input is not None:
+            enc_orig = cipher.encrypt_text(original_input.strip()[:1000], aad=_draft_aad(seat_id, "original_input"))
+        elif draft["original_input_encrypted"]:
+            enc_orig = draft["original_input_encrypted"]
+        else:
+            enc_orig = cipher.encrypt_text(wish_text, aad=_draft_aad(seat_id, "original_input"))
 
-        shares_invalidated = False
-        if changed:
-            cur = conn.execute(
-                """
-                UPDATE shared_sentences
-                SET status = 'INVALIDATED', invalidated_reason = 'DRAFT_MODIFIED', updated_at = %s
-                WHERE seat_id = %s AND status = 'ACTIVE'
-                """,
-                (now, seat_id),
-            )
-            if cur.rowcount > 0:
-                shares_invalidated = True
-                conn.execute(
-                    """
-                    UPDATE shared_responses
-                    SET status = 'INVALIDATED', updated_at = %s
-                    WHERE shared_sentence_id IN (
-                        SELECT id FROM shared_sentences WHERE seat_id = %s AND status = 'INVALIDATED'
-                    ) AND status = 'ACTIVE'
-                    """,
-                    (now, seat_id),
-                )
+        shares_invalidated = invalidate_active_shares_in_tx(conn, seat_id=seat_id, reason="DRAFT_MODIFIED", now=now) if changed else False
 
         conn.execute(
             """
@@ -1105,7 +1177,7 @@ def share_sentence_with_companion(
         if draft is None or draft["status"] != "EDITING":
             raise HTTPException(400, "请先写下愿望再分享（封存后不可新增分享）")
 
-        wish_text = cipher.decrypt_text(draft["current_wish_encrypted"], aad=f"draft:{seat_id}").strip()
+        wish_text = cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()
         if not wish_text:
             raise HTTPException(400, "愿望正文为空，请先填写")
 
@@ -1129,7 +1201,7 @@ def share_sentence_with_companion(
         if existing is not None:
             return {"shared_sentence_id": int(existing["id"]), "draft_version": int(draft["draft_version"]), "idempotent": True}
 
-        enc_sentence = cipher.encrypt_text(wish_text, aad=f"share:{seat_id}:{target_user_id}:{draft['draft_version']}")
+        enc_sentence = cipher.encrypt_text(wish_text, aad=f"shared_sentences:{seat_id}:{target_user_id}:{draft['draft_version']}:sentence")
         row = conn.execute(
             """
             INSERT INTO shared_sentences (
@@ -1153,11 +1225,6 @@ def list_live_shared_sentences_for_target(
     viewer_user_id: int,
     experience_id: int,
 ) -> list[dict[str, Any]]:
-    """
-    During the 24h write window, before the author seals or modifies the draft,
-    authorized target can read the exact shared sentence and respond.
-    After author seals, modifies draft, or write window ends -> returns empty!
-    """
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         exp = _require_experience(conn, experience_id)
@@ -1184,7 +1251,7 @@ def list_live_shared_sentences_for_target(
         for r in rows:
             sentence = cipher.decrypt_text(
                 r["sentence_encrypted"],
-                aad=f"share:{r['seat_id']}:{r['target_user_id']}:{r['draft_version']}",
+                aad=f"shared_sentences:{r['seat_id']}:{r['target_user_id']}:{r['draft_version']}:sentence",
             )
             resp_rows = conn.execute(
                 """
@@ -1198,7 +1265,7 @@ def list_live_shared_sentences_for_target(
             responses = [
                 {
                     "response_id": int(rr["id"]),
-                    "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"sresp:{r['id']}:{rr['responder_user_id']}"),
+                    "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"shared_responses:{r['id']}:{rr['responder_user_id']}:body"),
                     "created_at": rr["created_at"].isoformat(),
                 }
                 for rr in resp_rows
@@ -1229,19 +1296,23 @@ def respond_to_shared_sentence(
         raise HTTPException(400, "回应内容不能为空且不超过 500 字")
 
     with pg.transaction("api") as conn:
-        ss = conn.execute("SELECT * FROM shared_sentences WHERE id = %s FOR UPDATE", (shared_sentence_id,)).fetchone()
-        if ss is None:
+        ss_meta = conn.execute("SELECT seat_id FROM shared_sentences WHERE id = %s", (shared_sentence_id,)).fetchone()
+        if ss_meta is None:
             raise HTTPException(404, "分享记录不存在")
+        # Lock order: seats -> wish_drafts -> shared_sentences
+        conn.execute("SELECT id FROM seats WHERE id = %s FOR SHARE", (ss_meta["seat_id"],))
+        draft = conn.execute("SELECT status, draft_version FROM wish_drafts WHERE seat_id = %s FOR SHARE", (ss_meta["seat_id"],)).fetchone()
+        ss = conn.execute("SELECT * FROM shared_sentences WHERE id = %s FOR UPDATE", (shared_sentence_id,)).fetchone()
+        assert ss is not None
         if int(ss["target_user_id"]) != int(responder_user_id):
             raise HTTPException(403, "仅获准查看的同伴可回应")
         exp = _require_experience(conn, int(ss["experience_id"]))
         _check_write_window(exp, now)
 
-        draft = conn.execute("SELECT status, draft_version FROM wish_drafts WHERE seat_id = %s", (ss["seat_id"],)).fetchone()
         if ss["status"] != "ACTIVE" or draft is None or draft["status"] != "EDITING" or int(draft["draft_version"]) != int(ss["draft_version"]):
             raise HTTPException(409, "对方已封存或改稿，原分享已结束回应")
 
-        enc = cipher.encrypt_text(body, aad=f"sresp:{ss['id']}:{responder_user_id}")
+        enc = cipher.encrypt_text(body, aad=f"shared_responses:{ss['id']}:{responder_user_id}:body")
         row = conn.execute(
             """
             INSERT INTO shared_responses (
@@ -1270,11 +1341,19 @@ def confirm_seal_wish(
     confirmed_explicitly: bool,
     final_wish_override: str | None = None,
 ) -> dict[str, Any]:
+    """
+    Fixes B14 & I02:
+    - Acquires user-level barrier lock `users FOR UPDATE` FIRST (same barrier as delete_own_private_content)
+      so concurrent deletion & sealing strictly serialize!
+    - Uses distinct per-field AADs on every encrypted column!
+    """
     if not confirmed_explicitly:
         raise HTTPException(400, "须本人明确点击「确认并封存」后才能生效")
 
     now = clock.now_utc()
     with pg.transaction("api") as conn:
+        # Global barrier lock: users -> seats -> wish_drafts -> sealed_wishes
+        conn.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
         if seat is None:
             raise HTTPException(404, "席位不存在")
@@ -1282,7 +1361,6 @@ def confirm_seal_wish(
             raise HTTPException(403, "无权封存该席位")
         exp = _require_experience(conn, int(seat["experience_id"]))
 
-        # Idempotent: repeat submission returns ONLY body-free ticket!
         existing_seal = conn.execute("SELECT * FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone()
         if existing_seal is not None:
             return {
@@ -1300,47 +1378,22 @@ def confirm_seal_wish(
         if draft is None or draft["status"] != "EDITING":
             raise HTTPException(400, "请先填写愿望内容")
 
-        aad_draft = f"draft:{seat_id}"
-        wish_text = (
-            final_wish_override.strip()
-            if final_wish_override is not None
-            else cipher.decrypt_text(draft["current_wish_encrypted"], aad=aad_draft).strip()
-        )
+        cur_saved = cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()
+        wish_text = final_wish_override.strip() if final_wish_override is not None else cur_saved
         if not wish_text or len(wish_text) > 500:
             raise HTTPException(400, "愿望正文不能为空且不超过 500 字")
 
-        # If final_wish_override differs from saved draft, invalidate shares for previous text!
-        cur_saved = cipher.decrypt_text(draft["current_wish_encrypted"], aad=aad_draft).strip()
         effective_version = int(draft["draft_version"])
         if final_wish_override is not None and wish_text != cur_saved:
             effective_version += 1
-            conn.execute(
-                """
-                UPDATE shared_sentences
-                SET status = 'INVALIDATED', invalidated_reason = 'MODIFIED_AT_SEAL', updated_at = %s
-                WHERE seat_id = %s AND status = 'ACTIVE'
-                """,
-                (now, seat_id),
-            )
-            conn.execute(
-                """
-                UPDATE shared_responses
-                SET status = 'INVALIDATED', updated_at = %s
-                WHERE shared_sentence_id IN (SELECT id FROM shared_sentences WHERE seat_id = %s) AND status = 'ACTIVE'
-                """,
-                (now, seat_id),
-            )
+            invalidate_active_shares_in_tx(conn, seat_id=seat_id, reason="MODIFIED_AT_SEAL", now=now)
 
-        # Collect actual Q&A turns (if any) and copy ONE real answered question + old answer
-        turns = conn.execute(
-            "SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no ASC",
-            (seat_id,),
-        ).fetchall()
+        turns = conn.execute("SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no ASC", (seat_id,)).fetchall()
         qa_history: list[dict[str, Any]] = []
         last_ask_text = ""
         answered_pairs: list[tuple[int, str, str]] = []
         for t in turns:
-            t_text = cipher.decrypt_text(t["content_encrypted"], aad=f"aiturn:{seat_id}:{t['step_no']}")
+            t_text = cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
             qa_history.append({"id": int(t["id"]), "step_no": int(t["step_no"]), "role": t["role"], "content": t_text})
             if t["role"] == "AI_ASK":
                 last_ask_text = t_text
@@ -1348,7 +1401,6 @@ def confirm_seal_wish(
                 answered_pairs.append((int(t["id"]), last_ask_text, t_text))
                 last_ask_text = ""
 
-        # Choose revisit question ONLY from actually answered questions (never fabricate!)
         revisit_q = ""
         revisit_a = ""
         preferred_turn_id = draft["revisit_question_turn_id"]
@@ -1361,7 +1413,6 @@ def confirm_seal_wish(
                         break
             _, revisit_q, revisit_a = chosen
 
-        # Lock authorized shared sentences & responses for this exact draft_version
         conn.execute(
             """
             UPDATE shared_sentences
@@ -1380,7 +1431,6 @@ def confirm_seal_wish(
             """,
             (now, seat_id),
         )
-        # Invalidate any stray older active shares
         conn.execute(
             """
             UPDATE shared_sentences
@@ -1390,15 +1440,13 @@ def confirm_seal_wish(
             (now, seat_id),
         )
 
-        # Close draft so late AI outputs & edits are strictly rejected
         conn.execute(
             "UPDATE wish_drafts SET status = 'SEALED', draft_version = %s, updated_at = %s WHERE id = %s",
             (effective_version, now, draft["id"]),
         )
 
-        aad_seal = f"seal:{seat_id}:{user_id}"
-        orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=aad_draft) or wish_text
-        ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=aad_draft)
+        orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or wish_text
+        ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis"))
         ai_assisted = draft["mode"] == "AI_GUIDED" and bool(qa_history or ai_analysis)
 
         ticket_no = _gen_ticket_no(now)
@@ -1424,12 +1472,12 @@ def confirm_seal_wish(
                 ticket_no,
                 blessing_token,
                 draft["mode"],
-                cipher.encrypt_text(orig_text, aad=aad_seal),
-                cipher.encrypt_json(qa_history, aad=aad_seal) if qa_history else "",
-                cipher.encrypt_text(ai_analysis, aad=aad_seal) if ai_analysis else "",
-                cipher.encrypt_text(revisit_q, aad=aad_seal) if revisit_q else "",
-                cipher.encrypt_text(revisit_a, aad=aad_seal) if revisit_a else "",
-                cipher.encrypt_text(wish_text, aad=aad_seal),
+                cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")),
+                cipher.encrypt_json(qa_history, aad=_seal_aad(seat_id, user_id, "qa_history")) if qa_history else "",
+                cipher.encrypt_text(ai_analysis, aad=_seal_aad(seat_id, user_id, "ai_analysis")) if ai_analysis else "",
+                cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
+                cipher.encrypt_text(revisit_a, aad=_seal_aad(seat_id, user_id, "revisit_a")) if revisit_a else "",
+                cipher.encrypt_text(wish_text, aad=_seal_aad(seat_id, user_id, "final_wish")),
                 ai_assisted,
                 user_id,
                 now,
@@ -1440,7 +1488,6 @@ def confirm_seal_wish(
         ).fetchone()
         assert sealed is not None
 
-        # Return ONLY body-free commemorative ticket metadata!
         return {
             "sealed_wish_id": int(sealed["id"]),
             "ticket_no": ticket_no,
@@ -1518,7 +1565,7 @@ def submit_free_blessing(
         if int(sw["owner_user_id"]) == int(author_user_id):
             raise HTTPException(400, "请把祝福卡发给朋友为你写祝福")
 
-        enc = cipher.encrypt_text(body, aad=f"blessing:{sw['id']}:{author_user_id}")
+        enc = cipher.encrypt_text(body, aad=f"free_blessings:{sw['id']}:{author_user_id}:body")
         row = conn.execute(
             """
             INSERT INTO free_blessings (
@@ -1549,7 +1596,7 @@ def submit_free_blessing(
         }
 
 
-# ---------------- 8. My Wishes Retrieval, Opening & Outcomes ("我的愿望 / 到期开封") ----------------
+# ---------------- 8. My Wishes Retrieval, Opening & Outcomes ----------------
 
 
 def list_my_wishes(
@@ -1558,13 +1605,8 @@ def list_my_wishes(
     *,
     user_id: int,
 ) -> dict[str, Any]:
-    """
-    Single retrieval hub for any participant (buyer, companion, gift recipient, note-only recipient).
-    NEVER returns any secret body text!
-    """
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        # Collect all experience_ids where user has any role or independent right
         exp_ids_rows = conn.execute(
             """
             SELECT DISTINCT experience_id FROM (
@@ -1599,7 +1641,7 @@ def list_my_wishes(
             write_active = is_within_write_window(exp["paid_at"], now)
 
             my_seat = conn.execute(
-                "SELECT * FROM seats WHERE experience_id = %s AND holder_user_id = %s",
+                "SELECT * FROM seats WHERE experience_id = %s AND holder_user_id = %s AND mode = 'SELF_WRITE'",
                 (eid, user_id),
             ).fetchone()
             my_seal = None
@@ -1694,15 +1736,9 @@ def open_my_wish(
     *,
     user_id: int,
     sealed_wish_id: int,
-    revisit_action: str | None = None,  # None | 'ANSWER' | 'SKIP'
+    revisit_action: str | None = None,
     revisit_new_answer: str = "",
 ) -> dict[str, Any]:
-    """
-    Strictly enforces Beijing 00:00 unlock date and owner-only read.
-    First open with a real revisit question returns ONLY the question until answered or skipped.
-    Handwritten / no-question wishes open directly without fabricating a question.
-    Repeat opens reuse wish_openings without re-asking.
-    """
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s", (sealed_wish_id,)).fetchone()
@@ -1713,14 +1749,14 @@ def open_my_wish(
         if not is_unlocked(sw["unlock_date"], now):
             raise HTTPException(403, f"尚未到达开封日（{sw['unlock_date'].isoformat()} 00:00 北京时间），不能提前查看")
 
-        aad_seal = f"seal:{sw['seat_id']}:{sw['owner_user_id']}"
-        revisit_q = cipher.decrypt_text(sw["revisit_question_encrypted"], aad=aad_seal)
+        sid = int(sw["seat_id"])
+        oid = int(sw["owner_user_id"])
+        revisit_q = cipher.decrypt_text(sw["revisit_question_encrypted"], aad=_seal_aad(sid, oid, "revisit_q"))
         opening = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id = %s FOR UPDATE", (sealed_wish_id,)).fetchone()
 
         if opening is None:
             if revisit_q:
                 if revisit_action is None:
-                    # First open: ONLY return the original question! Do NOT leak old answers or wish!
                     return {
                         "stage": "REVISIT_QUESTION",
                         "sealed_wish_id": sealed_wish_id,
@@ -1732,7 +1768,7 @@ def open_my_wish(
                 ans_text = revisit_new_answer.strip()[:1000]
                 if revisit_action == "ANSWER" and not ans_text:
                     raise HTTPException(400, "请填写你现在的回答，或选择跳过")
-                enc_new = cipher.encrypt_text(ans_text, aad=f"open:{sealed_wish_id}:{user_id}") if revisit_action == "ANSWER" else ""
+                enc_new = cipher.encrypt_text(ans_text, aad=f"wish_openings:{sealed_wish_id}:{user_id}:new_answer") if revisit_action == "ANSWER" else ""
                 opening = conn.execute(
                     """
                     INSERT INTO wish_openings (
@@ -1745,7 +1781,6 @@ def open_my_wish(
                     (sealed_wish_id, user_id, "ANSWERED" if revisit_action == "ANSWER" else "SKIPPED", enc_new, now, now),
                 ).fetchone()
             else:
-                # Handwritten or no Q&A -> open directly without fabricating a question!
                 opening = conn.execute(
                     """
                     INSERT INTO wish_openings (
@@ -1764,7 +1799,7 @@ def open_my_wish(
         if outcome is not None:
             outcome_data = {
                 "outcome_status": outcome["outcome_status"],
-                "reflection": cipher.decrypt_text(outcome["reflection_encrypted"], aad=f"outcome:{sealed_wish_id}:{user_id}"),
+                "reflection": cipher.decrypt_text(outcome["reflection_encrypted"], aad=f"wish_outcomes:{sealed_wish_id}:{user_id}:reflection"),
                 "recorded_at": outcome["recorded_at"].isoformat(),
             }
 
@@ -1779,14 +1814,14 @@ def open_my_wish(
             "ai_assisted_label": bool(sw["ai_assisted_label"]),
             "revisit_status": opening["revisit_status"],
             "revisit_question": revisit_q,
-            "revisit_old_answer": cipher.decrypt_text(sw["revisit_old_answer_encrypted"], aad=aad_seal),
+            "revisit_old_answer": cipher.decrypt_text(sw["revisit_old_answer_encrypted"], aad=_seal_aad(sid, oid, "revisit_a")),
             "revisit_new_answer": cipher.decrypt_text(
-                opening["revisit_new_answer_encrypted"], aad=f"open:{sealed_wish_id}:{user_id}"
+                opening["revisit_new_answer_encrypted"], aad=f"wish_openings:{sealed_wish_id}:{user_id}:new_answer"
             ),
-            "original_input": cipher.decrypt_text(sw["original_input_encrypted"], aad=aad_seal),
-            "qa_history": cipher.decrypt_json(sw["qa_history_encrypted"], default=[], aad=aad_seal),
-            "ai_analysis": cipher.decrypt_text(sw["ai_analysis_encrypted"], aad=aad_seal),
-            "final_wish": cipher.decrypt_text(sw["final_wish_encrypted"], aad=aad_seal),
+            "original_input": cipher.decrypt_text(sw["original_input_encrypted"], aad=_seal_aad(sid, oid, "original_input")),
+            "qa_history": cipher.decrypt_json(sw["qa_history_encrypted"], default=[], aad=_seal_aad(sid, oid, "qa_history")),
+            "ai_analysis": cipher.decrypt_text(sw["ai_analysis_encrypted"], aad=_seal_aad(sid, oid, "ai_analysis")),
+            "final_wish": cipher.decrypt_text(sw["final_wish_encrypted"], aad=_seal_aad(sid, oid, "final_wish")),
             "outcome": outcome_data,
         }
 
@@ -1799,21 +1834,12 @@ def open_experience_items(
     user_id: int,
     experience_id: int,
 ) -> dict[str, Any]:
-    """
-    Per-resource authorization check on unlock_date:
-    - Bound sealed_notes where recipient_user_id == user_id
-    - Gifted wishes where author_user_id == user_id OR recipient_user_id == user_id
-    - Locked shared_sentences & locked shared_responses where author or target == user_id
-    - Free blessings where recipient_user_id == user_id
-    Buyer has NO group-wide read access!
-    """
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         exp = _require_experience(conn, experience_id)
         if not is_unlocked(exp["unlock_date"], now):
             raise HTTPException(403, f"尚未到达开封日（{exp['unlock_date'].isoformat()} 00:00 北京时间），不能提前查看")
 
-        # 1) Received bound sealed notes (readable even if recipient did NOT seal their own wish!)
         note_rows = conn.execute(
             """
             SELECT * FROM sealed_notes
@@ -1828,14 +1854,13 @@ def open_experience_items(
                 "sender_display_name": n["sender_display_name"],
                 "body": cipher.decrypt_text(
                     n["body_encrypted"],
-                    aad=f"note:{experience_id}:{n['sender_user_id']}:{n['recipient_user_id']}",
+                    aad=f"sealed_notes:{experience_id}:{n['sender_user_id']}:{n['recipient_user_id']}:body",
                 ),
                 "confirmed_at": n["confirmed_at"].isoformat(),
             }
             for n in note_rows
         ]
 
-        # 1b) Status of notes sent by user (so sender can see "未领取，便笺未送达")
         sent_note_rows = conn.execute(
             """
             SELECT id, status, void_reason, confirmed_at
@@ -1849,14 +1874,11 @@ def open_experience_items(
             {
                 "note_id": int(sn["id"]),
                 "status": sn["status"],
-                "status_label": (
-                    "已送达" if sn["status"] == "BOUND" else "未领取，便笺未送达"
-                ),
+                "status_label": ("已送达" if sn["status"] == "BOUND" else "未领取，便笺未送达"),
             }
             for sn in sent_note_rows
         ]
 
-        # 2) Gifted wishes where user is author OR bound recipient (unbound link holder NEVER sees!)
         gift_rows = conn.execute(
             """
             SELECT * FROM gifted_wishes
@@ -1872,13 +1894,12 @@ def open_experience_items(
                 "author_display_name": g["author_display_name"],
                 "recipient_label": g["recipient_label"],
                 "is_bound": g["recipient_user_id"] is not None,
-                "body": cipher.decrypt_text(g["body_encrypted"], aad=f"gift:{experience_id}:{g['seat_id']}"),
+                "body": cipher.decrypt_text(g["body_encrypted"], aad=f"gifted_wishes:{experience_id}:{g['seat_id']}:body"),
                 "sealed_at": g["sealed_at"].isoformat(),
             }
             for g in gift_rows
         ]
 
-        # 3) Locked shared sentences & responses (ONLY locked by sealed author; ONLY between the pair!)
         ss_rows = conn.execute(
             """
             SELECT ss.*, s.holder_display_name AS author_name
@@ -1895,7 +1916,7 @@ def open_experience_items(
         for ss in ss_rows:
             sentence = cipher.decrypt_text(
                 ss["sentence_encrypted"],
-                aad=f"share:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}",
+                aad=f"shared_sentences:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}:sentence",
             )
             r_rows = conn.execute(
                 """
@@ -1910,7 +1931,7 @@ def open_experience_items(
                 {
                     "response_id": int(rr["id"]),
                     "is_mine": int(rr["responder_user_id"]) == int(user_id),
-                    "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"sresp:{ss['id']}:{rr['responder_user_id']}"),
+                    "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"shared_responses:{ss['id']}:{rr['responder_user_id']}:body"),
                     "created_at": rr["created_at"].isoformat(),
                 }
                 for rr in r_rows
@@ -1925,7 +1946,6 @@ def open_experience_items(
                 }
             )
 
-        # 4) Free blessings addressed to this user
         blessing_rows = conn.execute(
             """
             SELECT * FROM free_blessings
@@ -1938,7 +1958,7 @@ def open_experience_items(
             {
                 "blessing_id": int(b["id"]),
                 "author_display_name": b["author_display_name"],
-                "body": cipher.decrypt_text(b["body_encrypted"], aad=f"blessing:{b['sealed_wish_id']}:{b['author_user_id']}"),
+                "body": cipher.decrypt_text(b["body_encrypted"], aad=f"free_blessings:{b['sealed_wish_id']}:{b['author_user_id']}:body"),
                 "confirmed_at": b["confirmed_at"].isoformat(),
             }
             for b in blessing_rows
@@ -1965,7 +1985,6 @@ def record_wish_outcome(
     outcome_status: str,
     reflection: str = "",
 ) -> dict[str, Any]:
-    """Private outcome & reflection — strictly visible ONLY to owner."""
     if outcome_status not in OUTCOME_STATUSES:
         raise HTTPException(400, "结局选项无效")
     reflection = reflection.strip()[:1000]
@@ -1980,7 +1999,7 @@ def record_wish_outcome(
         if not is_unlocked(sw["unlock_date"], now):
             raise HTTPException(403, "尚未到达开封日，无法记录结局")
 
-        enc_refl = cipher.encrypt_text(reflection, aad=f"outcome:{sealed_wish_id}:{user_id}")
+        enc_refl = cipher.encrypt_text(reflection, aad=f"wish_outcomes:{sealed_wish_id}:{user_id}:reflection")
         conn.execute(
             """
             INSERT INTO wish_outcomes (
@@ -2008,8 +2027,8 @@ def record_wish_outcome(
 
 def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: int) -> dict[str, int]:
     """
-    Purge expired drafts, unclaimed invites, undelivered notes, and unsealed shared sentences
-    after write_deadline_at. Preserves all sealed wishes, sealed gifts, bound notes, and locked shares!
+    Fix B06: Strictly lock seats (ORDER BY id ASC FOR UPDATE) FIRST before touching
+    seat_invites, sealed_notes, shared_sentences, or wish_drafts — eliminates deadlock with confirm_claim_invite!
     """
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
@@ -2017,7 +2036,9 @@ def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: i
         if exp is None or is_within_write_window(exp["paid_at"], now):
             return {"purged_drafts": 0, "expired_invites": 0, "voided_notes": 0, "invalidated_shares": 0}
 
-        # Expire unclaimed invites & void attached notes
+        # Global lock order: seats (ascending id) -> seat_invites -> sealed_notes -> wish_drafts
+        conn.execute("SELECT id FROM seats WHERE experience_id = %s ORDER BY id ASC FOR UPDATE", (experience_id,))
+
         inv_cur = conn.execute(
             """
             UPDATE seat_invites
@@ -2035,7 +2056,6 @@ def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: i
             """,
             (now, experience_id),
         )
-        # Mark unallocated/unclaimed seats EXPIRED (leave CLAIMED and GIFT_SEALED intact!)
         conn.execute(
             """
             UPDATE seats
@@ -2044,7 +2064,6 @@ def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: i
             """,
             (now, experience_id),
         )
-        # Invalidate unsealed shared sentences & responses
         ss_cur = conn.execute(
             """
             UPDATE shared_sentences
@@ -2062,9 +2081,8 @@ def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: i
             """,
             (now, experience_id),
         )
-        # Purge unsealed wish drafts & their AI turn ciphertexts
         draft_rows = conn.execute(
-            "SELECT id, seat_id FROM wish_drafts WHERE experience_id = %s AND status = 'EDITING'",
+            "SELECT id, seat_id FROM wish_drafts WHERE experience_id = %s AND status = 'EDITING' FOR UPDATE",
             (experience_id,),
         ).fetchall()
         for dr in draft_rows:
@@ -2128,9 +2146,8 @@ def delete_own_private_content(
     impact_acknowledged: bool,
 ) -> dict[str, Any]:
     """
-    Delete user's own private wishes, drafts, Q&A, openings, outcomes, and cancel SMS.
-    Isolates other people's independent items (notes/gifts sent to others) & legally required orders.
-    Records immutable deletion_requests tombstone for PITR backup-recovery replay.
+    Fix B14: Acquires shared user barrier lock `users FOR UPDATE` FIRST (same barrier as confirm_seal_wish)
+    so no concurrent seal can slip past deletion! Also bumps sms_subscriptions.version on cancel!
     """
     if not impact_acknowledged:
         raise HTTPException(400, "请先确认删除影响范围（不影响他人已收到的独立内容与依法留存的交易记录）")
@@ -2138,6 +2155,30 @@ def delete_own_private_content(
     req_no = f"DEL{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 
     with pg.transaction("api") as conn:
+        # Shared user barrier lock -> locks out concurrent confirm_seal_wish!
+        conn.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        conn.execute("SELECT id FROM seats WHERE holder_user_id = %s ORDER BY id ASC FOR UPDATE", (user_id,))
+
+        draft_rows = conn.execute(
+            "SELECT id, seat_id FROM wish_drafts WHERE owner_user_id = %s FOR UPDATE",
+            (user_id,),
+        ).fetchall()
+        for dr in draft_rows:
+            conn.execute("DELETE FROM ai_turns WHERE seat_id = %s", (dr["seat_id"],))
+        conn.execute(
+            """
+            UPDATE wish_drafts
+            SET status = 'EXPIRED_PURGED',
+                original_input_encrypted = '',
+                current_wish_encrypted = '',
+                ai_analysis_encrypted = '',
+                ai_candidate_encrypted = '',
+                slots_encrypted = '',
+                updated_at = %s
+            WHERE owner_user_id = %s
+            """,
+            (now, user_id),
+        )
         sw_cur = conn.execute(
             """
             UPDATE sealed_wishes
@@ -2158,29 +2199,16 @@ def delete_own_private_content(
             (now, user_id),
         )
         conn.execute("DELETE FROM wish_outcomes WHERE owner_user_id = %s", (user_id,))
-        draft_rows = conn.execute("SELECT seat_id FROM wish_drafts WHERE owner_user_id = %s", (user_id,)).fetchall()
-        for dr in draft_rows:
-            conn.execute("DELETE FROM ai_turns WHERE seat_id = %s", (dr["seat_id"],))
-        conn.execute(
-            """
-            UPDATE wish_drafts
-            SET status = 'EXPIRED_PURGED',
-                original_input_encrypted = '',
-                current_wish_encrypted = '',
-                ai_analysis_encrypted = '',
-                ai_candidate_encrypted = '',
-                slots_encrypted = '',
-                updated_at = %s
-            WHERE owner_user_id = %s
-            """,
-            (now, user_id),
-        )
         conn.execute(
             """
             UPDATE sms_subscriptions
-            SET status = 'CANCELLED', phone_encrypted = '', phone_purged_at = %s,
-                cancelled_at = COALESCE(cancelled_at, %s), updated_at = %s
-            WHERE user_id = %s AND status = 'ACTIVE'
+            SET status = 'CANCELLED',
+                version = version + 1,
+                phone_encrypted = '',
+                phone_purged_at = %s,
+                cancelled_at = COALESCE(cancelled_at, %s),
+                updated_at = %s
+            WHERE user_id = %s AND status IN ('ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY')
             """,
             (now, now, now, user_id),
         )

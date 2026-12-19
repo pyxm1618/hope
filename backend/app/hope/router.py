@@ -556,30 +556,52 @@ def create_hope_app(
         resource = event.get("resource") if isinstance(event, dict) else None
         if not isinstance(resource, dict) or not resource.get("out_refund_no"):
             return JSONResponse({"code": "FAIL", "message": "Invalid refund notify"}, status_code=400)
-        out_refund_no = str(resource["out_refund_no"])
-        status = str(resource.get("refund_status", "PROCESSING")).upper()
+        out_refund_no = str(resource["out_refund_no"]).strip()
+        wx_tx_id = str(resource.get("transaction_id") or "").strip()
+        wx_refund_id = str(resource.get("refund_id") or "").strip()
+        status = str(resource.get("refund_status") or "PROCESSING").upper()
         amt = resource.get("amount") if isinstance(resource.get("amount"), dict) else {}
+        wx_currency = str(amt.get("currency") or "").strip().upper()
+        raw_refund_amt = amt.get("refund")
         now = app_clock.now_utc()
         with pg.transaction("notify") as conn:
-            ref = conn.execute("SELECT * FROM refunds WHERE out_refund_no = %s FOR UPDATE", (out_refund_no,)).fetchone()
-            if ref and ref["status"] not in ("SUCCESS", "MANUAL_COMPLETED"):
+            ref_meta = conn.execute("SELECT id, order_id FROM refunds WHERE out_refund_no = %s", (out_refund_no,)).fetchone()
+            if ref_meta is None:
+                return JSONResponse({"code": "SUCCESS", "message": "成功"})
+            # Strict lock order: orders -> refunds -> after_sales_appeals -> profit_sharing_intents
+            ord_row = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
+            ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (ref_meta["id"],)).fetchone()
+            if ord_row and ref and ref["status"] not in ("SUCCESS", "MANUAL_COMPLETED"):
                 if status == "SUCCESS":
-                    actual = int(amt.get("refund") or ref["requested_fen"])
-                    conn.execute(
-                        "UPDATE refunds SET status = 'SUCCESS', actual_refund_fen = %s, succeeded_at = %s, updated_at = %s WHERE id = %s",
-                        (actual, now, now, ref["id"]),
+                    valid = (
+                        bool(wx_refund_id)
+                        and (not ord_row["transaction_id"] or wx_tx_id == ord_row["transaction_id"])
+                        and wx_currency == "CNY"
+                        and raw_refund_amt is not None
+                        and not isinstance(raw_refund_amt, bool)
+                        and 0 < int(raw_refund_amt) <= int(ref["requested_fen"])
                     )
-                    ord_row = conn.execute("SELECT amount_fen FROM orders WHERE id = %s FOR UPDATE", (ref["order_id"],)).fetchone()
-                    total_ref = int(
+                    if not valid:
                         conn.execute(
-                            "SELECT COALESCE(SUM(actual_refund_fen), 0) AS s FROM refunds WHERE order_id = %s AND status IN ('SUCCESS', 'MANUAL_COMPLETED')",
-                            (ref["order_id"],),
-                        ).fetchone()["s"]
-                    )
-                    if ord_row and total_ref >= int(ord_row["amount_fen"]):
-                        conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now, ref["order_id"]))
-                    if ref["appeal_id"]:
-                        conn.execute("UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s", (now, ref["appeal_id"]))
+                            "UPDATE refunds SET status = 'ABNORMAL', last_error = 'NOTIFY_FIELD_MISMATCH', updated_at = %s WHERE id = %s",
+                            (now, ref["id"]),
+                        )
+                    else:
+                        actual = int(raw_refund_amt)
+                        conn.execute(
+                            "UPDATE refunds SET status = 'SUCCESS', wx_refund_id = %s, actual_refund_fen = %s, succeeded_at = %s, updated_at = %s WHERE id = %s",
+                            (wx_refund_id, actual, now, now, ref["id"]),
+                        )
+                        total_ref = int(
+                            conn.execute(
+                                "SELECT COALESCE(SUM(actual_refund_fen), 0) AS s FROM refunds WHERE order_id = %s AND status IN ('SUCCESS', 'MANUAL_COMPLETED')",
+                                (ref["order_id"],),
+                            ).fetchone()["s"]
+                        )
+                        if total_ref >= int(ord_row["amount_fen"]):
+                            conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now, ref["order_id"]))
+                        if ref["appeal_id"]:
+                            conn.execute("UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s", (now, ref["appeal_id"]))
                 elif status in ("CLOSED", "ABNORMAL"):
                     conn.execute("UPDATE refunds SET status = %s, updated_at = %s WHERE id = %s", (status, now, ref["id"]))
         return JSONResponse({"code": "SUCCESS", "message": "成功"})
@@ -1050,6 +1072,7 @@ def create_hope_app(
                 actual_refund_fen=req.actual_refund_fen,
                 manual_voucher=req.manual_voucher,
                 operator_id=str(admin.get("sub", "admin")),
+                cfg=cfg,
             )
         )
 
