@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const $ = id => document.getElementById(id);
-  const mobile=window.HopeMobile;
+  const mobile=window.HopeMobile, velvet=window.HopeVelvetMotion;
   const bjTime=value=>value ? new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(new Date(value))+'（北京时间）' : '待确认';
   let newPurchaseApproval=null,cancelBridge=null;
   let session = null, stopped=false, initialEntry=null, viewEpoch=0, routeKey='';
@@ -15,7 +15,7 @@
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock};
   function stopSession(message){
     if(stopped)return;
-    stopped=true;++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
+    stopped=true;++viewEpoch;velvet?.reset();cancelBridge?.();newPurchaseApproval=null;
     mobile.closeSheet();clearShareCard();clearPrivateStudioDom();clearVendor();wipePanels();
     inMemoryCheckoutDraft=null;session=null;quote=null;
     $('page-views').hidden=true;document.querySelector('.nav').hidden=true;
@@ -177,12 +177,14 @@
 
   function showView(name,...args) {
     if(stopped)throw stale();
+    velvet?.reset();
     ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
     if(name!=='vendor' && vendorPage)clearVendor();
     if(name!=='studio')clearPrivateStudioDom();
     clearShareCard();
     const key=JSON.stringify([name,...args]);
-    if(key!==routeKey)$('toast').hidden=true;
+    const routeChanged=key!==routeKey;
+    if(routeChanged)$('toast').hidden=true;
     routeKey=key;
     for(const id of ['my-wishes-list','orders-list','sent-seats-list','unlock-content','invite-detail','gift-detail','blessing-detail']) {
       // A late failed/superseded request must never leave an old card readable.
@@ -195,6 +197,8 @@
     mobile.enter(name,key,()=>views[name](...args));
     document.querySelectorAll('.view').forEach(v=>{v.hidden=true;});
     $('view-'+name).hidden=false;
+    velvet?.hideOpen();
+    if(routeChanged)velvet?.enter(name);
   }
   function guardedLoad(fn){
     return async(...args)=>{
@@ -297,7 +301,7 @@
   // ---- 1. Checkout (Fixes C09: never drop checkout_intent on UNPAID or bridge non-ok!) ----
   async function loadCheckout() {
     showView('checkout');
-    quote=null; $('btn-pay').disabled=true;
+    quote=null; $('btn-pay').disabled=true; $('checkout-total').textContent='待报价';
     $('agree-terms').checked=false; $('confirm-dup').checked=false;
     $('tier-list').replaceChildren(); $('promo-banner').hidden=true;
     quote = await api('/api/hope/checkout/quote');
@@ -313,16 +317,21 @@
     }
 
     const tl = $('tier-list');
+    const updateTotal=()=>{const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats);
+      $('checkout-total').textContent=tier?fenToYuan(tier.amount_fen):'待报价';};
+    updateTotal();
     tl.replaceChildren(...quote.tiers.map(t => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tier-item' + (t.seat_count === selectedSeats ? ' selected' : '');
-      btn.innerHTML = `<strong>${esc(t.label)}</strong><br><span class="small muted">含本人 + ${esc(t.giftable_count)} 份可赠 · ${esc(fenToYuan(t.amount_fen))}</span>`;
+      btn.innerHTML = `<span class="velvet-tier-head"><strong class="velvet-tier-label">${esc(t.label)}</strong><b class="velvet-tier-price">${esc(fenToYuan(t.amount_fen))}</b></span>
+        <span class="velvet-tier-desc">另赠 ${esc(t.giftable_count)} 份</span>`;
       btn.setAttribute('aria-pressed',String(t.seat_count===selectedSeats));
       btn.onclick = () => {
         $('agree-terms').checked=false;
         tl.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===btn)));
         selectedSeats = t.seat_count;
+        updateTotal();
         tl.querySelectorAll('.tier-item').forEach(x => x.classList.remove('selected'));
         btn.classList.add('selected');
       };
@@ -612,10 +621,10 @@
       card.className = 'subcard';
       card.innerHTML = `
         <div class="row between">
-          <strong>开封日 ${esc(item.unlock_date)}</strong>
-          <span class="small muted">${item.is_unlocked ? '已到期 · 免费开封' : `还剩 ${esc(item.remaining_days)} 天`}</span>
+          <strong class="velvet-wish-date">开封日 ${esc(item.unlock_date)}</strong>
+          <span class="small velvet-status">${item.is_unlocked ? '已到期 · 免费开封' : `还剩 ${esc(item.remaining_days)} 天`}</span>
         </div>
-        <div class="small muted">我的愿望：${esc(({EDITING:'可继续写',EXPIRED:'未完成，已到截止',SEALED:'已封存',NONE:'仅收礼或便笺'})[item.my_wish_status]||item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(({ACTIVE:'已订阅',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待核对',CANCELLED:'已取消',NOT_SUBSCRIBED:'未订阅',SENT:'已发送',FAILED:'发送失败'})[item.sms_reminder_status]||item.sms_reminder_status)}</div>
+        <div class="small muted velvet-wish-meta">我的愿望：${esc(({EDITING:'可继续写',EXPIRED:'未完成，已到截止',SEALED:'已封存',NONE:'仅收礼或便笺'})[item.my_wish_status]||item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(({ACTIVE:'已订阅',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待核对',CANCELLED:'已取消',NOT_SUBSCRIBED:'未订阅',SENT:'已发送',FAILED:'发送失败'})[item.sms_reminder_status]||item.sms_reminder_status)}</div>
       `;
       const actions = document.createElement('div');
       actions.className = 'row';
@@ -775,7 +784,7 @@
   };
 
   // ---- 3. Wish Studio (Fixes C10: complete private DOM clear, disable tabs on seal, epoch guard!) ----
-  function lockStudioAsSealed(res) {
+  function lockStudioAsSealed(res, celebrate=false) {
     studioSealed = true;
     clearPrivateStudioDom();
     $('tab-ai').disabled = true;
@@ -787,6 +796,7 @@
     $('sealed-ticket-img').src = res.ticket_png_url || `/api/hope/tickets/${res.sealed_wish_id}/png`;
     $('blessing-qr-img').src = res.blessing_qr_url || `/api/hope/cards/qr.png?kind=blessing&token=${encodeURIComponent(res.blessing_card_token)}`;
     $('blessing-link').textContent = res.blessing_share_url || new URL(`/h5/b/${res.blessing_card_token}`, location.origin).href;
+    if(celebrate && !res.idempotent)velvet?.seal();
   }
 
   let seenVersion, seenText, seenTargets, seenDate;
@@ -1020,13 +1030,16 @@
         expected_draft_version: seenVersion, expected_target_ids: targets.map(t=>t.target_user_id),
       });
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
-      lockStudioAsSealed(res);
+      $('page-feedback').hidden=true;
+      $('page-error').textContent='';
+      lockStudioAsSealed(res,true);
       toast('愿望已封存！');
     } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
   };
 
   // ---- 4. Sent Seats (Fix I05: show saveable inline QR card!) ----
   function clearShareCard() {
+    velvet?.invitationCard(false);
     const card=$('share-card-modal');
     if (card) {mobile.closeDialog(card);card.hidden=true;}
     $('share-card-qr')?.removeAttribute?.('src');
@@ -1083,6 +1096,7 @@
             if ($('view-sent').hidden || activeExpId!==expId) return;
             showShareCard('自填邀请卡（请私发给朋友）', r.qr_png_url, r.share_url,
               '发件人：'+sender+' · 填写截止：'+new Date(r.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+r.unlock_date,true);
+            velvet?.invitationCard(true);
           } catch (e) { toast(e.message); }
         };
         row.append(bInv);
@@ -1183,7 +1197,7 @@
       const box = $('invite-detail');
       box.hidden = false;
       const info = await api('/api/hope/invites/' + encodeURIComponent(token));
-      mobile.wait('');$('invite-unbox').hidden=true;
+      mobile.wait('');velvet?.previewReset();$('invite-unbox').hidden=true;
       box.innerHTML = `<p><strong>${esc(info.sender_display_name || '朋友')}</strong>：${esc(info.already_paid_notice || '')}</p>
         <p class="small muted">开封日：${esc(info.unlock_date || '-')} · 填写截止：${esc(bjTime(info.write_deadline_at))}</p>`;
       if(info.has_attached_note){const n=document.createElement('p');n.textContent='邀请里夹了一张密封便笺，绑定后到开封日可读。';box.append(n);}
@@ -1258,38 +1272,38 @@
     };
   }
 
-  async function loadUnlock(expId, sealedWishId) {
+  async function loadUnlock(expId, sealedWishId, opened=null) {
     showView('unlock',expId,sealedWishId);
     const out = $('unlock-content');
     out.replaceChildren();
     if (sealedWishId) {
-      const w = await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {});
+      const w = opened || await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {});
       if (w.stage === 'REVISIT_QUESTION') {
         const card = document.createElement('div');
-        card.className = 'subcard';
+        card.className = 'subcard velvet-unlock-letter';
         card.innerHTML = `<h3>先用现在的想法，回答当年这道题</h3><p><strong>${esc(w.revisit_question)}</strong></p>
           <textarea id="revisit-ans" aria-label="现在的回答" rows="3" placeholder="写下你现在的回答……"></textarea>`;
         const row = document.createElement('div'); row.className = 'row';
         const b1 = document.createElement('button'); b1.className = 'btn primary'; b1.textContent = '提交并打开愿望';
         b1.onclick = async () => {
           const answer=$('revisit-ans').value.trim();if(!answer)return toast('请写下现在的回答，或选择跳过');
-          await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {
+          const result=await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {
             revisit_action: 'ANSWER', revisit_new_answer: answer,
           });
-          loadUnlock(expId, sealedWishId);
+          return loadUnlock(expId, sealedWishId, result);
         };
         const b2 = document.createElement('button'); b2.className = 'btn'; b2.textContent = '跳过，直接打开';
         b2.onclick = async () => {
-          await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', { revisit_action: 'SKIP' });
-          loadUnlock(expId, sealedWishId);
+          const result=await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', { revisit_action: 'SKIP' });
+          return loadUnlock(expId, sealedWishId, result);
         };
         row.append(b1, b2); card.append(row); out.append(card);
         return;
       }
       const wCard = document.createElement('div');
-      wCard.className = 'subcard';
+      wCard.className = 'subcard velvet-unlock-letter';
       wCard.innerHTML = `<h3>当年封存的愿望</h3><p><strong>${esc(w.final_wish)}</strong></p>`
-        + (w.revisit_question ? `<div class="notice-box">原题：${esc(w.revisit_question)}<br>当年回答：${esc(w.revisit_old_answer)}<br>现在回答：${esc(w.revisit_new_answer || '（已跳过）')}</div>` : '')
+        + (w.revisit_question ? `<div class="velvet-revisit"><p>原题：${esc(w.revisit_question)}</p><div><span>当年回答</span>${esc(w.revisit_old_answer)}</div><div><span>现在回答</span>${esc(w.revisit_new_answer || '（已跳过）')}</div></div>` : '')
         + (w.ai_analysis ? `<p class="small muted">当年简析（AI 辅助）：${esc(w.ai_analysis)}</p>` : '');
       for (const line of [w.original_input && ('当年的原话：' + w.original_input), ...(w.qa_history || []).map(t => (t.role === 'AI_ASK' ? '当年提问：' : '当年记录：') + t.content), w.outcome && ('上次记录：' + ({ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'}[w.outcome.outcome_status] || '') + ' ' + (w.outcome.reflection || ''))].filter(Boolean)) {
         const p = document.createElement('p'); p.textContent = line; wCard.append(p);
@@ -1305,6 +1319,7 @@
         oRow.append(b);
       });
       wCard.append(oRow); out.append(wCard);
+      if(w.stage==='OPENED')velvet?.open(w.first_open===true,wCard);
     }
 
     const items = await api(`/api/hope/experiences/${expId}/open-items`);
@@ -1320,6 +1335,8 @@
     renderBlock('共同约定（分享句与回应）', items.shared_sentences, s =>
       `<p><strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」</p>` +
       (s.responses || []).map(r => `<p class="small muted">回应：${esc(r.body)}</p>`).join(''));
+    if(!sealedWishId && [items.received_notes,items.gifts,items.shared_sentences,items.free_blessings].some(x=>x?.length))
+      velvet?.open(false,out); // Received-only items have no durable first-open fact.
     if (items.free_blessings?.length) {
       const box=document.createElement('div'); box.className='subcard';
       const h=document.createElement('h3'); h.textContent='朋友留下的免费祝福'; box.append(h);

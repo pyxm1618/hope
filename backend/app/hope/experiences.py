@@ -1832,6 +1832,7 @@ def open_my_wish(
         revisit_q = cipher.decrypt_text(sw["revisit_question_encrypted"], aad=_seal_aad(sid, oid, "revisit_q"))
         opening = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id = %s FOR UPDATE", (sealed_wish_id,)).fetchone()
 
+        first_open = False
         if opening is None:
             if revisit_q:
                 if revisit_action is None:
@@ -1847,7 +1848,7 @@ def open_my_wish(
                 if revisit_action == "ANSWER" and not ans_text:
                     raise HTTPException(400, "请填写你现在的回答，或选择跳过")
                 enc_new = cipher.encrypt_text(ans_text, aad=f"wish_openings:{sealed_wish_id}:{user_id}:new_answer") if revisit_action == "ANSWER" else ""
-                conn.execute(
+                first_open = conn.execute(
                     """
                     INSERT INTO wish_openings (
                         sealed_wish_id, owner_user_id, revisit_status,
@@ -1855,11 +1856,12 @@ def open_my_wish(
                     )
                     VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (sealed_wish_id) DO NOTHING
+                    RETURNING sealed_wish_id
                     """,
                     (sealed_wish_id, user_id, "ANSWERED" if revisit_action == "ANSWER" else "SKIPPED", enc_new, now, now),
-                )
+                ).fetchone() is not None
             else:
-                conn.execute(
+                first_open = conn.execute(
                     """
                     INSERT INTO wish_openings (
                         sealed_wish_id, owner_user_id, revisit_status,
@@ -1867,9 +1869,10 @@ def open_my_wish(
                     )
                     VALUES (%s, %s, 'NO_QUESTION', '', %s, %s)
                     ON CONFLICT (sealed_wish_id) DO NOTHING
+                    RETURNING sealed_wish_id
                     """,
                     (sealed_wish_id, user_id, now, now),
-                )
+                ).fetchone() is not None
             opening = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id = %s", (sealed_wish_id,)).fetchone()
             assert opening is not None
 
@@ -1884,6 +1887,7 @@ def open_my_wish(
 
         return {
             "stage": "OPENED",
+            "first_open": first_open,
             "sealed_wish_id": sealed_wish_id,
             "experience_id": int(sw["experience_id"]),
             "ticket_no": sw["ticket_no"],

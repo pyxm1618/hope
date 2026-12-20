@@ -192,6 +192,9 @@ def test_async_two_person_journey_and_isolation():
         # Aning opens independently (no fabricated revisit question since handwritten!)
         aning_opened = open_my_wish(pg, cipher, clock, user_id=aning["id"], sealed_wish_id=aning_seal["sealed_wish_id"])
         assert aning_opened["stage"] == "OPENED"
+        assert aning_opened["first_open"] is True
+        repeat = open_my_wish(pg, cipher, clock, user_id=aning["id"], sealed_wish_id=aning_seal["sealed_wish_id"])
+        assert repeat["first_open"] is False and repeat["final_wish"] == aning_opened["final_wish"]
         assert aning_opened["revisit_status"] == "NO_QUESTION"
         assert aning_opened["final_wish"] == "完成人生第一次个人演出"
 
@@ -219,6 +222,7 @@ def test_async_two_person_journey_and_isolation():
             outcome_status="ACHIEVED", reflection="去了青岛，妈妈很开心",
         )
         lin_opened2 = open_my_wish(pg, cipher, clock, user_id=xiaolin["id"], sealed_wish_id=lin_seal["sealed_wish_id"])
+        assert lin_opened2["first_open"] is False
         assert lin_opened2["outcome"]["outcome_status"] == "ACHIEVED"
         assert lin_opened2["outcome"]["reflection"] == "去了青岛，妈妈很开心"
 

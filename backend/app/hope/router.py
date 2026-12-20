@@ -523,9 +523,9 @@ def create_hope_app(
 
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:
-        if filename not in {"styles.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}:
+        if filename not in {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}:
             raise HTTPException(404, "静态资源不存在")
-        media = "text/css" if filename.endswith(".css") else "application/javascript"
+        media = {"css": "text/css", "webp": "image/webp", "js": "application/javascript"}[filename.rsplit(".", 1)[-1]]
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/session")

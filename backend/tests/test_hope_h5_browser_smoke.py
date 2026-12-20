@@ -57,7 +57,8 @@ def test_h5_browser_smoke():
         run_case("hope_h5_browser_smoke.cjs")
 
 
-def test_h5_mobile_lifecycle(tmp_path):
+@pytest.mark.parametrize('reduced', (0, 1), ids=('motion', 'reduced-motion'))
+def test_h5_mobile_lifecycle(tmp_path, reduced):
     # A synthetic fixture mailbox. No network SMS and no test-only endpoint in the app.
     otp = tmp_path / "sample-sms"
     class FixtureSMS(MockSmsProvider):
@@ -75,7 +76,8 @@ def test_h5_mobile_lifecycle(tmp_path):
         ]:
             clock.set(instant)
             run_case("hope_mobile_lifecycle.cjs", HOPE_PHASE=phase, HOPE_TEST_OTP=str(otp),
-                     HOPE_TEST_STATE=str(tmp_path / "sample-cards.json"))
+                     HOPE_TEST_STATE=str(tmp_path / "sample-cards.json"), HOPE_VELVET_REDUCED=str(reduced),
+                     HOPE_VISUAL_DIR="" if reduced else os.environ.get("HOPE_VISUAL_DIR", ""))
 
 def test_h5_mobile_vendor(tmp_path):
     from app.hope import codes_ops
