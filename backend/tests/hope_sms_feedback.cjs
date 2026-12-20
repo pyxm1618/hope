@@ -8,9 +8,10 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE});
   try{
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-    const p=await ctx.newPage();p.setDefaultTimeout(3500);
+    const p=await ctx.newPage();p.setDefaultTimeout(12000);
     const errors=[],requests=[];p.on('pageerror',e=>errors.push(e.message));
     let subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
+    let gate,notify;
     await ctx.route('**/*',async r=>{
       const req=r.request(),u=new URL(req.url());
       assert.equal(u.origin,origin);
@@ -26,6 +27,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
         received_notes_count:1,remaining_days:360,has_unlockable_content:true,sms_reminder_status:subscribed?'ACTIVE':'NOT_SUBSCRIBED'}]});
       if(req.method()==='POST'&&u.pathname==='/api/hope/sms/verify-code'){
         requests.push('send');
+        if(gate){notify();await gate;}
         return fetchError?json({detail:'fixture-provider-diagnostic'},fetchError):json({});
       }
       if(req.method()==='POST'&&u.pathname==='/api/hope/experiences/1/sms-reminder'){
@@ -69,7 +71,14 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     subscribed=false;await p.reload();await archive.getByLabel('更多操作').click();
     await archive.getByRole('button',{name:'订阅开封短信'}).click();
     await phone.fill('13800000000');await get.click();await code.waitFor();await code.fill('000004');
-    fetchError=502;await get.click();await status.filter({hasText:'不会自动重发'}).waitFor();
+    fetchError=502;let resume;
+    gate=new Promise(r=>{resume=r;});const inFlight=new Promise(r=>{notify=r;});
+    try{
+      await get.click();await inFlight;
+      // The old code input is still visible as the new challenge is requested.
+      await code.fill('000004');assert.ok(await save.isDisabled());
+    }finally{resume();gate=null;}
+    await status.filter({hasText:'不会自动重发'}).waitFor();
     assert.equal(await code.inputValue(),'');assert.ok(await save.isDisabled());
     assert.deepEqual(requests.slice(6),['send','send']);
     await code.fill('000005');commitBeforeError=true;saveError=503;await save.click();

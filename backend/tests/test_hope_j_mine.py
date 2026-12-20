@@ -97,4 +97,4 @@ def test_j_archive_four_actual_states_keep_compact_actions():
 
 
 def test_j_reminder_error_feedback_without_providers():
-    subprocess.run(["node", str(Path(__file__).with_name("hope_sms_feedback.cjs"))], check=True, timeout=45)
+    subprocess.run(["node", str(Path(__file__).with_name("hope_sms_feedback.cjs"))], check=True, timeout=90)

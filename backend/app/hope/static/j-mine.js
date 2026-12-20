@@ -124,7 +124,7 @@ window.HopeJMine = (() => {
         }else if(err?.status===503&&err.message==='验证码服务暂未开放，可以不订阅短信'){
           status('暂时无法获取验证码。不订阅也能按时开封。');
         }else{
-          currentPhone=number;code.hidden=false;
+          currentPhone=number;code.value='';code.hidden=false;
           status('未确认验证码是否发出。如已收到，请手动输入最新一条短信的验证码；不会自动重发。');
         }
       }finally{requesting=false;if(get.isConnected)sync();}
