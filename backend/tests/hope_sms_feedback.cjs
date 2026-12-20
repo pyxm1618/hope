@@ -10,7 +10,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     const p=await ctx.newPage();p.setDefaultTimeout(3500);
     const errors=[],requests=[];p.on('pageerror',e=>errors.push(e.message));
-    let subscribed=false,fetchError=429,saveError=400;
+    let subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
     await ctx.route('**/*',async r=>{
       const req=r.request(),u=new URL(req.url());
       assert.equal(u.origin,origin);
@@ -30,7 +30,10 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
       }
       if(req.method()==='POST'&&u.pathname==='/api/hope/experiences/1/sms-reminder'){
         requests.push('save');
-        if(saveError)return json({detail:saveError===400?'验证码错误或已过期':'fixture-provider-diagnostic'},saveError);
+        if(saveError){
+          if(commitBeforeError)subscribed=true;
+          return json({detail:saveError===400?'验证码错误或已过期':'fixture-provider-diagnostic'},saveError);
+        }
         subscribed=true;return json({});
       }
       return r.fulfill({status:404});
@@ -41,6 +44,8 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     await archive.getByRole('button',{name:'订阅开封短信'}).click();
     const phone=panel.getByLabel('本人手机号'),code=panel.getByLabel('验证码',{exact:true}),status=panel.getByRole('status');
     const get=panel.getByRole('button',{name:'获取验证码'}),save=panel.getByRole('button',{name:'确认订阅'});
+    await phone.fill('12000000000');await get.click();
+    assert.equal(await phone.evaluate(el=>el.validity.patternMismatch),true);assert.deepEqual(requests,[]);
     await phone.fill('13800000000');await get.click();
     await status.filter({hasText:'请求已受限'}).waitFor();
     assert.deepEqual(requests,['send']);assert.equal(await code.isVisible(),false);
@@ -58,7 +63,21 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     saveError=0;await phone.fill('13800000000');await get.click();await code.waitFor();
     await code.fill('000003');await save.click();
     await archive.getByText('已订阅开封短信',{exact:true}).waitFor();
-    assert.deepEqual(requests,['send','send','save','save','send','save']);assert.deepEqual(errors,[]);
+    assert.deepEqual(requests,['send','send','save','save','send','save']);
+    // A separate future archive entry: request a replacement, then recover an
+    // already-committed subscription by simply reopening the authenticated archive.
+    subscribed=false;await p.reload();await archive.getByLabel('更多操作').click();
+    await archive.getByRole('button',{name:'订阅开封短信'}).click();
+    await phone.fill('13800000000');await get.click();await code.waitFor();await code.fill('000004');
+    fetchError=502;await get.click();await status.filter({hasText:'不会自动重发'}).waitFor();
+    assert.equal(await code.inputValue(),'');assert.ok(await save.isDisabled());
+    assert.deepEqual(requests.slice(6),['send','send']);
+    await code.fill('000005');commitBeforeError=true;saveError=503;await save.click();
+    await status.filter({hasText:'订阅结果未确认'}).waitFor();assert.ok(await save.isDisabled());assert.ok(await get.isDisabled());
+    await panel.getByRole('button',{name:'返回'}).click();
+    await archive.getByText('已订阅开封短信',{exact:true}).waitFor();
+    await archive.getByLabel('更多操作').click();assert.equal(await archive.getByRole('button',{name:'订阅开封短信',exact:true}).count(),0);
+    assert.deepEqual(requests.slice(6),['send','send','save']);assert.deepEqual(errors,[]);
     console.log('H5 reminder: rate-limit -> manual retry, invalid code -> correct code -> subscribed; no external calls.');
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -60,7 +60,7 @@ window.HopeJMine = (() => {
   }
   function reminder(item,{request,save,ticket,back,mock}) {
     const phone=node('input','j-sms-phone'),code=node('input','j-sms-code'),note=sub('');
-    Object.assign(phone,{type:'tel',inputMode:'tel',autocomplete:'tel-national',pattern:'1[0-9]{10}',required:true,maxLength:11,placeholder:'请输入本人手机号'});
+    Object.assign(phone,{type:'tel',inputMode:'tel',autocomplete:'tel-national',pattern:'1[3-9][0-9]{9}',required:true,maxLength:11,placeholder:'请输入本人手机号'});
     Object.assign(code,{inputMode:'numeric',autocomplete:'one-time-code',pattern:'[0-9]{6}',required:true,maxLength:6,placeholder:'输入验证码',hidden:true});
     phone.setAttribute('aria-label','本人手机号');code.setAttribute('aria-label','验证码');
     note.classList.add('j-sms-status');note.setAttribute('role','status');
@@ -98,7 +98,10 @@ window.HopeJMine = (() => {
     code.oninput=sync;
     const get=button('获取验证码',async()=>{
       if(requesting||saving||verifyFromArchive||!phone.reportValidity())return;
-      const number=phone.value,edit=phoneEdit;requesting=true;sync();
+      const number=phone.value,edit=phoneEdit;
+      // A replacement may become the newest server challenge before its reply
+      // arrives. Never reuse the six digits typed for the previous challenge.
+      code.value='';requesting=true;sync();
       note.removeAttribute('data-sms-fit');
       try{
         await request(number);
@@ -114,9 +117,16 @@ window.HopeJMine = (() => {
         else if(err?.status===400&&err.message==='已到开封日，无须订阅短信'){
           verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
         }
-        else if(err?.status===403||err?.status===404)status('当前不能为这份愿望订阅提醒，请返回「我的愿望」核对。');
-        else if(err?.status===503)status('暂时无法获取验证码。不订阅也能按时开封。');
-        else status('未确认验证码是否发出。请先查看短信，稍后再试。');
+        else if(err?.status===400){
+          currentPhone='';code.hidden=true;status('未发送验证码。请核对本人 11 位中国大陆手机号。');
+        }else if(err?.status===403||err?.status===404){
+          verifyFromArchive=true;status('当前不能为这份愿望订阅提醒，请返回「我的愿望」核对。');
+        }else if(err?.status===503&&err.message==='验证码服务暂未开放，可以不订阅短信'){
+          status('暂时无法获取验证码。不订阅也能按时开封。');
+        }else{
+          currentPhone=number;code.hidden=false;
+          status('未确认验证码是否发出。如已收到，请手动输入最新一条短信的验证码；不会自动重发。');
+        }
       }finally{requesting=false;if(get.isConnected)sync();}
     },'tag');
     sync();
