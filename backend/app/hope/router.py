@@ -327,6 +327,12 @@ def create_hope_app(
     def _require_admin(request: Request) -> dict[str, Any]:
         return admin_sessions.require(request)
 
+    def _strict_transport(request: Request) -> dict[str, str]:
+        # release.py only trusts proxy headers from the designated loopback TLS proxy.
+        # Use the ASGI scheme; do not read untrusted forwarded headers here.
+        return ({"Strict-Transport-Security": "max-age=31536000"}
+                if not cfg.mock_mode and request.url.scheme == "https" else {})
+
     @app.middleware("http")
     async def protect_http(request: Request, call_next):
         started = time.monotonic()
@@ -341,6 +347,7 @@ def create_hope_app(
             response.headers["Content-Security-Policy"] = browser_policy(sdk=sdk)
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers.update(_strict_transport(request))
         if not cfg.mock_mode:
             request_finished(path, response.status_code, started)
         return response
@@ -349,7 +356,8 @@ def create_hope_app(
     async def internal_error(_request: Request, _error: Exception):
         # Starlette's outer error handler bypasses response middleware.
         return JSONResponse({"detail": "服务暂时不可用"}, status_code=500,
-                            headers={**SECURITY_HEADERS, "Content-Security-Policy": browser_policy(sdk=False)})
+                            headers={**SECURITY_HEADERS, **_strict_transport(_request),
+                                     "Content-Security-Policy": browser_policy(sdk=False)})
 
     from .bill_router import create_bill_router
 
@@ -417,7 +425,7 @@ def create_hope_app(
 
     @app.get("/h5/activate/login")
     def code_activation_login(mock_openid: str = Query(default="")):
-        return _oauth_entry("ORGANIC", return_to="/h5/activate", mock_openid=mock_openid if cfg.mock_mode else "")
+        return _oauth_entry("ORGANIC", return_to="/h5/activate?resume=1", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5/vendor/activate/{activation_token}")
     def entry_vendor_activate(activation_token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
@@ -518,6 +526,12 @@ def create_hope_app(
             promo_error=promo_err,
         )
         target = validate_return_path(str(flow.get("return_to", "/h5/app")))
+        # Keep the credential in the signed OAuth flow until the callback. The
+        # final browser handoff uses a fragment, not an HTTP query parameter.
+        private_target = re.fullmatch(r"/h5/app\?view=(invite|gift|blessing|vendor_activate)&token=([A-Za-z0-9_-]{8,96})", target)
+        if private_target:
+            view, token = private_target.groups()
+            target = f"/h5/app#view={view}&token={token}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
         set_secure_cookie(resp, H5_SESSION_COOKIE, cookie_val, max_age=1800, cfg=cfg)
@@ -525,7 +539,7 @@ def create_hope_app(
 
     @app.get("/h5/app")
     def h5_app_page() -> HTMLResponse:
-        sdk = "" if cfg.mock_mode else f'<script defer src="{WECHAT_SDK}"></script>'
+        sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
         return HTMLResponse(html, headers=SECURITY_HEADERS)
 
@@ -690,7 +704,9 @@ def create_hope_app(
             if int(row["buyer_user_id"]) != int(user["uid"]):
                 raise HTTPException(403, "无权查看该订单")
         try:
-            data = sync_order_with_wechat(pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no)
+            data = sync_order_with_wechat(
+                pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no, check_quarantined_payment=True,
+            )
         except WeChatPayError:
             raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
         return _json_no_store(_with_cashier_window(data))
@@ -709,7 +725,11 @@ def create_hope_app(
             except WeChatPayError as exc:
                 return exc.status_code, {"code": "FAIL", "message": "Invalid notification"}
             resource = event.get("resource") if isinstance(event, dict) else None
-            if not isinstance(resource, dict):
+            if (
+                not isinstance(resource, dict)
+                or event.get("event_type") != "TRANSACTION.SUCCESS"
+                or resource.get("trade_state") != "SUCCESS"
+            ):
                 return 400, {"code": "FAIL", "message": "Invalid notify payload"}
             confirm_payment_from_wx_payload(pg, cfg, app_clock, resource=resource, source="NOTIFY", pool_name="notify")
             return 200, {"code": "SUCCESS", "message": "成功"}
@@ -731,7 +751,13 @@ def create_hope_app(
             except WeChatPayError as exc:
                 return exc.status_code, {"code": "FAIL", "message": "Invalid notification"}
             resource = event.get("resource") if isinstance(event, dict) else None
-            if not isinstance(resource, dict) or not resource.get("out_refund_no"):
+            refund_status = resource.get("refund_status") if isinstance(resource, dict) else None
+            if (
+                not isinstance(resource, dict)
+                or not resource.get("out_refund_no")
+                or refund_status not in ("SUCCESS", "CLOSED", "ABNORMAL")
+                or event.get("event_type") != f"REFUND.{refund_status}"
+            ):
                 return 400, {"code": "FAIL", "message": "Invalid refund notify"}
             # Fixes C01, C02, C03: use shared transactional refund fact processor!
             handle_refund_notify_resource(pg, cfg, app_clock, resource=resource)

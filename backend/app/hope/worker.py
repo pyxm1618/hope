@@ -15,7 +15,7 @@ from .http_privacy import SafeHttpFormatter
 from .jobs import claim_due_jobs, complete_job, escalate_exhausted_job, reschedule_job
 from .orders import expire_and_close_order_job
 from .pg import PgDatabase
-from .profit_sharing import execute_profit_share_job, execute_refund_job
+from .profit_sharing import execute_profit_share_job, execute_refund_job, execute_residual_unfreeze_job
 from .sms import SmsReminderService
 
 logger = logging.getLogger("hope.worker")
@@ -52,6 +52,9 @@ def run_worker_cycle(
         try:
             if job.job_type == "PROFIT_SHARE":
                 out = execute_profit_share_job(pg, pay_gw, cfg, clock, job)
+                processed.append({"job_id": job.id, "type": job.job_type, "result": out})
+            elif job.job_type == "PROFIT_SHARE_UNFREEZE":
+                out = execute_residual_unfreeze_job(pg, pay_gw, clock, job)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "ORDER_EXPIRE_SYNC":
                 st = expire_and_close_order_job(pg, pay_gw, cfg, clock, out_trade_no=str(job.payload["out_trade_no"]))

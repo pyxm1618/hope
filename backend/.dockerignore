@@ -14,3 +14,13 @@ scripts/
 **/*.key
 **/*.p12
 **/*.pfx
+
+# Legacy SQLite/Mini Program launcher and its standalone web surfaces.
+# Keep shared configuration, gateway, auth, billing and QR modules in the image.
+app/main.py
+app/db.py
+app/split_worker.py
+app/h5.py
+app/h5.html
+app/h5.js
+app/admin_ui.html

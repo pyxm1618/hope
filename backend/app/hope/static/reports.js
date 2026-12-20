@@ -29,6 +29,34 @@
     let generation=0, stopped=false, cursor=null, lastOk=null, snapshot=null, frozenView=null;
     states.set(el,()=>{stopped=true;generation++;});
     const details=node('details');details.append(node('summary','期间经营与资金流水'));
+    if (!vendor) {
+      const usage=node('details'), contents=node('div');
+      contents.setAttribute('role','status');
+      usage.append(node('summary','项目累计使用情况'),contents);
+      el.append(usage);
+      const labels={buyer_sealed:'买家封存',invited_sealed:'受邀封存',gifted_sealed:'代写封存',due:'已到开封日',
+        opened:'已开封',empty_companion:'未使用同伴席',expired_incomplete:'到期未完成',open_rate:'开封率'};
+      let pending=false;
+      usage.ontoggle=async()=>{
+        if(!usage.open || stopped || pending) return;
+        pending=true;
+        contents.textContent='正在读取累计数据…';
+        try {
+          const response=await request(prefix+'usage');
+          if(!response.ok) throw new Error();
+          const data=await response.json();
+          if(stopped || !el.isConnected) return;
+          contents.replaceChildren(node('p','截至 '+times.format(new Date(data.as_of))+'（北京时间）；与下面的期间筛选无关。'));
+          if(!data.usage) contents.append(node('p','样本不足，暂不显示。'));
+          else for(const [key,label] of Object.entries(labels)){
+            const v=data.usage[key];
+            contents.append(node('p',label+'：'+(v==null?'未披露':key==='open_rate'?new Intl.NumberFormat('zh-CN',{style:'percent'}).format(v):String(v))));
+          }
+        }catch{
+          if(!stopped && el.isConnected) contents.textContent='累计使用情况暂不可用。可关闭后重试。';
+        }finally{pending=false;}
+      };
+    }
     const form=node('form'); details.append(form);
     function field(label,name,type='text',choices) {
       const l=node('label',label+' ');
@@ -123,9 +151,8 @@
         status.textContent=(result.range_mode==='ORDER_LIFETIME'?'该订单全周期（含跨日）；原日期不参与筛选。查询号：'+(result.filters?.search||'')+'。':'')+'快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
         summary.replaceChildren();
         const labels={...heading,rows:'记录数',refund_fen:'成功退款（分）',reference_balance_fen:'参考余额（分）',
-          known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',usage:'项目使用情况（小样本不显示）',
-          buyer_sealed:'买家封存',invited_sealed:'受邀封存',gifted_sealed:'代写封存',due:'已到期',opened:'已打开',
-          promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广',open_rate:'开封率'};
+          known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',
+          promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广'};
         for(const [key,value] of Object.entries(result.summary)) {
           if(value==null || !labels[key]) continue;
           if(typeof value==='object') {

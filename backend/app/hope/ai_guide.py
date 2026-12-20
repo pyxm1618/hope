@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import threading
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Protocol
 
 import httpx
 from fastapi import HTTPException
 
-from .clock import Clock, is_within_write_window
+from .clock import BJ_TZ, Clock, is_within_write_window
 from .config import KIMI_CN_BASE, HopeSettings
 from .crypto import FieldCipher
 from .experiences import _draft_aad, invalidate_active_shares_in_tx
@@ -33,6 +35,12 @@ SYSTEM_PROMPT_TONE = (
 )
 
 MAX_FOLLOWUPS = 4
+# Spend caps, not a directive to finish the customer's wish.
+MAX_GUIDE_ATTEMPTS = 10
+MAX_TONE_ATTEMPTS = 2
+MAX_COMPLETION_TOKENS = 1024
+MAX_HISTORY_TURNS = 8
+MAX_HISTORY_TURN_CHARS = 600
 ALLOWED_SLOT_KEYS = ("wanted", "success_signal", "must_preserve")
 
 INPUT_MICRO_YUAN_PER_TOKEN = 13
@@ -275,7 +283,10 @@ class KimiAIGuideProvider:
                     json={
                         "model": self.cfg.kimi_model,
                         "messages": messages,
-                        "temperature": 0.4,
+                        # Current Kimi Chat Completions contract (max_tokens is deprecated).
+                        "max_completion_tokens": MAX_COMPLETION_TOKENS,
+                        **({"reasoning_effort": "low"} if self.cfg.kimi_model.startswith("kimi-k3") else
+                           {"temperature": 0.4}),
                         "response_format": {"type": "json_object"},
                     },
                 )
@@ -301,7 +312,10 @@ class KimiAIGuideProvider:
             usage = body.get("usage") or {}
             prompt_tokens = int(usage.get("prompt_tokens", 0))
             completion_tokens = int(usage.get("completion_tokens", 0))
-            content = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            if choice.get("finish_reason") not in (None, "stop"):
+                raise ValueError("incomplete completion")
+            content = choice["message"]["content"]
             parsed = json.loads(content)
             if not isinstance(parsed, dict):
                 raise ValueError("not dict")
@@ -333,12 +347,12 @@ class KimiAIGuideProvider:
         force_draft: bool,
     ) -> AIProviderResult:
         history = [
-            {"role": "assistant" if t["role"].startswith("AI_") else "user", "content": f"[turn_id={t['id']}] {strip_pii(t['content'])}"}
+            {"role": "assistant" if t["role"].startswith("AI_") else "user", "content": f"[turn_id={t['id']}] {strip_pii(t['content'])[:MAX_HISTORY_TURN_CHARS]}"}
             for t in turns
         ]
         safe_slots = sanitize_slots(slots)
         instruction = (
-            f"当前已追问次数={followup_count}（上限={MAX_FOLLOWUPS}）。"
+            f"中间较早的对话可能已省略，只引用你看得到的回答编号。当前已追问次数={followup_count}（上限={MAX_FOLLOWUPS}）。"
             f"{'本次必须直接返回 draft，禁止再追问。' if (force_draft or followup_count >= MAX_FOLLOWUPS) else ''}"
             f"当前三项记录={json.dumps(safe_slots, ensure_ascii=False)}"
         )
@@ -351,6 +365,49 @@ class KimiAIGuideProvider:
             {"role": "user", "content": f"原愿望：{strip_pii(wish_text)}\n目标语气：{target_tone}"},
         ]
         return self._call_chat(messages)
+
+
+def model_text(value: Any, limit: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+        raise ValueError("invalid model text")
+    value = value.strip()
+    # Reject JSON-escaped unpaired surrogates, which otherwise fail later at encryption.
+    value.encode("utf-8")
+    return value
+
+
+def validate_guide_payload(payload: Any, valid_answer_ids: set[int]) -> dict[str, Any]:
+    if not isinstance(payload, dict) or payload.get("type") not in ("ask", "draft"):
+        raise ValueError("invalid model response type")
+    result = dict(payload)
+    raw_slots = payload.get("slots")
+    if raw_slots is not None:
+        if not isinstance(raw_slots, dict):
+            raise ValueError("invalid model slots")
+        for k in ALLOWED_SLOT_KEYS:
+            v = raw_slots.get(k)
+            if v is not None:
+                model_text(v, 160)
+    if payload["type"] == "ask":
+        result["question"] = model_text(payload.get("question"), 300)
+        options = payload.get("options")
+        if not isinstance(options, list) or not 2 <= len(options) <= 3:
+            raise ValueError("invalid model options")
+        result["options"] = [model_text(option, 60) for option in options]
+    else:
+        result["analysis"] = model_text(payload["analysis"], 400) if payload.get("analysis") is not None else ""
+        result["candidate_wish"] = model_text(payload.get("candidate_wish"), 500)
+        citations = payload.get("cited_turn_ids")
+        if not isinstance(citations, list) or len(citations) > MAX_HISTORY_TURNS:
+            raise ValueError("invalid model citations")
+        if any(type(citation) is not int or citation not in valid_answer_ids for citation in citations):
+            raise ValueError("invalid model citation")
+        result["cited_turn_ids"] = list(dict.fromkeys(citations))
+        revisit = payload.get("revisit_question_turn_id")
+        if revisit is not None and (type(revisit) is not int or revisit not in valid_answer_ids):
+            raise ValueError("invalid model revisit question")
+        result["revisit_question_turn_id"] = revisit
+    return result
 
 
 class AIGuideService:
@@ -382,6 +439,75 @@ class AIGuideService:
         else:
             self.provider = KimiAIGuideProvider(cfg)
         self._sem = threading.BoundedSemaphore(cfg.ai_max_concurrency)
+
+    def _reserve_attempt(
+        self, *, seat_id: int, user_id: int, draft_id: int, expected_version: int,
+        expected_step: int, operation: str, token: str, retry: bool = False,
+    ) -> str | None:
+        """Lock order is seat -> draft -> seat budget -> day budget; no network inside the transaction."""
+        with self.pg.transaction("api") as conn:
+            seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
+            draft = conn.execute("SELECT * FROM wish_drafts WHERE id = %s FOR UPDATE", (draft_id,)).fetchone()
+            if seat is None or seat["holder_user_id"] != user_id or seat["status"] != "CLAIMED" or seat["mode"] != "SELF_WRITE":
+                raise HTTPException(403, "无权操作该席位")
+            exp = conn.execute("SELECT paid_at FROM experiences WHERE id = %s", (seat["experience_id"],)).fetchone()
+            step = conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"]
+            now = self.clock.now_utc()
+            if (
+                draft is None or draft["status"] != "EDITING" or draft["draft_version"] != expected_version
+                or step != expected_step or not exp or not is_within_write_window(exp["paid_at"], now)
+                or (operation == "guide" and draft["ai_finished"])
+                or (operation == "tone" and draft["tone_switch_used"])
+            ):
+                raise HTTPException(409, "草稿已更新、封存或过期，未调用 AI")
+            conn.execute("INSERT INTO ai_seat_budgets (seat_id) VALUES (%s) ON CONFLICT DO NOTHING", (seat_id,))
+            budget = conn.execute("SELECT * FROM ai_seat_budgets WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()
+            if retry:
+                if budget["lease_token"] != token or budget["lease_until"] is None or budget["lease_until"] <= now:
+                    return "AI_BUSY"
+            elif budget["lease_until"] is not None and budget["lease_until"] > now:
+                return "AI_BUSY"
+            per_seat_limit = MAX_GUIDE_ATTEMPTS if operation == "guide" else MAX_TONE_ATTEMPTS
+            if budget[f"{operation}_attempts"] >= per_seat_limit:
+                return "AI_SEAT_BUDGET"
+            day_limit = self.cfg.ai_day_attempt_budget
+            if day_limit <= 0:
+                return "AI_DAILY_BUDGET"
+            reserved = conn.execute(
+                """
+                INSERT INTO ai_daily_budgets (budget_date, attempts) VALUES (%s, 1)
+                ON CONFLICT (budget_date) DO UPDATE SET attempts = ai_daily_budgets.attempts + 1
+                WHERE ai_daily_budgets.attempts < %s
+                RETURNING attempts
+                """,
+                (now.astimezone(BJ_TZ).date(), day_limit),
+            ).fetchone()
+            if reserved is None:
+                return "AI_DAILY_BUDGET"
+            conn.execute(
+                """
+                UPDATE ai_seat_budgets
+                SET guide_attempts = guide_attempts + %s, tone_attempts = tone_attempts + %s,
+                    lease_token = %s, lease_until = %s
+                WHERE seat_id = %s
+                """,
+                (int(operation == "guide"), int(operation == "tone"), token,
+                 now + timedelta(seconds=4 * self.cfg.kimi_timeout_seconds + 15), seat_id),
+            )
+        return None
+
+    def _release_lease(self, seat_id: int, token: str) -> None:
+        with self.pg.transaction("api") as conn:
+            conn.execute(
+                "UPDATE ai_seat_budgets SET lease_token = '', lease_until = NULL WHERE seat_id = %s AND lease_token = %s",
+                (seat_id, token),
+            )
+
+    @staticmethod
+    def _require_fencing_token(conn: Any, seat_id: int, token: str) -> None:
+        lease = conn.execute("SELECT lease_token FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+        if lease is None or lease["lease_token"] != token:
+            raise HTTPException(409, "AI 结果已过期，未覆盖原草稿")
 
     def _record_usage(
         self,
@@ -550,16 +676,27 @@ class AIGuideService:
             if draft["ai_finished"]:
                 raise HTTPException(409, "本席位 AI 梳理已完成，你可以直接手改愿望、使用一次换语气或确认封存")
 
-            existing_turns = conn.execute(
-                "SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no ASC",
+            pending = conn.execute("SELECT lease_until FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+            if pending is not None and pending["lease_until"] is not None and pending["lease_until"] > self.clock.now_utc():
+                # A different arrival cannot invalidate the first request simply by inserting a new turn.
+                # Retry the same input after the in-flight turn without silently saving it as a new answer.
+                raise HTTPException(409, "上一次 AI 梳理还在进行，请稍后重试，或直接手写")
+            initial_turn = conn.execute(
+                "SELECT * FROM ai_turns WHERE seat_id = %s AND role = 'USER_INITIAL' ORDER BY step_no LIMIT 1",
                 (seat_id,),
-            ).fetchall()
+            ).fetchone()
             user_req_key = f"u:{request_id}"
-            has_user_turn = any(t["request_id"] == user_req_key for t in existing_turns)
+            has_user_turn = conn.execute(
+                "SELECT 1 FROM ai_turns WHERE seat_id = %s AND request_id = %s", (seat_id, user_req_key),
+            ).fetchone() is not None
+            latest = conn.execute(
+                "SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,),
+            ).fetchone()["m"]
 
-            next_step = (int(existing_turns[-1]["step_no"]) + 1) if existing_turns else 1
             if user_input and not has_user_turn:
-                is_initial = not any(t["role"] == "USER_INITIAL" for t in existing_turns)
+                next_step = latest + 1
+                latest = next_step
+                is_initial = initial_turn is None
                 u_role = "USER_INITIAL" if is_initial else "USER_ANSWER"
                 enc_u = self.cipher.encrypt_text(user_input, aad=f"ai_turns:{seat_id}:{next_step}:content")
                 conn.execute(
@@ -596,24 +733,34 @@ class AIGuideService:
                         "UPDATE wish_drafts SET mode = 'AI_GUIDED', updated_at = %s WHERE id = %s",
                         (now, draft["id"]),
                     )
-                existing_turns = conn.execute(
-                    "SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no ASC",
-                    (seat_id,),
-                ).fetchall()
+                if is_initial:
+                    initial_turn = conn.execute(
+                        "SELECT * FROM ai_turns WHERE seat_id = %s AND request_id = %s", (seat_id, user_req_key),
+                    ).fetchone()
 
+            # Start with the original user input, then the latest chronological suffix of the
+            # context (including the latest user message). Nothing older goes to the provider.
+            recent = conn.execute(
+                """
+                SELECT * FROM ai_turns WHERE seat_id = %s AND step_no <> %s
+                ORDER BY step_no DESC LIMIT %s
+                """,
+                (seat_id, initial_turn["step_no"] if initial_turn else 0, MAX_HISTORY_TURNS - int(initial_turn is not None)),
+            ).fetchall()
+            existing_turns = ([initial_turn] if initial_turn else []) + list(reversed(recent))
             plain_turns = [
                 {
                     "id": int(t["id"]),
                     "step_no": int(t["step_no"]),
                     "role": t["role"],
-                    "content": strip_pii(self.cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")),
+                    "content": strip_pii(self.cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content"))[:MAX_HISTORY_TURN_CHARS],
                 }
                 for t in existing_turns
             ]
             slots = sanitize_slots(self.cipher.decrypt_json(draft["slots_encrypted"], default={}, aad=_draft_aad(seat_id, "slots")))
             followup_count = int(draft["followup_count"])
             expected_draft_version = int(draft["draft_version"])
-            expected_max_step = int(existing_turns[-1]["step_no"]) if existing_turns else 0
+            expected_max_step = latest
             exp_id = int(exp["id"])
             draft_id = int(draft["id"])
             orig_plain = self.cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or user_input
@@ -630,49 +777,80 @@ class AIGuideService:
                 message="当前使用人数较多，已为你保留已写内容，你可以直接手写愿望或稍后重试。",
             )
 
-        provider_res: AIProviderResult | None = None
-        last_err: AIProviderError | None = None
+        token = secrets.token_hex(16)
         try:
-            for attempt in range(1, 3):
-                try:
-                    provider_res = self.provider.next_step(
-                        turns=plain_turns,
-                        slots=slots,
-                        followup_count=followup_count,
-                        force_draft=force_draft,
-                    )
-                    self._record_usage(
-                        experience_id=exp_id,
-                        seat_id=seat_id,
-                        request_id=request_id,
-                        provider=provider_res.provider,
-                        model_name=provider_res.model_name,
-                        attempt_no=attempt,
-                        success=True,
-                        prompt_tokens=provider_res.prompt_tokens,
-                        completion_tokens=provider_res.completion_tokens,
-                        latency_ms=provider_res.latency_ms,
-                    )
-                    break
-                except AIProviderError as exc:
-                    last_err = exc
-                    self._record_usage(
-                        experience_id=exp_id,
-                        seat_id=seat_id,
-                        request_id=request_id,
-                        provider="kimi" if not self.cfg.mock_mode else "mock",
-                        model_name=self.cfg.kimi_model,
-                        attempt_no=attempt,
-                        success=False,
-                        prompt_tokens=exc.prompt_tokens,
-                        completion_tokens=exc.completion_tokens,
-                        latency_ms=exc.latency_ms,
-                        error_code=exc.code,
-                    )
-                    if not exc.retryable:
-                        break
+            return self._complete_guide(
+                seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_draft_version=expected_draft_version,
+                expected_max_step=expected_max_step, exp_id=exp_id, request_id=request_id, ai_req_key=ai_req_key,
+                plain_turns=plain_turns, slots=slots, followup_count=followup_count, orig_plain=orig_plain,
+                force_draft=force_draft, token=token,
+            )
         finally:
             self._sem.release()
+            self._release_lease(seat_id, token)
+
+    def _complete_guide(
+        self, *, seat_id: int, user_id: int, draft_id: int, expected_draft_version: int,
+        expected_max_step: int, exp_id: int, request_id: str, ai_req_key: str, plain_turns: list[dict[str, Any]],
+        slots: dict[str, Any], followup_count: int, orig_plain: str, force_draft: bool, token: str,
+    ) -> dict[str, Any]:
+        provider_res: AIProviderResult | None = None
+        last_err: AIProviderError | None = None
+        valid_answer_ids = {t["id"] for t in plain_turns if t["role"] == "USER_ANSWER"}
+        for attempt in range(1, 3):
+            unavailable = self._reserve_attempt(
+                seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_version=expected_draft_version,
+                expected_step=expected_max_step, operation="guide", token=token, retry=(attempt > 1),
+            )
+            if unavailable:
+                last_err = AIProviderError(unavailable, "暂不能继续 AI 梳理", retryable=False)
+                break
+            try:
+                provider_res = self.provider.next_step(
+                    turns=plain_turns,
+                    slots=slots,
+                    followup_count=followup_count,
+                    force_draft=force_draft,
+                )
+                try:
+                    provider_res.payload = validate_guide_payload(provider_res.payload, valid_answer_ids)
+                except (ValueError, TypeError) as err:
+                    raise AIProviderError(
+                        "MODEL_BAD_OUTPUT", "AI 返回格式异常", retryable=False,
+                        prompt_tokens=provider_res.prompt_tokens, completion_tokens=provider_res.completion_tokens,
+                        latency_ms=provider_res.latency_ms,
+                    ) from err
+                self._record_usage(
+                    experience_id=exp_id,
+                    seat_id=seat_id,
+                    request_id=request_id,
+                    provider=provider_res.provider,
+                    model_name=provider_res.model_name,
+                    attempt_no=attempt,
+                    success=True,
+                    prompt_tokens=provider_res.prompt_tokens,
+                    completion_tokens=provider_res.completion_tokens,
+                    latency_ms=provider_res.latency_ms,
+                )
+                break
+            except AIProviderError as exc:
+                provider_res = None
+                last_err = exc
+                self._record_usage(
+                    experience_id=exp_id,
+                    seat_id=seat_id,
+                    request_id=request_id,
+                    provider="kimi" if not self.cfg.mock_mode else "mock",
+                    model_name=self.cfg.kimi_model,
+                    attempt_no=attempt,
+                    success=False,
+                    prompt_tokens=exc.prompt_tokens,
+                    completion_tokens=exc.completion_tokens,
+                    latency_ms=exc.latency_ms,
+                    error_code=exc.code,
+                )
+                if not exc.retryable:
+                    break
 
         if provider_res is None:
             return self._safe_fallback_response(
@@ -681,11 +859,15 @@ class AIGuideService:
                 followup_count=followup_count,
                 expected_draft_version=expected_draft_version,
                 error_code=last_err.code if last_err else "AI_UNAVAILABLE",
-                message="AI 暂时开小差了，已完整保留你的原话。你可以直接手写或稍后重试，不会扣减追问次数。",
+                message=(
+                    "暂不能继续 AI 梳理，你已写下的内容仍在，可以按自己的想法继续手写，不会自动封存。"
+                    if last_err and last_err.code.startswith("AI_") else
+                    "AI 暂时无法整理这次回答，你已写下的内容仍在，可以继续手写或稍后再试。"
+                ),
             )
 
         payload = provider_res.payload
-        res_type = str(payload.get("type", "")).lower()
+        res_type = payload["type"]
         if res_type == "ask" and (force_draft or followup_count >= MAX_FOLLOWUPS):
             res_type = "draft"
             payload = {
@@ -697,21 +879,11 @@ class AIGuideService:
                 "slots": slots,
             }
 
-        if res_type not in ("ask", "draft"):
-            return self._safe_fallback_response(
-                seat_id=seat_id,
-                orig_plain=orig_plain,
-                followup_count=followup_count,
-                expected_draft_version=expected_draft_version,
-                error_code="MODEL_INVALID_TYPE",
-                message="AI 返回格式异常，已保留你的原话，可直接手写完成。",
-            )
-
         now2 = self.clock.now_utc()
-        valid_answer_ids = {t["id"] for t in plain_turns if t["role"] == "USER_ANSWER"}
 
         with self.pg.transaction("api") as conn:
             conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (seat_id,))
+            self._require_fencing_token(conn, seat_id, token)
             exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (exp_id,)).fetchone()
             draft = conn.execute("SELECT * FROM wish_drafts WHERE id = %s FOR UPDATE", (draft_id,)).fetchone()
             assert exp is not None and draft is not None
@@ -739,18 +911,8 @@ class AIGuideService:
             new_slots = sanitize_slots(payload.get("slots")) if isinstance(payload.get("slots"), dict) else slots
 
             if res_type == "ask":
-                question = str(payload.get("question", "")).strip()[:300]
-                if not question:
-                    return self._safe_fallback_response(
-                        seat_id=seat_id,
-                        orig_plain=orig_plain,
-                        followup_count=int(draft["followup_count"]),
-                        expected_draft_version=expected_draft_version,
-                        error_code="EMPTY_QUESTION",
-                        message="AI 未生成有效问题，已保留你的原话，可直接手写。",
-                        conn=conn,
-                    )
-                options = [str(o).strip()[:60] for o in (payload.get("options") or []) if str(o).strip()][:4]
+                question = payload["question"]
+                options = payload["options"]
                 new_followups = int(draft["followup_count"]) + 1
                 response_obj = {
                     "type": "ask",
@@ -791,16 +953,10 @@ class AIGuideService:
                 return response_obj
 
             # res_type == 'draft'
-            analysis = str(payload.get("analysis", "")).strip()[:400]
-            candidate = str(payload.get("candidate_wish", "")).strip()[:500] or orig_plain[:500]
-            raw_cited = payload.get("cited_turn_ids") or []
-            cited_ids = [int(x) for x in raw_cited if isinstance(x, int) and x in valid_answer_ids]
-            revisit_tid = payload.get("revisit_question_turn_id")
-            if not (isinstance(revisit_tid, int) and revisit_tid in valid_answer_ids):
-                revisit_tid = max(valid_answer_ids) if valid_answer_ids else None
-            if not valid_answer_ids:
-                cited_ids = []
-                revisit_tid = None
+            analysis = payload["analysis"]
+            candidate = payload["candidate_wish"]
+            cited_ids = payload["cited_turn_ids"]
+            revisit_tid = payload["revisit_question_turn_id"]
 
             # Fix B08: if candidate changes current_wish, bump draft_version & invalidate active shares/responses!
             prev_wish = self.cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()
@@ -923,11 +1079,43 @@ class AIGuideService:
             exp_id = int(exp["id"])
             draft_id = int(draft["id"])
             expected_draft_version = int(draft["draft_version"])
+            expected_step = conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"]
 
         if not self._sem.acquire(timeout=2.0):
             raise HTTPException(503, "AI 服务繁忙，已保留原愿望，你可直接手改")
+        token = secrets.token_hex(16)
+        try:
+            return self._complete_tone(
+                seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_draft_version=expected_draft_version,
+                expected_step=expected_step, exp_id=exp_id, request_id=request_id, tone_req_key=tone_req_key,
+                current_wish=current_wish, target_tone=target_tone, token=token,
+            )
+        finally:
+            self._sem.release()
+            self._release_lease(seat_id, token)
+
+    def _complete_tone(
+        self, *, seat_id: int, user_id: int, draft_id: int, expected_draft_version: int,
+        expected_step: int, exp_id: int, request_id: str, tone_req_key: str,
+        current_wish: str, target_tone: str, token: str,
+    ) -> dict[str, Any]:
+        unavailable = self._reserve_attempt(
+            seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_version=expected_draft_version,
+            expected_step=expected_step, operation="tone", token=token,
+        )
+        if unavailable:
+            raise HTTPException(503, "暂不能换语气，已保留原愿望，你可继续手改")
         try:
             res = self.provider.rewrite_tone(wish_text=strip_pii(current_wish), target_tone=target_tone)
+            try:
+                if not isinstance(res.payload, dict):
+                    raise ValueError("invalid model payload")
+                rewritten = model_text(res.payload.get("candidate_wish"), 500)
+            except (ValueError, TypeError) as err:
+                raise AIProviderError(
+                    "MODEL_BAD_OUTPUT", "AI 返回格式异常", retryable=False,
+                    prompt_tokens=res.prompt_tokens, completion_tokens=res.completion_tokens, latency_ms=res.latency_ms,
+                ) from err
             self._record_usage(
                 experience_id=exp_id,
                 seat_id=seat_id,
@@ -955,13 +1143,10 @@ class AIGuideService:
                 error_code=exc.code,
             )
             raise HTTPException(502, "换语气暂时不可用，已保留原愿望，你可直接手改") from exc
-        finally:
-            self._sem.release()
-
-        rewritten = str(res.payload.get("candidate_wish", "")).strip()[:500] or current_wish
         now2 = self.clock.now_utc()
         with self.pg.transaction("api") as conn:
             conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (seat_id,))
+            self._require_fencing_token(conn, seat_id, token)
             exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (exp_id,)).fetchone()
             draft = conn.execute("SELECT * FROM wish_drafts WHERE id = %s FOR UPDATE", (draft_id,)).fetchone()
             assert exp is not None

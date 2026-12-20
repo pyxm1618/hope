@@ -88,7 +88,7 @@
   };
   document.addEventListener('hope:admin-session', e=>{
     if(e.detail.signedIn)refresh();
-    else {epoch++;offset=0;clear();get('codes-list').replaceChildren();status('');}
+    else {epoch++;offset=0;count=0;requestId=null;clear();get('codes-create').reset();get('codes-list').replaceChildren();status('');}
   });
   if(window.HopeAdmin?.isSignedIn())refresh();
 })();

@@ -82,8 +82,12 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             with pytest.raises(RuntimeError, match="role"):
                 check_database(runtime_cfg, migration=False, expected_role=tasks)
             with psycopg.connect(target(owner)) as command:
-                command.execute("DELETE FROM schema_migrations WHERE version LIKE '0023_%'")
+                command.execute("DELETE FROM schema_migrations WHERE version=(SELECT max(version) FROM schema_migrations)")
             with pytest.raises(RuntimeError, match="run matching migrator"):
+                check_database(runtime_cfg, migration=False, expected_role=runtime)
+            with psycopg.connect(target(owner)) as command:
+                command.execute("DELETE FROM schema_migrations WHERE version=(SELECT min(version) FROM schema_migrations)")
+            with pytest.raises(RuntimeError, match="unknown or discontinuous migration history"):
                 check_database(runtime_cfg, migration=False, expected_role=runtime)
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(ident(db)))

@@ -12,8 +12,8 @@ from fastapi.encoders import jsonable_encoder
 from psycopg import DatabaseError
 from psycopg.types.json import Jsonb
 
-from fastapi import Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi import Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .clock import BJ_TZ, Clock
@@ -45,7 +45,14 @@ class ReportQuery(BaseModel):
     sort: Literal["recent","paid_count","gross","verify"] = "recent"
 
 
-ORDER_BASE = """
+ORDER_FULFILLMENT_VERIFIED = """(o.pay_status IN ('PAID','REFUNDED') OR (o.pay_status='ANOMALY_REVIEW' AND EXISTS(
+        SELECT 1 FROM experiences e WHERE e.order_id=o.id AND e.paid_at=o.paid_at)))"""
+ORDER_CASH_ONLY = """(o.channel_payment_verified AND NOT EXISTS(
+        SELECT 1 FROM experiences e WHERE e.order_id=o.id))"""
+
+
+def _order_base(paid_verified_sql: str) -> str:
+    return f"""
     SELECT o.id,o.out_trade_no AS order_no,o.payment_channel AS channel,o.transaction_id,
       o.distributor_id AS vendor_id, COALESCE(p.batch_name,'') AS batch,
       (to_jsonb(p)->>'inventory_batch_id')::bigint AS batch_id, o.promo_code AS code,
@@ -56,15 +63,16 @@ ORDER_BASE = """
       s.wx_detail_id AS receiver_detail_no,s.channel_event_at AS split_at,s.receiver_success_at,
       s.status AS raw_split_status,s.amount_fen AS actual_split_raw,s.unfreeze_executed,
       o.absorbed_commission_fen AS absorbed_fen,
-      (o.pay_status IN ('PAID','REFUNDED') OR (o.pay_status='ANOMALY_REVIEW' AND EXISTS(
-        SELECT 1 FROM experiences e WHERE e.order_id=o.id AND e.paid_at=o.paid_at))) AS paid_verified,
+      {paid_verified_sql} AS paid_verified,
+      {ORDER_CASH_ONLY} AS cash_only, o.promo_entitlement_detached,
       CASE WHEN o.commission_fen=0 THEN 'NONE'
            WHEN s.status='SUCCESS' THEN 'SETTLED'
-           WHEN s.status='CANCELLED' AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
+           WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
            WHEN s.status='CANCELLED' THEN 'VERIFY'
            WHEN o.pay_status='ANOMALY_REVIEW' OR s.status IN ('FAILED','MANUAL_REVIEW','PAUSED','UNFROZEN','UNFREEZING') THEN 'VERIFY'
            ELSE 'PROCESSING' END AS payout,
-      CASE WHEN s.status='CANCELLED' AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 0 ELSE o.commission_fen END AS expected_fen,
+      CASE WHEN {ORDER_CASH_ONLY} THEN 0
+        WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 0 ELSE o.commission_fen END AS expected_fen,
       COALESCE(r.refund_fen,0) AS refund_fen
     FROM orders o LEFT JOIN promo_codes p ON p.code=o.promo_code
     LEFT JOIN profit_sharing_intents s ON s.order_id=o.id
@@ -77,6 +85,10 @@ ORDER_BASE = """
     ) r ON TRUE
     WHERE o.created_at <= %(asof)s
 """
+
+ORDER_BASE = _order_base(f"(o.channel_payment_verified OR {ORDER_FULFILLMENT_VERIFIED})")
+ORDER_VENDOR_BASE = _order_base(f"({ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY})")
+
 
 FUNDS_ROWS = """
     SELECT 'PAYMENT' AS event_type,'P:'||order_no AS row_id,'P:'||case_ref AS vendor_row_id,case_ref,order_no,source,batch,code,vendor_id,
@@ -122,7 +134,9 @@ def _scope(q: ReportQuery, params: dict, conn, user) -> str:
         if q.vendor_id is not None and q.vendor_id != row["id"]:
             raise HTTPException(403,"只能查询自己的经营数据")
         params["vendor_id"]=row["id"]
-    parts = []
+    # Existing owned anomaly case references can remain visible to a seller,
+    # but an entitlement detached from an earlier checkout is not their sale.
+    parts = ["NOT b.promo_entitlement_detached"] if user is not None else []
     for name in ("batch","batch_id","vendor_id","code","source","seats","payment","payout"):
         value = params.get(name,getattr(q,name))
         if value is not None:
@@ -221,7 +235,6 @@ def _csv_value(v):
 
 
 SNAPSHOT_TTL = timedelta(minutes=3)
-SNAPSHOT_CAP = 96
 SNAPSHOT_MAX_BYTES = 1_900_000
 
 
@@ -238,8 +251,12 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
             raise HTTPException(422,"游标无效")
         end_i = offset+PAGE_SIZE
         next_cursor = f"{token}:{end_i}" if len(rows)>end_i else None
-        return {**{k:v for k,v in blob.items() if k not in ("fields","items")},
-                "snapshot": str(token), "items":rows[offset:end_i],"next_cursor":next_cursor}
+        # Snapshots created before the aggregate moved can briefly remain in
+        # storage. Do not expose their order-day usage beside cumulative totals.
+        reply = {k:v for k,v in blob.items() if k not in ("fields", "items")}
+        if "usage" in reply["summary"]:
+            reply["summary"] = {k:v for k,v in reply["summary"].items() if k!="usage"}
+        return {**reply, "snapshot":str(token), "items":rows[offset:end_i], "next_cursor":next_cursor}
 
     c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,metadata_json,created_at)
         VALUES (%s,%s,'REPORT_EXPORTED','REPORT',%s,%s::jsonb,%s)""",
@@ -257,6 +274,47 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
         w.writerow([when(row["moment"]),*(when(row[f]) if f in time_fields else _csv_value(row[f]) for f in fields)])
     return Response(io_buf.getvalue(),media_type="text/csv; charset=utf-8",
                     headers={**NO_STORE,"Content-Disposition":f'attachment; filename="hope_{view}.csv"'})
+
+
+def read_project_usage(pg: PgDatabase, clock: Clock) -> dict[str, Any]:
+    """One unsegmented cumulative view; do not derive this from a payment-day report."""
+    asof = clock.now_utc()
+    with pg.transaction("api") as c:
+        row = c.execute(f"""
+          WITH cohort AS (
+            SELECT x.id, x.buyer_user_id, x.write_deadline_at
+            FROM experiences x JOIN orders o ON o.id=x.order_id
+            WHERE o.created_at<=%(asof)s AND o.paid_at<=%(asof)s
+              AND o.first_confirmed_at<=%(asof)s AND {ORDER_FULFILLMENT_VERIFIED}
+          ), eligible AS (
+            SELECT count(DISTINCT buyer_user_id)>=10 AS release FROM cohort
+          )
+          SELECT count(*) FILTER(WHERE s.role='BUYER' AND w.id IS NOT NULL) AS buyer_sealed,
+             count(*) FILTER(WHERE s.role='COMPANION' AND w.id IS NOT NULL) AS invited_sealed,
+             count(*) FILTER(WHERE s.mode='GIFT_BY_BUYER' AND s.status='GIFT_SEALED') AS gifted_sealed,
+             count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date) AS due,
+             count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
+                AND wo.opened_at<=%(asof)s) AS opened,
+             count(*) FILTER(WHERE s.role='COMPANION' AND s.mode='UNASSIGNED' AND s.status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
+             count(*) FILTER(WHERE e.write_deadline_at<=%(asof)s AND w.id IS NULL
+                AND (s.mode='SELF_WRITE' OR s.status='INVITED')) AS expired_incomplete
+          FROM cohort e JOIN seats s ON s.experience_id=e.id
+          LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
+          LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
+          WHERE (SELECT release FROM eligible)
+          HAVING (SELECT release FROM eligible)
+        """, {"asof": asof}).fetchone()
+    usage = None
+    if row is not None:
+        usage = {key: (value if value >= 10 else None) for key, value in row.items()}
+        unopened = row["due"] - row["opened"]
+        if usage["due"] is not None and usage["opened"] is not None and unopened < 10:
+            # Releasing both counts would reveal the suppressed complement
+            # by subtraction, even if the ratio itself were omitted.
+            usage["opened"] = None
+        if min(row["due"], row["opened"], unopened) >= 10:
+            usage["open_rate"] = round(row["opened"] / row["due"], 2)
+    return {"as_of": asof, "timezone": "Asia/Shanghai", "usage": usage}
 
 
 def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=None, snapshot=None):
@@ -284,6 +342,10 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
         if token is None:
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         filt=_scope(q,p,c,user)
+        if view == "funds" and user is not None:
+            # Seller money events are limited to their fulfilled sale cohort.
+            # The organization still sees and reconciles quarantined cash.
+            filt += " AND b.paid_verified"
         if token is not None:
             existing=c.execute("""SELECT filters,payload FROM operational_report_snapshots
                 WHERE token=%s AND requester=%s AND expires_at>%s""",
@@ -293,14 +355,15 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             if existing["filters"]!=filter_key:
                 raise HTTPException(422,"快照与筛选条件不匹配")
             return _snapshot_reply(c,q,view,user,actor,token,existing["payload"],offset,export,p["asof"])
-        base="WITH b AS ("+ORDER_BASE+"), scoped AS (SELECT * FROM b WHERE "+filt+")"
+        order_base = ORDER_VENDOR_BASE if user is not None else ORDER_BASE
+        base="WITH b AS ("+order_base+"), scoped AS (SELECT * FROM b WHERE "+filt+")"
         if view=="orders":
             identifier="case_ref" if user else "order_no"
             source=f"""SELECT 'O:'||{identifier} AS row_id,scope.*,CASE WHEN paid_verified THEN paid_at ELSE created_at END AS moment
                       FROM scoped scope"""
             fields=("order_no","case_ref","channel","batch","batch_id","vendor_id","code","source","seats","payment","payout","paid_at","amount_fen",
                 "customer_fen","refund_fen","expected_fen","split_at","transaction_id","split_no","receiver_detail_no","anomaly_reason")
-            summary="""count(*) FILTER(WHERE paid_verified) AS paid_count, count(*) FILTER(WHERE NOT paid_verified AND payment='ANOMALY_REVIEW') AS anomaly_count,
+            summary="""count(*) FILTER(WHERE paid_verified) AS paid_count, count(*) FILTER(WHERE payment='ANOMALY_REVIEW') AS anomaly_count,
                 COALESCE(sum(amount_fen) FILTER(WHERE paid_verified),0) AS gross_fen,
                 COALESCE(sum(customer_fen) FILTER(WHERE paid_verified),0) AS known_customer_fen,
                 count(*) FILTER(WHERE paid_verified AND customer_fen IS NULL) AS unknown_customer_count,
@@ -356,34 +419,6 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 window+=" AND event_type=%(event)s"
         base+=", src AS ("+source+"), filtered AS (SELECT * FROM src WHERE "+window+") "
         agg=dict(c.execute(base+"SELECT count(*) AS rows, "+summary+" FROM filtered",p).fetchone())
-        # Usage is disclosed only for the unsegmented project-wide cohort, never
-        # for seller/transaction filters or a small number of distinct buyers.
-        usage_allowed = (user is None and not any(getattr(q,k) is not None for k in
-                         ("batch","batch_id","vendor_id","code","source","seats","payment","payout","search","event",
-                          "start","end","from_time","to_time")) and not q.undated)
-        if view == "orders" and usage_allowed:
-            cohort=c.execute(base+"SELECT count(DISTINCT e.buyer_user_id) AS n FROM filtered f JOIN experiences e ON e.order_id=f.id WHERE f.paid_verified",p).fetchone()
-        else:
-            cohort=None
-        if cohort and cohort["n"] >= 10:
-            usage=c.execute(base+"""
-              SELECT count(*) FILTER(WHERE s.role='BUYER' AND w.id IS NOT NULL) AS buyer_sealed,
-                 count(*) FILTER(WHERE s.role='COMPANION' AND w.id IS NOT NULL) AS invited_sealed,
-                 count(*) FILTER(WHERE s.mode='GIFT_BY_BUYER' AND s.status='GIFT_SEALED') AS gifted_sealed,
-                 count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date) AS due,
-                 count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
-                     AND wo.opened_at<=%(asof)s) AS opened,
-                 count(*) FILTER(WHERE s.role='COMPANION' AND s.mode='UNASSIGNED' AND s.status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
-                 count(*) FILTER(WHERE e.write_deadline_at<=%(asof)s AND w.id IS NULL
-                    AND (s.mode='SELF_WRITE' OR s.status='INVITED')) AS expired_incomplete
-              FROM filtered f JOIN experiences e ON e.order_id=f.id JOIN seats s ON s.experience_id=e.id
-              LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
-              LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
-              WHERE f.paid_verified""",p).fetchone()
-            # Suppress small cells; absence is not zero.
-            agg["usage"]={key:(value if value >= 10 else None) for key,value in usage.items()}
-            if usage["due"] >= 10 and usage["opened"] >= 10 and usage["due"]-usage["opened"] >= 10:
-                agg["usage"]["open_rate"]=round(usage["opened"]/usage["due"],2)
         if view in ("orders","codes"):
             agg["promotion"]=_promotion_totals(c,p,q) if q.source in (None,"DIRECT_SCAN") else None
         if user and view=="orders":
@@ -412,14 +447,32 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
         if len(json.dumps(blob,ensure_ascii=False,separators=(",",":")).encode("utf-8"))>SNAPSHOT_MAX_BYTES:
             raise HTTPException(422,"报表内容过大，请缩小日期或筛选")
         token=uuid4()
-        # Bounded slots: concurrent submissions can race for a slot, but cannot exceed the row cap.
+        # A standalone CSV is read from this stable transaction, but returns
+        # no reusable token. Do not consume or evict a pagination snapshot.
+        if export:
+            return _snapshot_reply(c,q,view,user,actor,token,blob,0,True,p["asof"])
+        # The two DB constraints bound both pool and individual occupancy,
+        # including concurrent writers on different API replicas.
+        first, last, per_principal = (33, 96, 4) if user else (1, 32, 16)
         try:
-            c.execute("DELETE FROM operational_report_snapshots WHERE expires_at<=%s",(p["asof"],))
-            row=c.execute("""INSERT INTO operational_report_snapshots(slot,token,requester,filters,created_at,expires_at,payload)
-                SELECT n,%s,%s,%s,%s,%s,%s FROM generate_series(1,%s) n
+            c.execute("""DELETE FROM operational_report_snapshots
+                WHERE expires_at<=%s AND slot BETWEEN %s AND %s""", (p["asof"], first, last))
+            c.execute("""DELETE FROM operational_report_snapshots
+                WHERE slot=(SELECT slot FROM operational_report_snapshots
+                    WHERE requester=%s ORDER BY created_at, slot LIMIT 1)
+                   AND requester=%s AND %s <= (SELECT count(*) FROM operational_report_snapshots
+                                                WHERE requester=%s)""",
+                (principal, principal, per_principal, principal))
+            row=c.execute("""INSERT INTO operational_report_snapshots
+                (slot,token,requester,principal_slot,filters,created_at,expires_at,payload)
+                SELECT n,%s,%s,k,%s,%s,%s,%s
+                FROM generate_series(%s::integer,%s::integer) n CROSS JOIN generate_series(1,%s::integer) k
                 WHERE NOT EXISTS(SELECT 1 FROM operational_report_snapshots s WHERE s.slot=n)
-                ORDER BY n LIMIT 1 ON CONFLICT (slot) DO NOTHING RETURNING slot""",
-                (token,principal,filter_key,p["asof"],p["asof"]+SNAPSHOT_TTL,Jsonb(blob),SNAPSHOT_CAP)).fetchone()
+                  AND NOT EXISTS(SELECT 1 FROM operational_report_snapshots s
+                                 WHERE s.requester=%s AND s.principal_slot=k)
+                ORDER BY n,k LIMIT 1 ON CONFLICT DO NOTHING RETURNING slot""",
+                (token,principal,filter_key,p["asof"],p["asof"]+SNAPSHOT_TTL,Jsonb(blob),
+                 first,last,per_principal,principal)).fetchone()
         except DatabaseError as exc:
             if exc.sqlstate != "40001":
                 raise
@@ -430,14 +483,18 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
 
 
 def install_reports(app, pg: PgDatabase, clock: Clock, require_admin, current_user):
+    @app.get("/api/hope/admin/reports/usage")
+    def get_usage(request: Request, _admin=Depends(require_admin)):
+        if request.query_params:
+            return JSONResponse({"detail": "项目累计使用情况不支持筛选"}, status_code=422, headers=NO_STORE)
+        return JSONResponse(jsonable_encoder(read_project_usage(pg, clock)), headers=NO_STORE)
+
     def register(prefix, dependency, vendor: bool):
         @app.get(prefix+"/{view}")
         def get_report(view: VIEWS, q: ReportQuery = Depends(), cursor: str | None = Query(None,max_length=80), snapshot: str | None = Query(None,max_length=36),
                        identity=Depends(dependency)):
             data=read_report(pg,clock,q,view,user=identity if vendor else None,cursor=cursor,snapshot=snapshot,actor=identity)
             # Explicit no-store for permitted commercial information, including errors from dependencies.
-            from fastapi.encoders import jsonable_encoder
-            from fastapi.responses import JSONResponse
             return JSONResponse(jsonable_encoder(data), headers=NO_STORE)
 
         @app.get(prefix+"/{view}/export")

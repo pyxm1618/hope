@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import secrets
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -16,7 +15,6 @@ from .clock import (
     checkout_unlock_date_window,
     end_of_bj_day_utc,
     is_unlock_date_valid_for_paid_at,
-    is_within_write_window,
 )
 from .config import (
     AFTER_SALES_TERMS_VERSION,
@@ -58,12 +56,23 @@ def _is_wx_close_confirmed(res: PayResult) -> bool:
     return res.http_status == 400 and code == "ORDER_CLOSED"
 
 
-def compute_split_cap_check(amount_fen: int, cfg: HopeSettings) -> tuple[bool, int, int]:
-    ratio_limit = (amount_fen * cfg.merchant_max_split_bps) // 10000
-    est_fee = math.ceil(amount_fen * cfg.estimated_fee_bps / 10000)
-    est_net = amount_fen - est_fee
-    effective_cap = min(ratio_limit, est_net)
-    return effective_cap >= cfg.fixed_commission_fen, ratio_limit, est_net
+FIRST_CONFIRMATION_MAX_CLOCK_SKEW = timedelta(seconds=60)
+
+
+def compute_split_cap_check(
+    amount_fen: int, cfg: HopeSettings, *, committed_refund_fen: int = 0,
+) -> tuple[bool, int, int]:
+    """Keep the frozen commission, cap it by the ratio and estimated net.
+
+    Do not assume the merchant recovers the estimated original processing fee on
+    a refund. WeChat's actual unsplit balance is a separate dispatch-time gate.
+    Customer-paid amount can exclude third-party coupons, so it is not merchant net.
+    """
+    remaining = max(0, amount_fen - committed_refund_fen)
+    ratio_limit = remaining * cfg.merchant_max_split_bps // 10000
+    est_fee = (amount_fen * cfg.estimated_fee_bps + 9999) // 10000
+    est_net = max(0, remaining - est_fee)
+    return min(ratio_limit, est_net) >= FIXED_COMMISSION_FEN, ratio_limit, est_net
 
 
 def get_checkout_quote(
@@ -661,7 +670,6 @@ def confirm_payment_from_wx_payload(
     if not out_trade_no:
         raise HTTPException(400, "支付回调缺少 out_trade_no")
 
-    now = clock.now_utc()
     with pg.transaction(pool_name) as conn:
         order = conn.execute(
             "SELECT * FROM orders WHERE out_trade_no = %s FOR UPDATE",
@@ -670,7 +678,12 @@ def confirm_payment_from_wx_payload(
         if order is None:
             raise HTTPException(404, f"订单不存在: {out_trade_no}")
 
-        if order["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
+        now = clock.now_utc()
+        upgrading_cash_evidence = (
+            order["pay_status"] == "ANOMALY_REVIEW" and not order["channel_payment_verified"]
+            and order["write_deadline_at"] is None and trade_state == "SUCCESS"
+        )
+        if order["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW") and not upgrading_cash_evidence:
             exp = conn.execute("SELECT id, experience_no FROM experiences WHERE order_id = %s", (order["id"],)).fetchone()
             return {
                 "out_trade_no": out_trade_no,
@@ -711,18 +724,64 @@ def confirm_payment_from_wx_payload(
             anomalies.append("PAYER_OPENID_MISMATCH")
         if wx_currency != "CNY":
             anomalies.append(f"CURRENCY_MISMATCH:{wx_currency or 'MISSING'}")
-        if wx_total is None or isinstance(wx_total, bool) or int(wx_total) != int(order["amount_fen"]):
+        if type(wx_total) is not int or wx_total != order["amount_fen"]:
             anomalies.append(f"AMOUNT_MISMATCH:{wx_total}!={order['amount_fen']}")
         if paid_at is None:
             anomalies.append("INVALID_SUCCESS_TIME")
-        else:
+        channel_payment_verified = not anomalies
+        if paid_at is not None:
             if not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
                 anomalies.append(
                     f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
                 )
-            # Fix B05: First confirmation arriving AFTER 24h fulfillment window cannot deliver the promised experience!
-            if not is_within_write_window(paid_at, now):
+            if now >= paid_at + timedelta(hours=24):
                 anomalies.append("FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM")
+            elif paid_at > now + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
+                anomalies.append("PAYMENT_CLOCK_AHEAD_OF_CONFIRMATION")
+
+        payer_total_int = wx_payer_total if (
+            type(wx_payer_total) is int and type(wx_total) is int and 0 <= wx_payer_total <= wx_total
+        ) else None
+
+        if upgrading_cash_evidence:
+            if channel_payment_verified:
+                # Correct only the evidence. The original quarantine remains an
+                # explicit operational decision; do not issue an experience,
+                # consume an entitlement, or schedule a split here.
+                conn.execute(
+                    """UPDATE orders SET channel_payment_verified = TRUE, transaction_id = %s,
+                           payer_total_fen = %s, paid_at = %s, first_confirmed_at = %s, updated_at = %s
+                       WHERE id = %s""",
+                    (transaction_id, payer_total_int, paid_at, now, now, order["id"]),
+                )
+                conn.execute(
+                    """INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type,
+                           resource_id, reason, created_at)
+                       VALUES ('SYSTEM', %s, 'ORDER_QUARANTINE_CASH_VERIFIED', 'ORDER', %s,
+                           'Authenticated payment fact verified; fulfillment remains quarantined', %s)""",
+                    (source, out_trade_no, now),
+                )
+            return {
+                "out_trade_no": out_trade_no,
+                "pay_status": "ANOMALY_REVIEW",
+                "anomaly_reason": order["anomaly_reason"],
+                "experience_id": None,
+                "idempotent": not channel_payment_verified,
+            }
+
+        # A channel payment can be real even after local close. Never acquire or
+        # consume a released entitlement again, regardless of its current owner.
+        entitlement_detached = False
+        if order["promo_entitlement_id"] is not None:
+            ent = conn.execute(
+                "SELECT status, locked_order_id FROM promo_entitlements WHERE id = %s FOR UPDATE",
+                (order["promo_entitlement_id"],),
+            ).fetchone()
+            entitlement_detached = order["pay_status"] == "CLOSED" or not (
+                ent and ent["status"] == "LOCKED" and ent["locked_order_id"] == order["id"]
+            )
+            if entitlement_detached:
+                anomalies.append("PAYMENT_AFTER_PROMO_ENTITLEMENT_RELEASE")
 
         if anomalies:
             reason = ";".join(anomalies)
@@ -735,27 +794,31 @@ def confirm_payment_from_wx_payload(
                     paid_at = COALESCE(%s, paid_at),
                     first_confirmed_at = COALESCE(first_confirmed_at, %s),
                     anomaly_reason = %s,
+                    promo_entitlement_detached = %s,
+                    channel_payment_verified = %s,
                     updated_at = %s
                 WHERE id = %s
                 """,
                 (
-                    transaction_id,
-                    int(wx_payer_total) if (wx_payer_total is not None and not isinstance(wx_payer_total, bool)) else None,
-                    paid_at,
+                    transaction_id if channel_payment_verified else "",
+                    payer_total_int if channel_payment_verified else None,
+                    paid_at if channel_payment_verified else None,
                     now,
                     reason[:500],
+                    entitlement_detached,
+                    channel_payment_verified,
                     now,
                     order["id"],
                 ),
             )
-            if order["promo_entitlement_id"] is not None:
+            if order["promo_entitlement_id"] is not None and not entitlement_detached:
                 conn.execute(
                     """
                     UPDATE promo_entitlements
                     SET status = 'CONSUMED', consumed_order_id = %s, consumed_at = %s, updated_at = %s
-                    WHERE id = %s
+                    WHERE id = %s AND status = 'LOCKED' AND locked_order_id = %s
                     """,
-                    (order["id"], now, now, order["promo_entitlement_id"]),
+                    (order["id"], now, now, order["promo_entitlement_id"], order["id"]),
                 )
             conn.execute(
                 """
@@ -766,7 +829,7 @@ def confirm_payment_from_wx_payload(
                     source,
                     out_trade_no,
                     reason[:500],
-                    json.dumps({"transaction_id": transaction_id, "wx_total": wx_total, "wx_payer_total": wx_payer_total}),
+                    json.dumps({"channel_payment_verified": channel_payment_verified}),
                     now,
                 ),
             )
@@ -779,14 +842,11 @@ def confirm_payment_from_wx_payload(
 
         assert paid_at is not None
         write_deadline_at = paid_at + timedelta(hours=24)
-        payer_total_int = wx_payer_total if (
-            type(wx_payer_total) is int and 0 <= wx_payer_total <= int(wx_total)
-        ) else None
-
         conn.execute(
             """
             UPDATE orders
             SET pay_status = 'PAID',
+                channel_payment_verified = TRUE,
                 transaction_id = %s,
                 payer_total_fen = %s,
                 paid_at = %s,
@@ -926,18 +986,25 @@ def sync_order_with_wechat(
     clock: Clock,
     *,
     out_trade_no: str,
+    check_quarantined_payment: bool = False,
 ) -> dict[str, Any]:
     with pg.transaction("api") as conn:
         order = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         if order is None:
             raise HTTPException(404, "订单不存在")
-        if order["pay_status"] != "UNPAID":
+        if order["pay_status"] != "UNPAID" and not (
+            check_quarantined_payment and (
+                (order["pay_status"] == "ANOMALY_REVIEW" and not order["channel_payment_verified"]
+                 and order["write_deadline_at"] is None)
+                or (order["pay_status"] == "CLOSED" and clock.now_utc() < order["updated_at"] + timedelta(hours=24))
+            )
+        ):
             return _serialize_order_checkout(order, cfg)
 
     res = pay_gw.query_order(out_trade_no=out_trade_no)
     if res.http_status in (200, 201) and isinstance(res.data, dict):
         state = str(res.data.get("trade_state", "")).upper()
-        if state in ("SUCCESS", "CLOSED", "REVOKED"):
+        if state in ("SUCCESS", "CLOSED", "REVOKED") and res.data.get("out_trade_no") == out_trade_no:
             confirm_payment_from_wx_payload(
                 pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name="api"
             )

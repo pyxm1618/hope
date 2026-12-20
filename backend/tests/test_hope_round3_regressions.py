@@ -376,7 +376,7 @@ def test_c05_historical_m1_schema_upgrade():
 
 
 def test_c08_sms_crash_recovery_no_resend_and_pre_send_cancel_abort():
-    """Fix C08: Expired SENDING lease with empty provider_msg_id NEVER resends; cancel before send aborts external SMS!"""
+    """An expired lease that crossed the send boundary stays unknown, with no automatic resend."""
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
         clock = Clock(start)
@@ -399,22 +399,31 @@ def test_c08_sms_crash_recovery_no_resend_and_pre_send_cancel_abort():
             sms_svc.request_verification_code(user_id=u["id"], phone="13855554444")
             sub = sms_svc.subscribe_unlock_reminder(user_id=u["id"], experience_id=exp_id, phone="13855554444", code=sms_prov.sent_codes["13855554444"])
 
-            # Simulate worker crash: status='SENDING', lease_until expired, provider_msg_id=''
+            # Restore synthetic state from a worker interrupted after starting external I/O.
             clock.set(datetime(2027, 12, 24, 0, 5, 0, tzinfo=BJ_TZ))
             with pg.transaction("worker") as conn:
                 conn.execute(
                     """
                     UPDATE sms_subscriptions
                     SET status = 'SENDING', provider_msg_id = '', client_msg_ref = 'sms_crash_1',
-                        lease_until = %s
+                        lease_until = %s, send_started_at = %s
                     WHERE id = %s
                     """,
-                    (clock.now_utc() - timedelta(minutes=2), sub["subscription_id"]),
+                    (clock.now_utc() - timedelta(minutes=2), clock.now_utc() - timedelta(minutes=3), sub["subscription_id"]),
                 )
 
             res = sms_svc.dispatch_due_reminders(worker_id="w_crash_rec")
+            assert res[0]["status"] == "UNKNOWN_PENDING_QUERY"
+            with pg.transaction("worker") as conn:
+                saved = conn.execute("SELECT * FROM sms_subscriptions WHERE id = %s", (sub["subscription_id"],)).fetchone()
+                assert saved["phone_encrypted"] and saved["client_msg_ref"] == "sms_crash_1"
+            clock.advance(seconds=86400)
+            res = sms_svc.dispatch_due_reminders(worker_id="w_crash_rec")
             assert res[0]["status"] == "FAILED_FINAL_CRASH_UNKNOWN"
-            assert len(sms_prov.sent_reminders) == 0  # STRICTLY ZERO RESEND!
+            assert len(sms_prov.sent_reminders) == 0
+            with pg.transaction("worker") as conn:
+                saved = conn.execute("SELECT * FROM sms_subscriptions WHERE id = %s", (sub["subscription_id"],)).fetchone()
+                assert not saved["phone_encrypted"] and saved["client_msg_ref"] == "sms_crash_1"
         finally:
             pg.close()
 

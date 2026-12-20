@@ -140,7 +140,7 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
              AND delivered_at IS NOT NULL) AS enabled FROM promo_codes
              WHERE distributor_id=%s ORDER BY id DESC""", (now,dist["id"])).fetchall()
         p = {"asof":now,"vendor":dist["id"],"from":start,"to":end,"limit":limit,"offset":offset}
-        cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND source='DIRECT_SCAN' AND paid_verified AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
+        cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND source='DIRECT_SCAN' AND paid_verified AND NOT cash_only AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
         stats = conn.execute(cte+""" SELECT count(*) AS eligible_orders,
             COALESCE(sum(expected_fen),0) AS expected_fen,
             COALESCE(sum(expected_fen) FILTER (WHERE payout='SETTLED'),0) AS settled_commission_fen,
@@ -436,7 +436,7 @@ def get_cash_flow(pg: PgDatabase, *, clock: Clock, day: date | None = None,
                 o.out_trade_no, o.transaction_id AS external_id, o.paid_at AS event_at,
                 o.amount_fen AS amount_fen, o.payer_total_fen AS customer_amount_fen
             FROM orders o
-            WHERE (o.pay_status IN ('PAID','REFUNDED') OR (
+            WHERE (o.channel_payment_verified OR o.pay_status IN ('PAID','REFUNDED') OR (
                 o.pay_status='ANOMALY_REVIEW' AND EXISTS(SELECT 1 FROM experiences e
                 WHERE e.order_id=o.id AND e.paid_at=o.paid_at)))
                 AND NULLIF(o.transaction_id,'') IS NOT NULL

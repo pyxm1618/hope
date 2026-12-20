@@ -216,10 +216,11 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
 
     if kind == "TRANSACTION":
         orders = conn.execute("""
-            SELECT out_trade_no, transaction_id, paid_at, pay_status, amount_fen, payer_total_fen
+            SELECT out_trade_no, transaction_id, paid_at, pay_status, amount_fen, payer_total_fen,
+                   (channel_payment_verified OR pay_status IN ('PAID','REFUNDED')) AS paid_verified
             FROM orders WHERE payment_mchid=%s AND payment_appid=%s AND
               (out_trade_no=ANY(%s) OR transaction_id=ANY(%s) OR
-               (pay_status IN ('PAID','REFUNDED') AND paid_at >= %s AND paid_at < %s))
+               ((channel_payment_verified OR pay_status IN ('PAID','REFUNDED')) AND paid_at >= %s AND paid_at < %s))
             """, (mchid, appid, [r["trade_no"] for r in rows], txn_ids, start, end)).fetchall()
         refunds = conn.execute("""
             SELECT r.out_refund_no, r.wx_refund_id, r.requested_fen, r.actual_refund_fen,
@@ -250,7 +251,7 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
                 seen_pay.add(local["out_trade_no"])
                 if local["out_trade_no"] != key or (local["transaction_id"] and local["transaction_id"] != r["transaction_id"]):
                     add(event, key, "IDENTIFIER_MISMATCH", **evidence)
-                if local["pay_status"] not in {"PAID", "REFUNDED"} or not local["transaction_id"] or not local["paid_at"]:
+                if not local["paid_verified"] or not local["transaction_id"] or not local["paid_at"]:
                     add(event, key, "INSUFFICIENT_EVIDENCE", **evidence, local_state=local["pay_status"])
                 else:
                     if local["amount_fen"] != r["amount_fen"]:
@@ -280,7 +281,7 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
                 ):
                     add(event, key, "INSUFFICIENT_EVIDENCE", **evidence)
         for o in orders:
-            if (o["pay_status"] in {"PAID", "REFUNDED"} and _day_of(o["paid_at"]) == day
+            if (o["paid_verified"] and _day_of(o["paid_at"]) == day
                 and o["out_trade_no"] not in seen_pay):
                 add("PAYMENT", o["out_trade_no"], "LOCAL_ONLY", order_ref=o["out_trade_no"],
                     local_verified_fen=o["amount_fen"])
