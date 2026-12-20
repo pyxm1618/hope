@@ -1,0 +1,156 @@
+// J studio acceptance using the real H5 entry and a private local fixture.
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const path = require('node:path');
+
+(async()=>{
+  const origin=process.env.HOPE_BROWSER_ORIGIN;
+  assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+  const browser=await chromium.launch({executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,headless:true,args:['--disable-dev-shm-usage','--no-sandbox']});
+  const errors=[],external=[];
+  try {
+    const width=Number(process.env.HOPE_J_WIDTH||390);
+    const ctx=await browser.newContext({viewport:{width,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true});
+    await ctx.route('**/*',route=>{
+      if(new URL(route.request().url()).origin!==origin){external.push(route.request().url());return route.abort();}
+      return route.continue();
+    });
+    const page=await ctx.newPage();
+    page.setDefaultTimeout(9000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));
+    const active=code=>page.locator('article[data-j-page="'+code+'"]:visible');
+    const check=async code=>{
+      const root=active(code);
+      await root.waitFor();
+      await page.evaluate(()=>document.fonts.ready);
+      assert.equal(await root.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+      const dir=process.env.HOPE_J_JOURNEY_SHOTS;
+      if(dir)await root.screenshot({path:path.join(dir,code+'-'+width+'.png'),animations:'disabled'});
+      return root;
+    };
+    const open = await page.goto(origin+'/h5?mock_openid=j-journey-owner');
+    assert.equal(open.status(),200);
+    await page.locator('#view-home').waitFor();
+    async function start(){
+      const root=page.locator('#view-home');
+      await root.getByRole('button',{name:/继续写|去写|开始写/}).first().click();
+    }
+    async function fillSheet(values){
+      const dlg=page.locator('#input-sheet');
+      await dlg.waitFor();
+      for(const [i,value] of values.entries())
+        await dlg.locator('input,textarea').nth(i).fill(value);
+      await dlg.locator('#sheet-submit').click();
+    }
+    if(process.env.HOPE_J_PHASE==='ceremony-seal'){
+      await start();await (await check('03')).locator('#j-idea').fill('想在毕业前上台唱自己写的歌，又怕紧张到忘词。');
+      await page.getByRole('button',{name:'陪我想一想'}).click();
+      const asking=await check('04');
+      assert.equal(await asking.locator('.previous p').textContent(),'“想在毕业前上台唱自己写的歌，又怕紧张到忘词。”');
+      assert.equal(await asking.locator('h3').textContent(),'第一次上台，怎样就算成功？');
+      assert.equal(await asking.locator('i[data-icon=music]').count(),1);
+      await asking.getByRole('button',{name:'写下其他答案'}).click();
+      await asking.locator('#j-followup').fill('紧张也能唱完\n整首歌。');
+      await asking.getByRole('button',{name:'我已经想清楚了'}).click();
+      await (await check('05')).getByRole('button',{name:'确认并封存'}).click();
+      await fillSheet([]);
+      const sealed=await check('06');
+      assert.doesNotMatch(await sealed.innerText(),/第一排|唱完自己写的那首歌/);
+    }else if(process.env.HOPE_J_PHASE==='ceremony-open'){
+      await page.locator('#view-home').getByRole('button',{name:'打开',exact:true}).click();
+      await page.getByRole('button',{name:'打开这份礼物',exact:true}).click();
+      const question=await check('07');
+      assert.equal(await question.locator('h3').textContent(),'第一次上台，怎样就算成功？');
+      assert.equal(await question.locator('#revisit-ans').inputValue(),'','the owner must author the new answer');
+      assert.doesNotMatch(await question.innerText(),/第一排|唱完自己写的那首歌|紧张也能唱完/);
+      await question.locator('#revisit-ans').fill('有人跟着我唱，\n哪怕只有一句。');
+      await question.getByRole('button',{name:'拆开我的愿望'}).click();
+      const opened=await check('08');
+      assert.equal(await opened.locator('[data-icon=music]').count(),1);
+      assert.equal(await opened.locator('.note p').innerText(),'万一忘词了，就看第一排。\n我会对口型。');
+      assert.equal(await opened.locator('.then-now p').first().innerText(),'紧张也能唱完\n整首歌。');
+      assert.equal(await opened.locator('.then-now p').last().innerText(),'有人跟着我唱，\n哪怕只有一句。');
+      await opened.getByRole('button',{name:'查看当年的想法和简析'}).click();
+      await page.locator('#input-sheet').waitFor();
+      await page.locator('#sheet-submit').click();
+      await opened.getByRole('button',{name:'记录结果'}).click();
+      await check('24');
+    }else if(process.env.HOPE_J_PHASE==='open'){
+      await page.locator('#view-home').getByRole('button',{name:/^打开$|免费开封|到期开封|打开愿望|今天开封/}).first().click();
+      const arrival=page.getByRole('button',{name:'打开这份礼物',exact:true});
+      await arrival.click();
+      const revisit=await check('07');
+      assert.equal(await revisit.getByText('真实地去做一次',{exact:false}).count(),0,'old text absent before revisit choice');
+      await revisit.locator('#revisit-ans').fill('现在，希望我会和朋友一起做。');
+      await revisit.getByRole('button',{name:'拆开我的愿望'}).click();
+      const revealed=await check('08');
+      assert.equal(await revealed.locator('[data-icon=music]').count(),0);
+      assert.match(await revealed.innerText(),/现在，希望我会和朋友一起做。/);
+      assert.ok((await revealed.locator('.then-now').innerText()).includes('那时'));
+      assert.ok((await revealed.locator('.then-now').innerText()).includes('现在'));
+    }else{
+      await start();
+      const opening=await check('03');
+      await opening.locator('#j-idea').fill('我想真实地去做一次，但会紧张。');
+      if(process.env.HOPE_J_PHASE==='pause'){
+        await opening.getByRole('button',{name:'陪我想一想'}).click();
+        const paused=await check('30');
+        assert.ok(await paused.getByText('我想真实地去做一次，但会紧张。').isVisible());
+        await paused.getByRole('button',{name:'保留原文，自己写'}).click();
+        const field=page.locator('#input-sheet textarea');
+        assert.equal(await field.inputValue(),'我想真实地去做一次，但会紧张。');
+        await fillSheet(['我真实地去做一次。']);
+        await check('05');
+      }else{
+        await opening.getByRole('button',{name:'陪我想一想'}).click();
+        const followup=await check('04');
+        assert.equal(await followup.locator('i[data-icon=music]').count(),0);
+        assert.ok(await followup.getByText('我想真实地去做一次，但会紧张。',{exact:false}).isVisible());
+        await followup.getByRole('button',{name:'写下其他答案'}).click();
+        await followup.locator('#j-followup').fill('紧张也会做完。');
+        await followup.getByRole('button',{name:'我已经想清楚了'}).click();
+        const confirmation=await check('05');
+        assert.match(await confirmation.locator('h3').innerText(),/紧张也会做完/);
+        await confirmation.getByRole('button',{name:'确认并封存'}).click();
+        let release;
+        const gate=new Promise(resolve=>{release=resolve;});
+        await page.route('**/api/hope/wishes/mine',async r=>{await gate;await r.continue();},{times:1});
+        const sealedAck=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/seal'));
+        await fillSheet([]);
+        const sealed=await check('06');
+        const receipt=await (await sealedAck).json();
+        const fullRef=sealed.getByRole('textbox',{name:'完整纪念票编号',exact:true});
+        const showRef=sealed.getByLabel('查看完整纪念票编号',{exact:true});
+        assert.equal(await fullRef.isVisible(),false);
+        assert.equal(await showRef.evaluate(n=>getComputedStyle(n).fontSize),'13px');
+        await showRef.press('Enter');
+        assert.equal(await fullRef.inputValue(),receipt.ticket_no);
+        await fullRef.focus();
+        assert.ok(await fullRef.evaluate(n=>n.readOnly&&n.selectionEnd===n.value.length&&n.selectionStart===0));
+        await showRef.press('Space');
+        assert.equal(await fullRef.isVisible(),false);
+        assert.doesNotMatch(await sealed.innerText(),/真实地去做|紧张也会做完/);
+        const qr=sealed.locator('.j-ticket-qr img');
+        // A real ticket exists immediately; resolving eligibility for extra
+        // actions must not replace it or move the user off a focused action.
+        await qr.evaluate(img=>img.decode());
+        const codeBox=await sealed.locator('.j-ticket-qr').boundingBox();
+        assert.equal(codeBox.width,70);assert.equal(codeBox.height,70);
+        assert.match(await qr.getAttribute('src'),/^\/api\/hope\/tickets\/\d+\/png$/);
+        const ticket=await qr.elementHandle();
+        const save=sealed.getByRole('button',{name:'保存纪念票'});await save.focus();
+        release();
+        await sealed.getByRole('button',{name:'送给朋友'}).waitFor();
+        assert.equal(await ticket.evaluate(e=>e.isConnected),true);
+        assert.equal(await save.evaluate(e=>document.activeElement===e),true);
+        await sealed.getByRole('button',{name:'保存纪念票'}).click();
+        assert.match(await page.locator('#share-card-url').innerText(),/\/h5$/);
+        assert.equal(await page.locator('#draft-text').inputValue(),'');
+      }
+    }
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(external,[]);
+    console.log('Verified J journey '+process.env.HOPE_J_PHASE+' at '+width+'px in Chromium '+browser.version());
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

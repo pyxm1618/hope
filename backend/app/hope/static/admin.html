@@ -3,109 +3,199 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HOPE 财务待核后台</title>
+  <title>HOPE · 运营工作台</title>
   <link rel="stylesheet" href="/h5/static/styles.css" />
+  <link rel="stylesheet" href="/h5/static/j/velvet-j.css" />
+  <link rel="stylesheet" href="/h5/static/j-operator.css" />
 </head>
-<body>
-  <main class="shell">
-    <div class="card">
-      <h1>HOPE 财务待核</h1>
-      <p class="muted">退款受理不等于成功。未知状态保留额度；查询对账只查询原单，不会重复发款。</p>
-      <form id="admin-login" class="row">
-        <input id="admin-password" type="password" autocomplete="current-password" placeholder="管理员密码" required />
-        <button class="btn primary" type="submit">登录</button>
-      </form>
-      <div id="admin-actions" class="row" hidden>
-        <button id="admin-refresh" class="btn">刷新待办与账本</button>
-        <button id="admin-logout" class="btn">退出并清空页面</button>
-      </div>
-      <p id="admin-message" role="status"></p>
+<body class="team">
+
+  <header class="op-site">
+    <a href="/h5/admin" class="brand">HOPE</a>
+    <h1>运营工作台</h1>
+    <div id="admin-actions" hidden>
+      <button id="admin-refresh" type="button">刷新</button>
+      <button id="admin-logout" type="button">退出并清空页面</button>
     </div>
-    <section id="admin-workspace" hidden>
-      <p><a class="btn" href="/h5/cases?role=admin">买家与摊主工单</a> <a class="btn" href="/h5/admin/bills">微信账单导入与差异</a></p>
-      <section id="codes-operations" class="card">
-        <h2>推广码交付与核对</h2>
-        <p>创建不等于交付。真实交付后，私下发送一次性邀请；不要把私密链接交给顾客。</p>
-        <form id="codes-create" class="row">
-          <input name="name" required placeholder="批次名" maxlength="60">
-          <input name="location" placeholder="地点" maxlength="100">
-          <input name="prefix" required pattern="[A-Z0-9]{1,8}" value="HP" placeholder="编号前缀">
-          <input name="count" required type="number" min="1" max="100" value="1">
-          <button type="submit">批量生成</button>
-        </form>
-        <div class="row"><button type="button" id="codes-refresh">刷新</button><button type="button" id="codes-prev">上一页</button><button type="button" id="codes-next">下一页</button></div>
-        <p id="codes-status" role="status"></p>
-        <div id="codes-secret" hidden><label>仅私下分享（15分钟）<input readonly id="codes-private"></label><button type="button" id="codes-hide-secret">清除</button></div>
-        <div id="codes-list" class="stack"></div>
-      </section>
-      <div hidden aria-hidden="true"><div class="card">
-        <h2>旧版模拟发码工具</h2>
-        <form id="promo-create">
-          <label>批次名称 <input id="promo-batch" required maxlength="60"></label>
-          <label>编号前缀 <input id="promo-prefix" required maxlength="8" value="HP"></label>
-          <label>数量 <input id="promo-count" required type="number" min="1" max="100" value="1"></label>
-          <label>有效天数（可选） <input id="promo-days" type="number" min="1" max="3650"></label>
-          <button type="submit">生成批次</button>
-        </form>
-        <section id="promo-private" hidden>
-          <h3>本次生成的私密激活链接</h3>
-          <p>每条仅发给对应摊主。请勿公开、打印到摊位或混入推广二维码。退出后本页会清除链接。</p>
-          <div id="promo-private-links" class="stack"></div>
+  </header>
+  <div class="op-access">
+    <form id="admin-login" class="op-card">
+      <h2>运营登录</h2>
+      <label>管理员密码 <input id="admin-password" type="password" autocomplete="current-password" required /></label>
+      <button class="op-ghost" type="submit">登录</button>
+    </form>
+    <p id="admin-message" role="status"></p>
+  </div>
+  <main id="admin-workspace" hidden>
+    <div id="operations">
+      <aside>
+        <div class="brand"><i data-icon="brand"></i>HOPE</div><p>运营工作台</p>
+        <nav aria-label="运营视图">
+          <a href="#ops-summary"><i aria-hidden="true" data-icon="stack"></i>经营概览</a>
+          <a href="#ops-codes"><i aria-hidden="true" data-icon="expand"></i>推广码</a>
+          <a href="#ops-shops"><i aria-hidden="true" data-icon="gift"></i>摊位明细</a>
+          <a href="#ops-payments"><i aria-hidden="true" data-icon="page"></i>订单与分账</a>
+          <a href="#ops-ledger"><i aria-hidden="true" data-icon="turn"></i>资金流水</a>
+          <a href="#ops-usage"><i aria-hidden="true" data-icon="people"></i>使用情况</a>
+          <a href="#ops-cases"><i aria-hidden="true" data-icon="bell"></i>待处理</a>
+        </nav>
+      </aside>
+      <div class="op-content">
+        <section data-panel="ops-summary" data-j-page="ops-summary" hidden>
+          <header><div><small>项目方　/　运营工作台</small><h2>经营概览</h2></div></header>
+          <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与范围 <span class="op-filter-description">全站</span></summary><form id="ops-summary-query" class="op-filters op-range">
+            <label>开始日 <input type="date" name="start"></label>
+            <label>结束日（含） <input type="date" name="end"></label>
+            <button type="submit">查询</button>
+          </form></details><time id="ops-summary-time">北京时间</time></div>
+          <div class="op-stats" id="ops-summary-figures"></div><div class="duo"><section class="op-card"><h3>推广码去向<a href="#ops-codes">管理推广码 ›</a></h3><div id="ops-code-meter"></div></section><section class="op-card"><h3>佣金进度<a href="#ops-ledger">查看流水 ›</a></h3><div id="ops-commission"></div></section></div><section class="op-card"><h3>摊位表现<a href="#ops-shops">查看全部 ›</a></h3><div id="ops-summary-shops"></div><p class="op-hint">摊位数据按有效推广访问统计。参考余额不包含手续费及其他运营成本。</p></section>
         </section>
-        <form id="promo-download">
-          <label>批次名称 <input id="promo-download-batch" required maxlength="60"></label>
-          <button type="submit">下载公开推广二维码 ZIP</button>
-        </form>
-        <form id="promo-disable">
-          <label>要停用的推广码 <input id="promo-disable-code" required></label>
-          <label>停用原因 <input id="promo-disable-reason" required maxlength="200"></label>
-          <button type="submit">停用推广码</button>
-        </form>
+        <section data-panel="ops-codes" data-j-page="ops-codes" hidden>
+          <header><div><small>项目方　/　运营工作台</small><h2>推广码</h2></div></header>
+          <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与筛选 <span class="op-filter-description">全站</span></summary><div id="ops-toolbar-codes"></div></details><time id="ops-codes-time">北京时间</time></div>
+          <div class="op-stats" id="ops-codes-figures"></div>      <section id="codes-operations" class="op-card">
+                  <div class="op-card-heading">
+                    <h3>推广码交付与核对</h3>
+                    <details class="op-inline-disclosure">
+                    <summary>生成一批码</summary>
+                    <form id="codes-create" class="row">
+                      <input aria-label="批次名" name="name" required placeholder="批次名" maxlength="60">
+                      <input aria-label="地点" name="location" placeholder="地点" maxlength="100">
+                      <input aria-label="编号前缀" name="prefix" required pattern="[A-Z0-9]{1,8}" value="HP" placeholder="编号前缀">
+                      <input aria-label="生成数量" name="count" required type="number" min="1" max="100" value="1">
+                      <button type="submit">批量生成</button>
+                    </form>
+                    </details>
+                  </div>
+                  <div id="codes-list" class="op-table"></div>
+                  <div class="op-report-footer"><button type="button" id="codes-refresh">刷新</button><button type="button" id="codes-prev">上一页</button><button type="button" id="codes-next">下一页</button><p id="codes-status" role="status"></p></div>
+                  <p class="op-hint">实际交付后再私发一次性邀请。印刷文件只有公开顾客码和编号。</p>
+                </section>
+          <div class="duo">
+            <section class="op-card">
+              <h3>绑定核对</h3><div id="codes-selected" role="status">请先选中一张码。</div>
+              <div class="op-inline-actions" id="codes-bind-actions"></div>
+              <p class="op-hint">核对码仅显示在摊主手机，确认收款关系生效后才可推广。</p>
+              <div id="codes-secret" hidden><label>仅私下分享（15分钟）<input readonly id="codes-private"></label><button type="button" id="codes-hide-secret">清除</button></div>
+            </section>
+            <section class="op-card">
+              <h3>导出</h3>
+              <div class="op-inline-actions" id="codes-print-actions"></div>
+              <div class="op-inline-actions" id="codes-report-export"></div>
+              <p class="op-hint">印刷包只含公开顾客码和编号，不含私人激活链接。</p>
+              <details class="op-more"><summary>期间活动与公开码清单</summary><div id="ops-report-codes"></div></details>
+            </section>
+          </div><div hidden aria-hidden="true"><div class="card">
+                  <h2>旧版模拟发码工具</h2>
+                  <form id="promo-create">
+                    <label>批次名称 <input id="promo-batch" required maxlength="60"></label>
+                    <label>编号前缀 <input id="promo-prefix" required maxlength="8" value="HP"></label>
+                    <label>数量 <input id="promo-count" required type="number" min="1" max="100" value="1"></label>
+                    <label>有效天数（可选） <input id="promo-days" type="number" min="1" max="3650"></label>
+                    <button type="submit">生成批次</button>
+                  </form>
+                  <section id="promo-private" hidden>
+                    <h3>本次生成的私密激活链接</h3>
+                    <p>每条仅发给对应摊主。请勿公开、打印到摊位或混入推广二维码。退出后本页会清除链接。</p>
+                    <div id="promo-private-links" class="stack"></div>
+                  </section>
+                  <form id="promo-download">
+                    <label>批次名称 <input id="promo-download-batch" required maxlength="60"></label>
+                    <button type="submit">下载公开推广二维码 ZIP</button>
+                  </form>
+                  <form id="promo-disable">
+                    <label>要停用的推广码 <input id="promo-disable-code" required></label>
+                    <label>停用原因 <input id="promo-disable-reason" required maxlength="200"></label>
+                    <button type="submit">停用推广码</button>
+                  </form>
+                </div>
+                <div class="card"><h2>摊主身份核验</h2><form id="vendor-attest"><label>已绑定的推广码 <input id="attest-code" required></label><label>线下已核验的凭证编号（不填证件或手机号） <input id="attest-ref" required></label><button type="submit">登记线下核验结果</button></form></div></div>
+
+        </section>
+        <section data-panel="ops-shops" data-j-page="ops-shops" hidden>
+          <header><div><small>项目方　/　运营工作台</small><h2>摊位明细</h2></div></header>
+          <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与筛选 <span class="op-filter-description">全站</span></summary><div id="ops-toolbar-shops"></div></details><time id="ops-shops-time">北京时间</time></div>
+          <div class="op-stats" id="ops-shops-figures"></div><section class="op-card"><h3>摊位排行<a href="#ops-payments">查看订单 ›</a></h3><div id="ops-report-shops"></div></section><div id="ops-shop-detail" class="duo" hidden></div>
+        </section>
+        <section data-panel="ops-payments" data-j-page="ops-payments" hidden>
+          <header><div><small>项目方　/　运营工作台</small><h2>订单与分账</h2></div></header>
+          <div class="op-toolbar op-controlbar"><details class="op-filter-fold" id="ops-filter-payments"><summary>日期与筛选 <span class="op-filter-description">全站</span></summary><div id="ops-toolbar-payments"></div></details><time id="ops-payments-time">北京时间</time></div>
+          <section class="op-card">
+            <div class="op-card-heading"><h3>按支付时间查单</h3><div class="op-heading-actions"><a href="#ops-ledger">查看资金流水 ›</a><span id="ops-payments-export"></span></div></div>
+            <button type="button" class="op-filters op-find-orders" id="ops-find-orders" aria-controls="ops-filter-payments" aria-expanded="false">
+              <span>原单号 / 微信交易号 / 分账或退款编号 / 查询编号</span><span>来源 · 套餐 · 状态 <i data-icon="right" aria-hidden="true"></i></span>
+            </button>
+            <div id="ops-report-payments"></div>
+          </section><div id="ops-payment-detail" class="duo" hidden></div>
+        </section>
+        <section data-panel="ops-ledger" data-j-page="ops-ledger" hidden>
+          <header><div><small>项目方　/　运营工作台</small><h2>资金流水</h2></div></header>
+          <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与筛选 <span class="op-filter-description">全站</span></summary><div id="ops-toolbar-ledger"></div></details><time id="ops-ledger-time">北京时间</time></div>
+          <div class="op-stats" id="ops-ledger-figures"></div><section class="op-card">
+            <div class="op-card-heading"><h3>按事件成功时间归集</h3><div class="op-heading-actions"><a href="/h5/admin/bills">核对微信账单 ›</a><span id="ops-ledger-export"></span></div></div>
+            <div id="ops-report-ledger"></div>
+            <div class="op-ledger-maintenance op-action-list"><details class="op-more op-ledger-details"><summary>订单日对账与累计指标</summary><div class="op-disclosure-body"><p>码数为系统生成量，不等于线下已发放量；有效扫码为成功产生推广资格的访问。转化率只统计其中的推广成交。</p><pre id="admin-metrics"></pre><h2>北京时间订单日对账</h2><label>账期 <input type="date" id="ledger-day"></label><button id="previous-exceptions">上一页异常</button><button id="next-exceptions">下一页异常</button><pre id="admin-ledger" class="small"></pre></div></details>
+                <details class="op-more op-ledger-details">
+                  <summary>单日流水核查（按渠道事件成功日）</summary>
+                  <p>北京时间；没有成功日期凭证的事件不算进任何日账。</p>
+                  <form id="cash-flow-form">
+                    <label>事件日期 <input type="date" id="cash-flow-day"></label>
+                    <label><input type="checkbox" id="cash-flow-undated"> 待核日期</label>
+                    <button type="submit">查询</button>
+                  </form>
+                  <button type="button" id="cash-flow-next" disabled>下一页流水</button>
+                  <pre id="cash-flow-items"></pre>
+                </details>
+            </div>
+          </section>
+
+        </section>
+        <section data-panel="ops-usage" data-j-page="ops-usage" hidden>
+          <header><div><small>项目方　/　使用统计</small><h2>使用情况</h2></div></header>
+          <div class="op-toolbar"><span>项目累计 · 按份去重</span><span id="ops-usage-time">北京时间</span></div>
+          <section class="op-card"><h3>项目使用情况</h3><div id="ops-usage-detail"></div></section><div class="duo"><section class="op-card"><h3>开封率</h3><div id="ops-open-rate"></div></section><section class="op-card"><h3>统计说明</h3><div class="op-line"><span>计数单位</span><b>份</b></div><div class="op-line"><span>开封率分母</span><b>已到期的份数</b></div><p class="op-hint">只统计截至当前确认支付的全站项目，不按时段、摊位或个人拆分。不展示内容或个人进度；不披露不等于零。</p></section></div>
+        </section>
+        <section data-panel="ops-cases" data-j-page="ops-cases" hidden>
+          <header><div><small>项目方　/　运营工作台</small><h2>待处理</h2></div></header>
+          <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与筛选 <span class="op-filter-description">全站</span></summary><form id="work-filter" class="op-filters">
+                    <label>首见起日 <input id="work-start" type="date"></label>
+                    <label>首见止日（含） <input id="work-end" type="date"></label>
+                    <label>摊主编号 <input id="work-vendor" type="number" min="1"></label>
+                    <label>原因 <select id="work-reason"><option value="">全部</option>
+                      <option value="BUYER_CASE">买家工单</option><option value="VENDOR_CASE">摊主报错</option>
+                      <option value="APPEAL">售后申诉</option><option value="REFUND">退款待核</option>
+                      <option value="PAYMENT_REVIEW">支付待核</option><option value="PAID_WITHOUT_ENTITLEMENT">扣款未交付</option>
+                      <option value="SPLIT_STALE">分账超时</option><option value="SPLIT_REVIEW">分账异常</option>
+                      <option value="REMINDER_REVIEW">提醒异常</option><option value="BILL_DIFFERENCE">账单差异</option>
+                      <option value="DUPLICATE_PAYMENT_REVIEW">重复扣款待核</option>
+                      <option value="REFUND_REVIEW">退款异常</option></select></label>
+                    <button type="submit">筛选待处理</button>
+                  </form></details><time id="ops-cases-time">北京时间</time></div>
+                <div class="op-card"><h3><span id="ops-case-heading">全站未结项</span><a href="#ops-payments">查询订单 ›</a></h3>
+                  <div id="admin-work-items" class="op-table"></div>
+                </div>
+          <div id="ops-case-detail" class="duo" hidden></div>
+          <div class="op-card">
+            <h3>其他待处理</h3>
+            <div class="op-action-list"><a href="/h5/cases?role=admin">买家与摊主工单 ›</a><a href="/h5/admin/bills">账单差异与预警 ›</a>
+            <details id="ops-appeals-tools"><summary>待审核申诉</summary><div id="admin-appeals" class="stack"></div></details>
+            <details id="ops-refunds-tools"><summary>退款查询与人工待核</summary>
+              <div id="admin-refunds" class="stack"></div>
+              <form id="admin-query" class="row">
+                <label>商户退款单号 <input id="admin-refund-no" required /></label>
+                <button class="btn" type="submit">仅查询原退款单并对账</button>
+              </form>
+            </details>
+            </div>
+          </div>
+        </section>
       </div>
-      <div class="card"><h2>摊主身份核验</h2><form id="vendor-attest"><label>已绑定的推广码 <input id="attest-code" required></label><label>线下已核验的凭证编号（不填证件或手机号） <input id="attest-ref" required></label><button type="submit">登记线下核验结果</button></form></div></div>
-      <div class="card"><h2>待处理（默认全站未结）</h2>
-        <form id="work-filter" class="row">
-          <label>首见起日 <input id="work-start" type="date"></label>
-          <label>首见止日（含） <input id="work-end" type="date"></label>
-          <label>摊主编号 <input id="work-vendor" type="number" min="1"></label>
-          <label>原因 <select id="work-reason"><option value="">全部</option>
-            <option value="BUYER_CASE">买家工单</option><option value="VENDOR_CASE">摊主报错</option>
-            <option value="APPEAL">售后申诉</option><option value="REFUND">退款待核</option>
-            <option value="PAYMENT_REVIEW">支付待核</option><option value="PAID_WITHOUT_ENTITLEMENT">扣款未交付</option>
-            <option value="SPLIT_STALE">分账超时</option><option value="SPLIT_REVIEW">分账异常</option>
-            <option value="REMINDER_REVIEW">提醒异常</option><option value="BILL_DIFFERENCE">账单差异</option>
-            <option value="DUPLICATE_PAYMENT_REVIEW">重复扣款待核</option>
-            <option value="REFUND_REVIEW">退款异常</option></select></label>
-          <button type="submit">筛选待处理</button>
-        </form>
-        <div id="admin-work-items"></div>
-      </div>
-      <div class="card"><h2>待审核申诉</h2><div id="admin-appeals" class="stack"></div></div>
-      <div class="card"><h2>退款查询与人工待核</h2><div id="admin-refunds" class="stack"></div></div>
-      <div class="card">
-        <h2>按退款单号查询</h2>
-        <form id="admin-query" class="row">
-          <input id="admin-refund-no" placeholder="商户退款单号" required />
-          <button class="btn" type="submit">仅查询并对账</button>
-        </form>
-      </div>
-      <div class="card"><h2>运营概览（累计）</h2><p>码数为系统生成量，不等于线下已发放量；有效扫码为成功产生推广资格的访问。转化率只统计其中的推广成交。</p><pre id="admin-metrics"></pre><h2>北京时间订单日对账</h2><label>账期 <input type="date" id="ledger-day"></label><button id="previous-exceptions">上一页异常</button><button id="next-exceptions">下一页异常</button><pre id="admin-ledger" class="small"></pre></div>
-      <div class="card">
-        <h2>单日资金流水（按渠道事件成功日）</h2>
-        <p>北京时间；没有成功日期凭证的事件不算进任何日账。</p>
-        <form id="cash-flow-form">
-          <label>事件日期 <input type="date" id="cash-flow-day"></label>
-          <label><input type="checkbox" id="cash-flow-undated"> 待核日期</label>
-          <button type="submit">查询</button>
-        </form>
-        <button type="button" id="cash-flow-next" disabled>下一页流水</button>
-        <pre id="cash-flow-items"></pre>
-      </div>
-      <div class="card" id="hope-period-reports"></div>
-    </section>
+    </div>
   </main>
   <script defer src="/h5/static/reports.js"></script>
   <script defer src="/h5/static/admin.js"></script>
   <script defer src="/h5/static/codes_ops.js"></script>
+  <script defer src="/h5/static/j/icons.js"></script>
+  <script defer src="/h5/static/j-operator.js"></script>
 </body>
 </html>
