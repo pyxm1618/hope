@@ -138,7 +138,7 @@ def apply(pg, clock, *, token, user_id, secret):
             raise HTTPException(404,"邀请无效或已失效")
         c = _lock_code(conn,found["code"])
         inv = conn.execute("""SELECT * FROM code_activation_invites WHERE token_digest=%s AND retired_at IS NULL
-            AND expires_at>%s""",(_digest(token),now)).fetchone()
+            AND expires_at>%s AND attempts<5""",(_digest(token),now)).fetchone()
         if (not inv or not c["delivered_at"] or c["status"]!="UNBOUND" or c["paused_at"]
                 or (c["expires_at"] and c["expires_at"]<=now)):
             raise HTTPException(404,"邀请无效或已失效")
@@ -189,6 +189,10 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
                                       (candidate["openid"],)).fetchone()
                 if active:
                     raise HTTPException(409,"该摊主已有未作废的推广码")
+                distributor = conn.execute("SELECT status FROM distributors WHERE openid=%s FOR UPDATE",
+                                           (candidate["openid"],)).fetchone()
+                if distributor and distributor["status"] != "ACTIVE":
+                    raise HTTPException(409,"当前摊主状态不允许登记接收关系")
                 attempt = conn.execute("""UPDATE code_activation_applications SET state='REGISTERING',
                     registration_started_at=%s,registration_attempt=registration_attempt+1
                     WHERE id=%s RETURNING registration_attempt""",(now,candidate["id"])).fetchone()["registration_attempt"]
@@ -223,9 +227,10 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
         d = conn.execute("""INSERT INTO distributors(user_id,openid,display_name,identity_verified,
             receiver_added,receiver_verified_at,created_at,updated_at) VALUES (%s,%s,%s,TRUE,TRUE,%s,%s,%s)
             ON CONFLICT(openid) DO UPDATE SET identity_verified=TRUE,receiver_added=TRUE,
-            receiver_verified_at=EXCLUDED.receiver_verified_at,updated_at=EXCLUDED.updated_at RETURNING id,status""",
+            receiver_verified_at=EXCLUDED.receiver_verified_at,updated_at=EXCLUDED.updated_at
+             WHERE distributors.status='ACTIVE' RETURNING id,status""",
             (candidate["user_id"],candidate["openid"],c["delivery_name"],now,now,now)).fetchone()
-        if d["status"] != "ACTIVE":
+        if not d:
             conn.execute("UPDATE code_activation_applications SET state='UNKNOWN' WHERE id=%s",(candidate["id"],))
             return {"code":code,"state":"REVIEW"}
         conn.execute("""UPDATE promo_codes SET status='BOUND',distributor_id=%s,distributor_openid=%s,bound_at=%s,

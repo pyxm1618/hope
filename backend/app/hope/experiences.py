@@ -65,7 +65,7 @@ def _check_write_window(exp: dict[str, Any], now: datetime) -> None:
 
 
 def _gen_ticket_no(now: datetime) -> str:
-    return f"HOPE-{now.strftime('%Y')}-{secrets.token_hex(4).upper()}"
+    return f"HOPE-{now.astimezone(BJ_TZ).year}-{secrets.token_hex(4).upper()}"
 
 
 def _gen_verify_code() -> str:

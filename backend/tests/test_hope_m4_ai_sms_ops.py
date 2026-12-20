@@ -281,7 +281,7 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         assert rec["splits"]["actual_split_fen"] == 300
         assert rec["diff_expected_minus_actual_split_fen"] == 0
 
-        metrics = get_funnel_metrics(pg)
+        metrics = get_funnel_metrics(pg, clock=clock)
         assert metrics["funnel"]["promo_codes"]["generated"] == 2
         assert metrics["funnel"]["qualified_scan_paid_orders"] == 1
         assert metrics["funnel"]["paid_orders"] == 1

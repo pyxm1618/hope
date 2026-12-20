@@ -212,7 +212,13 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
     result: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     def add(event: str, key: str, reason: str, **evidence: Any) -> None:
-        result[(event, key, reason)] = evidence
+        alert_key = (event, key, reason)
+        if reason == "AMOUNT_MISMATCH":
+            # One split row can disagree on both gross order amount and actual
+            # receiver amount. Keep both sets of evidence under the stable key.
+            result.setdefault(alert_key, {}).update(evidence)
+        else:
+            result[alert_key] = evidence
 
     if kind == "TRANSACTION":
         orders = conn.execute("""

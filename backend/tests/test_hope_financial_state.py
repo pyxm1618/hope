@@ -81,6 +81,39 @@ def test_closed_payment_fact_is_independent_of_successor_entitlement():
         assert seller["summary"]["eligible_orders"] == 1
         assert seller["orders"][0]["commission_fen"] == 300
 
+        from app.hope.admin import get_funnel_metrics
+
+        with pg.transaction("api") as conn:
+            seller_user = conn.execute(
+                "SELECT id,openid FROM users WHERE openid=%s",("wx_fstate_vendor",),
+            ).fetchone()
+            seller_ent, _, _ = issue_promo_entitlement_for_scan(conn, buyer_user_id=seller_user["id"],
+                buyer_openid=seller_user["openid"],promo_code="FSTATE01_ABCDEFGHJK",now=clock.now_utc())
+        purchase = _checkout(pg, gw, cfg, clock, seller_user, "financial-self", seller_ent)
+        assert _checkout(pg, gw, cfg, clock, seller_user, "financial-self", seller_ent)["out_trade_no"] == purchase["out_trade_no"]
+        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(purchase, cfg, seller_user["openid"], clock.now_bj()))
+        q = ReportQuery(start=START.date())
+        seller_identity = {"uid": seller_user["id"], "openid": seller_user["openid"]}
+        codes, vendors, own_codes = (read_report(pg, clock, q, view, user=who)
+            for view, who in (("codes",None),("vendors",None),("codes",seller_identity)))
+        for r in (codes, vendors, own_codes):
+            assert r["items"][0]["paid_count"] == 1 and r["items"][0]["gross_fen"] == 1000
+        assert read_report(pg,clock,q,"orders",user=seller_identity)["summary"]["paid_count"] == 1
+        assert read_report(pg,clock,q,"funds",user=seller_identity)["summary"]["payment_fen"] == 1000
+        assert read_report(pg,clock,q,"funds")["summary"]["payment_fen"] == 3000
+        funnel = get_funnel_metrics(pg,clock)["funnel"]
+        assert funnel["promo_scans"] == 1 and funnel["qualified_scan_paid_orders"] == 1
+
+        # When a fulfilled sale transitions to human review, the sale is still
+        # an evidenced historical fact rather than an unfulfilled cash-only row.
+        with pg.transaction("api") as conn:
+            conn.execute("""UPDATE orders SET pay_status='ANOMALY_REVIEW',
+                anomaly_reason='REFUND_STATE_CONFLICT' WHERE out_trade_no=%s""", (next_order["out_trade_no"],))
+        after_review = get_funnel_metrics(pg,clock)["funnel"]
+        assert after_review["qualified_scan_paid_orders"] == 1
+        assert after_review["paid_orders"] == 3  # fulfilled, self-purchase, and verified quarantined cash
+        assert read_report(pg,clock,q,"codes")["items"][0]["paid_count"] == 1
+
 
 @pytest.mark.parametrize("offset,expected", [(10, "PAID"), (61, "ANOMALY_REVIEW"), (-86400, "ANOMALY_REVIEW")])
 def test_first_confirmation_skew_never_extends_original_24h_window(offset, expected):

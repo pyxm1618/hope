@@ -46,14 +46,27 @@ ALLOWED_SLOT_KEYS = ("wanted", "success_signal", "must_preserve")
 INPUT_MICRO_YUAN_PER_TOKEN = 13
 OUTPUT_MICRO_YUAN_PER_TOKEN = 68
 
-PHONE_RE = re.compile(r"(?<!\d)1[3-9][0-9]{9}(?!\d)", re.ASCII)
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PII_SEP = r"[ \t\u00a0\u2009\u2010-\u2014-]{0,4}"
+_PII_SHADOW = str.maketrans("０１２３４５６７８９＋（）　", "0123456789+() ")
+_PII_PATTERN = re.compile(
+    rf"(?P<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}})"
+    rf"|(?P<identity>(?<![0-9])[0-9]{{6}}{_PII_SEP}(?:18|19|20)[0-9]{{2}}{_PII_SEP}"
+    rf"(?:0[1-9]|1[0-2]){_PII_SEP}(?:0[1-9]|[12][0-9]|3[01]){_PII_SEP}[0-9]{{3}}[0-9Xx](?![0-9Xx]))"
+    rf"|(?P<phone>(?<![0-9])(?:(?:\(\+?86\)|\+?86){_PII_SEP})?"
+    rf"1[3-9][0-9]{_PII_SEP}[0-9]{{4}}{_PII_SEP}[0-9]{{4}}(?![0-9]))"
+)
+_PII_LABELS = {"phone": "[手机号已脱敏]", "email": "[邮箱已脱敏]", "identity": "[身份号码已脱敏]"}
 
 
 def strip_pii(text: str) -> str:
-    text = PHONE_RE.sub("[手机号已脱敏]", text)
-    text = EMAIL_RE.sub("[邮箱已脱敏]", text)
-    return text
+    # Detect representative formats on a same-length shadow. Preserve every
+    # outside character exactly as typed; this is not general anonymization.
+    out: list[str] = []
+    at = 0
+    for match in _PII_PATTERN.finditer(text.translate(_PII_SHADOW)):
+        out.extend((text[at:match.start()], _PII_LABELS[str(match.lastgroup)]))
+        at = match.end()
+    return "".join((*out, text[at:]))
 
 
 def sanitize_slots(raw: Any) -> dict[str, str | None]:

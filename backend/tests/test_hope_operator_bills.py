@@ -182,7 +182,7 @@ def test_operator_bills_lifecycle_original_cash_facts_unchanged(format_name):
                 from app.hope.bill_official_split import HEADER, SUMMARY
 
                 official = ["2026-12-24 20:01:13",cfg.wxpay_mchid,cfg.wxpay_mchid,"tx-test",
-                            "wxsplit-test","detail-test","split-test","10.00","wrong-receiver",
+                            "wxsplit-test","detail-test","split-test","10.01","wrong-receiver",
                             "2.99","分出","成功","private note",""]
                 raw = _csv(HEADER,[official],SUMMARY,[1,"2.99","0.00","0.00","0.00"])
             else:
@@ -190,6 +190,11 @@ def test_operator_bills_lifecycle_original_cash_facts_unchanged(format_name):
             assert _upload(client, headers, sq, raw).json()["status"] == "IMPORTED"
             result = view(sq)
             assert {r["reason"] for r in result["differences"]} == {"RECEIVER_MISMATCH", "AMOUNT_MISMATCH"}
+            amount_item = next(r for r in result["differences"] if r["reason"] == "AMOUNT_MISMATCH")
+            assert amount_item["evidence"]["local_verified_fen"] == 300
+            if format_name == "official":
+                assert amount_item["evidence"]["local_order_amount_fen"] == 1000
+                assert amount_item["evidence"]["bill_order_amount_fen"] == 1001
             assert "wrong-receiver" not in str(result) and "expected-receiver" not in str(result)
             with pg.transaction() as conn:
                 row = conn.execute("SELECT status,amount_fen FROM profit_sharing_intents").fetchone()

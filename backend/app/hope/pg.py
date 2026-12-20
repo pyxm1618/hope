@@ -18,6 +18,14 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent.parent.parent / "migrations"
 INIT_LOCK_ID = 7845123091
 
 
+def _configure_live_connection(conn: psycopg.Connection) -> None:
+    """Renew the bounded session settings on each new runtime connection."""
+    with conn.transaction():
+        conn.execute("SET statement_timeout = '60s'")
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("SET idle_in_transaction_session_timeout = '60s'")
+
+
 class PgDatabase:
     """
     PostgreSQL connection pool manager with:
@@ -46,6 +54,10 @@ class PgDatabase:
         self.notify_pool: ConnectionPool | None = None
         self.worker_pool: ConnectionPool | None = None
 
+        pool_callbacks: dict[str, Any] = {}
+        if not settings.mock_mode and not run_migrations:
+            pool_callbacks = {"configure": _configure_live_connection,
+                              "check": ConnectionPool.check_connection}
         try:
             self.api_pool = ConnectionPool(
                 conninfo=settings.database_url,
@@ -53,6 +65,7 @@ class PgDatabase:
                 max_size=settings.api_pool_max,
                 kwargs={"row_factory": dict_row, "autocommit": False},
                 open=True,
+                **pool_callbacks,
             )
             self.notify_pool = ConnectionPool(
                 conninfo=settings.database_url,
@@ -60,6 +73,7 @@ class PgDatabase:
                 max_size=settings.notify_pool_max,
                 kwargs={"row_factory": dict_row, "autocommit": False},
                 open=True,
+                **pool_callbacks,
             )
             self.worker_pool = ConnectionPool(
                 conninfo=settings.database_url,
@@ -67,6 +81,7 @@ class PgDatabase:
                 max_size=settings.worker_pool_max,
                 kwargs={"row_factory": dict_row, "autocommit": False},
                 open=True,
+                **pool_callbacks,
             )
             if run_migrations:
                 self.migrate(migrations_dir=migrations_dir)

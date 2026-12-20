@@ -84,3 +84,4 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells():
             assert operator.post("/api/hope/admin/login", headers=origin, json={"password": cfg.admin_password}).status_code == 200
             usage = operator.get(usage_url).json()["usage"]
             assert usage["due"] == 20 and usage["opened"] is None and "open_rate" not in usage
+            assert operator.get("/api/hope/admin/metrics").json()["funnel"]["opened_wishes"] is None
