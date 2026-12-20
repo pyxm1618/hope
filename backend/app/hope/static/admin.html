@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HOPE 财务待核后台</title>
+  <link rel="stylesheet" href="/h5/static/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <div class="card">
+      <h1>HOPE 财务待核</h1>
+      <p class="muted">退款受理不等于成功。未知状态保留额度；查询对账只查询原单，不会重复发款。</p>
+      <form id="admin-login" class="row">
+        <input id="admin-password" type="password" autocomplete="current-password" placeholder="管理员密码" required />
+        <button class="btn primary" type="submit">登录</button>
+      </form>
+      <div id="admin-actions" class="row" hidden>
+        <button id="admin-refresh" class="btn">刷新待办与账本</button>
+        <button id="admin-logout" class="btn">退出并清空页面</button>
+      </div>
+      <p id="admin-message" role="status"></p>
+    </div>
+    <section id="admin-workspace" hidden>
+      <div class="card">
+        <h2>推广码批次</h2>
+        <form id="promo-create">
+          <label>批次名称 <input id="promo-batch" required maxlength="60"></label>
+          <label>编号前缀 <input id="promo-prefix" required maxlength="8" value="HP"></label>
+          <label>数量 <input id="promo-count" required type="number" min="1" max="200" value="1"></label>
+          <label>有效天数（可选） <input id="promo-days" type="number" min="1" max="3650"></label>
+          <button type="submit">生成批次</button>
+        </form>
+        <section id="promo-private" hidden>
+          <h3>本次生成的私密激活链接</h3>
+          <p>每条仅发给对应摊主。请勿公开、打印到摊位或混入推广二维码。退出后本页会清除链接。</p>
+          <div id="promo-private-links" class="stack"></div>
+          <div class="card">
+        <h2>资金流水（按渠道事件成功日）</h2>
+        <p>北京时间；仅反映收款、分出、退款，不是银行卡结算余额。没有成功日期凭证的事件不算进任何日账。</p>
+        <form id="cash-flow-form">
+          <label>事件日期 <input type="date" id="cash-flow-day"></label>
+          <label><input type="checkbox" id="cash-flow-undated"> 待核日期</label>
+          <button type="submit">查询</button>
+        </form>
+        <button type="button" id="cash-flow-next" disabled>下一页流水</button>
+        <pre id="cash-flow-items"></pre>
+      </div>
+    </section>
+        <form id="promo-download">
+          <label>批次名称 <input id="promo-download-batch" required maxlength="60"></label>
+          <button type="submit">下载公开推广二维码 ZIP</button>
+        </form>
+        <form id="promo-disable">
+          <label>要停用的推广码 <input id="promo-disable-code" required></label>
+          <label>停用原因 <input id="promo-disable-reason" required maxlength="200"></label>
+          <button type="submit">停用推广码</button>
+        </form>
+      </div>
+      <div class="card"><h2>摊主身份核验</h2><form id="vendor-attest"><label>已绑定的推广码 <input id="attest-code" required></label><label>线下已核验的凭证编号（不填证件或手机号） <input id="attest-ref" required></label><button type="submit">登记线下核验结果</button></form></div><div class="card"><h2>待审核申诉</h2><div id="admin-appeals" class="stack"></div></div>
+      <div class="card"><h2>退款查询与人工待核</h2><div id="admin-refunds" class="stack"></div></div>
+      <div class="card">
+        <h2>按退款单号查询</h2>
+        <form id="admin-query" class="row">
+          <input id="admin-refund-no" placeholder="商户退款单号" required />
+          <button class="btn" type="submit">仅查询并对账</button>
+        </form>
+      </div>
+      <div class="card"><h2>运营概览（累计）</h2><p>码数为系统生成量，不等于线下已发放量；有效扫码为成功产生推广资格的访问。转化率只统计其中的推广成交。</p><pre id="admin-metrics"></pre><h2>北京时间订单日对账</h2><label>账期 <input type="date" id="ledger-day"></label><button id="previous-exceptions">上一页异常</button><button id="next-exceptions">下一页异常</button><pre id="admin-ledger" class="small"></pre></div>
+    </section>
+  </main>
+  <script defer src="/h5/static/admin.js"></script>
+</body>
+</html>

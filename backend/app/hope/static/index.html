@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <title>HOPE 跨年愿望</title>
+  <link rel="stylesheet" href="/h5/static/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">HOPE 跨年愿望</div>
+      <nav class="nav">
+        <button data-nav="checkout" class="nav-btn">许愿选购</button>
+        <button data-nav="home" class="nav-btn">我的愿望</button>
+        <button data-nav="orders" class="nav-btn">订单售后</button>
+        <button data-nav="vendor" id="nav-vendor" class="nav-btn" hidden>摊主</button>
+      </nav>
+    </header>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <!-- 1. Landing & Checkout -->
+    <section id="view-checkout" class="view" hidden>
+      <div class="hero card">
+        <h1>如果明年只能实现一个愿望，你真的知道自己想要什么吗？</h1>
+        <p class="lead">今晚，AI 陪你想清楚一个愿望；也可以亲手写下。明年今天，先答同一道题，再看今天的答案。</p>
+        <p class="meta">10 元起（含本人 + 1 个可赠名额），微信扫码无须关注，到期免费开封。花另售。</p>
+        <p class="meta muted">说明：选择手写或未答过 AI 问题时，到期将直接读回原愿望，不编造旧问题。</p>
+      </div>
+
+      <div id="promo-banner" class="banner" hidden></div>
+
+      <div id="checkout-form" class="card">
+        <h2>选择人数与共同开封日</h2>
+        <div id="tier-list" class="tier-list"></div>
+
+        <label class="field">
+          <span>共同开封日（北京时间当日 00:00 各自免费开封）</span>
+          <input type="date" id="unlock-date" />
+          <small id="unlock-hint" class="muted"></small>
+        </label>
+        <div id="midnight-notice" class="banner warn" hidden></div>
+
+        <div class="notice-box" id="after-sales-notice"></div>
+
+        <label class="check">
+          <input type="checkbox" id="agree-terms" />
+          <span>我已阅读并确认总价、24 小时填写截止、封存后不可改及上述售后与保存说明</span>
+        </label>
+        <label class="check" id="dup-warn-wrap" hidden>
+          <input type="checkbox" id="confirm-dup" />
+          <span>我已核实 30 分钟内曾在此摊位购买过，确认本次为新购</span>
+        </label>
+
+        <button id="btn-pay" class="btn primary full">立即微信支付</button>
+        <div id="pay-result" class="post-pay" hidden></div>
+      </div>
+    </section>
+
+    <!-- 2. My Wishes ("我的愿望") -->
+    <section id="view-home" class="view" hidden>
+      <div class="card">
+        <h2>我的愿望</h2>
+        <p class="muted">换手机或删除聊天后，使用原微信从本首页即可找回全部愿望、便笺、礼物与免费祝福。到期免费打开。</p>
+        <div id="my-wishes-list" class="stack"></div>
+      </div>
+
+      <div class="card">
+        <h3>快捷入口与隐私管理</h3>
+        <div class="row">
+          <button id="btn-share-acquire" class="btn">分享给朋友来许愿（无佣）</button>
+          <button id="btn-renew-wish" class="btn">再次许愿</button>
+        </div>
+        <div id="share-acquire-out" class="muted small"></div>
+        <hr />
+        <button id="btn-delete-mine" class="btn danger">删除我的私密愿望内容</button>
+      </div>
+    </section>
+
+    <!-- 3. Wish Studio (Handwritten / AI Guided / Share Sentence / Seal) -->
+    <section id="view-studio" class="view" hidden>
+      <div class="card">
+        <div class="row between">
+          <h2>写下你的愿望</h2>
+          <button class="btn small" data-nav="home">返回</button>
+        </div>
+        <p id="studio-meta" class="muted small"></p>
+
+        <div class="tabs">
+          <button id="tab-ai" class="tab active">AI 陪我想清楚</button>
+          <button id="tab-hand" class="tab">直接手写</button>
+        </div>
+
+        <div id="studio-ai-panel">
+          <div id="ai-log" class="chat-log"></div>
+          <div id="ai-options" class="chip-row"></div>
+          <textarea id="ai-input" rows="3" placeholder="说说你现在模糊的想法，或直接写下你的愿望（如：明年带妈妈去看海，就这么写）"></textarea>
+          <div class="row">
+            <button id="btn-ai-send" class="btn primary">发送</button>
+            <button id="btn-ai-finish" class="btn">已经想清楚了</button>
+          </div>
+        </div>
+
+        <div id="studio-draft-panel">
+          <h3>愿望正文（可随时手改，封存前仅自己可见）</h3>
+          <div id="ai-analysis-box" class="notice-box" hidden></div>
+          <textarea id="draft-text" rows="3" maxlength="500" placeholder="亲手写下这一句愿望……"></textarea>
+          <div class="row">
+            <button id="btn-save-draft" class="btn">保存草稿</button>
+            <button id="btn-tone-gentle" class="btn small">换一次语气（温柔）</button>
+            <button id="btn-tone-firm" class="btn small">换一次语气（坚定）</button>
+          </div>
+
+          <div id="share-sentence-box" class="subcard">
+            <h4>自愿给同伴看一句（可选）</h4>
+            <p class="muted small">对方仅看到这一句并可当场回应；改稿时原分享与回应将失效，新稿默认私密。</p>
+            <div id="share-companions" class="row"></div>
+          </div>
+
+          <div id="incoming-shared-box" class="subcard" hidden>
+            <h4>同伴分享给你的一句</h4>
+            <div id="incoming-shared-list" class="stack"></div>
+          </div>
+
+          <div class="seal-box">
+            <p class="warn-text">封存后连本人也不能修改、追加或提前查看。到达开封日零点后免费打开。</p>
+            <button id="btn-confirm-seal" class="btn primary full">确认并封存</button>
+          </div>
+        </div>
+
+        <div id="studio-sealed-panel" hidden>
+          <h3>已封存！这是你的无正文纪念票</h3>
+          <p id="sealed-ticket-meta"></p>
+          <img id="sealed-ticket-img" class="qr-img" alt="纪念票二维码" />
+          <p class="muted small">长按上方图片保存纪念票。扫码进入固定首页，用原微信找回。</p>
+          <div class="subcard">
+            <h4>请更多朋友免费留祝福（不占名额）</h4>
+            <img id="blessing-qr-img" class="qr-img small" alt="免费祝福卡二维码" />
+            <p id="blessing-link" class="mono small"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Sent Seats ("我送出的愿望") -->
+    <section id="view-sent" class="view" hidden>
+      <div class="card">
+        <div class="row between">
+          <h2>我送出的愿望</h2>
+          <button class="btn small" data-nav="home">返回</button>
+        </div>
+        <p id="sent-meta" class="muted small"></p>
+        <div id="sent-seats-list" class="stack"></div>
+        <div id="share-card-modal" class="subcard" hidden>
+          <h3 id="share-card-title">专属卡片</h3>
+          <img id="share-card-qr" class="qr-img" alt="分享卡片二维码" />
+          <p id="share-card-url" class="mono small"></p>
+          <p class="muted small">长按上方二维码图片即可保存或转发给朋友，也可复制链接私发。</p>
+          <button id="btn-close-card" class="btn small">关闭卡片</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Invite Claim Page -->
+    <section id="view-invite" class="view" hidden>
+      <div class="card">
+        <h2>朋友请你一起许下跨年愿望</h2>
+        <div id="invite-unbox" class="unbox">
+          <p>有一份已付好款的愿望名额等待拆开</p>
+          <div class="row">
+            <button id="btn-unbox-skip" class="btn primary">拆开礼物（可跳过动画）</button>
+            <button id="btn-unbox-sound" class="btn small">点按播放轻提示音</button>
+          </div>
+        </div>
+        <div id="invite-detail" hidden></div>
+      </div>
+    </section>
+
+    <!-- 6. Gift Claim Page -->
+    <section id="view-gift" class="view" hidden>
+      <div class="card">
+        <h2>朋友替你封存了一份愿望礼物</h2>
+        <div id="gift-detail"></div>
+      </div>
+    </section>
+
+    <!-- 7. Free Blessing Page -->
+    <section id="view-blessing" class="view" hidden>
+      <div class="card">
+        <h2>为朋友留一句免费祝福</h2>
+        <div id="blessing-detail"></div>
+      </div>
+    </section>
+
+    <!-- 8. Unlock Experience -->
+    <section id="view-unlock" class="view" hidden>
+      <div class="card">
+        <div class="row between">
+          <h2>到期开封</h2>
+          <button class="btn small" data-nav="home">返回</button>
+        </div>
+        <div id="unlock-content" class="stack"></div>
+      </div>
+    </section>
+
+    <!-- 9. Orders & After-Sales -->
+    <section id="view-orders" class="view" hidden>
+      <div class="card">
+        <h2>我的订单与售后申诉</h2>
+        <div id="orders-list" class="stack"></div>
+      </div>
+    </section>
+
+    <!-- 10. Vendor Activation & Dashboard -->
+    <section id="view-vendor" class="view" hidden>
+      <div class="card">
+        <h2>摊主佣金中心</h2>
+        <p class="muted">顾客从你的码直接新购一单，无论 ¥10 还是 ¥30，你都固定获得 ¥3.00 佣金。</p>
+        <div id="vendor-body"></div>
+      </div>
+    </section>
+  </div>
+
+  <script defer src="https://res.wx.qq.com/open/js/jweixin-1.6.0.js"></script>
+  <script defer src="/h5/static/app.js"></script>
+</body>
+</html>
