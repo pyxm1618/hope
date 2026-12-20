@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from ..wechat_pay import WeChatPayError, WeChatPayGateway, translate_wx_split_error
+from .financial_diagnostics import safe_financial_reason, split_log_json
 from .clock import Clock
 from .config import COMMISSION_RULE_VERSION, FIXED_COMMISSION_FEN, HopeSettings
 from .jobs import (
@@ -45,7 +46,7 @@ def _log_split(
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (order_id, intent_id, out_trade_no, out_order_no, action, http_status, response_body[:4000], now),
+        (order_id, intent_id, out_trade_no, out_order_no, action, http_status, split_log_json(response_body), now),
     )
 
 
@@ -69,9 +70,9 @@ def _verify_receiver_success(
     state = str(data.get("state") or "").upper()
 
     if not wx_tx or wx_tx != expected_tx_id:
-        return "MISMATCH", "", wx_order_id, f"TX_MISMATCH:{wx_tx or 'MISSING'}"
+        return "MISMATCH", "", wx_order_id, "TX_MISMATCH"
     if not wx_out or wx_out != expected_out_order_no:
-        return "MISMATCH", "", wx_order_id, f"OUT_ORDER_NO_MISMATCH:{wx_out or 'MISSING'}"
+        return "MISMATCH", "", wx_order_id, "OUT_ORDER_NO_MISMATCH"
 
     receivers = data.get("receivers")
     if not isinstance(receivers, list):
@@ -98,7 +99,6 @@ def _verify_receiver_success(
     rec_amount = int(raw_amount)
     rec_result = str(matched.get("result") or "").upper()
     detail_id = str(matched.get("detail_id") or "").strip()
-    fail_reason = str(matched.get("fail_reason") or "").strip()
 
     if rec_amount != expected_amount:
         return "MISMATCH", detail_id, wx_order_id, f"AMOUNT_MISMATCH:{rec_amount}!={expected_amount}"
@@ -112,8 +112,8 @@ def _verify_receiver_success(
     if rec_result == "CLOSED":
         if not detail_id:
             return "MISMATCH", "", wx_order_id, "MISSING_RECEIVER_DETAIL_ID"
-        return "FAILED", detail_id, wx_order_id, fail_reason or "RECEIVER_CLOSED"
-    return "MISMATCH", detail_id, wx_order_id, f"UNKNOWN_RECEIVER_RESULT:{rec_result}"
+        return "FAILED", detail_id, wx_order_id, "RECEIVER_CLOSED"
+    return "MISMATCH", detail_id, wx_order_id, "UNKNOWN_RECEIVER_RESULT"
 
 
 def _channel_event_time(value: Any) -> datetime | None:
@@ -243,6 +243,7 @@ def apply_profit_share_fact_in_tx(
          MISMATCH / retry result may EVER regress it!
       3) CANCELLED / UNFROZEN intents are NEVER revived to PROCESSING by stale queries.
     """
+    reason = safe_financial_reason(reason)
     order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id,)).fetchone()
     intent = conn.execute(
         "SELECT * FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE",
@@ -340,7 +341,7 @@ def apply_profit_share_fact_in_tx(
                     updated_at = %s
                 WHERE id = %s AND status NOT IN ('SUCCESS', 'CANCELLED', 'UNFROZEN')
                 """,
-                (next_intent_status, wx_order_id, reason[:500], now, intent["id"]),
+                (next_intent_status, wx_order_id, safe_financial_reason(reason), now, intent["id"]),
             )
             if exhausted:
                 conn.execute(
@@ -352,7 +353,7 @@ def apply_profit_share_fact_in_tx(
                     INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
                     VALUES ('WORKER', %s, 'SPLIT_BUDGET_EXHAUSTED_MANUAL_REVIEW', 'ORDER', %s, %s, %s)
                     """,
-                    (job.lease_owner, order["out_trade_no"], reason[:500], now),
+                    (job.lease_owner, order["out_trade_no"], safe_financial_reason(reason), now),
                 )
             return {"outcome": next_intent_status, "detail_id": detail_id, "reason": reason}
         return {"outcome": "PROCESSING", "detail_id": detail_id, "reason": reason}
@@ -394,7 +395,7 @@ def apply_profit_share_fact_in_tx(
         INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
         VALUES ('SYSTEM', %s, 'SPLIT_MANUAL_REVIEW_ALERT', 'ORDER', %s, %s, %s)
         """,
-        (job.lease_owner if job else source, order["out_trade_no"], reason[:500], now),
+        (job.lease_owner if job else source, order["out_trade_no"], safe_financial_reason(reason), now),
     )
     return {"outcome": outcome, "status": "MANUAL_REVIEW", "detail_id": detail_id, "reason": reason}
 
@@ -627,16 +628,15 @@ def execute_profit_share_job(
             )
             action_logs.append(("REQUEST", res.http_status, res.raw_body))
     except WeChatPayError as exc:
-        action_logs.append(("ERROR", exc.status_code, str(exc)))
-        return _retry_or_escalate_split(pg, job, snap, action_logs, str(exc), clock)
+        action_logs.append(("ERROR", exc.status_code, "{}"))
+        return _retry_or_escalate_split(pg, job, snap, action_logs, "PROVIDER_ERROR", clock)
 
     now_done = clock.now_utc()
     if res.http_status not in (200, 201):
         code = str(res.data.get("code", "")).upper()
-        msg = str(res.data.get("message", "") or res.raw_body)
         if code in RETRYABLE_WX_CODES or res.http_status >= 500 or res.http_status == 429:
-            return _retry_or_escalate_split(pg, job, snap, action_logs, f"{code}:{msg}", clock)
-        return _mark_manual_review(pg, job, snap, action_logs, f"{code}:{msg}", clock)
+            return _retry_or_escalate_split(pg, job, snap, action_logs, safe_financial_reason(code), clock)
+        return _mark_manual_review(pg, job, snap, action_logs, safe_financial_reason(code), clock)
 
     outcome, detail_id, wx_order_id, reason = _verify_receiver_success(
         res.data,
@@ -671,6 +671,7 @@ def _retry_or_escalate_split(
     reason: str,
     clock: Clock,
 ) -> dict[str, Any]:
+    reason = safe_financial_reason(reason)
     now_err = clock.now_utc()
     exhausted = False
     with pg.transaction("worker") as conn:
@@ -716,7 +717,7 @@ def _retry_or_escalate_split(
                     INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
                     VALUES ('WORKER', %s, 'SPLIT_BUDGET_EXHAUSTED_MANUAL_REVIEW', 'ORDER', %s, %s, %s)
                     """,
-                    (job.lease_owner, snap["out_trade_no"], reason[:500], now_err),
+                    (job.lease_owner, snap["out_trade_no"], safe_financial_reason(reason), now_err),
                 )
             else:
                 conn.execute(
@@ -734,6 +735,7 @@ def _mark_manual_review(
     reason: str,
     clock: Clock,
 ) -> dict[str, Any]:
+    reason = safe_financial_reason(reason)
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
         result = apply_profit_share_fact_in_tx(
@@ -948,7 +950,7 @@ def _reschedule_refund_job_in_tx(
         INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
         VALUES ('WORKER', %s, %s, 'REFUND', %s, %s, %s)
         """,
-        (job.lease_owner, event, ref["out_refund_no"], reason[:500], now),
+        (job.lease_owner, event, ref["out_refund_no"], safe_financial_reason(reason), now),
     )
     # The enclosing transaction also changes the business row. A crash before
     # commit rolls all of this back; a top-level worker crash keeps the durable flag.
@@ -1127,14 +1129,14 @@ def apply_refund_fact_in_tx(
         if ref["status"] != "CLOSED":
             conn.execute(
                 "UPDATE refunds SET status = 'UNKNOWN_PENDING_QUERY', last_error = %s, updated_at = %s WHERE id = %s",
-                (reason[:500], now, ref["id"]),
+                (safe_financial_reason(reason), now, ref["id"]),
             )
         conn.execute(
             """
             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
             VALUES ('SYSTEM', %s, 'REFUND_FACT_MISMATCH_KEEP_POLLING', 'REFUND', %s, %s, %s)
             """,
-            (source, ref["out_refund_no"], reason[:500], now),
+            (source, ref["out_refund_no"], safe_financial_reason(reason), now),
         )
         return {"outcome": "MISMATCH", "reason": reason}
 
@@ -1251,7 +1253,7 @@ def apply_refund_fact_in_tx(
             complete_job_in_tx(conn, job, now=now)
         conn.execute(
             "UPDATE refunds SET status = 'CLOSED', external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, last_error = %s, updated_at = %s WHERE id = %s",
-            (now, wx_refund_id, raw_body[:500], now, ref["id"]),
+            (now, wx_refund_id, ("WX_REFUND_CLOSED" if wx_status == "CLOSED" else "WX_REFUND_ABNORMAL"), now, ref["id"]),
         )
         conn.execute(
             "UPDATE background_jobs SET status = 'SUCCEEDED', needs_escalation = FALSE, lease_until = NULL, updated_at = %s WHERE dedupe_key = ANY(%s)",
@@ -1264,7 +1266,7 @@ def apply_refund_fact_in_tx(
             fail_job_in_tx(conn, job, last_error="WX_REFUND_ABNORMAL", now=now)
         conn.execute(
             "UPDATE refunds SET status = 'ABNORMAL', external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, last_error = %s, updated_at = %s WHERE id = %s",
-            (now, wx_refund_id, raw_body[:500], now, ref["id"]),
+            (now, wx_refund_id, ("WX_REFUND_CLOSED" if wx_status == "CLOSED" else "WX_REFUND_ABNORMAL"), now, ref["id"]),
         )
         conn.execute(
             """
@@ -1609,11 +1611,11 @@ def execute_refund_job(
                 out_trade_no=snap["out_trade_no"],
             )
     except WeChatPayError as exc:
-        return _retry_refund_query(pg, job, refund_pk, str(exc)[:500], clock)
+        return _retry_refund_query(pg, job, refund_pk, "PROVIDER_ERROR", clock)
 
     now2 = clock.now_utc()
     if res.http_status not in (200, 201):
-        return _retry_refund_query(pg, job, refund_pk, res.raw_body[:500], clock)
+        return _retry_refund_query(pg, job, refund_pk, safe_financial_reason(str(res.data.get("code") or "")) or "PROVIDER_ERROR", clock)
 
     amt = res.data.get("amount") if isinstance(res.data.get("amount"), dict) else {}
     with pg.transaction("worker") as conn:
@@ -1641,6 +1643,7 @@ def execute_refund_job(
 def _retry_refund_query(
     pg: PgDatabase, job: ClaimedJob, refund_id: int, reason: str, clock: Clock,
 ) -> dict[str, Any]:
+    reason = safe_financial_reason(reason)
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
         meta = conn.execute("SELECT order_id FROM refunds WHERE id = %s", (refund_id,)).fetchone()

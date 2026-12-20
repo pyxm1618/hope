@@ -35,6 +35,9 @@
         const print=document.createElement('a');
         print.href='/api/hope/admin/codes/batch/'+r.batch_id+'/print';
         print.textContent='下载本批公开码'; row.append(print);
+        const single=document.createElement('a');
+        single.href='/api/hope/admin/codes/'+encodeURIComponent(r.code)+'/print.png';
+        single.textContent='单张查看／打印'; single.target='_blank'; single.rel='noopener'; row.append(single);
       }
       if(r.status==='UNBOUND'&&!r.paused_at){
         row.append(button('登记／更正交付',async()=>{

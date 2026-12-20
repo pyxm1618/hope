@@ -114,6 +114,7 @@
   function showView(name) {
     if (name !== 'vendor' && vendorPage) clearVendor();
     if (name !== 'studio') clearPrivateStudioDom();
+    if (name !== 'sent') { const card=$('share-card-modal'); if (card) card.hidden=true; }
     document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
     const target = $('view-' + name);
     if (target) target.hidden = false;
@@ -298,6 +299,7 @@
       try {
         ord = await api('/api/hope/orders', 'POST', {
           quote_day: quote.quote_day,
+          terms_version: quote.after_sales_terms_version,
           seat_count: draft.seatCount,
           unlock_date: draft.unlockDate,
           checkout_intent: draft.intent,
@@ -308,7 +310,8 @@
         // Some 4xx errors can happen AFTER an order was created (for example
         // upstream prepay). No error code alone may discard the key.
         saveCheckoutDraft(draft);
-        if (postErr.message.includes("报价日期已变更")) {
+        if (postErr.message.includes("报价日期已变更") || postErr.message.includes("保存及退出说明已更新")) {
+          $('agree-terms').checked = false;
           await loadCheckout();
           $('unlock-date').value = quote.unlock_date_default;
         }
@@ -377,6 +380,16 @@
       `;
       const actions = document.createElement('div');
       actions.className = 'row';
+      const addCard = (label, type, url) => {
+        const b=document.createElement('button'); b.className='btn small'; b.textContent=label;
+        b.onclick=()=>showShareCard(type,url,new URL('/h5',location.origin).href);
+        actions.append(b);
+      };
+      if (item.sealed_wish_id || item.received_notes_count || item.received_gifts_count || item.authored_gifts_count || item.locked_shares_count) {
+        addCard('保存我的回访凭证','回访凭证 · '+item.unlock_date,
+                '/api/hope/experiences/'+item.experience_id+'/return-card.png');
+        addCard('分享开封提醒卡','开封提醒 · '+item.unlock_date,'/api/hope/experiences/'+item.experience_id+'/return-card.png?reminder=true');
+      }
       if (item.my_seat_id && item.my_wish_status === 'EDITING') {
         const b = document.createElement('button');
         b.className = 'btn primary small'; b.textContent = '继续写愿望';
@@ -748,8 +761,9 @@
   };
 
   // ---- 4. Sent Seats (Fix I05: show saveable inline QR card!) ----
-  function showShareCard(title, qrUrl, shareUrl) {
+  function showShareCard(title, qrUrl, shareUrl, info = "") {
     $('share-card-title').textContent = title;
+    const meta=$('share-card-meta'); if (meta) meta.textContent=info;
     $('share-card-qr').src = qrUrl;
     $('share-card-url').textContent = shareUrl;
     $('share-card-modal').hidden = false;
@@ -781,7 +795,8 @@
               sender_display_name: sender, recipient_label: label, attached_note_body: note,
             });
             await loadSentSeats(expId, { keepCardModal: true });
-            showShareCard('自填邀请卡（请私发给朋友）', r.qr_png_url, r.share_url);
+            showShareCard('自填邀请卡（请私发给朋友）', r.qr_png_url, r.share_url,
+              '发件人：'+sender+' · 填写截止：'+new Date(r.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+r.unlock_date);
           } catch (e) { toast(e.message); }
         };
         row.append(bInv);
@@ -789,11 +804,15 @@
         if (s.active_invite_token) {
           const bShow = document.createElement('button');
           bShow.className = 'btn small'; bShow.textContent = '查看邀请二维码';
-          bShow.onclick = () => showShareCard(
-            '自填邀请卡（请私发给朋友）',
-            `/api/hope/cards/qr.png?kind=invite&token=${encodeURIComponent(s.active_invite_token)}`,
-            new URL(`/h5/c/${s.active_invite_token}`, location.origin).href
-          );
+          bShow.onclick = async () => {
+            try {
+              const info=await api('/api/hope/invites/'+encodeURIComponent(s.active_invite_token));
+              showShareCard('自填邀请卡（请私发给朋友）',
+                `/api/hope/cards/qr.png?kind=invite&token=${encodeURIComponent(s.active_invite_token)}`,
+                new URL(`/h5/c/${s.active_invite_token}`,location.origin).href,
+                '发件人：'+info.sender_display_name+' · 填写截止：'+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date);
+            } catch(e) { toast(e.message); }
+          };
           row.append(bShow);
 
           const bRev = document.createElement('button');
@@ -1004,7 +1023,24 @@
     renderBlock('共同约定（分享句与回应）', items.shared_sentences, s =>
       `<p><strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」</p>` +
       (s.responses || []).map(r => `<p class="small muted">回应：${esc(r.body)}</p>`).join(''));
-    renderBlock('朋友留下的免费祝福', items.free_blessings, f => `<p><strong>${esc(f.author_display_name)}</strong>：${esc(f.body)}</p>`);
+    if (items.free_blessings?.length) {
+      const box=document.createElement('div'); box.className='subcard';
+      const h=document.createElement('h3'); h.textContent='朋友留下的免费祝福'; box.append(h);
+      for (const f of items.free_blessings) {
+        const line=document.createElement('p'); line.textContent=f.author_display_name+'：'+f.body;
+        const report=document.createElement('button'); report.className='btn small'; report.textContent='举报这条祝福';
+        report.onclick=async()=>{
+          const reason=prompt('请填写举报原因，不必复制私密正文。');
+          if (!reason?.trim()) return;
+          try {
+            await api('/api/hope/reports','POST',{target_type:'FREE_BLESSING',target_id:f.blessing_id,reason});
+            report.disabled=true; report.textContent='已提交举报';
+          } catch(e) { toast(e.message); }
+        };
+        box.append(line,report);
+      }
+      out.append(box);
+    }
   }
 
   async function loadOrders() {
@@ -1030,7 +1066,7 @@
     }));
   }
 
-  async function loadVendor(activateToken = '', offset = 0) {
+  async function loadVendor(activateToken = '', offset = 0, period = 'today') {
     showView('vendor');
     const box = $('vendor-body');
     if (activateToken) {
@@ -1067,7 +1103,7 @@
     vendorLive?.stop();
     const page=vendorPage;
     vendorLive=window.HopeVendorLive.create({
-      read: signal=>api('/api/hope/vendor/dashboard?offset='+offset,'GET',undefined,signal),
+      read: signal=>api('/api/hope/vendor/dashboard?offset='+offset+'&period='+period,'GET',undefined,signal),
       result: d=>{
         if (vendorPage!==page) return;
         if (d.viewer_user_id!==owner || session?.user_id!==owner) {
@@ -1078,9 +1114,21 @@
         const when=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'});
         page.lastOk=when.format(new Date(d.observed_at));
         page.status.textContent='状态更新：'+page.lastOk+'（北京时间）';
-        page.live.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(d.summary.pending_verify_count)}</p>`
+        page.live.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(fenToYuan(d.summary.pending_verify_fen))} · 本期实际到账：${esc(fenToYuan(d.summary.arrived_in_period_fen))}</p>`
           + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong> · <a href="/h5/cases?role=vendor&amp;ref=${encodeURIComponent(o.case_ref)}">反馈或查看工单</a></div>`).join('');
-        const nav = (title, next) => {const b=document.createElement('button');b.textContent=title;b.onclick=()=>loadVendor('',next).catch(e=>toast(e.message));page.live.append(b);};
+        const nav = (title, next) => {const b=document.createElement('button');b.textContent=title;b.onclick=()=>loadVendor('',next,period).catch(e=>toast(e.message));page.live.append(b);};
+        for(const [k,label] of [['today','今天'],['yesterday','昨天'],['week','近 7 天'],['all','累计']]) {
+          const b=document.createElement('button'); b.textContent=label; b.disabled=k===period;
+          b.onclick=()=>loadVendor('',0,k).catch(e=>toast(e.message)); page.live.append(b);
+        }
+        for(const qr of d.promo_codes||[]) {
+          if(!qr.code) continue;
+          const p=document.createElement('p'), a=document.createElement('a');
+          a.textContent='放大或下载公开推广码 · '+qr.label;
+          a.href='/api/hope/vendor/promotion/'+encodeURIComponent(qr.code)+'/qr.png'; a.target='_blank'; a.rel='noopener';
+          const img=document.createElement('img'); img.src=a.href; img.alt='公开推广码'; img.width=144;
+          a.append(img); p.append(a);page.live.append(p);
+        }
         if(offset>0) nav('上一页', Math.max(0,offset-50));
         if(d.next_offset!==null) nav('下一页',d.next_offset);
         if (!page.period.childElementCount) window.HopeReports?.mount(page.period,true,

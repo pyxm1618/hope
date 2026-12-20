@@ -242,9 +242,9 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         assert any(j["type"] == "PROFIT_SHARE" and j["result"]["outcome"] == "SUCCESS" for j in w1["jobs"])
 
         # Vendor dashboard shows fixed ¥3 settled, ZERO wish body!
-        vd = get_vendor_dashboard(pg, vendor_openid=vendor["openid"])
+        vd = get_vendor_dashboard(pg, clock=clock, period="all", vendor_openid=vendor["openid"])
         assert vd["summary"]["settled_commission_fen"] == 300
-        beyond = get_vendor_dashboard(pg, vendor_openid=vendor["openid"], offset=200)
+        beyond = get_vendor_dashboard(pg, clock=clock, period="all", vendor_openid=vendor["openid"], offset=200)
         assert beyond["orders"] == [] and beyond["summary"] == vd["summary"]
         assert vd["orders"][0]["payout_status"] == "已到账"
         assert "秘密愿望" not in str(vd)
@@ -281,5 +281,5 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         assert metrics["funnel"]["promo_codes"]["generated"] == 2
         assert metrics["funnel"]["qualified_scan_paid_orders"] == 1
         assert metrics["funnel"]["paid_orders"] == 1
-        assert metrics["funnel"]["buyer_sealed"] == 1
+        assert metrics["funnel"]["buyer_sealed"] is None
         assert "秘密愿望" not in str(metrics)

@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .clock import Clock, is_unlocked, is_within_write_window, remaining_days_to_unlock
+from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window, remaining_days_to_unlock
 from .crypto import FieldCipher
 from .pg import PgDatabase
 
@@ -2193,6 +2193,16 @@ def submit_content_report(
         raise HTTPException(400, "请填写举报原因")
     now = clock.now_utc()
     with pg.transaction("api") as conn:
+        if target_type == "FREE_BLESSING":
+            target = conn.execute("""SELECT b.id FROM free_blessings b JOIN experiences e ON e.id=b.experience_id
+                WHERE b.id=%s AND b.recipient_user_id=%s AND e.unlock_date<=%s""",
+                (target_id,reporter_user_id,now.astimezone(BJ_TZ).date())).fetchone()
+            if target is None:
+                raise HTTPException(404,"找不到可举报的祝福")
+            existing = conn.execute("""SELECT id,status FROM content_reports WHERE reporter_user_id=%s
+                AND target_type=%s AND target_id=%s ORDER BY id LIMIT 1""",(reporter_user_id,target_type,target_id)).fetchone()
+            if existing:
+                return {"report_id":int(existing["id"]),"status":existing["status"]}
         row = conn.execute(
             """
             INSERT INTO content_reports (reporter_user_id, target_type, target_id, reason, status, created_at, updated_at)

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from ..qr_gen import build_qr_zip
 from . import codes_ops
+from .cards import render_share_card_qr_png
 
 
 class Batch(BaseModel):
@@ -15,7 +16,7 @@ class Batch(BaseModel):
     name: str = Field(min_length=1,max_length=60)
     location: str = Field(default="",max_length=100)
     prefix: str = Field(pattern=r"^[A-Z0-9]{1,8}$")
-    count: int = Field(ge=1,le=200)
+    count: int = Field(ge=1,le=100)
 
 
 class Change(BaseModel):
@@ -49,6 +50,16 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     @app.post("/api/hope/admin/codes")
     def batching(req: Batch, admin=Depends(admin_dep)):
         return result(codes_ops.make_batch(pg,clock,actor=str(admin["sub"]),**req.model_dump()))
+
+    @app.get("/api/hope/admin/codes/{code}/print.png")
+    def print_one(code: str, admin=Depends(admin_dep)):
+        with pg.transaction("api") as conn:
+            row=conn.execute("SELECT code,label FROM promo_codes WHERE code=%s",(code,)).fetchone()
+            if not row:
+                raise HTTPException(404,"推广码不存在")
+        png=render_share_card_qr_png(url=f"{cfg.public_base_url.rstrip('/')}/q/{row['code']}",
+                                     header="HOPE Promotion",subtitle=row["label"])
+        return Response(png,media_type="image/png",headers={"Cache-Control":"no-store"})
 
     @app.get("/api/hope/admin/codes/batch/{batch_id}/print")
     def printing(batch_id: int, admin=Depends(admin_dep)):

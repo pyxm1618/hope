@@ -30,8 +30,8 @@ def create_promo_batch(
     operator_id: str = "admin",
 ) -> list[dict[str, Any]]:
     """Create unguessable promo codes with SEPARATE private activation_tokens."""
-    if count < 1 or count > 200:
-        raise HTTPException(400, "单次生成数量须在 1-200 之间")
+    if count < 1 or count > 100:
+        raise HTTPException(400, "单次生成数量须在 1-100 之间")
     prefix = prefix.strip().upper()[:8] or "HP"
     now = clock.now_utc()
     expires_at = (now + timedelta(days=expires_in_days)) if expires_in_days else None
@@ -118,73 +118,50 @@ def disable_promo_code(pg: PgDatabase, clock: Clock, *, code: str, reason: str, 
     return {"code": code.strip().upper(), "status": "DISABLED"}
 
 
-def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0, limit: int = 50, clock: Clock | None = None) -> dict[str, Any]:
-    """
-    Vendor sees ONLY own order summary, fixed ¥3 commission, and status (处理中 / 已到账 / 待核实).
-    ZERO buyer wish content, ZERO buyer PII!
-    """
+def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0, limit: int = 50,
+                         clock: Clock | None = None, period: str = "today") -> dict[str, Any]:
+    # Shared order projection: dashboard and detailed reports use exactly the
+    # same independently evidenced commission, refund and payout definitions.
+    from .reporting import ORDER_BASE
+
+    now = (clock or Clock()).now_utc()
+    today = now.astimezone(BJ_TZ).date()
+    last = today - timedelta(days=1 if period == "yesterday" else 0)
+    first = date.min if period == "all" else last - timedelta(days=6 if period == "week" else 0)
+    start = datetime.combine(first, time.min, tzinfo=BJ_TZ) if period != "all" else datetime(1970,1,1,tzinfo=BJ_TZ)
+    end = datetime.combine(last+timedelta(days=1), time.min, tzinfo=BJ_TZ)
     with pg.transaction("api") as conn:
-        dist = conn.execute("SELECT * FROM distributors WHERE openid = %s", (vendor_openid,)).fetchone()
-        if dist is None:
+        dist = conn.execute("SELECT * FROM distributors WHERE openid=%s", (vendor_openid,)).fetchone()
+        if not dist or not dist["identity_verified"]:
             raise HTTPException(404, "当前微信尚未绑定摊主身份")
-
-        codes = conn.execute(
-            """SELECT code,label,status,bound_at,paused_at,
-                (status='BOUND' AND paused_at IS NULL AND (expires_at IS NULL OR expires_at>%s)
-                 AND (inventory_batch_id IS NULL OR delivered_at IS NOT NULL)) AS enabled
-                FROM promo_codes WHERE distributor_openid=%s ORDER BY id DESC""",
-            ((clock or Clock()).now_utc(),vendor_openid),
-        ).fetchall()
-
-        scope = """FROM orders o LEFT JOIN profit_sharing_intents psi ON psi.order_id = o.id
-                   WHERE o.distributor_openid = %s AND o.entry_source = 'DIRECT_SCAN'
-                   AND o.pay_status IN ('PAID','REFUNDED') AND o.commission_fen=300"""
-        stats = conn.execute("""SELECT count(*) AS eligible_orders,
-            COALESCE(sum(o.commission_fen) FILTER (WHERE psi.status='SUCCESS'),0) AS settled_commission_fen,
-            COALESCE(sum(o.commission_fen) FILTER (WHERE psi.status IN ('PENDING','PROCESSING','PAUSED')),0) AS processing_commission_fen,
-            count(*) FILTER (WHERE COALESCE(psi.status,'') NOT IN ('SUCCESS','PENDING','PROCESSING','PAUSED')) AS pending_verify_count
-            """ + scope, (vendor_openid,)).fetchone()
-        rows = conn.execute("""SELECT o.out_trade_no,o.vendor_case_ref,o.seat_count,o.amount_fen,o.commission_fen,o.paid_at,
-                   psi.status AS split_status, psi.receiver_success_at """ + scope +
-                   " ORDER BY o.paid_at DESC NULLS LAST,o.id DESC LIMIT %s OFFSET %s",
-                   (vendor_openid, limit, offset)).fetchall()
-
-        def _vendor_status(split_status: str | None) -> str:
-            if split_status == "SUCCESS":
-                return "已到账"
-            if split_status in ("PENDING", "PROCESSING", "PAUSED"):
-                return "处理中"
-            return "待核实"
-
-        items = [
-            {
-                "order_ref": f"***{r['out_trade_no'][-6:]}",
-                "case_ref": str(r["vendor_case_ref"]),
-                "seat_count": int(r["seat_count"]),
-                "order_amount_fen": int(r["amount_fen"]),
-                "commission_fen": int(r["commission_fen"]),
-                "payout_status": _vendor_status(r["split_status"]),
-                "paid_at": r["paid_at"].isoformat() if r["paid_at"] else None,
-                "receiver_success_at": r["receiver_success_at"].isoformat() if r["receiver_success_at"] else None,
-            }
-            for r in rows
-        ]
-
-        return {
-            "vendor_name": dist["display_name"],
-            "receiver_added": bool(dist["receiver_added"]),
-            "promo_codes": [
-                {"code": c["code"] if (c["enabled"] and dist["receiver_added"] and
-                  dist["identity_verified"] and dist["status"]=="ACTIVE") else None,
-                 "label":c["label"], "status":"PAUSED" if c["paused_at"] and c["status"]=="BOUND" else c["status"]}
-                for c in codes
-            ],
-            "commission_rule": "每笔合资格直接新购固定佣金 ¥3.00（与套餐人数无关）",
-            "summary": {k:int(v) for k,v in stats.items()},
-            "next_offset": offset+limit if offset+limit < stats["eligible_orders"] else None,
-            "orders": items,
-        }
-
+        codes = conn.execute("""SELECT code,label,status,paused_at,
+            (status='BOUND' AND paused_at IS NULL AND (expires_at IS NULL OR expires_at>%s)
+             AND delivered_at IS NOT NULL) AS enabled FROM promo_codes
+             WHERE distributor_id=%s ORDER BY id DESC""", (now,dist["id"])).fetchall()
+        p = {"asof":now,"vendor":dist["id"],"from":start,"to":end,"limit":limit,"offset":offset}
+        cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND source='DIRECT_SCAN' AND paid_verified AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
+        stats = conn.execute(cte+""" SELECT count(*) AS eligible_orders,
+            COALESCE(sum(expected_fen),0) AS expected_fen,
+            COALESCE(sum(expected_fen) FILTER (WHERE payout='SETTLED'),0) AS settled_commission_fen,
+            COALESCE(sum(expected_fen) FILTER (WHERE payout='PROCESSING'),0) AS processing_commission_fen,
+            COALESCE(sum(expected_fen) FILTER (WHERE payout='VERIFY'),0) AS pending_verify_fen,
+            count(*) FILTER (WHERE payout='VERIFY') AS pending_verify_count,
+            (SELECT COALESCE(sum(expected_fen),0) FROM v WHERE payout='SETTLED'
+               AND split_at >= %(from)s AND split_at < %(to)s AND split_at<=%(asof)s) AS arrived_in_period_fen
+            FROM period""", p).fetchone()
+        rows = conn.execute(cte+""" SELECT order_no,case_ref,seats,amount_fen,expected_fen,paid_at,payout,split_at,refund_fen
+                FROM period ORDER BY paid_at DESC,id DESC LIMIT %(limit)s OFFSET %(offset)s""", p).fetchall()
+        labels={"SETTLED":"已到账","PROCESSING":"处理中","VERIFY":"待核实","CANCELLED":"佣金已取消","NONE":"不计佣"}
+        return {"vendor_name":dist["display_name"],"commission_rule":"每笔合资格直接新购固定佣金 ¥3.00",
+                "receiver_added":bool(dist["receiver_added"]),"period":period,
+                "promo_codes":[{"code":r["code"] if r["enabled"] and dist["status"]=="ACTIVE" and dist["receiver_added"] else None,
+                   "label":r["label"],"status":"PAUSED" if r["paused_at"] and r["status"]=="BOUND" else r["status"]} for r in codes],
+                "summary":{k:int(v) for k,v in stats.items()},
+                "next_offset":offset+limit if offset+limit<stats["eligible_orders"] else None,
+                "orders":[{"order_ref":r["case_ref"],"case_ref":r["case_ref"],"seat_count":r["seats"],
+                    "order_amount_fen":r["amount_fen"],"commission_fen":r["expected_fen"],"refund_fen":r["refund_fen"],
+                    "payout_status":labels[r["payout"]],"paid_at":r["paid_at"].isoformat(),
+                    "receiver_success_at":r["split_at"].isoformat() if r["split_at"] else None} for r in rows]}
 
 def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, day: date | None = None, offset: int = 0) -> dict[str, Any]:
     """Daily reconciliation ledger: orders, entitlements, expected/actual splits, unfreezes, refunds, absorbed costs."""
@@ -390,15 +367,18 @@ def get_funnel_metrics(pg: PgDatabase) -> dict[str, Any]:
             """
         ).fetchone()
         assert ai_cost is not None
+        cohort = conn.execute("SELECT count(DISTINCT buyer_user_id) AS n FROM experiences").fetchone()["n"]
+        def disclose(n):
+            return n if cohort >= 10 and n >= 10 else None
         return {
             "funnel": {
                 "promo_scans": scans, "qualified_scan_paid_orders": int(converted),
                 "qualified_conversion_rate": round(converted / scans, 4) if scans else None,
                 "promo_codes": dict(codes),
                 "paid_orders": paid,
-                "buyer_sealed": buyer_sealed,
-                "companion_sealed": companion_sealed,
-                "opened_wishes": opened,
+                "buyer_sealed": disclose(buyer_sealed),
+                "companion_sealed": disclose(companion_sealed),
+                "opened_wishes": disclose(opened),
             },
             "ops": {
                 "split_backlog": split_backlog,

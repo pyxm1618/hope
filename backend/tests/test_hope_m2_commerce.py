@@ -319,6 +319,10 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         report = read_report(pg,clock,ReportQuery(start=start.date()),"orders")
         assert report["summary"]["expected_fen"] == report["summary"]["verify_fen"] == 300
         assert report["items"][0]["payout"] == "VERIFY"
+        from app.hope.admin import get_vendor_dashboard
+        seller_report = get_vendor_dashboard(pg, clock=clock, vendor_openid="wx_v_ref")
+        assert seller_report["summary"]["pending_verify_fen"] == report["summary"]["verify_fen"]
+        assert seller_report["orders"][0]["payout_status"] == "待核实"
 
         # Refund job step 1: create_refund returns PROCESSING -> NOT terminal yet!
         rj1 = claim_due_jobs(pg, job_types=["REFUND_EXECUTE"], worker_id="w_rf", clock=clock)
@@ -348,6 +352,10 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         report = read_report(pg,clock,ReportQuery(start=start.date()),"orders")
         assert report["summary"]["expected_fen"] == report["summary"]["verify_fen"] == 0
         assert report["items"][0]["payout"] == "CANCELLED"
+        seller_report = get_vendor_dashboard(pg, clock=clock, vendor_openid="wx_v_ref")
+        assert seller_report["summary"]["expected_fen"] == report["summary"]["expected_fen"] == 0
+        assert seller_report["orders"][0]["commission_fen"] == 0
+        assert seller_report["orders"][0]["payout_status"] == "佣金已取消"
 
         # Order 2: Split SUCCEEDS first, then appeal & refund -> customer STILL receives full ¥10 (1000 fen),
         # company_absorbed_commission_fen = 300!

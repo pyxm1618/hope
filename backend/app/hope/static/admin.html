@@ -30,7 +30,7 @@
           <input name="name" required placeholder="批次名" maxlength="60">
           <input name="location" placeholder="地点" maxlength="100">
           <input name="prefix" required pattern="[A-Z0-9]{1,8}" value="HP" placeholder="编号前缀">
-          <input name="count" required type="number" min="1" max="200" value="1">
+          <input name="count" required type="number" min="1" max="100" value="1">
           <button type="submit">批量生成</button>
         </form>
         <div class="row"><button type="button" id="codes-refresh">刷新</button><button type="button" id="codes-prev">上一页</button><button type="button" id="codes-next">下一页</button></div>
@@ -43,7 +43,7 @@
         <form id="promo-create">
           <label>批次名称 <input id="promo-batch" required maxlength="60"></label>
           <label>编号前缀 <input id="promo-prefix" required maxlength="8" value="HP"></label>
-          <label>数量 <input id="promo-count" required type="number" min="1" max="200" value="1"></label>
+          <label>数量 <input id="promo-count" required type="number" min="1" max="100" value="1"></label>
           <label>有效天数（可选） <input id="promo-days" type="number" min="1" max="3650"></label>
           <button type="submit">生成批次</button>
         </form>

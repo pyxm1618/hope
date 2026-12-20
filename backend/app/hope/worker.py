@@ -74,14 +74,14 @@ def run_worker_cycle(
             else:
                 logger.warning("Unknown background job type: %s", job.job_type)
                 complete_job(pg, job, clock=clock)
-        except Exception as exc:
-            logger.exception("Worker failed job id=%s type=%s: %s", job.id, job.job_type, exc)
+        except Exception:
+            logger.warning("Worker failed job id=%s type=%s code=WORKER_JOB_ERROR", job.id, job.job_type)
             # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
             ok, exhausted = reschedule_job(
                 pg,
                 job,
                 run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
-                last_error=str(exc)[:500],
+                last_error="WORKER_JOB_ERROR",
                 clock=clock,
                 mark_needs_escalation_on_exhaust=True,
             )

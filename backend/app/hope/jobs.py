@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 
+from .financial_diagnostics import safe_financial_reason
 from .clock import Clock, require_aware_utc
 from .pg import PgDatabase
 
@@ -154,7 +155,7 @@ def escalate_exhausted_job(
                     updated_at = %s
                 WHERE id = %s AND status IN ('PENDING', 'PROCESSING', 'FAILED')
                 """,
-                (reason[:500], now, intent["id"]),
+                (safe_financial_reason(reason), now, intent["id"]),
             )
         elif ref and ref["status"] not in ("SUCCESS", "MANUAL_COMPLETED", "CLOSED", "SHORT_REFUND_REVIEW"):
             conn.execute(
@@ -163,7 +164,7 @@ def escalate_exhausted_job(
                 SET status = 'UNKNOWN_PENDING_QUERY', last_error = %s, updated_at = %s
                 WHERE id = %s AND status IN ('PENDING', 'PROCESSING', 'UNKNOWN_PENDING_QUERY')
                 """,
-                (reason[:500], now, ref["id"]),
+                (safe_financial_reason(reason), now, ref["id"]),
             )
             if job_type == "REFUND_EXECUTE":
                 enqueue_job(
@@ -192,7 +193,7 @@ def escalate_exhausted_job(
             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
             VALUES ('WORKER', %s, 'JOB_BUDGET_EXHAUSTED', %s, %s, %s, %s)
             """,
-            (worker_id, job_type, dedupe_key, reason[:500], now),
+            (worker_id, job_type, dedupe_key, safe_financial_reason(reason), now),
         )
         return True
 
@@ -424,7 +425,7 @@ def reschedule_job_in_tx(
             next_status,
             bool(exhausted and mark_needs_escalation_on_exhaust),
             require_aware_utc(run_after, name="run_after"),
-            last_error[:1000],
+            safe_financial_reason(last_error),
             require_aware_utc(now, name="now"),
             job.id,
             job.lease_version,
@@ -450,7 +451,7 @@ def fail_job_in_tx(
             updated_at = %s
         WHERE id = %s AND lease_version = %s AND status = 'RUNNING'
         """,
-        (last_error[:1000], require_aware_utc(now, name="now"), job.id, job.lease_version),
+        (safe_financial_reason(last_error), require_aware_utc(now, name="now"), job.id, job.lease_version),
     )
     return cur.rowcount == 1
 
@@ -501,6 +502,6 @@ def pause_job_by_dedupe_key(
             updated_at = %s
         WHERE dedupe_key = %s AND status IN ('PENDING', 'RUNNING')
         """,
-        (reason[:1000], require_aware_utc(now, name="now"), dedupe_key),
+        (safe_financial_reason(reason), require_aware_utc(now, name="now"), dedupe_key),
     )
     return cur.rowcount > 0

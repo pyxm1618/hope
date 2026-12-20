@@ -89,6 +89,17 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert not _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")["has_promo_entitlement"]
             assert admin_c.post(f"/api/hope/admin/promo-codes/{promo_code}/attest", headers=admin_h,json={"evidence_ref":"TEST-VERIFIED"}).status_code == 200
 
+            single = admin_c.get(f"/api/hope/admin/codes/{promo_code}/print.png", headers=admin_h)
+            assert single.content.startswith(b"\x89PNG") and act_token.encode() not in single.content
+            assert admin_c.post("/api/hope/admin/promo-batches",headers=admin_h,
+                                json={"batch_name":"LIMIT","prefix":"L","count":101}).status_code == 422
+            seller_qr = f"/api/hope/vendor/promotion/{promo_code}/qr.png"
+            assert vendor_c.get(seller_qr).status_code == 404
+            with app.state.hope_pg.transaction("api") as conn:
+                conn.execute("UPDATE promo_codes SET delivered_at=%s WHERE code=%s",(clock.now_utc(),promo_code))
+            assert vendor_c.get(seller_qr).content.startswith(b"\x89PNG")
+            assert xiaolin_c.get(seller_qr).status_code == 404
+
             # 3) Xiaolin scans active vendor QR -> quotes -> pays ¥15 (3 seats) -> CSRF enforced!
             lin_sess = _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")
             assert lin_sess["has_promo_entitlement"] is True
@@ -97,6 +108,11 @@ def test_full_hope_v1_http_e2e_lifecycle():
 
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
+            assert "最长三年" in q["after_sales_notice"] and "提前通知" in q["after_sales_notice"]
+            prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
+                "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
+                "agreed_after_sales":True,"terms_version":"old"})
+            assert prev.status_code == 409
             stale = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess), json={
                 "quote_day":"2026-12-23", "seat_count":3, "unlock_date":"2027-12-24",
                 "checkout_intent":"ci_stale_day", "agreed_after_sales":True})
@@ -216,7 +232,7 @@ def test_full_hope_v1_http_e2e_lifecycle():
 
             # Worker executes fixed ¥3 split on ¥15 order!
             run_worker_cycle(app.state.hope_pg, app.state.hope_pay_gw, app.state.hope_sms, cfg, clock)
-            vd = vendor_c.get("/api/hope/vendor/dashboard").json()
+            vd = vendor_c.get("/api/hope/vendor/dashboard?period=all").json()
             assert vd["summary"]["settled_commission_fen"] == 300
             assert vd["orders"][0]["order_amount_fen"] == 1500
             assert vd["orders"][0]["commission_fen"] == 300
@@ -277,10 +293,19 @@ def test_full_hope_v1_http_e2e_lifecycle():
             ning_items = aning_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
             assert ning_items["received_notes"][0]["body"] == "等你登台，我坐第一排"
 
+            return_card = f"/api/hope/experiences/{exp_id}/return-card.png"
+            assert sister_c.get(return_card).content.startswith(b"\x89PNG")
+            assert aning_c.get(return_card).content.startswith(b"\x89PNG")
+            blessing = xiaolin_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()["free_blessings"][0]
+            assert xiaolin_c.post("/api/hope/reports",headers=_csrf(lin_s2),json={
+                "target_type":"FREE_BLESSING","target_id":blessing["blessing_id"],"reason":"合成测试举报",
+            }).status_code == 200
+
             # Stranger scanning /h5 sees ZERO wishes and gets 403 on ticket/wish!
             _enter(stranger_c, "/h5", "wx_stranger_ny")
             assert stranger_c.get("/api/hope/wishes/mine").json()["items"] == []
             assert stranger_c.get(lin_seal["ticket_png_url"]).status_code == 403
+            assert stranger_c.get(return_card).status_code == 404
 
             # Admin session elapsed while advancing a year. Sign in again for reporting.
             assert admin_c.get("/api/hope/admin/session").status_code == 401
@@ -339,13 +364,31 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert set(x["code"] for x in codes["items"]) == set(x["code"] for x in batch)
             assert sum(x["paid_count"] for x in codes["items"])==1
             assert sum(x["visits"] for x in codes["items"])==1
+            ranking=admin_c.get(report_url+"vendors"+dates+"&sort=gross",headers=admin_h)
+            assert ranking.status_code==200, ranking.text
+            assert ranking.json()["items"][0]["gross_fen"] == 1500
+            assert ranking.json()["items"][0]["visitors"] == 1
+            assert vendor_c.get("/api/hope/vendor/reports/vendors"+dates).status_code == 403
+
             assert "hope-period-reports" in admin_c.get("/h5/admin").text
             assert admin_c.get("/h5/static/reports.js").status_code==200
-            assert summary["usage"]["buyer_sealed"] == 1
-            assert summary["usage"]["invited_sealed"] == 1
-            assert summary["usage"]["gifted_sealed"] == 1
-            assert summary["usage"]["due"] == summary["usage"]["opened"] == 2
-            assert summary["usage"]["open_rate"] == 1
+            assert "usage" not in summary
+            assert "usage" not in admin_c.get(report_url+"orders",headers=admin_h).json()["summary"]
+            assert "usage" not in vendor_c.get("/api/hope/vendor/reports/orders"+dates).json()["summary"]
+            case_ref = vendor_events[0]["case_ref"]
+            assert admin_c.get(report_url+"orders"+dates+"&search="+case_ref,headers=admin_h).json()["items"][0]["order_no"] == ord_res["out_trade_no"]
+            joined = admin_c.get(report_url+"funds",params={"search":case_ref,"crossday":True},headers=admin_h).json()
+            assert {e["event_type"] for e in joined["items"]} == {"PAYMENT","SPLIT","REFUND"}
+            check = f"/api/hope/admin/orders/{case_ref}/channel-check"
+            assert xiaolin_c.post(check,headers=_csrf(lin_s2)).status_code == 401
+            report = admin_c.post(check,headers=admin_h)
+            assert report.status_code == 200, report.text
+            assert report.json()["mock"] is True and report.json()["split"]["outcome"] == "SUCCESS"
+            assert "wx_vendor" not in report.text
+            returned=vendor_c.get("/api/hope/vendor/dashboard?period=all").json()["summary"]
+            assert returned["expected_fen"] == summary["expected_fen"] and returned["settled_commission_fen"] == summary["settled_fen"]
+            current=vendor_c.get("/api/hope/vendor/dashboard").json()["summary"]
+            assert current["eligible_orders"] == 0
             narrow=admin_c.get(report_url+"funds",params={"from_time":"2026-12-24T23:59:00","to_time":"2026-12-25T00:05:00"},headers=admin_h).json()
             assert narrow["summary"]["split_fen"] == 300 and narrow["summary"]["refund_fen"] == 0
             vendor_url="/api/hope/vendor/reports/orders"
@@ -397,9 +440,9 @@ def test_full_hope_v1_http_e2e_lifecycle():
             clock.advance(minutes=4)
             assert admin_c.get(report_url+"orders"+dates+"&snapshot="+old_orders["snapshot"],headers=admin_h).status_code==404
             met = admin_c.get("/api/hope/admin/metrics", headers=admin_h).json()
-            assert met["funnel"]["buyer_sealed"] == 1
-            assert met["funnel"]["companion_sealed"] == 1
-            assert met["funnel"]["opened_wishes"] == 2
+            assert met["funnel"]["buyer_sealed"] is None
+            assert met["funnel"]["companion_sealed"] is None
+            assert met["funnel"]["opened_wishes"] is None
 
 
 def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendor():

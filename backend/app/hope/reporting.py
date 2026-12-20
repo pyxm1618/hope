@@ -20,7 +20,7 @@ from .clock import BJ_TZ, Clock
 from .pg import PgDatabase
 
 NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-VIEWS = Literal["orders", "funds", "codes"]
+VIEWS = Literal["orders", "funds", "codes", "vendors"]
 MAX_EXPORT = 20000
 PAGE_SIZE = 50
 
@@ -41,6 +41,8 @@ class ReportQuery(BaseModel):
     event: Literal["PAYMENT","SPLIT","REFUND"] | None = None
     search: str | None = Field(default=None,max_length=128)
     undated: bool = False
+    crossday: bool = False
+    sort: Literal["recent","paid_count","gross","verify"] = "recent"
 
 
 ORDER_BASE = """
@@ -112,7 +114,7 @@ def _bound(q: ReportQuery, clock: Clock) -> dict[str, Any]:
 
 def _scope(q: ReportQuery, params: dict, conn, user) -> str:
     if user is not None:
-        row=conn.execute("SELECT id FROM distributors WHERE openid=%s AND status='ACTIVE' AND identity_verified AND receiver_added",
+        row=conn.execute("SELECT id FROM distributors WHERE openid=%s AND identity_verified",
                          (str(user["openid"]),)).fetchone()
         if not row:
             raise HTTPException(403,"没有已核验的摊主身份")
@@ -127,7 +129,7 @@ def _scope(q: ReportQuery, params: dict, conn, user) -> str:
             parts.append(f"b.{name} = %({name})s")
     if q.search:
         params["search"]=q.search
-        parts.append("b.case_ref=%(search)s" if user is not None else """(b.order_no=%(search)s OR b.transaction_id=%(search)s OR b.split_no=%(search)s
+        parts.append("b.case_ref=%(search)s" if user is not None else """(b.case_ref=%(search)s OR b.order_no=%(search)s OR b.transaction_id=%(search)s OR b.split_no=%(search)s
               OR b.receiver_detail_no=%(search)s OR EXISTS(SELECT 1 FROM refunds x
                   WHERE x.order_id=b.id AND %(search)s IN (x.out_refund_no,x.wx_refund_id)))""")
     return " AND ".join(parts) or "TRUE"
@@ -145,14 +147,14 @@ def _code_predicate(p):
 
 CODES_ROWS = """
     SELECT 'C:'||p.code AS row_id,p.code,p.label,p.batch_name AS batch,
-      (to_jsonb(p)->>'inventory_batch_id')::bigint AS batch_id,p.distributor_id AS vendor_id,
+      (to_jsonb(p)->>'inventory_batch_id')::bigint AS batch_id,p.distributor_id AS vendor_id,d.display_name AS vendor_name,
       (to_jsonb(p)->>'delivered_at')::timestamptz AS delivered_at,p.bound_at,p.created_at AS moment,
       CASE WHEN p.status='DISABLED' THEN 'REVOKED'
            WHEN to_jsonb(p)->>'paused_at' IS NOT NULL THEN 'PAUSED'
            WHEN p.expires_at<=%(asof)s THEN 'EXPIRED'
            ELSE p.status END AS code_status,
-      v.visits,v.visitors,v.converted_visits,o.paid_count,o.expected_fen,o.settled_fen,o.processing_fen,o.verify_fen
-    FROM promo_codes p
+      v.visits,v.visitors,v.converted_visits,o.paid_count,o.gross_fen,o.expected_fen,o.settled_fen,o.processing_fen,o.verify_fen
+    FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
     CROSS JOIN LATERAL (
        SELECT count(*) AS visits,count(DISTINCT e.buyer_user_id) AS visitors,
           count(*) FILTER (WHERE EXISTS (
@@ -164,7 +166,7 @@ CODES_ROWS = """
             AND e.created_at >= %(from)s AND e.created_at < %(until)s AND e.created_at<=%(asof)s
     ) v
     CROSS JOIN LATERAL (
-       SELECT count(*) AS paid_count,COALESCE(sum(x.expected_fen),0) AS expected_fen,
+       SELECT count(*) AS paid_count,COALESCE(sum(x.amount_fen),0) AS gross_fen,COALESCE(sum(x.expected_fen),0) AS expected_fen,
           COALESCE(sum(x.expected_fen) FILTER(WHERE x.payout='SETTLED'),0) AS settled_fen,
           COALESCE(sum(x.expected_fen) FILTER(WHERE x.payout='PROCESSING'),0) AS processing_fen,
           COALESCE(sum(x.expected_fen) FILTER(WHERE x.payout='VERIFY'),0) AS verify_fen
@@ -291,7 +293,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             identifier="case_ref" if user else "order_no"
             source=f"""SELECT 'O:'||{identifier} AS row_id,scope.*,CASE WHEN paid_verified THEN paid_at ELSE created_at END AS moment
                       FROM scoped scope"""
-            fields=("order_no","channel","batch","batch_id","vendor_id","code","source","seats","payment","payout","paid_at","amount_fen",
+            fields=("order_no","case_ref","channel","batch","batch_id","vendor_id","code","source","seats","payment","payout","paid_at","amount_fen",
                 "customer_fen","refund_fen","expected_fen","transaction_id","split_no","receiver_detail_no","anomaly_reason")
             summary="""count(*) FILTER(WHERE paid_verified) AS paid_count, count(*) FILTER(WHERE NOT paid_verified AND payment='ANOMALY_REVIEW') AS anomaly_count,
                 COALESCE(sum(amount_fen) FILTER(WHERE paid_verified),0) AS gross_fen,
@@ -306,9 +308,32 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             window="moment >= %(from)s AND moment < %(until)s AND (NOT paid_verified OR first_confirmed_at<=%(asof)s)"
         elif view=="codes":
             source=CODES_ROWS + _code_predicate(p)
-            fields=("code","label","batch","batch_id","vendor_id","code_status","delivered_at","bound_at",
-                    "visits","visitors","converted_visits","paid_count","expected_fen","settled_fen","processing_fen","verify_fen")
+            fields=("code","label","batch","batch_id","vendor_id","code_status","delivered_at","bound_at","vendor_name",
+                    "visits","visitors","converted_visits","paid_count","gross_fen","expected_fen","settled_fen","processing_fen","verify_fen")
             summary="count(*) FILTER(WHERE code_status='BOUND') AS bound_codes"
+            window="TRUE"
+        elif view=="vendors":
+            if user is not None:
+                raise HTTPException(403,"仅项目方可查看摊位排行")
+            code_source=CODES_ROWS+_code_predicate(p)
+            # An operator may see historical performance for each original vendor;
+            # deduplicate people across that vendor's rotated codes.
+            source=f"""WITH c AS ({code_source}), grouped AS (
+              SELECT vendor_id,vendor_name,array_agg(code) AS codes,max(moment) AS moment,
+                sum(visits) AS visits,sum(converted_visits) AS converted_visits,
+                sum(paid_count) AS paid_count,sum(gross_fen) AS gross_fen,sum(expected_fen) AS expected_fen,
+                sum(settled_fen) AS settled_fen,sum(processing_fen) AS processing_fen,sum(verify_fen) AS verify_fen
+              FROM c WHERE vendor_id IS NOT NULL GROUP BY vendor_id,vendor_name
+            ) SELECT 'V:'||g.vendor_id AS row_id,g.*,v.visitors,
+                CASE WHEN g.visits>0 THEN round(g.converted_visits/g.visits,4) END AS conversion_rate
+              FROM grouped g CROSS JOIN LATERAL (
+                SELECT count(DISTINCT e.buyer_user_id) AS visitors FROM promo_entitlements e
+                WHERE e.promo_code=ANY(g.codes) AND e.buyer_openid<>e.distributor_openid
+                  AND e.created_at >= %(from)s AND e.created_at < %(until)s AND e.created_at<=%(asof)s
+              ) v"""
+            fields=("vendor_id","vendor_name","visits","visitors","converted_visits","conversion_rate","paid_count",
+                    "gross_fen","expected_fen","settled_fen","processing_fen","verify_fen")
+            summary="COALESCE(sum(gross_fen),0) AS gross_fen,COALESCE(sum(verify_fen),0) AS verify_fen"
             window="TRUE"
         else:
             source=("SELECT event_type,vendor_row_id AS row_id,case_ref,order_no,source,batch,code,vendor_id,"
@@ -317,12 +342,25 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             summary=", ".join(f"COALESCE(sum(amount_fen) FILTER(WHERE event_type='{v}'),0) AS {v.lower()}_fen"
                               for v in ("PAYMENT","SPLIT","REFUND"))
             window="moment IS NULL" if q.undated else "moment >= %(from)s AND moment < %(until)s AND moment <= %(asof)s"
+            if q.crossday:
+                if user is not None or not q.search or q.undated:
+                    raise HTTPException(422,"跨日流水须由运营输入准确的原单或查询编号")
+                window="moment IS NOT NULL AND moment <= %(asof)s"
             if q.event:
                 p["event"]=q.event
                 window+=" AND event_type=%(event)s"
         base+=", src AS ("+source+"), filtered AS (SELECT * FROM src WHERE "+window+") "
         agg=dict(c.execute(base+"SELECT count(*) AS rows, "+summary+" FROM filtered",p).fetchone())
-        if view == "orders":
+        # Usage is disclosed only for the unsegmented project-wide cohort, never
+        # for seller/transaction filters or a small number of distinct buyers.
+        usage_allowed = (user is None and not any(getattr(q,k) is not None for k in
+                         ("batch","batch_id","vendor_id","code","source","seats","payment","payout","search","event",
+                          "start","end","from_time","to_time")) and not q.undated)
+        if view == "orders" and usage_allowed:
+            cohort=c.execute(base+"SELECT count(DISTINCT e.buyer_user_id) AS n FROM filtered f JOIN experiences e ON e.order_id=f.id WHERE f.paid_verified",p).fetchone()
+        else:
+            cohort=None
+        if cohort and cohort["n"] >= 10:
             usage=c.execute(base+"""
               SELECT count(*) FILTER(WHERE s.role='BUYER' AND w.id IS NOT NULL) AS buyer_sealed,
                  count(*) FILTER(WHERE s.role='COMPANION' AND w.id IS NOT NULL) AS invited_sealed,
@@ -337,12 +375,14 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
               LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
               LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
               WHERE f.paid_verified""",p).fetchone()
-            agg["usage"]=dict(usage,open_rate=round(usage["opened"]/usage["due"],4) if usage["due"] else None)
+            # Suppress small cells; absence is not zero.
+            agg["usage"]={key:(value if value >= 10 else None) for key,value in usage.items()}
+            if usage["due"] >= 10 and usage["opened"] >= 10 and usage["due"]-usage["opened"] >= 10:
+                agg["usage"]["open_rate"]=round(usage["opened"]/usage["due"],2)
         if view in ("orders","codes"):
             agg["promotion"]=_promotion_totals(c,p,q) if q.source in (None,"DIRECT_SCAN") else None
         if user and view=="orders":
             agg.pop("absorbed_fen",None)
-            fields=("case_ref",)+fields
             fields=tuple(f for f in fields if f not in ("order_no","customer_fen","transaction_id","receiver_detail_no","anomaly_reason","vendor_id"))
         elif view=="orders":
             agg["reference_balance_fen"]=agg["gross_fen"]-agg["refund_fen"]-agg["expected_fen"]
@@ -354,8 +394,10 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             agg.pop("unknown_customer_count",None)
         if agg["rows"]>MAX_EXPORT:
             raise HTTPException(422,"匹配超过 20000 行，请缩小日期或筛选后生成快照；不会截断")
+        sort = ({"paid_count":"paid_count DESC,","gross":"gross_fen DESC,","verify":"verify_fen DESC,"}.get(q.sort,"")
+                if view in ("codes","vendors") else "")
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields)))+
-            " FROM filtered ORDER BY moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
+            " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         blob=jsonable_encoder({"basis":"北京时间；同一快照中的汇总、分页与导出一致",
             "as_of":p["asof"],"from":start,"to":end,"timezone":"Asia/Shanghai","filters":q.model_dump(mode="json"),
             "summary":agg,"items":rows,"fields":fields,"expires_at":p["asof"]+SNAPSHOT_TTL})

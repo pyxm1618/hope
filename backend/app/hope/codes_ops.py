@@ -38,6 +38,8 @@ def _retire(conn, code_id, now):
 
 
 def make_batch(pg, clock, *, request_id, name, location, prefix, count, actor):
+    if not 1 <= count <= 100:
+        raise HTTPException(422,"单批最多 100 张")
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         batch = conn.execute("""INSERT INTO code_batches(request_id,name,location,created_by,created_at)

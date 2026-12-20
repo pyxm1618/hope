@@ -132,6 +132,17 @@ async function main() {
     assert.ok(noteResponse.ok());
     assert.equal(noteResponse.request().postDataJSON().recipient_user_id,recipient);
     assert.ok(promptSeen[1].includes(names[4]));
+    const lastGuest = guests[4];
+    await nav(lastGuest,'home').click();
+    await text(lastGuest,'保存我的回访凭证').click();
+    await get(lastGuest,'share-card-modal').waitFor({state:'visible'});
+    assert.match(await get(lastGuest,'share-card-qr').getAttribute('src'),/return-card\.png$/);
+    assert.equal(new URL(await get(lastGuest,'share-card-url').textContent()).pathname,'/h5');
+    await get(lastGuest,'btn-close-card').click();
+    await text(lastGuest,'分享开封提醒卡').click();
+    await get(lastGuest,'share-card-modal').waitFor({state:'visible'});
+    assert.match(await get(lastGuest,'share-card-qr').getAttribute('src'),/reminder=true$/);
+
 
     await text(buyer,'继续写愿望').click();
     await get(buyer,'draft-text').fill('等待 AI 时新输入的愿望');
