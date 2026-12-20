@@ -1,0 +1,592 @@
+/* 信纸内页共用的题签、邮戳、信笺和计价明细 */
+.additional {
+  font-size: 14px;
+}
+.additional .bar > :last-child {
+  font-size: 13px;
+}
+.additional .paper {
+  justify-content: space-between;
+  padding-block: 36px 42px;
+  gap: 16px;
+}
+.additional .paper h3 {
+  font-size: clamp(19px, 5.9cqi, 24px);
+  line-height: 1.59;
+}
+.additional h4 {
+  font: 17px/1.5 var(--display);
+}
+.additional .actions {
+  padding-top: 30px !important;
+}
+.additional .explain {
+  font-size: 13.5px;
+  line-height: 1.85;
+  color: #694d42;
+}
+.additional .hint {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  color: var(--sienna);
+  font-size: 12.5px;
+}
+.additional .hint i {
+  width: 14px;
+  height: 14px;
+}
+.hand {
+  font: 21px/1.9 var(--hand);
+  color: #641e24;
+  letter-spacing: 0.35px;
+}
+.fieldline,
+.slipbottom,
+.archive-row,
+.vstatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+}
+.fieldline {
+  border-bottom: 1px solid #c8a67557;
+  min-height: 42px;
+  gap: 5px;
+  color: #6c4b41;
+  font-size: 14px;
+}
+.fieldline b {
+  font-weight: 500;
+  color: var(--wine);
+  text-align: right;
+}
+.additional .fieldline + .fieldline {
+  margin-top: -14px;
+}
+.tag {
+  display: inline-block;
+  color: #7f382e;
+  background: #f5dfd0;
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.message {
+  background: #faefdbad;
+  box-shadow: 0 2px 6px #95623816;
+  text-align: left;
+  margin-inline: -4px;
+  padding: 18px 16px 23px;
+  border-radius: 3px;
+}
+.message h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 14px/1.6 var(--body);
+  color: #774f38;
+}
+.message h4 i {
+  color: var(--foil);
+  width: 19px;
+  height: 19px;
+}
+.message p {
+  margin-top: 18px;
+  line-height: 35px;
+  font-size: 19px;
+  background: repeating-linear-gradient(transparent 0 34px, #e0cbb0b8 34px 35px);
+}
+.info {
+  padding: 15px 16px;
+  text-align: left;
+  background: #f5ead8ad;
+  border-radius: 5px;
+}
+.info b {
+  color: #783129;
+  font-size: 14px;
+  font-weight: 500;
+}
+.info p {
+  margin-top: 7px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: #6b4e42;
+}
+.salute,
+.list-title {
+  position: relative;
+  text-align: left;
+  padding: 10px 5px 25px;
+}
+.salute h3,
+.list-title h3 {
+  font: clamp(20px, 6.15cqi, 26px)/1.6 var(--display);
+  letter-spacing: 0.4px;
+}
+.salute p,
+.list-title p {
+  font-size: 13px;
+  margin-top: 6px;
+  color: #f9dfcd;
+}
+.salute .package {
+  position: absolute;
+  right: 4px;
+  top: -5px;
+  width: 25%;
+  height: 96px;
+}
+.free .slip {
+  width: 100%;
+  position: relative;
+  text-align: left;
+  border-radius: 5px;
+  padding: 21px 22px;
+  box-shadow:
+    0 3px #d4ae86,
+    0 6px 14px #27071138;
+  color: var(--ink);
+  background: linear-gradient(116deg, #fff8ea, #fffdf5 42%, #fdf0dc);
+}
+.slip::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1px solid #ccaf7c8a;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.slip + .slip {
+  margin-top: 17px;
+}
+.posted .salute {
+  margin-bottom: 11px;
+}
+.posted .slip {
+  padding-block: 18px;
+}
+.posted .slip h4 {
+  color: #8c5140;
+  font: 14px var(--body);
+}
+.posted .slip h4 b {
+  font: 21px var(--display);
+  color: var(--wine);
+  margin-left: 6px;
+}
+.posted .slip > p {
+  margin-top: 4px;
+}
+.slipbottom {
+  margin-top: 20px;
+  font-size: 13px;
+  color: #745143;
+}
+.slipbottom a,
+.workspace .slip a {
+  font-weight: 500;
+  color: var(--wine);
+  font-size: 14px;
+  min-height: 30px;
+}
+.posted .slip:nth-of-type(1) .slipbottom a {
+  background: var(--wine);
+  color: var(--ivory);
+  padding: 5px 10px;
+  border-radius: 6px;
+}
+.postmark {
+  position: absolute;
+  right: 21px;
+  top: 19px;
+  transform: rotate(7deg);
+  color: #9c302f;
+}
+.postmark span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 1px;
+  width: 39px;
+  height: 44px;
+  border: 2px dotted currentColor;
+  outline: 1px solid currentColor;
+  outline-offset: -5px;
+  background: #f6e5d9;
+}
+.postmark i {
+  width: 15px;
+  height: 15px;
+}
+.postmark em {
+  font: 9px JBrand;
+  letter-spacing: 0.6px;
+}
+.postmark::before {
+  content: '';
+  width: 48px;
+  height: 17px;
+  position: absolute;
+  top: 22px;
+  right: 33px;
+  opacity: 0.6;
+  background: url(assets/postmark.svg)
+    no-repeat;
+}
+.slip:nth-of-type(2) .postmark {
+  transform: rotate(-4deg);
+  color: #8d6530;
+}
+.slip:nth-of-type(3) .postmark {
+  color: #356055;
+}
+.additional.free > .hint {
+  margin-top: 26px;
+  color: #fff7e9;
+  font-size: 14px;
+}
+.additional.free > .explain {
+  margin-top: 7px;
+  font-size: 12.5px;
+  color: #f4d8ca;
+}
+.postcard .cardgift {
+  height: 128px;
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+.cardgift::before {
+  content: '';
+  position: absolute;
+  inset: 45% calc(0px - var(--inner) - 2px) 44%;
+  background: linear-gradient(#930b20, #550619 25%, #891428 80%, #8a1520);
+  box-shadow: 0 2px 3px #56142533;
+}
+.cardgift .package {
+  width: 118px;
+  height: 129px;
+  z-index: 1;
+  transform: rotate(-5deg);
+}
+.coded,
+.sharecode {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 12px;
+  padding: 16px 0 0;
+  border-top: 1px dashed #b3724866;
+  text-align: left;
+  color: var(--wine);
+}
+.coded b {
+  font: 16px var(--display);
+}
+.coded p,
+.sharecode p {
+  margin-top: 7px;
+  font-size: 12px;
+  color: #845340;
+}
+.sample {
+  width: min(24cqi, 82px);
+  height: auto;
+}
+.arrival .gift-stage {
+  margin: 0;
+}
+.shortcode {
+  background: #f8ead2a6;
+  padding: 17px 0;
+  border: 1px dashed #c4926d;
+  border-radius: 5px;
+}
+.shortcode strong {
+  display: block;
+  font: 37px var(--digits);
+  color: var(--wine);
+  margin: 9px 0 13px;
+}
+.letter-open .paper {
+  text-align: left;
+  padding: 72px 38px 49px;
+}
+.letter-open .postmark {
+  top: 45px;
+  right: 42px;
+}
+.letter-open .hand {
+  font-size: clamp(18px, 5.64cqi, 23px);
+  line-height: 2.25;
+  transform: rotate(-2deg);
+  background: repeating-linear-gradient(
+    transparent 0 calc(2.25em - 1px),
+    #dcc8ac calc(2.25em - 1px) 2.25em
+  );
+}
+.signature {
+  text-align: right;
+  color: #78302a;
+  font: 21px/1.45 var(--hand);
+}
+.signature time {
+  font: 14px var(--digits);
+}
+.archive .salute {
+  margin-bottom: 10px;
+}
+.archive .slip {
+  padding: 16px 21px;
+}
+.archive-row {
+  gap: 7px;
+  color: #7f281f;
+  font-weight: 500;
+  font-size: 15px;
+}
+.archive-row time {
+  margin-left: auto;
+  font: 13px var(--body);
+  color: var(--sienna);
+}
+.archive .slipbottom {
+  margin-top: 9px;
+}
+.outcomes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.outcomes > span {
+  border: 1px solid #dac5aa;
+  border-radius: 7px;
+  padding: 11px 0;
+}
+.outcomes > span:first-child {
+  border-color: var(--wine);
+  background: #f8e7dc;
+  color: var(--wine);
+}
+.outcomes > span:first-child::before {
+  content: '✓';
+  margin-right: 5px;
+}
+.purchases .slipbottom {
+  margin-top: 8px;
+}
+.purchases strong {
+  font: 24px var(--digits);
+  color: var(--wine);
+}
+.purchases .slip .explain {
+  font-size: 12px;
+  margin-top: 5px;
+}
+.bigvalue {
+  display: grid;
+  font: 32px/1.4 var(--digits);
+  gap: 7px;
+  color: var(--wine);
+}
+.bigvalue small {
+  font: 14px var(--body);
+  letter-spacing: 0.3px;
+  color: #925036;
+}
+.events {
+  display: grid;
+  gap: 19px;
+  border-left: 1px dashed #c29366;
+  padding-left: 21px;
+  margin-left: 7px;
+}
+.events .info {
+  position: relative;
+}
+.events .info::before {
+  content: '';
+  position: absolute;
+  left: -26px;
+  top: 22px;
+  border-radius: 50%;
+  background: #7f2531;
+  width: 9px;
+  height: 9px;
+}
+.status .paper {
+  padding-block: 49px 62px;
+}
+.impression {
+  width: 88px;
+  height: 88px;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  outline: 1px solid #c79a66;
+  outline-offset: 4px;
+  border-radius: 50%;
+  background: #f7e6cb;
+  border: 1px dashed #c39765;
+  color: #96502b;
+}
+.impression i {
+  width: 39px;
+  height: 39px;
+}
+.status .explain {
+  font-size: 14px;
+  padding-inline: 8px;
+}
+
+/* 摊主查账优先展示金额与凭证。 */
+.vendor .period {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  padding-bottom: 18px;
+}
+.period b {
+  display: inline-block;
+  background: #fff8e9;
+  color: var(--wine);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-weight: 500;
+}
+.vendor .vstatus {
+  font-size: 15px;
+  color: #5f3029;
+}
+.workspace .tag,
+.vlist .tag {
+  color: #245544;
+  background: #e6efde;
+}
+.money {
+  display: block;
+  font: 35px var(--digits);
+  color: var(--wine);
+  margin: 9px 0 12px;
+}
+.twins {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  font-size: 12px;
+  color: #835544;
+  margin: 0 -6px;
+}
+.twins p {
+  text-align: center;
+  display: grid;
+  gap: 6px;
+}
+.twins p + p {
+  border-left: 1px solid #dac3a8;
+}
+.twins b {
+  color: #4b2723;
+  font: 18px var(--digits);
+}
+.workspace .slip:nth-of-type(2) {
+  text-align: center;
+}
+.workspace .slip a {
+  margin-top: 13px;
+}
+.workspace .sharecode {
+  border-top: 0;
+  padding: 0;
+}
+.vlist .slip .fieldline {
+  border: 0;
+  min-height: 32px;
+  margin: 6px 0 0;
+}
+.vlist .vstatus {
+  margin-bottom: 14px;
+}
+.vlist .slip .explain {
+  border-top: 1px dashed #cdab89;
+  margin-top: 12px;
+  padding-top: 12px;
+}
+@container (max-width:365px) {
+  .additional .paper {
+    padding-inline: 23px;
+  }
+  .additional .explain {
+    font-size: 13px;
+  }
+  .additional .fieldline {
+    font-size: 13px;
+  }
+  .additional .message p {
+    font-size: 17px;
+  }
+  .additional .hint {
+    font-size: 12px;
+  }
+  .additional .vstatus,
+  .additional .twins {
+    font-size: 12px;
+  }
+  .additional .archive-row {
+    font-size: 14px;
+  }
+  .additional .coded b {
+    font-size: 14px;
+  }
+  .additional .slipbottom {
+    font-size: 12px;
+  }
+  .additional .slipbottom a {
+    font-size: 13px;
+  }
+  .additional .postmark {
+    right: 16px;
+  }
+}
+
+.workspace .sharecode {
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.workspace .sharecode b {
+  font: 16px var(--display);
+}
+.sample-large {
+  width: min(240px, 100%);
+  height: auto;
+  display: block;
+  margin: 15px auto;
+}
+
+/* The backend's share-card PNG is 560 square: QR + quiet area is its central
+   300-square crop (x=y=130). Keep the actual PNG for long-press/save/open. */
+.j-screen .j-qr-square{display:block;position:relative;overflow:hidden;
+  width:min(24cqi,82px);aspect-ratio:1;flex:none;background:#fff;min-height:0}
+.j-screen .j-qr-square img,.j-screen .j-qr-square img.sample{
+  position:absolute;width:180%;height:180%;max-width:none;max-height:none;left:-40%;top:-40%;
+  padding:0;margin:0;border:0;border-radius:0;image-rendering:pixelated}
+
+/* Invitation card's separate 640px original has a 320px QR aligned to its
+   horizontal centre and a fixed 90px bottom inset, including long senders. */
+.j-screen .j-qr-invite img,.j-screen .j-qr-invite img.sample{
+  width:200%;height:auto;top:auto;bottom:-28.125%;left:-50%}
+.j-qr-invite #share-card-qr{aspect-ratio:auto}
+
+/* Native 2px modules in the display PNG avoid resampling a full card onto
+   the review-sized tile. The surrounding link still opens the full-size card. */
+.j-screen .j-qr-blessing{width:82px}
+.j-screen .j-qr-blessing img,.j-screen .j-qr-blessing img.sample{
+  inset:0;width:82px;height:82px;
+}

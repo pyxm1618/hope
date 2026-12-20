@@ -116,12 +116,34 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
             y+=32
         y+=5
     square=qr.make_image(fill_color="#111827",back_color="#FFFFFF").convert("RGB").resize((320,320),Image.Resampling.NEAREST)
-    image.paste(square,(160,max(210,y+10)))
+    # A true invite PNG includes text, unlike the 560px generic card. Preserve
+    # its complete, long-pressable image; extra text grows the canvas rather
+    # than changing the fixed 90px bottom inset of the 320px QR.
+    top = max(210, y + 10)
+    if top > 210:
+        taller = Image.new("RGB", (640, top + 320 + 90), "#FFFFFF")
+        taller.paste(image, (0, 0))
+        image = taller
+    image.paste(square, (160, top))
     info=PngInfo()
     for key,value in (("Sender",sender),("DeadlineBeijing",deadline),("UnlockDateBeijing",unlock_date)):
         info.add_itxt(key,value)
     buf=io.BytesIO()
     image.save(buf,format="PNG",pnginfo=info)
+    return buf.getvalue()
+
+
+def render_compact_blessing_qr_png(*, url: str) -> bytes:
+    """Render a screen-sized preview without resampling a printed card."""
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=2, border=4)
+    qr.add_data(url)
+    square = qr.make_image(fill_color="#111827", back_color="#FFFFFF").convert("RGB")
+    size = max(82, square.width)
+    canvas = Image.new("RGB", (size, size), "#FFFFFF")
+    inset = (size - square.width) // 2
+    canvas.paste(square, (inset, inset))
+    buf = io.BytesIO()
+    canvas.save(buf, format="PNG")
     return buf.getvalue()
 
 

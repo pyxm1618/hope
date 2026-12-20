@@ -3,27 +3,177 @@
   const $ = id => document.getElementById(id);
   const args = new URLSearchParams(location.search), role = args.get('role'), ref = args.get('ref');
   const staff = role === 'admin', vendor = role === 'vendor';
-  if (!staff) document.body.classList.add('mobile-flow');
+  const j=!staff&&window.HopeJMine, main=document.querySelector('main');
+  if (staff) {
+    const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/j-operator.css';document.head.append(style);
+    document.body.classList.add('op-detail');
+  } else if(j) {
+    const styles=['j/velvet-j.css','j/suite.css','j-mine.css'];
+    for(const name of styles){const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/'+name;document.head.append(style);}
+    document.body.classList.add('j-standalone');main.classList.add('j-standalone-main');
+  } else document.body.classList.add('mobile-flow');
   if (!staff && ((!vendor && role !== 'buyer') || !ref)) {
-    $('notice').textContent = '请从自己的订单或工作台进入。';
+    $('case-gate-status').textContent = '请从自己的订单或工作台进入。';
     return;
   }
   const root = staff ? '/api/hope/admin/cases' : vendor ? '/api/hope/vendor/orders/' : '/api/hope/orders/';
   const url = staff ? root : root + encodeURIComponent(ref) + '/case';
   const statusText = {SUBMITTED:'待受理', IN_REVIEW:'核实中', WAITING_EXTERNAL:'等待外部结果', CLOSED:'已关闭', REOPENED:'重新打开'};
-  let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false;
+  let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false, displayed=[];
   const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
+  let ready=false;
+  const canAct=()=>ready&&!locked&&!document.hidden&&!!csrf;
+  const sessionPath=staff?'/api/hope/admin/session':'/api/hope/session';
+  function mask(message='正在核对会话…',retry=false){
+    ready=false;main.inert=true;main.hidden=true;
+    $('case-gate-status').textContent=message;$('case-gate-retry').hidden=!retry;$('case-gate').hidden=false;
+  }
+  let mode=args.get('mode')==='submit'?'submit':'progress';
+  function buyerTimeline(entries,reason,orderRef){
+    const hasReview=entries.some(entry=>entry.actor_role==='ADMIN'&&(entry.kind==='STATUS'||entry.kind==='MESSAGE'));
+    const visibleStatus=(entry)=>entry.body==='IN_REVIEW'?'核对中':statusText[entry.body]||'更新进度';
+    const renderTime=(entry,full=false)=>{
+      const actual=j.dateTime(entry.created_at,true)+'（北京时间）';
+      const time=j.node('time','',full?actual:j.dateTime(entry.created_at).slice(11));
+      time.dateTime=entry.created_at;time.title=actual;
+      return time;
+    };
+    const rows=[];
+    for(let i=0;i<entries.length;i++){
+      const entry=entries[i], adjacent=entries[i+1];
+      // One operations update may save its status and public response in
+      // separate events. Present them together only if they are adjacent
+      // and share the same visible Beijing minute, preserving both facts.
+      const pair=adjacent&&entry.actor_role==='ADMIN'&&adjacent.actor_role==='ADMIN'&&
+        j.dateTime(entry.created_at)===j.dateTime(adjacent.created_at)&&
+        ((entry.kind==='STATUS'&&adjacent.kind==='MESSAGE')||(entry.kind==='MESSAGE'&&adjacent.kind==='STATUS'));
+      if(pair){
+        const status=entry.kind==='STATUS'?entry:adjacent,message=entry.kind==='MESSAGE'?entry:adjacent;
+        const update=j.node('details','j-case-event-source',
+          j.node('summary','','查看状态与回复时间'),
+          j.node('p','',renderTime(status,true),'　'+visibleStatus(status)),
+          j.node('p','',renderTime(message,true),'　项目方公开回复'));
+        const tile=j.node('div','info',j.node('b','',renderTime(entry),'　'+visibleStatus(status)),j.node('p','',message.body),update);
+        rows.push({tile,officialReply:true});i++;continue;
+      }
+      const label=entry.kind==='STATUS'?visibleStatus(entry):
+        entry.actor_role==='BUYER'&&i===entries.length-1?'收到申诉':entry.actor_role==='ADMIN'?'项目方留言':'买家留言';
+      const text=entry.kind==='STATUS'&&entry.body==='IN_REVIEW'?
+        (reason==='DUPLICATE'?'正在核对这笔付款记录，请勿重复付款。':'正在核对你提交的问题。'):
+        entry.kind==='STATUS'?(statusText[entry.body]||entry.body):entry.body;
+      const historicalOriginal=hasReview&&i>0&&i===entries.length-1&&rows.length===1&&
+        entry.actor_role==='BUYER'&&entry.kind==='MESSAGE';
+      const detail=historicalOriginal?j.node('details','j-case-original',
+        j.node('summary','','关联订单 '+(orderRef.length>16?orderRef.slice(0,2)+'…'+orderRef.slice(-8):orderRef),j.icon('right')),
+        j.node('p','','关联订单 '+orderRef),j.node('p','j-case-original-message',text)):j.node('p','',text);
+      if(historicalOriginal)detail.firstElementChild.setAttribute('aria-label','查看原始申诉与关联订单');
+      rows.push({tile:j.node('div','info',j.node('b','',renderTime(entry),'　'+label),detail),
+        officialReply:entry.actor_role==='ADMIN'&&entry.kind==='MESSAGE'});
+    }
+    const latestReply=rows.find(x=>x.officialReply);
+    const keep=rows.filter((x,i)=>i<2||x===latestReply), earlier=rows.filter(x=>!keep.includes(x));
+    const history=earlier.length?j.node('details','j-case-history',
+      j.node('summary','','查看较早的 '+earlier.length+' 条记录'),j.node('div','events',earlier.map(x=>x.tile))):null;
+    return [j.node('div','events',keep.map(x=>x.tile)),history];
+  }
+  function layout(items=[],authorized=false){
+    if(!j)return;
+    const refLabel=authorized?(vendor?'查询编号 ':'订单 ')+ref:'只显示本人的记录';
+    const old=main.querySelector('.j-screen');
+    const form=$('submit-case'), back=$('back'), notice=$('notice'), refresh=$('refresh'), cards=$('cases');
+    if(!form||!back||!notice||!refresh||!cards)return;
+    const submit=$('case-send');
+    const reason=$('reason'),input=$('message');
+    const generation=sessionEpoch, live=()=>generation===sessionEpoch&&canAct();
+    const backToList=()=>{ if(live())location.href=back.href; };
+    const backToOrder=()=>{ if(live())location.href=vendor?back.href:'/h5/app?view=orders&order='+encodeURIComponent(ref); };
+    const progress=()=>{
+      if(live()){mode='progress';layout(displayed,true);}
+    };
+    const submitNow=()=>{
+      if(live()){mode='submit';layout(displayed,true);}
+    };
+    const focusRefresh=!!old&&!vendor&&document.activeElement===refresh;
+    let screen;
+    if(mode==='submit'&&authorized){
+      const choices=Object.entries(reasons).map(([value,title])=>{
+        const b=j.button(title,()=>{
+          if(!live())return;
+          reason.value=value;choices.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.reason===value)));
+        });
+        b.dataset.reason=value;b.setAttribute('aria-pressed',String(value===reason.value));return b;
+      });
+      form.classList.add('j-case-form');form.hidden=false;
+      const oldField=reason.parentElement;oldField.hidden=true;
+      const field=j.node('label','info j-case-message',j.node('b','','补充情况'),input);input.classList.add('j-input');
+      input.setAttribute('aria-label','补充情况');
+      submit.className='primary';submit.textContent=vendor?'提交反馈':'提交申诉';submit.append(j.icon('arrow'));
+      submit.setAttribute('form','submit-case');
+      form.replaceChildren(oldField,j.node('div','outcomes',choices),field);
+      const reference=!vendor&&ref.length>16?j.idDisclosure(ref,'订单编号','j-case-ref','订单 '+ref.slice(0,2)+'…'+ref.slice(-8)):j.label(refLabel);
+      if(reference.tagName==='DETAILS'){
+        const summary=reference.firstElementChild;
+        summary.replaceChildren(j.label(j.node('span','j-case-caption','订单 ',
+          j.node('span','j-case-compact-no',ref.slice(0,2)+'…'+ref.slice(-8)))));
+      }
+      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':'订单申诉',null,[
+        reference,j.node('h3','','发生了什么？'),form,
+        j.sub('会附上当前订单编号。请勿填写密码、验证码、银行卡号或愿望内容。'),j.hint('提交后可在原订单里跟进。'),notice],
+        [submit,j.secondary(vendor?'查看处理进度':'再查一次原单',vendor?progress:backToOrder)],vendor?'records':'records j-customer-complaint',backToOrder);
+      cards.hidden=true;refresh.hidden=true;
+    } else {
+      // Keep the native form and button connected while switching between screens.
+      if(submit.parentElement!==form)form.append(submit);
+      form.hidden=true;
+      cards.hidden=false;refresh.hidden=false;
+      cards.replaceChildren();
+      for(const x of items){
+        const title=!vendor&&x.status==='IN_REVIEW'?'已受理':statusText[x.status]||x.status;
+        const entries=[...x.entries].reverse();
+        const defaultHeading=x.status==='CLOSED'?'本工单已关闭。':x.status==='SUBMITTED'?'我们已收到你的反馈。':'我们正在核对原单。';
+        const heading=!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
+        const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+(x.appeal_status||'待核验')):null;
+        const receipt=vendor?j.sub('受理编号　'+x.case_no):j.idDisclosure(x.case_no,'受理编号','explain j-case-context',
+          '受理编号　'+(x.case_no.length>16?x.case_no.slice(0,4)+'…'+x.case_no.slice(-8):x.case_no));
+        if(!vendor)receipt.append(j.sub('关联订单　'+ref),...(finance?[finance]:[]));
+        const timeline=vendor?[j.node('div','events',...entries.map(e=>{
+          const who=({ADMIN:'项目方',VENDOR:'摊主',BUYER:'买家'})[e.actor_role]||'工单';
+          return j.block(j.dateTime(e.created_at).slice(11)+'　'+who,statusText[e.body]||e.body);
+        }))]:buyerTimeline(entries,x.reason,ref);
+        cards.append(j.node('section','j-case-item',j.label(title),j.node('h3','',heading),receipt,
+          ...timeline,vendor&&finance));
+      }
+      if(!items.length)cards.append(j.sub(authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
+      const more=!vendor&&j.node('details','j-case-more',
+        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',refresh,authorized&&j.secondary('提出申诉',submitNow)));
+      if(more&&old?.querySelector('.j-case-more')?.open)more.open=true;
+      const side=vendor?refresh:null;
+      screen=j.screen(vendor?36:28,vendor?'反馈进度':'申诉进度',side,
+        [vendor||!items.length?j.label(refLabel):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
+        [vendor?(authorized&&j.primary('新建反馈',submitNow)):j.primary('查看原单',backToOrder),
+          vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',j.secondary('我的订单',backToList),more)],
+        vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);
+    }
+    // Keep all original control IDs discoverable even in the alternate state.
+    const stash=j.node('div');stash.hidden=true;stash.append(back,$('scope'),$('filter-box'),$('next'));
+    for(const control of [form,cards,refresh])if(!screen.contains(control))stash.append(control);
+    screen.append(stash);
+    if(old)old.replaceWith(screen);else main.replaceChildren(screen);
+    if(focusRefresh&&!refresh.hidden&&!refresh.disabled)refresh.focus({preventScroll:true});
+  }
   function lock(){
     locked=true;epoch++;sessionEpoch++;csrf='';offset=0;
+    mask('身份已变化或会话失效，请从原微信重新进入。');
     $('next').hidden=true;$('next').onclick=null;$('filter-box').hidden=true;
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
     $('notice').textContent='身份已变化或会话失效，请从原微信重新进入。';
+    displayed=[];if(j)layout([],false);
   }
   async function verify(){
     if(!csrf)return;
     const owner=csrf,current=sessionEpoch;
-    const r=await fetch(staff?'/api/hope/admin/session':'/api/hope/session',{credentials:'same-origin',cache:'no-store'});
+    const r=await fetch(sessionPath,{credentials:'same-origin',cache:'no-store'});
     if(current!==sessionEpoch)throw stale();
     if(r.status===401||r.status===403){lock();throw Error('请从原微信重新进入。');}
     if(!r.ok)throw Error('暂时无法核对身份；请稍后重试。');
@@ -35,11 +185,12 @@
   function button(title, action) {
     const b = text('button',title);
     b.type = 'button';
-    b.onclick = action;
+    const generation=sessionEpoch;
+    b.onclick = ()=>{if(generation===sessionEpoch&&canAct())return action();};
     return b;
   }
   async function request(path, body) {
-    if(locked)throw stale();
+    if(locked||(body&&!canAct()))throw stale();
     const generation=sessionEpoch;
     const headers = {};
     if (body) {
@@ -85,22 +236,32 @@
     }
     return card;
   }
-  async function refresh() {
+  async function refresh(restoring=false) {
+    if(!restoring&&!canAct())return;
     const id = ++epoch;
     try {
       const filter = new URLSearchParams({offset});
       if (staff && $('filter').value) filter.set('status',$('filter').value);
       const data = await request(url + (staff ? '?' + filter.toString() : ''));
       if (id !== epoch) return;
-      $('cases').replaceChildren(...data.items.map(draw));
-      if(!document.hidden){$('cases').hidden=false;$('submit-case').hidden=staff;}
-      if (!data.items.length) $('cases').append(text('p','没有符合范围的工单。'));
+      if(document.hidden)return;
+      if(j){
+        displayed=data.items;layout(displayed,true);
+      }else{
+        $('cases').replaceChildren(...data.items.map(draw));
+        $('cases').hidden=false;$('submit-case').hidden=staff;
+        if (!data.items.length) $('cases').append(text('p','没有符合范围的工单。'));
+      }
       $('next').hidden = !staff || data.next_offset == null;
-      $('next').onclick = () => { offset=data.next_offset; refresh(); };
+      $('next').onclick = () => { if(canAct()){offset=data.next_offset;refresh();} };
       $('notice').textContent = '';
-    } catch (e) { if(e.name!=='StalePage')$('notice').textContent=e.message; }
+      if(restoring){ready=true;$('case-gate').hidden=true;main.hidden=false;main.inert=false;}
+    } catch (e) {
+      if(e.name==='StalePage'||locked||id!==epoch)return;
+      if(restoring)mask(e.message,true);else $('notice').textContent=e.message;
+    }
   }
-  $('back').href= staff ? '/h5/admin' : vendor ? '/vendor' : '/h5/app?view=orders';
+  $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
   $('scope').textContent=staff?'项目方处理台':vendor?'我的摊位订单反馈':'我的订单售后';
   $('refresh').onclick=()=>{if(!csrf){location.reload();return;}refresh();};
   $('filter').onchange=()=>{offset=0; refresh();};
@@ -109,25 +270,39 @@
   for(const [value,label] of Object.entries(reasons)){const o=text('option',label);o.value=value;$('reason').append(o);}
   $('submit-case').onsubmit=async e=>{
     e.preventDefault();
-    if(busy||locked)return;busy=true;
+    if(busy||!canAct())return;busy=true;
     try {
       await request(url,{reason:$('reason').value,message:$('message').value});
-      $('message').value=''; await refresh();
+      $('message').value='';mode='progress';await refresh();
     } catch(err) { if(err.name!=='StalePage')$('notice').textContent=err.message; } finally {busy=false;}
   };
+  // Hide the entire dynamic surface, including J footer controls outside the
+  // native form. Old async completions and mode switches belong to one generation.
+  async function restore(){
+    if(locked||document.hidden)return;
+    const generation=++sessionEpoch;++epoch;mask();
+    try{
+      if(csrf)await verify();
+      else {
+        const s=await request(sessionPath);
+        if(generation!==sessionEpoch||document.hidden)throw stale();
+        csrf=staff?s.csrf_token:s.csrf;
+        if(!csrf)throw Error('无法确认会话，请刷新。');
+      }
+      if(generation!==sessionEpoch||document.hidden)throw stale();
+      $('filter-box').hidden=!staff;
+      await refresh(true);
+    }catch(e){
+      if(e.name!=='StalePage'&&!locked&&generation===sessionEpoch)mask(e.message,true);
+    }
+  }
+  $('case-gate-retry').onclick=restore;
   document.addEventListener('visibilitychange',()=>{
-    if(locked||!csrf)return;
-    if(document.hidden){$('cases').hidden=true;$('submit-case').hidden=true;$('next').hidden=true;return;}
-    refresh();
+    if(locked)return;
+    if(document.hidden){++sessionEpoch;++epoch;mask();return;}
+    restore();
   });
-  window.addEventListener('pagehide',()=>{
-    lock();$('notice').textContent='正在核对会话…';
-  });
+  window.addEventListener('pagehide',()=>{lock();mask();});
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-  request(staff?'/api/hope/admin/session':'/api/hope/session').then(s=>{
-    csrf=staff?s.csrf_token:s.csrf;
-    if(!csrf)throw Error('无法确认会话，请刷新。');
-    $('filter-box').hidden=!staff;
-    return refresh();
-  }).catch(e=>{if(e.name!=='StalePage')$('notice').textContent=e.message;});
+  restore();
 })();

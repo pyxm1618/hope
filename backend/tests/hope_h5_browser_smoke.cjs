@@ -6,13 +6,40 @@ const origin = process.env.HOPE_BROWSER_ORIGIN;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const get = (p, id) => p.locator('#' + id);
 const text = (p, txt) => p.getByRole('button', { name: txt, exact: true });
-const nav = (p, name) => p.locator('nav [data-nav="' + name + '"]');
+async function showNavigation(p) {
+  const menu=get(p,'j-navigation');
+  if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
+}
+async function nav(p,name) {
+  await showNavigation(p);
+  await p.locator('nav [data-nav="'+name+'"]').tap();
+}
+async function wishActions(p) {
+  const menu=p.locator('#my-wishes-list details.j-more').first();
+  if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
+}
+
+async function checkOrderReference(p,number) {
+  const summary=get(p,'orders-list').getByLabel('查看完整订单编号 '+number,{exact:true});
+  await summary.waitFor();
+  const disclosure=summary.locator('xpath=..');
+  assert.equal(await disclosure.getAttribute('open'),null);
+  await summary.press('Enter');
+  const original=disclosure.getByRole('textbox',{name:'完整订单编号',exact:true});
+  await original.waitFor();assert.equal(await original.inputValue(),number);
+  await summary.press('Space');await original.waitFor({state:'hidden'});
+}
+
 const match = (url, suffix) => new URL(url).pathname.endsWith(suffix);
 const posted = (page, suffix) => page.waitForResponse(r => r.request().method() === 'POST' && match(r.url(),suffix));
 // Exercise the actual bottom-sheet form, including focus, accessible labels and touch.
 async function sheet(page,values,confirm=true){
   const dlg=page.locator('#input-sheet');await dlg.waitFor();
-  for(const [n,value] of values.entries())await dlg.locator('input,textarea').nth(n).fill(value);
+  for(const [n,value] of values.entries()){
+      const ctl=dlg.locator('input,textarea').nth(n);
+      if(!await ctl.isVisible())await dlg.locator('.j-private-memo summary').click();
+      await ctl.fill(value);
+    }
   const note=await dlg.innerText();await dlg.locator(confirm?'#sheet-submit':'#sheet-cancel').tap();
   return note;
 }
@@ -53,8 +80,10 @@ async function main() {
     });
     await open(buyer,'/h5','browser-buyer');
     await get(buyer,'view-home').waitFor();
-    await nav(buyer,'checkout').tap();
-    await buyer.getByText('共 6 人', {exact:true}).click();
+    await nav(buyer,'checkout');
+    await buyer.locator('#j-front [data-party=group]').click();
+    await buyer.locator('#j-group-choices button').filter({hasText:'共 6 人'}).click();
+    await get(buyer,'j-confirm').click();
     await get(buyer,'agree-terms').check();
 
     let checkoutCount = 0;
@@ -81,18 +110,18 @@ async function main() {
     assert.equal(saleData.seat_count,6);
     assert.equal(saleData.amount_fen,3000);
     await buyer.getByText(/支付成功！填写截止/).waitFor();
-    await nav(buyer,'orders').click();
-    await get(buyer,'orders-list').getByText(saleData.out_trade_no,{exact:true}).waitFor();
-    assert.equal(await get(buyer,'orders-list').locator('.subcard').count(),1);
-    await nav(buyer,'home').click();
+    await nav(buyer,'orders');
+    await checkOrderReference(buyer,saleData.out_trade_no);
+    assert.equal(await get(buyer,'orders-list').locator('.slip:visible').count(),1);
+    await nav(buyer,'home');
 
     const names=['测试甲','测试乙','测试丙','测试丁','测试戊'];
     const guests=[];
     for (const [index,name] of names.entries()) {
-      if (index > 0) await nav(buyer,'home').click();
+      if (index > 0) await nav(buyer,'home');
       await text(buyer,'我送出的愿望').click();
       const inviteButton = text(buyer,'请你写（发邀请+夹便笺）').first();
-      const prompts = ['测试买家',name,''];
+      const prompts = [name,'测试买家',''];
 
       const invite = posted(buyer,'/invite');
       await inviteButton.click();
@@ -109,52 +138,14 @@ async function main() {
       await get(guest,'btn-unbox-skip').click();
 
       const claim=posted(guest,'/claim');
-      await text(guest,'确认领取这份愿望名额（免费）').click();
+      await text(guest,'确认领取，开始写').click();
       await sheet(guest,[name]);
       assert.ok((await claim).ok());
-      await get(guest,'btn-save-draft').waitFor();
+      await guest.locator('[data-j-page="03"]:visible').waitFor();
     }
 
-    await nav(buyer,'home').click();
-    // One writer keeps the exact sentence without sending any text to a model.
-    const [manual, exploring] = guests;
-    const ownWords='希望现在这样的日子能久一点。';
-    let guideCalls=0;
-    manual.on('request',r=>{if(match(r.url(),'/ai/turn'))guideCalls++;});
-    await get(manual,'btn-ai-starter').click();
-    await get(manual,'ai-input').fill(ownWords);
-    await get(manual,'btn-ai-own').click();
-    assert.equal(await get(manual,'draft-text').inputValue(),ownWords);
-    const manualSave=manual.waitForResponse(r=>r.request().method()==='PUT' && match(r.url(),'/draft'));
-    await get(manual,'btn-save-draft').click();
-    assert.ok((await manualSave).ok());
-    assert.equal(guideCalls,0);
-
-    // A first draft is reversible. Cancellation, navigation and a real topic reset
-    // must neither auto-seal nor leave the old phrases in the page.
-    const firstIdea='先把每个周末留出来';
-    await get(exploring,'ai-input').fill(firstIdea);
-    await get(exploring,'btn-ai-finish').click();
-    await get(exploring,'btn-ai-revise').waitFor();
-    await get(exploring,'btn-ai-restart').click();
-    await sheet(exploring,[],false);
-    assert.equal(await get(exploring,'draft-text').inputValue(),firstIdea);
-    await nav(exploring,'home').tap();
-    assert.equal(await get(exploring,'ai-phrase-list').textContent(),'');
-    await text(exploring,'继续写愿望').click();
-    await get(exploring,'btn-ai-revise').click();
-    await get(exploring,'ai-phrases').locator('summary').click();
-    assert.equal(await get(exploring,'ai-phrase-list').textContent(),firstIdea);
-    const restart=posted(exploring,'/ai/restart');
-    await get(exploring,'btn-ai-restart').click();
-    await sheet(exploring,[]);
-    assert.ok((await restart).ok());
-    await get(exploring,'btn-ai-restart').waitFor({state:'hidden'});
-    await exploring.waitForFunction(()=>!document.getElementById('ai-input').disabled);
-    assert.equal(await get(exploring,'draft-text').inputValue(),'');
-    assert.equal(await get(exploring,'ai-phrase-list').textContent(),'');
-    assert(!JSON.stringify(await exploring.evaluate(()=>history.state)).includes(firstIdea));
-
+    await nav(buyer,'home');
+    await wishActions(buyer);
     const choice=buyer.getByLabel('选择同伴');
     await choice.selectOption({label:names[4]});
     const recipient=Number(await choice.inputValue());
@@ -162,13 +153,14 @@ async function main() {
 
     const sent=posted(buyer,'/notes');
     await text(buyer,'给同伴寄密封便笺').click();
-    const noteText=await sheet(buyer,['测试买家',note]);
+    const noteText=await sheet(buyer,[note,'测试买家']);
     const noteResponse=await sent;
     assert.ok(noteResponse.ok());
     assert.equal(noteResponse.request().postDataJSON().recipient_user_id,recipient);
     assert.ok(noteText.includes(names[4]));
     const lastGuest = guests[4];
-    await nav(lastGuest,'home').click();
+    await nav(lastGuest,'home');
+    await wishActions(lastGuest);
     await text(lastGuest,'保存我的回访凭证').click();
     await get(lastGuest,'share-card-modal').waitFor({state:'visible'});
     assert.match(await get(lastGuest,'share-card-qr').getAttribute('src'),/return-card\.png$/);
@@ -179,9 +171,9 @@ async function main() {
     assert.match(await get(lastGuest,'share-card-qr').getAttribute('src'),/reminder=true$/);
 
 
-    await text(buyer,'继续写愿望').click();
-    await get(buyer,'draft-text').fill('等待 AI 时新输入的愿望');
-    await get(buyer,'ai-input').fill('假期陪家人');
+    await get(lastGuest,'btn-close-card').click();
+    await text(buyer,'继续写').click();
+    await get(buyer,'j-idea').fill('假期陪家人');
     let release, ready;
     const gate = new Promise(r => release=r);
     const waiting = new Promise(r => ready=r);
@@ -192,9 +184,9 @@ async function main() {
       await route.fulfill({response});
     };
     await buyer.route('**/api/hope/seats/*/ai/turn',delay);
-    await get(buyer,'btn-ai-finish').click();
+    await buyer.locator('[data-j-act=ask]:visible').click();
     assert.ok(await waiting);
-    await nav(buyer,'home').click();
+    await nav(buyer,'home');
     const late = posted(buyer,'/ai/turn');
     release();
     await late;
@@ -208,38 +200,42 @@ async function main() {
     };
     const draftURL='**/api/hope/seats/*/draft';
     await buyer.route(draftURL,delayReload);
-    await text(buyer,'继续写愿望').click();
+    await text(buyer,'继续写').click();
     assert.ok(await get(buyer,'draft-text').isDisabled(), 'no text entry before the requested draft arrives');
     assert.ok(await get(buyer,'ai-input').isDisabled());
+    assert.equal(await buyer.locator('#j-studio-screen:visible').count(),0);
     const loaded=buyer.waitForResponse(r => r.request().method()==="GET" && match(r.url(),"/draft"));
     releaseReload();
     assert.ok((await loaded).ok());
     await buyer.unroute(draftURL,delayReload);
     const own='把时间留给在意的人';
-    await get(buyer,'draft-text').fill(own);
+    await buyer.locator('[data-j-act=hand]:visible').click();
+    await buyer.locator('#j-wish').fill(own);
 
     const seal=posted(buyer,'/seal');
-    await get(buyer,'btn-confirm-seal').click();
+    await buyer.locator('[data-j-act=seal]:visible').click();
     const confirmation=await sheet(buyer,[]);
     const sealed=await seal;
     assert.ok(sealed.ok());
     assert.match(confirmation,/开封日：2027-12-24/);
     assert.equal(sealed.request().postDataJSON().final_wish_override,own);
-    await get(buyer,'studio-sealed-panel').waitFor();
+    await buyer.locator('[data-j-page="06"]:visible').waitFor();
     assert.equal(await get(buyer,'draft-text').inputValue(),'');
     // Back returns to the previous screen without putting the wish/body/card in history.
+    await showNavigation(buyer);
     await get(buyer,'mobile-back').tap();await get(buyer,'view-home').waitFor();
     assert(!JSON.stringify(await buyer.evaluate(()=>history.state)).includes(own));
+    await showNavigation(buyer);
     const dims=await buyer.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,buttons:[...document.querySelectorAll('nav button:not([hidden])')].map(e=>e.getBoundingClientRect().height)}));
     assert.ok(dims.scroll<=dims.w,'no horizontal page scroll');assert.ok(dims.buttons.every(h=>h>=44));
     // A failed primary read is visible and recoverable by retrying a GET, never a mutation.
     await buyer.route('**/api/hope/orders/mine',r=>r.abort('failed'));
-    await nav(buyer,'orders').tap();await get(buyer,'page-feedback').waitFor();
+    await nav(buyer,'orders');await get(buyer,'page-feedback').waitFor();
     await buyer.unroute('**/api/hope/orders/mine');
-    await get(buyer,'page-retry').tap();await get(buyer,'orders-list').getByText(saleData.out_trade_no,{exact:true}).waitFor();
+    await get(buyer,'page-retry').tap();await checkOrderReference(buyer,saleData.out_trade_no);
     // Changing identity in the same cookie jar invalidates the old tab.
     const other=await buyer.context().newPage();await open(other,'/h5','browser-another-owner');
-    await nav(buyer,'home').tap();await get(buyer,'session-stop').waitFor();
+    await nav(buyer,'home');await get(buyer,'session-stop').waitFor();
     assert.equal(await get(buyer,'my-wishes-list').innerText(),'');
     assert.deepEqual(failures,[]);
     assert.deepEqual(external,[],'mock H5 must not attempt external requests');

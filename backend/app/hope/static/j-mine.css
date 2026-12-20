@@ -1,0 +1,364 @@
+.j-screen .j-input { min-width:0; border:1px solid #c9a47b; border-radius:6px; background:#fff6e8; color:#5d2830; padding:8px; margin:0; }
+.j-screen input.j-input { width:min(158px,100%); }
+.j-screen .j-code-input { display:flex; gap:5px; align-items:center; max-width:77%; }
+.j-screen .j-code-input input { width:7em; flex:1 1 auto; }
+.j-screen .j-code-input button { flex:none; }
+.j-screen .outcomes > button { border:1px solid #dac5aa; border-radius:7px; padding:11px 2px; min-height:44px; }
+.j-screen .outcomes > button[aria-pressed='true'] { border-color:var(--wine); background:#f8e7dc; color:var(--wine); }
+.j-screen .outcomes > button[aria-pressed='true']::before { content:'✓'; margin-right:5px; }
+.j-screen .j-more { color:var(--wine); text-align:left; margin-top:8px; }
+.j-screen .j-more summary { cursor:pointer; }
+.j-screen .j-privacy { color:var(--ivory); padding-top:6px; }
+.j-screen .j-privacy a,.j-screen .j-privacy button { color:inherit; }
+.j-screen .j-privacy > details p { overflow-wrap:anywhere; }
+.j-screen .j-inline-link,.j-screen .slip a,.j-screen .slipbottom button { color:#862934; }
+.j-screen .slipbottom .j-inline-link { font-size:13px; }
+.j-screen .j-pages { display:flex; justify-content:center; gap:12px; }
+.j-screen .j-input.hand { width:100%; }
+.j-screen .j-case-message { display:block; text-align:left; }
+.j-screen .j-case-note { text-align:left; }
+.j-screen .j-activation-consent { display:flex; gap:8px; align-items:flex-start; text-align:left; }
+.j-screen .j-activation-consent input { flex:none; }
+.j-screen .j-case-form { display:contents; }
+.j-screen .j-case-form .actions { display:flex; flex-direction:column; gap:12px; }
+.j-screen .j-case-progress .explain,.j-screen.arrival .explain { white-space:pre-line; }
+.j-screen .j-status { margin:0; text-align:center; }
+.j-screen .period button[aria-pressed='true'] { color:var(--wine); background:#fff0dc; border-radius:4px; padding:0 5px; }
+.j-standalone { background:#4a101d; }
+.j-standalone > .j-standalone-main { max-width:438px; margin:0 auto; padding:0; container-type:inline-size; }
+.j-standalone > .j-standalone-main > .j-screen { min-height:max(820px,calc(100svh - 60px)); }
+#view-home:has(.j-screen) > :is(.velvet-intro,.velvet-quiet),
+#view-home:has(.j-screen) > .velvet-archive > p,
+#view-orders:has(.j-screen) > .card > h2,
+#view-vendor:has(.j-screen) > .card > :is(h2,p) { display:none; }
+#view-home:has(.j-screen) > .velvet-archive,
+#view-orders:has(.j-screen) > .card,
+#view-vendor:has(.j-screen) > .card { padding:0; margin:0; border:0; border-radius:0; background:none; box-shadow:none; }
+#view-home:has(.j-screen) > .velvet-archive::before,
+#view-home:has(.j-screen) > .velvet-archive::after,
+#view-orders:has(.j-screen) > .card::before,
+#view-orders:has(.j-screen) > .card::after { content:none; }
+#view-home .j-screen,#view-orders .j-screen,#view-vendor .j-screen { grid-column:1/-1; }
+.j-vendor-report,.j-vendor-status { background:#fff0dc; color:#5d2830; padding:12px 24px; }
+.j-vendor-report > summary { cursor:pointer; }
+.j-screen .j-period-filter { background:transparent; border:0; width:auto; min-height:44px; color:var(--ivory); margin:0; padding:0; }
+.j-screen .j-period-filter option { background:var(--wine); color:var(--ivory); }
+.j-screen .j-case-item { display:grid; gap:14px; }
+.j-screen .j-case-item + .j-case-item { margin-top:24px; padding-top:24px; border-top:1px dashed #c29366; }
+#cases > .j-case-item .events .info p { white-space:pre-line; }
+#view-home .j-screen .j-privacy > details p { color:var(--ivory); }
+
+@media(min-width:486px){.j-standalone > .j-standalone-main{max-width:390px}.j-standalone > .j-standalone-main > .j-screen{min-height:844px}}
+
+/* A real query identifier is longer than the design's fixture label.
+   Keep the genuine ID selectable under a native disclosure without adding
+   a default third row to every statement card. */
+.hope-j .j-order-status {align-items:flex-start;gap:8px}
+.hope-j .j-order-status > .tag {flex:none;white-space:nowrap}
+.hope-j .j-order-disclosure {flex:1;min-width:0}
+.hope-j .j-order-disclosure > summary {
+  display:flex;align-items:center;gap:5px;min-height:27px;
+  cursor:pointer;list-style:none;white-space:nowrap;
+}
+.hope-j .j-order-disclosure > summary::-webkit-details-marker {display:none}
+.hope-j .j-order-disclosure > summary i {width:6px}
+.hope-j .j-order-disclosure[open] > summary i {transform:rotate(90deg)}
+.hope-j .j-order-status:has(.j-order-disclosure[open]) {flex-wrap:wrap}
+.hope-j .j-order-disclosure[open] {flex-basis:100%}
+.hope-j .j-order-tools {padding:8px 10px;margin-top:6px;background:#fbefda;border-radius:5px}
+.hope-j .j-order-tools label {display:block;width:100%;font-size:12px}
+.hope-j .j-order-tools .j-order-full-ref {
+  display:block;width:100%;margin-block:4px 0;min-height:34px;padding:4px 7px;
+  border-color:#ceb290;color:var(--wine);background:#fffcf4;user-select:text;
+  font:12px/1.4 var(--digits);
+}
+.hope-j .j-order-tools a {min-height:38px}
+
+.hope-j .j-order-feedback {font-size:12px;color:var(--sienna)}
+@container (max-width:365px) {
+  .hope-j .j-order-disclosure > summary {font-size:13px;gap:3px}
+}
+.hope-j .j-refund-context {font-size:12px;color:var(--sienna);margin-top:6px}
+
+/* Secondary archive operations share the card's heading instead of adding
+   a third row to every closed record. The controls expand inside the card. */
+.hope-j .archive .slip:has(> .j-more) .archive-row {padding-inline-end:27px}
+.hope-j .archive .j-more {margin:0}
+.hope-j .archive .j-more > summary {
+  position:absolute;right:5px;top:0;display:grid;place-items:center;
+  box-sizing:border-box;width:44px;min-height:44px;padding:8px 0 0;line-height:1;list-style:none;
+}
+.hope-j .archive .j-more > summary::-webkit-details-marker {display:none}
+.hope-j .archive .j-more[open] > .row {margin-top:8px}
+.hope-j .archive .j-archive-tools {
+  display:flex;align-items:start;justify-content:center;flex-wrap:wrap;gap:0 14px;margin-top:8px;
+}
+.hope-j .archive .j-archive-tools > .secondary {margin-top:0;min-height:44px}
+.hope-j .archive .j-archive-tools .j-privacy {padding:0}
+.hope-j .archive .j-archive-tools .j-privacy[open] {flex-basis:100%}
+.hope-j .j-archive-tools summary {
+  display:flex;align-items:center;justify-content:center;gap:7px;
+  font-size:14px;min-height:44px;cursor:pointer;list-style:none;
+}
+.hope-j .j-archive-tools summary::-webkit-details-marker {display:none}
+.hope-j .j-archive-tools summary::after {
+  content:'';width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);
+}
+.hope-j .j-archive-menu {display:flex;flex-wrap:wrap;justify-content:center;gap:0 13px}
+.hope-j .j-archive-menu > p:not(:empty) {width:100%;color:var(--ivory);overflow-wrap:anywhere}
+.hope-j .j-archive-menu > p:empty {display:none}
+
+/* The private activation consent is adjacent to the true submit button.
+   Actual deadlines, status/errors, and cancellation remain rendered. */
+.j-stall-activation .actions:has(> #consent:not([hidden])) {padding-top:0!important}
+.j-stall-activation .j-activation-consent {
+  color:#ffeddc;align-items:center;min-height:30px;margin:0;
+}
+.j-stall-activation .j-activation-actions {
+  display:flex;align-items:start;justify-content:center;flex-wrap:wrap;gap:0 14px;margin-top:8px;
+}
+.j-stall-activation .j-activation-actions > .secondary {margin-top:0}
+.j-stall-activation #status:empty {display:none}
+
+/* Keep working period buttons full-height, using the design's smaller
+   outer separator instead of reducing the controls' touch targets. */
+.hope-j .workspace .period {padding-bottom:4.8px}
+.hope-j .workspace .slip .sharecode {margin-top:0;line-height:1.45;gap:12px}
+.hope-j .workspace .j-qr-caption {min-width:0;overflow-wrap:anywhere}
+.hope-j .workspace .j-qr-caption :is(b,span) {display:block}
+
+.hope-j .j-issue-ref {flex:0}
+.hope-j .j-issue-ref > summary {min-height:22.4px;font-size:inherit}
+
+/* The review card uses a 30px inline action. Keep a full 44px pointer hit
+   area without reserving a taller visual row for the native button. */
+.hope-j .archive .slipbottom .j-inline-link {
+  position:relative;min-height:30px;font-weight:500;font-size:14px;color:var(--wine);letter-spacing:inherit;
+}
+.hope-j .archive .slipbottom .j-inline-link::after {
+  content:'';position:absolute;inset:-7px 0;
+}
+/* When the title row has a management control, extend the main action
+   only downwards. Both hit targets fit within the same visual card. */
+.hope-j .archive .slip:has(> .j-more) .slipbottom .j-inline-link::after {inset:0 0 -14px min(0px,calc(100% - 44px))}
+@container (max-width:365px) {
+  .hope-j .archive .slipbottom .j-inline-link {font-size:13px}
+}
+
+.hope-j .purchases .j-order-status {align-items:center}
+.hope-j .purchases .j-order-disclosure > summary {min-height:22px;font-size:inherit}
+.hope-j .purchases .j-purchase-detail {
+  position:relative;min-height:30px;font-weight:500;font-size:14px;color:var(--wine);letter-spacing:inherit;
+}
+.hope-j .purchases .j-purchase-detail::after {content:'';position:absolute;inset:-7px 0}
+@container (max-width:365px) {
+  .hope-j .purchases .j-purchase-detail {font-size:13px}
+}
+
+/* Keep the reference's two ink-lined rows. The Get button expands its pointer
+   area above/below the visible tag, without colliding with the next row. */
+.hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code) {
+  margin:0;padding:0;border:0;border-radius:3px;min-width:0;min-height:38px;
+  background:transparent;color:var(--wine);text-align:right;
+  font:inherit;font-weight:500;letter-spacing:inherit;
+}
+.hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code)::placeholder {color:var(--wine);opacity:1}
+.hope-j .j-sms-reminder .j-sms-phone {width:min(192px,70%)}
+.hope-j .j-sms-reminder .j-sms-code {width:min(95px,100%);flex:1 1 auto}
+.hope-j .j-sms-reminder .j-code-input {max-width:76%;min-height:41px}
+.hope-j .j-sms-reminder .j-code-input:has(.j-sms-code:not([hidden])) {gap:7px}
+.hope-j .j-sms-reminder .j-code-input > .tag {
+  position:relative;min-height:0;font:500 12px/1.6 var(--body);letter-spacing:inherit;
+}
+.hope-j .j-sms-reminder .j-code-input > .tag::after {
+  content:'';position:absolute;inset:-8.5px 0;
+}
+.hope-j .j-sms-reminder .j-sms-status:empty {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+}
+
+/* The recorded outcomes keep the design's inline checkmark and lined paper,
+   with actual buttons and a resizable, editable private field. */
+.hope-j .j-outcome-form .outcomes > button {
+  display:block;text-align:center;font:inherit;letter-spacing:inherit;
+}
+.hope-j .j-outcome-form .message textarea {
+  display:block;margin:18px 0 0;padding:0;border:0;border-radius:0;
+  width:100%;height:70px;min-height:70px;
+  color:#641e24;font:19px/35px var(--hand);letter-spacing:.35px;
+  background:repeating-linear-gradient(transparent 0 34px,#e0cbb0b8 34px 35px);
+}
+@container (max-width:365px) {
+  .hope-j .j-outcome-form .message textarea {font-size:17px}
+}
+
+/* Customer order details and support retain the original paper spacing,
+   independent of real long IDs, optional notices and secondary actions. */
+.j-screen .j-customer-tools {
+  margin-top:8px;display:flex;justify-content:center;align-items:flex-start;gap:0 14px;flex-wrap:wrap;
+}
+.j-customer-tools > .secondary,.j-case-tools > .secondary {margin-top:0}
+.j-record-id {color:var(--wine);min-width:0;text-align:right}
+.j-record-id > summary,.j-case-ref > summary,.j-case-more > summary,.j-case-context > summary {
+  cursor:pointer;list-style:none;
+}
+.j-record-id > summary::-webkit-details-marker,.j-case-ref > summary::-webkit-details-marker,
+.j-case-more > summary::-webkit-details-marker,.j-case-context > summary::-webkit-details-marker {display:none}
+.j-record-id > summary,.j-case-ref > summary {display:flex;align-items:center;gap:6px;min-height:40px}
+/* Only the disclosure chevron is tiny, not the paper title’s decorative branches. */
+.j-record-id summary > i,.j-case-ref summary > i {width:6px}
+.j-record-line:has(details[open]) {flex-wrap:wrap}
+.j-record-line > details[open] {flex-basis:100%}
+.j-screen .j-case-ref {display:block}
+.j-screen .j-case-ref > summary {display:inline-flex;min-height:0;line-height:inherit}
+.j-screen .j-case-ref[open] .j-order-tools {position:relative;width:100%;text-align:left}
+.j-customer-complaint .outcomes > button {display:block;text-align:center;font:inherit;letter-spacing:inherit}
+.j-customer-complaint .info textarea {
+  display:block;border:0;background:transparent;color:#6b4e42;min-height:49.4px;
+  margin:7px 0 0;padding:0;width:100%;font:13px/1.9 var(--body);letter-spacing:inherit;
+}
+.j-customer-progress #cases:not([hidden]):has(> .j-case-item:only-child),
+.j-customer-progress #cases:not([hidden]) > .j-case-item:only-child {display:contents}
+.j-customer-progress #cases > .j-case-item .events {margin-bottom:3px}
+.j-customer-progress .j-case-context {overflow-wrap:anywhere}
+.j-case-context > summary::after,.j-case-more > summary::after {
+  content:'';display:inline-block;width:5px;height:5px;margin:0 0 2px 6px;
+  border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);
+}
+.j-case-more {color:var(--ivory);font:14px/1.6 var(--body)}
+.j-case-more[open] {flex-basis:100%}
+.j-case-more > summary {min-height:44px;display:flex;align-items:center;justify-content:center}
+.j-case-tools {display:flex;align-items:center;justify-content:center;gap:0 14px;flex-wrap:wrap}
+.j-case-tools button {min-height:44px}
+.j-screen:is(.j-customer-complaint,.j-customer-progress) #notice:empty {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+}
+.j-case-ref > summary .ornament {font:inherit}
+
+/* Preserve real receipt IDs, timestamps and previous entries without
+   rendering a duplicate tile for a single public operations update. */
+.j-case-context > summary {display:inline-flex;align-items:center;gap:6px}
+.j-case-context > summary i {width:6px}
+.j-case-context > summary::after {content:none}
+.j-case-event-source {color:#6b4e42;font:12px/1.6 var(--body)}
+.j-case-event-source:not([open]) {
+  position:absolute;right:10px;top:9px;
+}
+.j-case-event-source > summary {
+  cursor:pointer;list-style:none;
+}
+.j-case-event-source > summary::-webkit-details-marker {display:none}
+.j-case-event-source:not([open]) > summary {
+  width:28px;height:28px;position:relative;font-size:0;display:grid;place-items:center;
+}
+/* The accessible text must not become a second implicit grid row and move
+   the visible mark below the centre of its touch target. */
+.j-customer-progress .j-case-event-source:not([open]) > summary::before {
+  content:'';position:absolute;inset:-8px;
+}
+.j-case-event-source:not([open]) > summary::after {
+  content:'⋯';position:absolute;inset:0;display:grid;place-items:center;font:16px/1 var(--body);
+}
+.j-case-event-source[open] > summary {margin-top:7px}
+.j-case-history {color:#6b4e42;text-align:left}
+.j-case-history summary {cursor:pointer;min-height:44px;line-height:44px}
+
+/* Centre the principal after-sales action like the review card, without
+   letting the genuine progress link push it off-centre or lose focus. */
+@container (min-width:320px) {
+  .j-customer-order .j-order-secondary:has(.j-open-complaint):has(.j-open-progress) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+    gap:0;
+  }
+  .j-order-secondary:has(.j-open-complaint) .j-open-complaint {grid-column:2}
+  .j-order-secondary:has(.j-open-complaint) .j-open-progress {grid-column:3;justify-self:end;min-height:44px}
+}
+@container (max-width:365px) {
+  /* Use the narrow card's paired order caption, while the unabridged real ID
+     still opens as ordinary, selectable text in the same control. */
+  .j-customer-complaint .j-case-compact-no {display:block}
+}
+
+/* Preserve comfortable editing without the browser grip on supported WebViews:
+   longer reflections grow the paper naturally. Older WebViews still resize. */
+@supports (field-sizing:content) {
+  .hope-j .j-outcome-form .message textarea {
+    field-sizing:content;height:auto;min-height:70px;resize:none;
+  }
+}
+
+/* A block flow avoids an extra inline baseline below the complaint label.
+   The full order-number disclosure still has the same visible trigger. */
+.j-customer-complaint .j-case-ref > summary {display:flex;width:fit-content;margin-inline:auto}
+
+/* Keep the original buyer statement reachable after an official review
+   update. Only the already acknowledged history row uses the order caption. */
+.j-customer-progress #cases > .j-case-item .events:has(> .info > .j-case-original) {margin-bottom:0}
+.j-case-original summary {
+  display:flex;align-items:center;gap:6px;list-style:none;cursor:pointer;
+  margin-top:7px;font-size:13px;line-height:1.9;color:#6b4e42;position:relative;
+}
+.j-case-original summary::-webkit-details-marker {display:none}
+.j-case-original summary i {width:6px}
+.j-case-original[open] summary i {transform:rotate(90deg)}
+.j-case-original summary::before {content:'';position:absolute;inset:-8px -6px}
+.j-case-original > p {overflow-wrap:anywhere;white-space:pre-wrap}
+
+/* Retain the reference's centred "我的订单" while the real refresh/new-case
+   disclosure uses the available space at the right. Open or narrow forms
+   can wrap the native controls freely. */
+@container (min-width:320px) {
+  .j-customer-progress .j-customer-tools:has(> .j-case-more:not([open])) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0;
+  }
+  .j-customer-progress .j-customer-tools:has(> .j-case-more:not([open])) > .secondary {grid-column:2}
+  .j-customer-progress .j-customer-tools > .j-case-more:not([open]) {
+    grid-column:3;justify-self:end;text-align:right;
+  }
+}
+
+/* Keep the original archive shortcut centered. The real privacy disclosure
+   stays independently named, operable and able to expand below the row. */
+@container (min-width:320px) {
+  .hope-j .archive .j-archive-tools:has(> .secondary):has(> .j-privacy:not([open])) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0;
+  }
+  .hope-j .archive .j-archive-tools:has(> .j-privacy:not([open])) > .secondary {grid-column:2}
+  .hope-j .archive .j-archive-tools:has(> .secondary) > .j-privacy:not([open]) {grid-column:3;justify-self:end}
+}
+@container (min-width:320px) and (max-width:365px) {
+  .hope-j .archive .j-archive-tools:has(> .secondary) > .j-privacy:not([open]) > summary {
+    font-size:12px;gap:5px;
+  }
+}
+
+/* Keep real verification feedback beside its fields. A short success
+   message uses at most one line, capped by the paper's 16px minimum gap.
+   Wrapped text, larger fonts and non-success feedback stay in flow. */
+.hope-j .j-sms-reminder .fieldline + .j-sms-code-block {margin-top:-14px}
+.hope-j .j-sms-reminder .j-sms-code-block .j-sms-status {
+  font-size:12px;line-height:1.3333;color:var(--sienna);overflow-wrap:anywhere;
+}
+@supports (margin-bottom:1lh) {
+  @container (min-width:320px) {
+    .hope-j .j-sms-reminder .j-sms-status[data-sms-fit] {margin-block-end:max(-1lh,-16px)}
+  }
+}
+
+/* The header shortcut opens only after a tap, with the real eligible receipts. */
+.hope-j .purchases .j-support-picker[hidden] {display:none}
+.hope-j .purchases .j-support-receipt {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;
+  gap:3px 8px;padding:8px 0;min-height:44px;text-align:left;color:var(--wine);
+}
+.hope-j .purchases .j-support-receipt + .j-support-receipt {border-top:1px dashed #c29366}
+.hope-j .purchases .j-support-receipt span {grid-column:1;overflow-wrap:anywhere}
+.hope-j .purchases .j-support-receipt i {grid-column:2;grid-row:1 / span 2;align-self:center}
+.hope-j .purchases .j-support-receipt strong {font:600 14px/1.6 var(--body)}
+
+/* The complaint sheet stays lined up for short messages and grows to show
+   a long description without a nested scroller. Old engines keep resize. */
+@supports (field-sizing:content) {
+  .j-customer-complaint .info textarea {field-sizing:content;resize:none}
+}

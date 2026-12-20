@@ -16,10 +16,14 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    if(bridgeOnly)await p.route('**/api/hope/session',async route=>{
      const resp=await route.fetch();await route.fulfill({json:{...await resp.json(),mock:false}});
    });
-   await p.goto(origin+'/h5?mock_openid='+who);await p.locator('nav [data-nav=checkout]').tap();
+   await p.goto(origin+'/h5?mock_openid='+who);await p.locator('#view-home [data-j-page]').waitFor();await navigate(p,'checkout');
    await p.locator('#tier-list button').first().waitFor();return p;
  }
- const pay=async p=>{await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
+ async function navigate(p,area){
+   const menu=p.locator('#j-navigation');if(!await menu.evaluate(d=>d.open))await menu.locator('summary').tap();
+   await menu.locator('nav [data-nav="'+area+'"]').tap();
+ }
+ const pay=async p=>{if(await p.locator('#j-front').isVisible())await p.locator('#j-confirm:enabled').tap();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
  const action=(p,name)=>p.getByRole('button',{name,exact:true});
  const finished=p=>p.waitForFunction(()=>!document.querySelector('#checkout-controls').disabled);
  try{
@@ -110,7 +114,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    });
    await pay(positive);await finished(positive);
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
-   await positive.locator('#pay-result').getByText(/支付结果正在确认/).waitFor();
+   await positive.locator('#pay-result').getByText(/正在确认这笔付款|支付结果正在确认/).first().waitFor();
    // Slow response exhausts the server budget even though the handset is a year behind.
    const spent=await enter('test-spent-budget',true,-365*day);
    await spent.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};});
@@ -127,7 +131,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      document.addEventListener=(name,...args)=>{if(name==='WeixinJSBridgeReady')window.waitingBridge=true;return orig(name,...args);};
    });
    await pay(late);await late.waitForFunction(()=>window.waitingBridge);
-   await late.locator('nav [data-nav=home]').tap();await late.locator('#view-home').waitFor();
+   await navigate(late,'home');await late.locator('#view-home').waitFor();
    await late.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};document.dispatchEvent(new Event('WeixinJSBridgeReady'));});
    await finished(late);assert.equal(await late.evaluate(()=>window.bridgeCalls),0);
    assert.deepEqual(errors,[]);

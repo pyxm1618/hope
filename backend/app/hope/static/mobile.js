@@ -4,7 +4,7 @@
 window.HopeMobile = (() => {
   const $ = id => document.getElementById(id);
   const titles = {checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
-    sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封'};
+    sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封',giftletter:'读礼物'};
   const entries = new Map();
   let next=0, current=null, restoring=null, cancelSheet=null, serial=0, forgotten=false;
   const controls=new WeakSet();
@@ -13,12 +13,24 @@ window.HopeMobile = (() => {
   // Older embedded WebViews may not implement native <dialog>. Keep the same
   // labelled controls and explicit cancel; do not fall back to blocking prompts.
   let priorFocus=null, overlay=null;
+  const fallbackRegions='#page-views,#j-navigation,.topbar,#page-feedback';
+  const fallbackState=new WeakMap();
   function openDialog(d){
     priorFocus=document.activeElement;overlay=d;
     if(typeof d.showModal==='function'){if(!d.open)d.showModal();return;}
+    const regions=[...document.querySelectorAll(fallbackRegions)];
+    const containingRegion=regions.find(region=>region.contains(d));
+    let home=null;
+    if(containingRegion){
+      // A fallback modal inside an inert page cannot receive focus or pointer events.
+      // Suspend it beside that page until close, then restore its original position.
+      home=document.createComment('fallback dialog');
+      d.before(home);containingRegion.after(d);
+    }
+    fallbackState.set(d,{home,regions:regions.map(region=>[region,region.inert])});
     d.classList.add('fallback-sheet');d.setAttribute('open','');d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');
     document.body.classList.add('has-fallback-sheet');
-    for(const region of document.querySelectorAll('#page-views,.topbar,#page-feedback'))region.inert=true;
+    for(const region of regions)region.inert=true;
     (d.querySelector('input,textarea,button')||d).focus();
   }
   function closeDialog(d){
@@ -26,7 +38,11 @@ window.HopeMobile = (() => {
     if(typeof d.close==='function')d.close();else d.removeAttribute('open');
     if(d.classList.contains('fallback-sheet')){
       d.classList.remove('fallback-sheet');document.body.classList.remove('has-fallback-sheet');
-      for(const region of document.querySelectorAll('#page-views,.topbar,#page-feedback'))region.inert=false;
+      const state=fallbackState.get(d);
+      if(state){
+        for(const [region,wasInert] of state.regions)region.inert=wasInert;
+        state.home?.replaceWith(d);fallbackState.delete(d);
+      }
     }
     if(overlay===d){overlay=null;if(priorFocus?.isConnected)priorFocus.focus({preventScroll:true});priorFocus=null;}
   }
@@ -61,7 +77,7 @@ window.HopeMobile = (() => {
     $('screen-title').textContent=titles[name]||'HOPE';
     document.title=(titles[name]||'愿望')+' · HOPE';
     for(const el of document.querySelectorAll('nav [data-nav]')){
-      const selected=el.dataset.nav===(['studio','sent','unlock'].includes(name)?'home':name);
+      const selected=el.dataset.nav===(['studio','sent','unlock','giftletter'].includes(name)?'home':name);
       if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
     }
     $('page-retry').onclick=retry;
@@ -88,17 +104,22 @@ window.HopeMobile = (() => {
   }
   function wait(label){$('page-wait').textContent=label;$('page-wait').hidden=!label;}
   // Native modal semantics keep keyboard focus inside and offer cancel via Escape/back.
-  function form(title, fields=[], submit='确认', note='') {
+  function form(title, fields=[], submit='确认', note='', commit=null) {
     closeSheet();
     const dlg=$('input-sheet'), form=$('sheet-form'), box=$('sheet-fields');
-    $('sheet-title').textContent=title; $('sheet-note').textContent=note;
-    $('sheet-submit').textContent=submit;
+    const noteEl=$('sheet-note'), submitEl=$('sheet-submit'), cancelEl=$('sheet-cancel');
+    $('sheet-title').textContent=title; noteEl.textContent=note;
+    submitEl.textContent=submit;
+    if(commit)noteEl.setAttribute('role','status');
     box.replaceChildren();
     const nodes=fields.map(f=>{
       const label=document.createElement('label'); label.className='field'; label.textContent=f.label;
-      const el=document.createElement(f.long?'textarea':'input');
-      if(!f.long)el.type=f.type||'text';
-      else el.rows=3;
+      const el=document.createElement(f.options?'select':f.long?'textarea':'input');
+      if(f.options){
+        el.add(new Option('请选择',''));
+        for(const {label,value} of f.options)el.add(new Option(label,value));
+      }else if(f.long)el.rows=3;
+      else el.type=f.type||'text';
       el.required=!!f.required; el.maxLength=f.max||80;
       el.value=f.value||''; el.autocomplete=f.autocomplete||'off';
       if(f.mode)el.inputMode=f.mode;
@@ -107,20 +128,38 @@ window.HopeMobile = (() => {
     });
     const generation=serial;
     return new Promise(resolve=>{
-      let finished=false;
+      let finished=false, pending=false;
       function finish(result){
         if(finished)return;
         finished=true;cancelSheet=null;
         form.onsubmit=null;dlg.oncancel=null;
-        $('sheet-cancel').onclick=null;
+        cancelEl.onclick=null;
+        submitEl.disabled=cancelEl.disabled=false;
+        form.removeAttribute('aria-busy');noteEl.removeAttribute('role');
         closeDialog(dlg);
         box.replaceChildren();$('sheet-note').textContent='';$('sheet-title').textContent='';
         resolve(generation===serial?result:null);
       }
       cancelSheet=()=>finish(null);
-      $('sheet-cancel').onclick=cancelSheet;
-      dlg.oncancel=e=>{e.preventDefault();finish(null);};
-      form.onsubmit=e=>{e.preventDefault();if(form.reportValidity())finish(nodes.map(n=>n.value.trim()));};
+      cancelEl.onclick=()=>{if(!pending)finish(null);};
+      dlg.oncancel=e=>{e.preventDefault();if(!pending)finish(null);};
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        if(pending||!form.reportValidity())return;
+        const values=nodes.map(n=>n.value.trim());
+        if(!commit){finish(values);return;}
+        pending=true;
+        // Keep the privacy confirmation visible while the selected-recipient
+        // share is committing; do not present a dismissal as a cancellation.
+        submitEl.disabled=cancelEl.disabled=true;
+        noteEl.textContent='正在提交，正在等待确认。';
+        try{await commit(values);finish(values);}
+        catch(err){
+          if(finished)return;
+          noteEl.textContent=err.message||'未收到确认，请重试。';
+          pending=false;submitEl.disabled=cancelEl.disabled=false;submitEl.focus();
+        }
+      };
       openDialog(dlg);
       (nodes[0]||$('sheet-cancel')).focus();
     });

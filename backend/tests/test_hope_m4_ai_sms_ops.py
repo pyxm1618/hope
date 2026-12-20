@@ -122,12 +122,12 @@ def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
             ai.submit_turn(user_id=user["id"], seat_id=seat_id, request_id="req_late", user_input="补充一句")
         assert e_late.value.status_code == 409
 
-        # Next year unlock: first open returns ONLY the original question (no old answer/wish yet!)
+        # Before the user's choice, only the original question and display metadata are readable.
         clock.set(datetime(2027, 12, 24, 0, 0, 0, tzinfo=BJ_TZ))
         step1 = open_my_wish(pg, cipher, clock, user_id=user["id"], sealed_wish_id=sealed["sealed_wish_id"])
         assert step1["stage"] == "REVISIT_QUESTION"
-        assert "final_wish" not in step1
-        assert "revisit_old_answer" not in step1
+        assert set(step1) == {"stage", "sealed_wish_id", "sealed_at", "unlock_date", "revisit_question"}
+        assert datetime.fromisoformat(step1["sealed_at"]).astimezone(BJ_TZ).date().isoformat() == "2026-12-24"
         assert step1["revisit_question"]
 
         # Answer revisit question -> reveals side-by-side comparison + analysis + wish!

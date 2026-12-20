@@ -4,7 +4,7 @@
   const api = (...args) => window.HopeAdmin.api(...args);
   const status = msg => { get('codes-status').textContent = msg; };
   const clear = () => { get('codes-private').value = ''; get('codes-secret').hidden = true; };
-  let offset=0, epoch=0, requestId=null, count=0;
+  let offset=0, epoch=0, requestId=null, count=0, selected=null;
   function button(title, callback) {
     const b = document.createElement('button');
     b.type='button'; b.textContent=title;
@@ -16,19 +16,34 @@
     const {items}=await api('/api/hope/admin/codes?limit=30&offset='+offset);
     if(e!==epoch || !window.HopeAdmin.isSignedIn()) return;
     count=items.length;
-    get('codes-list').replaceChildren(...items.map(r=>{
-      const row=document.createElement('div'); row.className='subcard';
-      const p=document.createElement('p');
+    const table=document.createElement('table'), head=document.createElement('thead'), header=document.createElement('tr'), body=document.createElement('tbody');
+    for(const label of ['编号','交付对象','位置与备注','绑定','状态','操作']){
+      const h=document.createElement('th');h.scope='col';h.textContent=label;header.append(h);
+    }
+    head.append(header);table.append(head,body);
+    // The selected code's current version alone feeds the mutation controls.
+    // Selecting a different row clears any private invite text from the page.
+    if(!items.some(r=>r.code===selected)){selected=items[0]?.code??null;clear();}
+    let showSelected=()=>{};
+    const rowSelectors=[];
+    body.replaceChildren(...items.map(r=>{
+      const tr=document.createElement('tr'), row=document.createElement('td');
+      const binding=document.createDocumentFragment(), printing=document.createDocumentFragment();
       const display = value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
-      p.textContent=[r.label,r.code,r.delivery_name,r.delivered_at?'实际交付 '+display(r.delivered_at):'未交付',
-        r.bound_at?'历史绑定 '+display(r.bound_at):'未绑定',r.status,
-        r.available?'可推广':(r.paused_at?'已暂停':'不可推广')].filter(Boolean).join(' · ');
-      row.append(p);
+      for(const value of [[r.label,r.code].filter(Boolean).join(' · '),r.delivery_name||'—',r.delivery_note||'—',
+        r.bound_at?'历史绑定 '+display(r.bound_at):'未绑定']){
+        const td=document.createElement('td');td.textContent=value;tr.append(td);
+      }
+      const state=document.createElement('td'), badge=document.createElement('span');
+      badge.className='obadge '+(r.available?'':r.delivered_at?'pending':'paused');
+      badge.textContent=r.available?'可推广':r.status==='DISABLED'?'已作废':r.paused_at?'已暂停':r.delivered_at?'已交付':'未交付';
+      if(r.delivered_at)state.title='实际交付 '+display(r.delivered_at);
+      state.append(badge);tr.append(state,row);
       const path='/api/hope/admin/codes/'+encodeURIComponent(r.code);
       const change=async (action,data={})=>{
         clear(); const owner=epoch;
         const out=await api(path+'/'+action,'POST',{...data,version:r.version});
-        if(owner!==epoch || !window.HopeAdmin.isSignedIn()) return;
+        if(owner!==epoch || r.code!==selected || !window.HopeAdmin.isSignedIn()) return;
         if(out.private_activation_url){get('codes-private').value=out.private_activation_url;get('codes-secret').hidden=false;}
         status(out.state ? '核对结果：'+out.state : '已记录操作');
         await load();
@@ -36,13 +51,13 @@
       if(r.batch_id){
         const print=document.createElement('a');
         print.href='/api/hope/admin/codes/batch/'+r.batch_id+'/print';
-        print.textContent='下载本批公开码'; row.append(print);
+        print.textContent='下载本批公开码'; printing.append(print);
         const single=document.createElement('a');
         single.href='/api/hope/admin/codes/'+encodeURIComponent(r.code)+'/print.png';
-        single.textContent='单张查看／打印'; single.target='_blank'; single.rel='noopener'; row.append(single);
+        single.textContent='单张查看／打印'; single.target='_blank'; single.rel='noopener'; printing.append(single);
       }
       if(r.status==='UNBOUND'&&!r.paused_at){
-        row.append(button('登记／更正交付',async()=>{
+        binding.append(button('登记／更正交付',async()=>{
           const name=prompt('实际接收人称呼：',r.delivery_name||'');
           if(!name)return;
           const note=prompt('摊位备注：',r.delivery_note||''); if(note===null)return;
@@ -50,7 +65,7 @@
             r.delivered_at || new Date().toISOString());
           if(delivered_at)await change('deliver',{name,note,delivered_at,reason:r.delivered_at?'运营更正':'实际交付'});
         }));
-        if(r.delivered_at)row.append(button('签发／重发私密邀请',()=>change('invite')),
+        if(r.delivered_at)binding.append(button('签发／重发私密邀请',()=>change('invite')),
           button('输入核对码',async()=>{
             const short_code=prompt('摊主本人提供的核对码：'); if(!short_code)return;
             const evidence=prompt('线下身份及收款核验凭证编号（不要填写证件或手机号）：'); if(!evidence)return;
@@ -58,18 +73,52 @@
           }));
       }
       if(r.status!=='DISABLED'){
-        if(r.paused_at)row.append(button('恢复',async()=>{
+        if(r.paused_at)binding.append(button('恢复',async()=>{
           const reason=prompt('运营复核凭证编号：'); if(reason)await change('resume',{reason});
         }));
-        if(!r.paused_at)row.append(button('暂停',async()=>{
+        if(!r.paused_at)binding.append(button('暂停',async()=>{
           const reason=prompt('暂停原因：'); if(reason)await change('pause',{reason});
         }));
-        row.append(button('永久作废',async()=>{
+        binding.append(button('永久作废',async()=>{
           const reason=prompt('作废原因：'); if(reason&&confirm('该编号永不复用，确认作废？'))await change('revoke',{reason});
         }));
       }
-      return row;
+      function displayCode(){
+        get('codes-selected').textContent=[r.label,r.code,r.delivery_name,badge.textContent].filter(Boolean).join(' · ');
+        // Move controls instead of cloning so they retain the correct version
+        // and confirmation behavior even when several rows were selected.
+        for(const [id,group] of [['codes-bind-actions',binding],['codes-print-actions',printing]]){
+          const target=get(id);
+          target.replaceChildren(group);
+        }
+      }
+      const select=document.createElement('button');
+      select.type='button';select.textContent='选择此码';select.setAttribute('aria-label','选择推广码 '+r.code);
+      select.setAttribute('aria-pressed',String(r.code===selected));
+      select.onclick=()=>{
+        if(r.code===selected)return;
+        clear();
+        for(const [previous,bind,files] of rowSelectors){
+          if(previous.getAttribute('aria-pressed')==='true'){
+            bind.append(...get('codes-bind-actions').childNodes);
+            files.append(...get('codes-print-actions').childNodes);
+          }
+          previous.setAttribute('aria-pressed','false');
+        }
+        selected=r.code;select.setAttribute('aria-pressed','true');displayCode();
+      };
+      rowSelectors.push([select,binding,printing]);row.append(select);
+      if(r.code===selected)showSelected=displayCode;
+      return tr;
     }));
+    get('codes-list').replaceChildren(table);
+    if(count)showSelected();
+    else {
+      status('当前页没有推广码。');
+      get('codes-selected').textContent='请先选中一张码。';
+      get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
+    }
+    get('codes-prev').disabled=offset===0;get('codes-next').disabled=count!==30;
   }
   const refresh=()=>load().catch(e=>status(e.message));
   get('codes-hide-secret').onclick=clear;
@@ -88,7 +137,11 @@
   };
   document.addEventListener('hope:admin-session', e=>{
     if(e.detail.signedIn)refresh();
-    else {epoch++;offset=0;count=0;requestId=null;clear();get('codes-create').reset();get('codes-list').replaceChildren();status('');}
+    else {
+      epoch++; offset=0; selected=null; count=0; requestId=null; clear();get('codes-create').reset();get('codes-list').replaceChildren();status('');
+      get('codes-selected').textContent='请先选中一张码。';
+      get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
+    }
   });
   if(window.HopeAdmin?.isSignedIn())refresh();
 })();

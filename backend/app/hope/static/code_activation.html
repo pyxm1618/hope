@@ -1,5 +1,36 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>摊主私密激活</title><link rel="stylesheet" href="/h5/static/styles.css"></head>
-<body class="mobile-flow"><main class="card"><h1>摊主私密激活</h1><p>顾客通过指定推广码直接购买，合资格订单每笔固定 ¥3。须经项目方核验和微信确认后才能推广。</p>
-<a id="signin" hidden href="/h5/activate/login">使用自己的微信授权</a>
-<p id="stall"></p><label><input type="checkbox" id="agree">我同意将自己的微信账户用于该码的分账登记</label><button id="apply" disabled>申请并查看核对码</button>
-<p id="status" role="status"></p><button type="button" id="retry" hidden>刷新申请状态</button><a href="/vendor">完成后前往摊主工作台</a></main><script defer src="/h5/static/code_activation.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><title>摊主私密激活 · HOPE</title>
+<link rel="stylesheet" href="/h5/static/j/velvet-j.css">
+<link rel="stylesheet" href="/h5/static/j/suite.css">
+<link rel="stylesheet" href="/h5/static/j-mine.css">
+<script defer src="/h5/static/j/icons.js"></script>
+<script defer src="/h5/static/code_activation.js"></script>
+</head>
+<body class="j-standalone"><main class="j-standalone-main">
+<article class="j-screen additional vendor records j-stall-activation" data-j-page="33">
+  <header class="bar"><a class="back" href="/vendor"><i data-icon="back"></i>返回</a><h2>核对摊位</h2><span>激活邀请</span></header>
+  <div class="paper">
+    <div class="ornament">摊主私密邀请</div>
+    <h3 id="stall-name">核对摊位信息</h3>
+    <p id="stall" class="explain"></p>
+    <div class="fieldline"><span>每笔合资格直接新购</span><b>固定 ¥3</b></div>
+    <div class="fieldline"><span>接收方式</span><b>本人的微信收款账户</b></div>
+    <div class="info"><b>确认后，向工作人员出示核对码</b><p>请核对收款微信。核验通过前不能推广。不要把核对码印到海报上。</p>
+      <p id="activation-expiry" hidden></p></div>
+    <p class="explain">自购、分享、领取、以后再许均不计佣。</p>
+    <p id="status" class="j-status" role="status"></p>
+  </div>
+  <footer class="actions">
+    <label class="consent j-activation-consent" id="consent" hidden><input type="checkbox" id="agree">我同意用本微信登记该码分账</label>
+    <a id="signin" class="primary" hidden href="/h5/activate/login">使用自己的微信授权<i data-icon="arrow"></i></a>
+    <button id="apply" class="primary" disabled hidden>同意规则，出示核对码</button>
+    <div class="j-activation-actions">
+      <button type="button" id="retry" class="secondary" hidden>刷新申请状态</button>
+      <a id="activation-back" class="secondary" href="/vendor">信息有误，暂不绑定<i data-icon="right"></i></a>
+    </div>
+  </footer>
+</article>
+</main></body></html>

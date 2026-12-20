@@ -38,12 +38,12 @@ test('wish studio isolates late operations across navigation by seat', async () 
   get('draft-text').value='edit A';
   const saveA=get('btn-save-draft').onclick();
   get('ai-input').value='AI input A';
-  const aiA=get('btn-ai-send').onclick();
   const sealA=get('btn-confirm-seal').onclick();
   await tick();
   assert.equal(requests.at(-1).body.expected_draft_version,11);
   assert.equal(requests.at(-1).body.final_wish_override,'edit A');
   assert.match(dialogs.at(-1),/2027-12-24/);
+  const aiA=get('btn-ai-send').onclick();
   nav.onclick(); await tick(); await open(22);
   get('draft-text').value='edit B';
   get('ai-input').value='AI input B';

@@ -19,6 +19,14 @@ from urllib.request import build_opener, ProxyHandler
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy/compose.staging.yaml"
 LONG_RUNNING = {"db", "api", "worker", "bills-local", "alerts-local", "relay"}
+# Browser smoke prints one fixed phase on failure. Forward exact known lines
+# only; never forward exceptions, request data, provider output or other logs.
+BROWSER_FAILURE_LINES = frozenset(
+    f"Synthetic H5 failed during: {phase}" for phase in (
+        "validate sandbox", "open H5", "select six-seat package", "confirm quote and pay",
+        "confirm mock order twice", "verify consumer order and browser isolation", "write and restore original words in J studio",
+    )
+)
 STAGE_APP_ROLES = (LONG_RUNNING - {"db", "relay"}) | {"migrate"}
 SECRET_FILES = {
     "db_password": "HOPE_STAGING_DB_PASSWORD_FILE",
@@ -47,8 +55,8 @@ def need(ok: bool, message: str) -> None:
         raise SmokeError(message)
 
 
-def command(args, label, *, env, limit=30) -> str:
-    # Logs/inspect payloads are intentionally never forwarded to CI. Errors contain only stage labels.
+def command(args, label, *, env, limit=30, safe_failure_lines=()) -> str:
+    # Raw logs/inspect payloads are intentionally never forwarded to CI.
     try:
         result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, env=env,
                                 check=False, timeout=limit)
@@ -56,7 +64,10 @@ def command(args, label, *, env, limit=30) -> str:
         raise SmokeError(f"{label}: timed out") from None
     except OSError:
         raise SmokeError(f"{label}: program could not be started") from None
-    need(result.returncode == 0, f"{label}: exit {result.returncode}")
+    if result.returncode:
+        line = result.stderr.strip()
+        detail = f" ({line})" if line in safe_failure_lines else ""
+        raise SmokeError(f"{label}: exit {result.returncode}{detail}")
     return result.stdout
 
 
@@ -245,7 +256,7 @@ def smoke() -> None:
             command(compose + ["exec", "-T", "api", "python", "-m", "app.hope.staging", "smoke"],
                     "synthetic API and admin smoke", env=env, limit=40)
             command(["node", str(ROOT / "deploy/staging-browser-smoke.cjs")], "isolated H5 browser smoke",
-                    env={**env, "HOPE_BROWSER_ORIGIN": origin}, limit=85)
+                    env={**env, "HOPE_BROWSER_ORIGIN": origin}, limit=85, safe_failure_lines=BROWSER_FAILURE_LINES)
             totals = command(compose + ["exec", "-T", "db", "sh", "-ec", PSQL, "sh", SQL],
                              "assert synthetic database counts", env=env).strip()
             need(totals == "2|2|2|2|8|0", "Expected two paid orders, two entitlements, eight seats and no split intent")

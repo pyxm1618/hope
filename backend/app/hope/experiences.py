@@ -94,11 +94,14 @@ def list_sent_seats(
             """
             SELECT id, seat_index, role, mode, status, holder_user_id, holder_display_name,
                    buyer_private_memo_encrypted, version, claimed_at
+                   , EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=seats.experience_id
+                             AND n.sender_user_id=%s AND n.recipient_user_id=seats.holder_user_id
+                             AND n.status='BOUND') AS sent_own_note
             FROM seats
             WHERE experience_id = %s AND role = 'COMPANION'
             ORDER BY seat_index ASC
             """,
-            (experience_id,),
+            (buyer_user_id, experience_id),
         ).fetchall()
 
         items: list[dict[str, Any]] = []
@@ -109,7 +112,9 @@ def list_sent_seats(
 
             active_invite = conn.execute(
                 """
-                SELECT id, token, recipient_label, sender_display_name, status, created_at
+                SELECT id, token, recipient_label, sender_display_name, status, created_at,
+                       EXISTS (SELECT 1 FROM sealed_notes n WHERE n.attached_invite_id=seat_invites.id
+                               AND n.status='PENDING_CLAIM') AS note_attached
                 FROM seat_invites
                 WHERE seat_id = %s AND status = 'ACTIVE'
                 ORDER BY id DESC LIMIT 1
@@ -176,6 +181,9 @@ def list_sent_seats(
                     "is_used": used,
                     "write_window_ended": write_ended,
                     "unlock_date": exp["unlock_date"].isoformat(),
+                    # Only the buyer's own delivery metadata; no note bodies, writing progress or contact data.
+                    "invite_has_note": bool(active_invite and active_invite["note_attached"]),
+                    "sent_own_note": bool(s["sent_own_note"]),
                     "active_invite_token": active_invite["token"] if (active_invite and not write_ended) else None,
                     "gift": (
                         {
@@ -950,6 +958,15 @@ def confirm_gift_claim(
 # ---------------- 5. Wish Draft, Voluntary Share Sentence & Responses ----------------
 
 
+def guide_turn_role(cipher: FieldCipher, seat_id: int, row: dict[str, Any]) -> str:
+    if row["role"] == "USER_ANSWER" and row["metadata_encrypted"]:
+        meta = cipher.decrypt_json(row["metadata_encrypted"], default={},
+                                   aad=f"ai_turns:{seat_id}:{row['request_id']}:meta")
+        if meta.get("editor_feedback") is True:
+            return "USER_FEEDBACK"
+    return row["role"]
+
+
 def answered_pairs(turns: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
     """Only a reply immediately following an actual question can be replayed next year."""
     return [
@@ -967,6 +984,7 @@ def get_or_init_draft(
     *,
     user_id: int,
     seat_id: int,
+    guide_day_budget: int | None = None,
 ) -> dict[str, Any]:
     """
     Fix B09: Consistent locked snapshot on seat -> check sealed_wishes AND draft.status == 'SEALED'
@@ -1051,6 +1069,11 @@ def get_or_init_draft(
         last_turn = conn.execute("SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no DESC LIMIT 1", (seat_id,)).fetchone()
         pending = None
         budget = conn.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+        daily = None if guide_day_budget is None else conn.execute(
+            "SELECT attempts FROM ai_daily_budgets WHERE budget_date = %s",
+            (now.astimezone(BJ_TZ).date(),),
+        ).fetchone()
+        runtime_available = guide_day_budget is None or (daily["attempts"] if daily else 0) < guide_day_budget
         # This private picker contains only the writer's own words, never a companion's.
         phrases = conn.execute(
             """SELECT step_no, content_encrypted FROM ai_turns
@@ -1062,6 +1085,11 @@ def get_or_init_draft(
             pending = {"question": cipher.decrypt_text(last_turn["content_encrypted"], aad=f"ai_turns:{seat_id}:{step}:content"),
                        "options": cipher.decrypt_json(last_turn["options_encrypted"], default=[], aad=f"ai_turns:{seat_id}:{step}:options")}
 
+        history = conn.execute(
+            """SELECT step_no, role, request_id, content_encrypted, metadata_encrypted FROM ai_turns
+               WHERE seat_id = %s AND role IN ('USER_INITIAL', 'USER_ANSWER', 'AI_ASK')
+               ORDER BY step_no DESC LIMIT 8""", (seat_id,),
+        ).fetchall()
         companions = conn.execute(
             """
             SELECT holder_user_id, seat_index, role, holder_display_name
@@ -1087,6 +1115,12 @@ def get_or_init_draft(
             "tone_switch_used": bool(draft["tone_switch_used"]),
             "guide_step": last_turn["step_no"] if last_turn else 0,
             "guide_available": not budget or budget["guide_attempts"] < MAX_GUIDE_ATTEMPTS,
+            "guide_runtime_available": runtime_available,
+            "recent_guide_history": [
+                {"role": guide_turn_role(cipher, seat_id, t), "content": cipher.decrypt_text(
+                    t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")}
+                for t in reversed(history)
+            ],
             "my_phrases": [
                 cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
                 for t in reversed(phrases)
@@ -1247,10 +1281,12 @@ def save_wish_draft(
                 mode = %s,
                 original_input_encrypted = %s,
                 current_wish_encrypted = %s,
+                revisit_question_turn_id = CASE WHEN %s THEN NULL ELSE revisit_question_turn_id END,
+                ai_analysis_encrypted = CASE WHEN %s THEN '' ELSE ai_analysis_encrypted END,
                 updated_at = %s
             WHERE id = %s
             """,
-            (new_version, new_mode, enc_orig, enc_wish, now, draft["id"]),
+            (new_version, new_mode, enc_orig, enc_wish, changed, changed, now, draft["id"]),
         )
         return {
             "seat_id": seat_id,
@@ -1514,16 +1550,18 @@ def confirm_seal_wish(
         qa_history: list[dict[str, Any]] = []
         for t in turns:
             t_text = cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
-            qa_history.append({"id": int(t["id"]), "step_no": int(t["step_no"]), "role": t["role"], "content": t_text})
+            qa_history.append({"id": int(t["id"]), "step_no": int(t["step_no"]), "role": guide_turn_role(cipher, seat_id, t), "content": t_text})
 
         pairs = answered_pairs(qa_history)
         preferred = draft["revisit_question_turn_id"]
         revisit_q, revisit_a = "", ""
-        if pairs:
-            # A writer can seal directly during exploration. A finished suggestion may
-            # explicitly have no relevant question. Never pair a draft with feedback.
+        if pairs and wish_text == cur_saved:
+            # A manual rewrite can change the topic entirely. Do not infer
+            # that the model's previously chosen question still applies.
+            # During exploration, use an actual reply only if it is the exact
+            # text the writer leaves; never pair a draft with feedback.
             if preferred is None and not draft["ai_candidate_encrypted"]:
-                preferred = pairs[-1][0]
+                preferred = next((i for i, _, answer in reversed(pairs) if wish_text == answer.strip()), None)
             for answer_id, question, answer in pairs:
                 if answer_id == preferred:
                     revisit_q, revisit_a = question, answer
@@ -1562,7 +1600,7 @@ def confirm_seal_wish(
         )
 
         orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or wish_text
-        ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis"))
+        ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")) if wish_text == cur_saved else ""
         ai_assisted = draft["mode"] == "AI_GUIDED" and bool(qa_history or ai_analysis)
 
         ticket_no = _gen_ticket_no(now)
@@ -1685,8 +1723,10 @@ def submit_free_blessing(
         previous = conn.execute("""SELECT id FROM free_blessings
             WHERE sealed_wish_id=%s AND author_user_id=%s ORDER BY id LIMIT 1""",
             (sw["id"], author_user_id)).fetchone()
+        receipt = {"unlock_date": sw["unlock_date"].isoformat(),
+                   "remaining_days": remaining_days_to_unlock(sw["unlock_date"], now), "status": "SEALED"}
         if previous:
-            return {"blessing_id": int(previous["id"]), "unlock_date": sw["unlock_date"].isoformat(), "status": "SEALED"}
+            return {"blessing_id": int(previous["id"]), **receipt}
         since = now - timedelta(hours=24)
         recent = conn.execute("""SELECT
             (SELECT count(*) FROM free_blessings WHERE author_user_id=%s AND created_at>%s) AS by_user,
@@ -1719,11 +1759,7 @@ def submit_free_blessing(
             ),
         ).fetchone()
         assert row is not None
-        return {
-            "blessing_id": int(row["id"]),
-            "unlock_date": sw["unlock_date"].isoformat(),
-            "status": "SEALED",
-        }
+        return {"blessing_id": int(row["id"]), **receipt}
 
 
 # ---------------- 8. My Wishes Retrieval, Opening & Outcomes ----------------
@@ -1814,7 +1850,9 @@ def list_my_wishes(
             blessing_count = 0
             if my_seat is not None:
                 my_seal = conn.execute(
-                    "SELECT * FROM sealed_wishes WHERE seat_id = %s AND deleted_by_owner = FALSE",
+                    """SELECT sw.*, EXISTS (SELECT 1 FROM wish_openings wo
+                        WHERE wo.sealed_wish_id=sw.id AND wo.owner_user_id=sw.owner_user_id) AS wish_opened
+                        FROM sealed_wishes sw WHERE sw.seat_id = %s AND NOT sw.deleted_by_owner""",
                     (my_seat["id"],),
                 ).fetchone()
                 if my_seal is not None:
@@ -1873,6 +1911,7 @@ def list_my_wishes(
                 companions_for_notes = [
                     {
                         "user_id": int(c["holder_user_id"]),
+                        "seat_index": int(c["seat_index"]),
                         "display_name": c["holder_display_name"] or ("发起人" if c["role"] == "BUYER" else f"同伴 {c['seat_index']}"),
                     }
                     for c in comp_rows
@@ -1895,6 +1934,7 @@ def list_my_wishes(
                         else ("EDITING" if (my_seat is not None and write_active) else ("EXPIRED" if my_seat is not None else "NONE"))
                     ),
                     "sealed_wish_id": int(my_seal["id"]) if my_seal else None,
+                    "wish_opened": bool(my_seal and my_seal["wish_opened"]),
                     "ticket_no": my_seal["ticket_no"] if my_seal else None,
                     "blessing_card_token": my_seal["blessing_card_token"] if (my_seal and not unlocked) else None,
                     "blessing_count": blessing_count,
@@ -1949,6 +1989,7 @@ def open_my_wish(
                     return {
                         "stage": "REVISIT_QUESTION",
                         "sealed_wish_id": sealed_wish_id,
+                        "sealed_at": sw["sealed_at"].isoformat(),
                         "unlock_date": sw["unlock_date"].isoformat(),
                         "revisit_question": revisit_q,
                     }

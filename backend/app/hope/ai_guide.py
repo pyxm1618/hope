@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from .clock import BJ_TZ, Clock, is_within_write_window
 from .config import KIMI_CN_BASE, MAX_GUIDE_ATTEMPTS, HopeSettings
 from .crypto import FieldCipher
-from .experiences import _draft_aad, answered_pairs, invalidate_active_shares_in_tx
+from .experiences import _draft_aad, answered_pairs, guide_turn_role, invalidate_active_shares_in_tx
 from .pg import PgDatabase
 
 SYSTEM_PROMPT_GUIDE = """你陪一个人写下一句他愿意封存的愿望。只给可推翻的试写，永远不能替人确认。
@@ -151,10 +151,10 @@ class MockAIGuideProvider:
         if self.fail_mode == "bad_json":
             raise AIProviderError("MODEL_BAD_OUTPUT", "模型输出格式无效", retryable=False, prompt_tokens=400, completion_tokens=50)
 
-        user_texts = [t["content"] for t in turns if t["role"] in ("USER_INITIAL", "USER_ANSWER")]
+        user_texts = [t["content"] for t in turns if t["role"] in ("USER_INITIAL", "USER_ANSWER", "USER_FEEDBACK")]
         latest = user_texts[-1] if user_texts else ""
         initial = user_texts[0] if user_texts else ""
-        answer_turn_ids = [answer_id for answer_id, _, _ in answered_pairs(turns)]
+        answer_turn_ids = _guide_answer_ids(turns)
 
         if self.fail_mode == "always_ask":
             return AIProviderResult(
@@ -339,10 +339,11 @@ class KimiAIGuideProvider:
         history = []
         for t in turns:
             role = "assistant" if t["role"].startswith("AI_") else "user"
-            label = {"AI_ASK": "提问", "AI_DRAFT": "试写", "AI_TONE_REWRITE": "改写"}.get(t["role"], "")
+            label = {"AI_ASK": "提问", "AI_DRAFT": "试写", "AI_TONE_REWRITE": "改写", "USER_FEEDBACK": "对试写的纠正：", "EDIT_CONTEXT": "用户当前亲手改过的正文；以此为准："}.get(t["role"], "")
             content = strip_pii(t["content"])[:MAX_HISTORY_TURN_CHARS]
-            history.append({"role": role, "content": f"[turn_id={t['id']}] {label}{content}"})
-        answer_ids = [i for i, _, _ in answered_pairs(turns)]
+            identity = "" if t["role"] == "EDIT_CONTEXT" else f"[turn_id={t['id']}] "
+            history.append({"role": role, "content": identity + label + content})
+        answer_ids = _guide_answer_ids(turns)
         instruction = (
             f"部分历史可能省略。可引用的回答编号 {answer_ids}。"
             f"本话题已提问 {followup_count} 次。"
@@ -367,6 +368,16 @@ class KimiAIGuideProvider:
             {"role": "user", "content": f"原愿望：{strip_pii(wish_text)}\n目标语气：{target_tone}"},
         ]
         return self._call_chat(messages)
+
+
+def _guide_answer_ids(turns: list[dict[str, Any]]) -> list[int]:
+    pairs = [i for i, _, _ in answered_pairs(turns)]
+    if turns and turns[0]["role"] == "EDIT_CONTEXT":
+        # Earlier questions may describe a different subject. On the
+        # manually edited path only a directly answered current question
+        # may be suggested for a future replay; never the revision note.
+        return [pairs[-1]] if pairs and pairs[-1] == turns[-1]["id"] else []
+    return pairs
 
 
 def model_text(value: Any, limit: int) -> str:
@@ -563,6 +574,7 @@ class AIGuideService:
         expected_draft_version: int,
         error_code: str,
         message: str,
+        retryable: bool = False,
         conn: Any = None,
     ) -> dict[str, Any]:
         """
@@ -572,7 +584,7 @@ class AIGuideService:
         """
         now_chk = self.clock.now_utc()
 
-        def _check(c: Any) -> tuple[str, int]:
+        def _check(c: Any) -> tuple[str, int, bool]:
             if c.execute("SELECT 1 FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone():
                 raise HTTPException(409, "愿望已封存，不可再查看原稿或继续 AI 引导")
             dr = c.execute("SELECT status, experience_id, draft_version, current_wish_encrypted FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
@@ -592,18 +604,21 @@ class AIGuideService:
             if dr is None:
                 raise HTTPException(409, "草稿已变更，请重新打开")
             step = c.execute("SELECT COALESCE(MAX(step_no),0) AS n FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["n"]
-            return self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")), step
+            budget = c.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+            available = not budget or budget["guide_attempts"] < MAX_GUIDE_ATTEMPTS
+            return self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")), step, available
 
         if conn is not None:
-            current_wish, step = _check(conn)
+            current_wish, step, available = _check(conn)
         else:
             with self.pg.transaction("api") as c:
-                current_wish, step = _check(c)
+                current_wish, step, available = _check(c)
 
         return {
             "type": "fallback_handwritten",
             "guide_step": step,
-            "guide_available": error_code != "AI_SEAT_BUDGET",
+            "guide_available": available,
+            "retryable": available and retryable,
             "error_code": error_code,
             "message": message,
             "preserved_input": orig_plain,
@@ -621,6 +636,8 @@ class AIGuideService:
         request_id: str,
         user_input: str = "",
         finish_now: bool = False,
+        editor_text: str | None = None,
+        editor_feedback: bool = False,
         observed_step: int | None = None,
         observed_draft_version: int | None = None,
     ) -> dict[str, Any]:
@@ -630,6 +647,8 @@ class AIGuideService:
         user_input = user_input.strip()
         if len(user_input) > 1000:
             raise HTTPException(400, "请把这次的想法写在 1000 字以内")
+        if editor_text is not None and (len(editor_text) > 500 or observed_draft_version is None):
+            raise HTTPException(400, "当前正文不超过 500 字，并需附带草稿版本")
         if not user_input and not finish_now:
             raise HTTPException(400, "请先写一句想法")
 
@@ -674,7 +693,7 @@ class AIGuideService:
                     default={},
                     aad=f"ai_turns:{seat_id}:{ai_req_key}:meta",
                 )
-                return {**meta, "idempotent": True}
+                return {**{k: v for k, v in meta.items() if k != "_saved_editor_version"}, "idempotent": True}
 
             if observed_draft_version is not None and int(draft["draft_version"]) != observed_draft_version:
                 raise HTTPException(409, "草稿已更新，请重新查看最新内容后使用 AI")
@@ -728,15 +747,17 @@ class AIGuideService:
                 is_initial = initial_turn is None
                 u_role = "USER_INITIAL" if is_initial else "USER_ANSWER"
                 enc_u = self.cipher.encrypt_text(user_input, aad=f"ai_turns:{seat_id}:{next_step}:content")
+                mark = self.cipher.encrypt_json({"editor_feedback": True},
+                    aad=f"ai_turns:{seat_id}:{user_req_key}:meta") if editor_feedback else ""
                 conn.execute(
                     """
                     INSERT INTO ai_turns (
                         seat_id, draft_id, step_no, request_id, role,
-                        followup_index, content_encrypted, created_at
+                        followup_index, content_encrypted, metadata_encrypted, created_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (seat_id, draft["id"], next_step, user_req_key, u_role, draft["followup_count"], enc_u, now),
+                    (seat_id, draft["id"], next_step, user_req_key, u_role, draft["followup_count"], enc_u, mark, now),
                 )
                 if is_initial and not draft["original_input_encrypted"]:
                     draft = conn.execute(
@@ -769,24 +790,52 @@ class AIGuideService:
 
             # Start with the original user input, then the latest chronological suffix of the
             # context (including the latest user message). Nothing older goes to the provider.
+            saved_text = self.cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish"))
+            saved_version = int(draft["draft_version"])
+            edited = (editor_text or "").strip()
+            if not edited and not editor_feedback:
+                # Only the newest AI question may carry the writer's previous
+                # agreement to use this exact saved text. Ordinary handwrites,
+                # later drafts and revisions never qualify implicitly.
+                latest_question = conn.execute(
+                    """SELECT role, request_id, metadata_encrypted FROM ai_turns
+                       WHERE seat_id = %s AND role IN ('AI_ASK', 'AI_DRAFT', 'AI_TONE_REWRITE')
+                       ORDER BY step_no DESC LIMIT 1""", (seat_id,),
+                ).fetchone()
+                if latest_question and latest_question["role"] == "AI_ASK" and latest_question["metadata_encrypted"]:
+                    meta = self.cipher.decrypt_json(latest_question["metadata_encrypted"], default={},
+                        aad=f"ai_turns:{seat_id}:{latest_question['request_id']}:meta")
+                    if meta.get("_saved_editor_version") == saved_version:
+                        edited = saved_text
+            carry_saved_editor = bool(edited and edited == saved_text)
+            # This is supplied only on explicit AI actions; never add it to
+            # the actual Q&A or offer it as an answer to replay next year.
+            edited = strip_pii(edited)[:MAX_HISTORY_TURN_CHARS]
             recent = conn.execute(
                 """
                 SELECT * FROM ai_turns WHERE seat_id = %s AND step_no <> %s
                 ORDER BY step_no DESC LIMIT %s
                 """,
-                (seat_id, initial_turn["step_no"] if initial_turn else 0, MAX_HISTORY_TURNS - int(initial_turn is not None)),
+                (seat_id, initial_turn["step_no"] if initial_turn else 0, MAX_HISTORY_TURNS - int(initial_turn is not None) - int(bool(edited))),
             ).fetchall()
             existing_turns = ([initial_turn] if initial_turn else []) + list(reversed(recent))
             plain_turns = [
                 {
                     "id": int(t["id"]),
                     "step_no": int(t["step_no"]),
-                    "role": t["role"],
+                    "role": guide_turn_role(self.cipher, seat_id, t),
                     "content": strip_pii(self.cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content"))[:MAX_HISTORY_TURN_CHARS],
                 }
                 for t in existing_turns
             ]
+            if edited:
+                plain_turns.insert(0, {
+                    "id": 0, "step_no": 0, "role": "EDIT_CONTEXT", "content": edited,
+                })
             slots = sanitize_slots(self.cipher.decrypt_json(draft["slots_encrypted"], default={}, aad=_draft_aad(seat_id, "slots")))
+            if edited:
+                # Manually revised text may represent an entirely new subject.
+                slots = {}
             followup_count = int(draft["followup_count"])
             expected_draft_version = int(draft["draft_version"])
             expected_max_step = latest
@@ -802,6 +851,7 @@ class AIGuideService:
                 followup_count=followup_count,
                 expected_draft_version=expected_draft_version,
                 error_code="AI_BUSY",
+                retryable=True,
                 message="当前使用人数较多，已为你保留已写内容，你可以直接手写愿望或稍后重试。",
             )
 
@@ -811,7 +861,7 @@ class AIGuideService:
                 seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_draft_version=expected_draft_version,
                 expected_max_step=expected_max_step, exp_id=exp_id, request_id=request_id, ai_req_key=ai_req_key,
                 plain_turns=plain_turns, slots=slots, followup_count=followup_count, orig_plain=orig_plain,
-                force_draft=finish_now, token=token,
+                force_draft=finish_now, carry_saved_editor=carry_saved_editor, token=token,
             )
         finally:
             self._sem.release()
@@ -820,11 +870,11 @@ class AIGuideService:
     def _complete_guide(
         self, *, seat_id: int, user_id: int, draft_id: int, expected_draft_version: int,
         expected_max_step: int, exp_id: int, request_id: str, ai_req_key: str, plain_turns: list[dict[str, Any]],
-        slots: dict[str, Any], followup_count: int, orig_plain: str, force_draft: bool, token: str,
+        slots: dict[str, Any], followup_count: int, orig_plain: str, force_draft: bool, carry_saved_editor: bool, token: str,
     ) -> dict[str, Any]:
         provider_res: AIProviderResult | None = None
         last_err: AIProviderError | None = None
-        valid_answer_ids = {i for i, _, _ in answered_pairs(plain_turns)}
+        valid_answer_ids = set(_guide_answer_ids(plain_turns))
         for attempt in range(1, 3):
             unavailable = self._reserve_attempt(
                 seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_version=expected_draft_version,
@@ -896,6 +946,7 @@ class AIGuideService:
                 followup_count=followup_count,
                 expected_draft_version=expected_draft_version,
                 error_code=last_err.code if last_err else "AI_UNAVAILABLE",
+                retryable=bool(last_err and (last_err.retryable or last_err.code == "AI_BUSY")),
                 message=(
                     "先看看自己说过的话吧。可以挑一句改，也可以换个角度继续聊。"
                     if last_err and last_err.code == "MODEL_UNHELPFUL_ASK" else
@@ -928,7 +979,7 @@ class AIGuideService:
                     default={},
                     aad=f"ai_turns:{seat_id}:{ai_req_key}:meta",
                 )
-                return {**meta, "idempotent": True}
+                return {**{k: v for k, v in meta.items() if k != "_saved_editor_version"}, "idempotent": True}
 
             # Fix B08: Reject stale late AI result if draft was modified or another step completed concurrently!
             cur_max_step = int(conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"])
@@ -974,7 +1025,10 @@ class AIGuideService:
                         new_followups,
                         self.cipher.encrypt_text(question, aad=f"ai_turns:{seat_id}:{ai_step}:content"),
                         self.cipher.encrypt_json(options, aad=f"ai_turns:{seat_id}:{ai_step}:options"),
-                        self.cipher.encrypt_json(response_obj, aad=f"ai_turns:{seat_id}:{ai_req_key}:meta"),
+                        self.cipher.encrypt_json(
+                            {**response_obj, "_saved_editor_version": expected_draft_version} if carry_saved_editor else response_obj,
+                            aad=f"ai_turns:{seat_id}:{ai_req_key}:meta",
+                        ),
                         now2,
                     ),
                 )
@@ -989,6 +1043,17 @@ class AIGuideService:
             candidate = payload["candidate_wish"]
             cited_ids = payload["cited_turn_ids"]
             revisit_tid = payload["revisit_question_turn_id"]
+            if revisit_tid is not None and revisit_tid != draft["revisit_question_turn_id"]:
+                previous_draft = conn.execute(
+                    """SELECT COALESCE(MAX(step_no), 0) AS step FROM ai_turns
+                       WHERE seat_id = %s AND role IN ('AI_DRAFT', 'AI_TONE_REWRITE')""", (seat_id,),
+                ).fetchone()["step"]
+                answer_step = next((t["step_no"] for t in plain_turns if t["id"] == revisit_tid), 0)
+                if answer_step <= previous_draft:
+                    # A superseded topic can't recover an old reference on a
+                    # later pass. A previously chosen, still-valid one or a
+                    # newly answered question may survive.
+                    revisit_tid = None
 
             # Fix B08: if candidate changes current_wish, bump draft_version & invalidate active shares/responses!
             prev_wish = self.cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()

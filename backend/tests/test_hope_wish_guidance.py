@@ -227,3 +227,138 @@ def test_daily_gate_stops_new_external_calls_without_growing_unanswered_history(
     assert provider.call_count == 1
     result = get_or_init_draft(pg, cipher, clock, **who)
     assert result["my_phrases"] == ["想多点自己的时间"] and result["status"] == "EDITING"
+
+
+@pytest.mark.parametrize("save_before_seal", [False, True])
+def test_manual_topic_change_does_not_revisit_abandoned_answer(writer, save_before_seal):
+    pg, cipher, cfg, clock, who = writer
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider(fail_mode="always_ask"))
+    svc.submit_turn(**who, request_id="first-manual-topic", user_input="想换工作")
+    candidate = AIGuideService(pg, cipher, cfg, clock).submit_turn(
+        **who, request_id="try-work", user_input="想要腾出自己的周末", finish_now=True,
+    )
+    assert candidate["type"] == "draft" and candidate["revisit_question_turn_id"]
+    new_wish = "我想陪外婆学剪纸"
+    version = candidate["draft_version"]
+    if save_before_seal:
+        version = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=version,
+                                  wish_text=new_wish)["draft_version"]
+    sealed = confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                               expected_draft_version=version, final_wish_override=new_wish)
+    clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
+    opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
+    assert opened["final_wish"] == new_wish
+    assert opened["stage"] == "OPENED" and opened["revisit_status"] == "NO_QUESTION"
+    assert not opened["ai_analysis"]
+
+@pytest.mark.parametrize("has_prior_draft,try_old_again", [(True, False), (True, True), (False, False)])
+def test_resumed_hand_edit_keeps_current_context_and_replay_uses_only_new_answer(writer, has_prior_draft, try_old_again):
+    from app.hope.ai_guide import AIProviderResult, _guide_answer_ids, answered_pairs
+
+    pg, cipher, cfg, clock, who = writer
+    initial = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider(fail_mode="always_ask"))
+    initial.submit_turn(**who, request_id="ask-work", user_input="想换工作")
+    old_answer = None
+    if has_prior_draft:
+        earlier = AIGuideService(pg, cipher, cfg, clock).submit_turn(
+            **who, request_id="trial-work", user_input="想留出周末", finish_now=True,
+        )
+        old_answer = earlier["revisit_question_turn_id"]
+        assert old_answer is not None
+        initial.submit_turn(**who, request_id="stale-ask", user_input="多说一点")
+
+    manual = "我想陪外婆学剪纸"
+    d = get_or_init_draft(pg, cipher, clock, **who)
+    saved = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=d["draft_version"], wish_text=manual)
+
+    class FeedbackProvider:
+        def next_step(self, *, turns, slots, followup_count, force_draft):
+            assert turns[0]["role"] == "EDIT_CONTEXT" and turns[0]["content"] == manual
+            assert turns[-1]["role"] == "USER_FEEDBACK" and not _guide_answer_ids(turns)
+            assert not any(answer == "措辞自然点" for _, _, answer in answered_pairs(turns))
+            return AIProviderResult({"type":"ask","question":"想和外婆试剪什么？","options":[]},
+                                    "mock", "new-topic", 1, 1, 1)
+
+    AIGuideService(pg, cipher, cfg, clock, provider=FeedbackProvider()).submit_turn(
+        **who, request_id="editor-feedback", user_input="措辞自然点", editor_feedback=True,
+        editor_text=manual, observed_draft_version=saved["draft_version"],
+    )
+    resumed = get_or_init_draft(pg, cipher, clock, **who)
+    assert resumed["current_wish"] == manual
+    assert resumed["pending_question"]["question"] == "想和外婆试剪什么？"
+    assert any(t["role"] == "USER_FEEDBACK" for t in resumed["recent_guide_history"])
+
+    class FreshAnswerProvider:
+        def next_step(self, *, turns, slots, followup_count, force_draft):
+            assert turns[0]["role"] == "EDIT_CONTEXT" and turns[0]["content"] == manual
+            answer_id, = _guide_answer_ids(turns)
+            assert answer_id != old_answer and turns[-1]["content"] == "试试纸窗花"
+            return AIProviderResult({"type":"draft","candidate_wish":"陪外婆剪一张纸窗花",
+                                    "cited_turn_ids":[answer_id],"revisit_question_turn_id":answer_id},
+                                    "mock", "fresh-answer", 1, 1, 1)
+
+    trial = AIGuideService(pg, cipher, cfg, clock, provider=FreshAnswerProvider()).submit_turn(
+        **who, request_id="fresh-answer", user_input="试试纸窗花", observed_step=resumed["guide_step"],
+        observed_draft_version=resumed["draft_version"], finish_now=True,
+    )
+    assert trial["revisit_question_turn_id"]
+    if try_old_again:
+        class TriesOldQuestion:
+            def next_step(self, *, turns, slots, followup_count, force_draft):
+                assert old_answer not in _guide_answer_ids(turns)
+                return AIProviderResult({"type":"draft","candidate_wish":"跟外婆剪窗花",
+                                        "cited_turn_ids":[],"revisit_question_turn_id":old_answer},
+                                        "mock", "obsolete-question", 1, 1, 1)
+        refused = AIGuideService(pg, cipher, cfg, clock, provider=TriesOldQuestion()).submit_turn(
+            **who, request_id="old-again", user_input="改几个字", editor_feedback=True,
+        )
+        assert refused["type"] == "fallback_handwritten" and refused["error_code"] == "MODEL_BAD_OUTPUT"
+    sealed = confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                               expected_draft_version=trial["draft_version"])
+    clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
+    args = dict(user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
+    first = open_my_wish(pg, cipher, clock, **args)
+    assert first["stage"] == "REVISIT_QUESTION" and first["revisit_question"] == "想和外婆试剪什么？"
+    assert "试试纸窗花" not in str(first)
+    opened = open_my_wish(pg, cipher, clock, **args, revisit_action="SKIP")
+    assert opened["revisit_old_answer"] == "试试纸窗花"
+
+def test_new_draft_cannot_revive_a_superseded_but_still_visible_question(writer):
+    from app.hope.ai_guide import AIProviderResult, _guide_answer_ids
+    pg, cipher, cfg, clock, who = writer
+    ask = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider(fail_mode="always_ask"))
+    ask.submit_turn(**who, request_id="start-replay", user_input="平安")
+    ask.submit_turn(**who, request_id="answer-1", user_input="想和家人常见面")
+
+    class DraftProvider:
+        def __init__(self, index):
+            self.index = index
+
+        def next_step(self, *, turns, slots, followup_count, force_draft):
+            ids = _guide_answer_ids(turns)
+            assert len(ids) == 2
+            return AIProviderResult({"type":"draft","candidate_wish":f"愿望试写 {self.index}",
+                                    "cited_turn_ids":[],"revisit_question_turn_id":ids[self.index]},
+                                    "mock", "replay-consistency", 1, 1, 1)
+
+    latest = AIGuideService(pg, cipher, cfg, clock, provider=DraftProvider(1)).submit_turn(
+        **who, request_id="answer-2", user_input="周末一起吃一顿饭", finish_now=True,
+    )
+    assert latest["revisit_question_turn_id"] is not None
+    old = AIGuideService(pg, cipher, cfg, clock, provider=DraftProvider(0)).submit_turn(
+        **who, request_id="correct", user_input="说得更自然", editor_feedback=True,
+    )
+    assert old["type"] == "draft" and old["revisit_question_turn_id"] is None
+
+def test_default_mock_understands_editor_feedback_without_citing_it(writer):
+    pg, cipher, cfg, clock, who = writer
+    service = AIGuideService(pg, cipher, cfg, clock)
+    trial = service.submit_turn(**who, request_id="emit-first-trial", user_input="想换工作，就这么写")
+    assert trial["type"] == "draft"
+    corrected = service.submit_turn(**who, request_id="reject-mock-draft", user_input="不对", editor_feedback=True,
+                                    observed_draft_version=trial["draft_version"], observed_step=trial["guide_step"])
+    assert corrected["type"] == "ask" and corrected["options"] == []
+    updated = service.submit_turn(**who, request_id="genuine-reply", user_input="答应妈妈的事都能做到",
+                                  observed_draft_version=corrected["draft_version"], observed_step=corrected["guide_step"])
+    assert updated["type"] == "draft" and updated["candidate_wish"] == "答应妈妈的事都能做到"
+    assert updated["revisit_question_turn_id"] is not None

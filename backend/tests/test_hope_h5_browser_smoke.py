@@ -58,6 +58,14 @@ def test_browser_session_privacy_fixture():
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+
+def test_deploy_staging_browser_walks_j_and_restores_unsealed_draft():
+    script = Path(__file__).resolve().parents[2] / "deploy" / "staging-browser-smoke.cjs"
+    with local_browser_server() as (_, browser):
+        result = subprocess.run(["node", str(script)], timeout=90, check=False, text=True, capture_output=True,
+                                env=os.environ | {"HOPE_BROWSER_ORIGIN": browser.app.state.hope_cfg.public_base_url})
+        assert result.returncode == 0, result.stdout + result.stderr
+
 def test_h5_browser_smoke():
     with local_browser_server() as (_, run_case):
         run_case("hope_h5_browser_smoke.cjs")

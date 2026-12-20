@@ -22,6 +22,11 @@ const handoff='fixtureInvite001';
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--disable-dev-shm-usage']});
   try{
+    async function navigate(p,target){
+      const menu=p.locator('#j-navigation');
+      if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
+      await menu.locator('nav [data-nav="'+target+'"]').tap();
+    }
     async function fixture({onceOffline=false,deferConfig=false,deferQuote=false}={}){
       const ctx=await browser.newContext({viewport:{width:390,height:780},isMobile:true,hasTouch:true});
       const page=await ctx.newPage();
@@ -40,8 +45,9 @@ const handoff='fixtureInvite001';
         const json=(data,status=200)=>r.fulfill({json:data,status});
         if(u.pathname==='/h5/app')return r.fulfill({contentType:'text/html',body:html});
         if(u.pathname.startsWith('/h5/static/')){
-          return fs.existsSync(path.join(root,path.basename(u.pathname)))
-            ? r.fulfill({path:path.join(root,path.basename(u.pathname))}) : r.fulfill({status:404});
+          const file=path.resolve(root,u.pathname.slice('/h5/static/'.length));
+          return file.startsWith(root+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()
+            ? r.fulfill({path:file}) : r.fulfill({status:404});
         }
         if(u.href===sdk){sdkRequests++;return r.fulfill({contentType:'application/javascript',body:fakeSdk});}
         if(u.pathname===sessionPath){
@@ -59,7 +65,7 @@ const handoff='fixtureInvite001';
             unlock_date_min:'2027-06-24',unlock_date_max:'2029-12-24',unlock_date_default:'2027-12-24',after_sales_notice:'模拟报价'});
         }
         if(u.pathname.startsWith('/api/hope/invites/')){
-          return json({sender_display_name:'测试朋友',already_paid_notice:'这份名额已支付',status:'CLAIMABLE'});
+          return json({sender_display_name:'测试朋友',already_paid_notice:'这份名额已支付',status:'CLAIMABLE',write_deadline_at:'2026-12-25T21:00:00+08:00',unlock_date:'2027-12-24'});
         }
         if(u.pathname==='/api/hope/wishes/mine'||u.pathname==='/api/hope/orders/mine')return json({items:[]});
         return r.fulfill({status:404});
@@ -73,7 +79,7 @@ const handoff='fixtureInvite001';
         const u=origin+'/h5/app?view=home';
         await f.page.goto(u);
         await f.started;
-        await f.page.locator('[data-nav="orders"]').first().tap();
+        await navigate(f.page,'orders');
         await f.page.locator('#view-orders').waitFor();
         f.release();
         await f.page.waitForFunction(()=>window.shareSteps?.length===3);
@@ -93,7 +99,7 @@ const handoff='fixtureInvite001';
         assert.equal(p.url(),origin+'/h5/app');
         await p.locator('#page-retry').tap();
         await p.locator('#btn-unbox-skip').tap();
-        await p.getByText('测试朋友',{exact:true}).waitFor();
+        await p.locator('#invite-detail').getByText('测试朋友 请你',{exact:true}).waitFor();
         assert(!JSON.stringify(await p.evaluate(()=>history.state)).includes(handoff));
         assert.equal(f.sdkRequests(),0);
         await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
@@ -101,17 +107,17 @@ const handoff='fixtureInvite001';
         const prior=f.reads();
         await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
         await p.locator('#btn-unbox-skip').tap();
-        await p.getByText('测试朋友',{exact:true}).waitFor();
+        await p.locator('#invite-detail').getByText('测试朋友 请你',{exact:true}).waitFor();
         assert(f.reads()>prior);
-        await p.locator('[data-nav="checkout"]').first().tap();
+        await navigate(p,'checkout');
         await f.quoteStarted;
         assert(await p.locator('#checkout-controls').evaluate(el=>el.disabled),'unverified quote must not unlock checkout');
         f.releaseQuote();
-        await p.locator('#tier-list button').first().waitFor();
+        await p.waitForFunction(()=>!document.getElementById('j-confirm').disabled);
         assert(await p.locator('#checkout-controls').evaluate(el=>!el.disabled),'verified restored checkout must be usable');
         assert(await p.locator('#btn-pay').isEnabled());
         f.end();
-        await p.locator('[data-nav="checkout"]').first().tap();
+        await navigate(p,'checkout');
         await p.locator('#session-stop').waitFor();
         assert(await p.locator('#checkout-controls').evaluate(el=>el.disabled),'expired identity leaves controls disabled');
         assert.equal(await p.locator('#invite-detail').textContent(),'');

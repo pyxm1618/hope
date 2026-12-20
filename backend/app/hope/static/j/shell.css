@@ -1,0 +1,81 @@
+/* Product shell. The review toolbar, gallery, pager and sample actions are deliberately absent. */
+body.hope-j{background:#4a101d}
+.hope-j .shell{max-width:438px;margin:auto;padding:0;container-type:inline-size}
+.hope-j #page-views{margin:0;padding:0}
+.hope-j .j-screen{min-height:max(820px,calc(100svh - 60px))}
+.hope-j .topbar{margin:0}
+.hope-j .j-screen .brand{color:inherit}
+.hope-j fieldset.j-contents{display:contents}
+.hope-j .j-screen .inline-status{margin:8px 0;padding:9px 12px;text-align:left;border-radius:6px;background:#fff6db;color:#643c25;font:13px/1.5 var(--body)}
+.hope-j .j-screen #dup-warn-wrap{min-height:36px}
+.hope-j #page-wait,.hope-j #page-feedback,.hope-j #session-stop{color:#5a2531;background:#fff7e9;padding:12px}
+.hope-j #pay-result .actions>button:not(.primary){display:flex;color:#ffeddc;min-height:44px;margin:auto}
+.hope-j #pay-result .order-detail{font-size:14px;color:var(--sienna)}
+.hope-j .j-screen .bar button, .hope-j .j-screen .fine button{background:transparent}
+.hope-j .sash{cursor:pointer}
+.hope-j .j-screen .quiet i{flex-shrink:0}
+.hope-j .j-screen .consent{cursor:pointer}
+.hope-j #j-terms{white-space:pre-line}
+.hope-j #j-group button{display:block;width:100%;min-height:44px;border-bottom:1px solid #e8d4b9}
+.hope-j .j-modal{background:#fff8ea;color:var(--ink);font:15px/1.65 var(--body);max-width:350px}
+.hope-j .j-modal h2{font:22px var(--display);margin-bottom:12px}
+.hope-j .j-modal .j-close{margin-top:12px;min-height:44px;width:100%;color:var(--wine);border:1px solid #bea282;border-radius:6px}
+.hope-j .j-modal input[type=date]{display:block;width:100%;padding:10px;border:1px solid #bea282}
+@media(min-width:486px){.hope-j .shell{max-width:390px}.hope-j .j-screen{min-height:844px}}
+
+/* Secondary site-wide navigation is real and reachable, but never overlays a J card. */
+.j-navigation{padding:6px 16px;color:#ffe9dc;background:#4a101d;text-align:center;font:13px/1.5 var(--body)}
+.j-navigation summary{cursor:pointer;min-height:44px;line-height:44px}
+.hope-j .j-navigation .topbar{position:static;display:block;border:0;background:none}
+.hope-j .j-navigation .topbar>.velvet-mark,.hope-j .j-navigation #screen-title{display:none}
+.hope-j .j-navigation .nav{position:static;background:none;border:0;display:flex;max-width:100%}
+.hope-j .j-navigation .nav-btn{display:grid;place-items:center;gap:4px;background:none;color:inherit;min-height:44px}
+.hope-j .j-navigation .nav-btn svg{width:20px;height:20px}
+.hope-j .j-navigation .back-btn,.hope-j .j-navigation .mock-mark{display:block;color:#ffe9dc}
+.hope-j[data-checking-identity] .j-navigation{visibility:hidden;pointer-events:none}
+
+/* Reserve the first viewport during authenticated loads so legacy controls do not
+   flash before the authorized J state. Loading text does not push the page down. */
+.hope-j #page-views{min-height:max(820px,calc(100svh - 60px))}
+.hope-j .view[aria-busy="true"]{min-height:max(820px,calc(100svh - 60px));background:linear-gradient(135deg,#762539,#4a101d)}
+.hope-j .view[aria-busy="true"] > *{visibility:hidden}
+.hope-j #page-wait{position:fixed;z-index:9;inset:12px auto auto 50%;transform:translateX(-50%);border-radius:8px;text-align:center;width:max-content;max-width:90vw}
+
+.hope-j #pay-result .j-pending-actions {
+  display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:0 14px;margin-top:8px;
+}
+.hope-j #pay-result .j-pending-actions .secondary {margin:0;min-height:44px}
+.hope-j #pay-result .j-pending-reference {
+  color:var(--sienna);font:13.5px/1.85 var(--body);
+}
+.hope-j #pay-result .j-pending-reference > summary {
+  display:inline-flex;cursor:pointer;align-items:center;min-height:24px;gap:5px;list-style:none;
+}
+.hope-j #pay-result .j-pending-reference > summary::-webkit-details-marker {display:none}
+.hope-j #pay-result .j-pending-reference > summary::after {
+  content:'';width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);
+}
+.hope-j #pay-result .j-pending-reference[open] > summary::after {transform:rotate(225deg)}
+.hope-j #pay-result .j-pending-reference label {display:block;margin-top:8px}
+.hope-j #pay-result .j-pending-reference input {
+  width:100%;min-height:36px;border:1px solid #c8a67557;border-radius:4px;
+  color:var(--wine);background:#fff8e9;text-align:center;
+}
+
+/* The pending receipt keeps the source paper typography and two exact
+   text rows. The real order-number disclosure keeps an enlarged hit area. */
+.hope-j #pay-result [data-j-page="29"] .order-detail {
+  color:#694d42;
+}
+.hope-j #pay-result [data-j-page="29"] .j-pending-reference {color:inherit;font:inherit}
+.hope-j #pay-result [data-j-page="29"] .j-pending-reference > summary {
+  display:flex;width:fit-content;margin-inline:auto;min-height:0;position:relative;
+}
+.hope-j #pay-result [data-j-page="29"] .j-pending-reference > summary::before {
+  content:'';position:absolute;inset-block:calc((100% - 44px) / 2);inset-inline:-6px;
+}
+@container (max-width:365px) {
+  .hope-j #pay-result [data-j-page="29"] .order-detail {font-size:13px}
+}
+
+.hope-j #pay-result .j-pending-reference[open] > span {display:block;margin-top:5px}
