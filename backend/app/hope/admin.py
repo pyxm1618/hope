@@ -349,7 +349,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
 
 def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
-    from .reporting import project_usage_for_connection
+    from .reporting import ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
 
     asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
@@ -362,9 +362,9 @@ def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, 
             count(*) FILTER (WHERE p.status='UNBOUND') AS unbound,
             count(*) FILTER (WHERE p.status='DISABLED') AS disabled FROM promo_codes p
               LEFT JOIN distributors d ON d.id=p.distributor_id""",(asof,)).fetchone()
-        converted = conn.execute("""SELECT count(*) AS n FROM promo_entitlements e
-            JOIN orders o ON o.id=e.consumed_order_id WHERE o.pay_status IN ('PAID','REFUNDED')
-            AND o.profit_sharing_enabled""").fetchone()["n"]
+        converted = conn.execute(f"""SELECT count(*) AS n FROM promo_entitlements e
+            JOIN orders o ON o.id=e.consumed_order_id
+            WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]
         scans = int(conn.execute("""SELECT COUNT(*) AS c FROM promo_entitlements
             WHERE buyer_openid<>distributor_openid AND created_at<=%s""", (asof,)).fetchone()["c"])
         paid = int(conn.execute("SELECT COUNT(*) AS c FROM orders WHERE pay_status IN ('PAID', 'REFUNDED')").fetchone()["c"])

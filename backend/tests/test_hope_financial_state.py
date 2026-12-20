@@ -104,6 +104,14 @@ def test_closed_payment_fact_is_independent_of_successor_entitlement():
         funnel = get_funnel_metrics(pg,clock)["funnel"]
         assert funnel["promo_scans"] == 1 and funnel["qualified_scan_paid_orders"] == 1
 
+        # When a fulfilled sale transitions to human review, the sale is still
+        # an evidenced historical fact rather than an unfulfilled cash-only row.
+        with pg.transaction("api") as conn:
+            conn.execute("""UPDATE orders SET pay_status='ANOMALY_REVIEW',
+                anomaly_reason='REFUND_STATE_CONFLICT' WHERE out_trade_no=%s""", (next_order["out_trade_no"],))
+        assert get_funnel_metrics(pg,clock)["funnel"]["qualified_scan_paid_orders"] == 1
+        assert read_report(pg,clock,q,"codes")["items"][0]["paid_count"] == 1
+
 
 @pytest.mark.parametrize("offset,expected", [(10, "PAID"), (61, "ANOMALY_REVIEW"), (-86400, "ANOMALY_REVIEW")])
 def test_first_confirmation_skew_never_extends_original_24h_window(offset, expected):

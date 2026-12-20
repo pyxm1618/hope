@@ -51,6 +51,7 @@ ORDER_CASH_ONLY = """(o.channel_payment_verified AND NOT EXISTS(
         SELECT 1 FROM experiences e WHERE e.order_id=o.id))"""
 ORDER_VENDOR_CONTEXT = """(o.entry_source='DIRECT_SCAN' AND o.profit_sharing_enabled
         AND NOT o.promo_entitlement_detached AND o.buyer_openid<>o.distributor_openid)"""
+ORDER_VENDOR_ATTRIBUTABLE = f"({ORDER_VENDOR_CONTEXT} AND {ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY})"
 
 
 def _order_base(paid_verified_sql: str) -> str:
@@ -68,7 +69,7 @@ def _order_base(paid_verified_sql: str) -> str:
       {paid_verified_sql} AS paid_verified,
       {ORDER_CASH_ONLY} AS cash_only, o.promo_entitlement_detached,
       {ORDER_VENDOR_CONTEXT} AS vendor_promo_context,
-      ({ORDER_VENDOR_CONTEXT} AND {ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY}) AS vendor_attributable,
+      {ORDER_VENDOR_ATTRIBUTABLE} AS vendor_attributable,
       CASE WHEN o.commission_fen=0 THEN 'NONE'
            WHEN s.status='SUCCESS' THEN 'SETTLED'
            WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
