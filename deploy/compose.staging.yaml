@@ -62,14 +62,38 @@ services:
     <<: *stage
     command: [python, -m, app.hope.staging, api, --container]
     depends_on: *after-migration
-    ports:
-      - "127.0.0.1:${HOPE_STAGING_HTTP_PORT:-8765}:8000"
     healthcheck:
       test: [CMD, python, -m, app.hope.staging, check, api]
       interval: 10s
       timeout: 4s
       retries: 5
       start_period: 20s
+    restart: unless-stopped
+  relay:
+    profiles: [staging]
+    image: nginx:stable-alpine
+    networks: [sandbox, ingress]
+    ports:
+      - "127.0.0.1:${HOPE_STAGING_HTTP_PORT:-8765}:8080"
+    configs:
+      - source: relay_config
+        target: /etc/nginx/staging.conf
+    entrypoint: [nginx]
+    command: [-c, /etc/nginx/staging.conf, -g, "daemon off;"]
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    user: "101:101"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
   worker:
     <<: *stage
@@ -105,6 +129,11 @@ services:
 networks:
   sandbox:
     internal: true
+  ingress:
+    driver: bridge
+configs:
+  relay_config:
+    file: ./staging-proxy.conf
 volumes:
   pg-sandbox:
 secrets:

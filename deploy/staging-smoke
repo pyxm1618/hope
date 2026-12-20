@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Build and smoke the mock-only Compose graph. No existing databases or provider credentials."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+from urllib.request import build_opener, ProxyHandler
+
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "deploy/compose.staging.yaml"
+LONG_RUNNING = {"db", "api", "worker", "bills-local", "alerts-local", "relay"}
+STAGE_APP_ROLES = (LONG_RUNNING - {"db", "relay"}) | {"migrate"}
+SECRET_FILES = {
+    "db_password": "HOPE_STAGING_DB_PASSWORD_FILE",
+    "admin_password": "HOPE_STAGING_ADMIN_PASSWORD_FILE",
+    "app_secret": "HOPE_STAGING_APP_SECRET_FILE",
+    "field_encryption_keys": "HOPE_STAGING_FIELD_KEYS_FILE",
+}
+SQL = """
+SELECT (SELECT count(*) FROM orders),
+       (SELECT count(*) FROM orders WHERE pay_status='PAID'),
+       (SELECT count(*) FROM experiences),
+       (SELECT count(*) FROM seats WHERE role='BUYER'),
+       (SELECT count(*) FROM seats),
+       (SELECT count(*) FROM profit_sharing_intents)
+"""
+PSQL = ('PGPASSWORD="$(cat /run/secrets/db_password)" '
+        'exec psql -X -qAt -h 127.0.0.1 -U hope_stage -d hope_stage_test -v ON_ERROR_STOP=1 -c "$1"')
+
+
+class SmokeError(RuntimeError):
+    pass
+
+
+def need(ok: bool, message: str) -> None:
+    if not ok:
+        raise SmokeError(message)
+
+
+def command(args, label, *, env, limit=30) -> str:
+    # Logs/inspect payloads are intentionally never forwarded to CI. Errors contain only stage labels.
+    try:
+        result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, env=env,
+                                check=False, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise SmokeError(f"{label}: timed out") from None
+    except OSError:
+        raise SmokeError(f"{label}: program could not be started") from None
+    need(result.returncode == 0, f"{label}: exit {result.returncode}")
+    return result.stdout
+
+
+def docker_environment():
+    return {k: v for k, v in os.environ.items()
+            if not k.startswith(("COMPOSE_", "HOPE_STAGING_"))
+            and k not in {"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
+                          "BUILDX_BUILDER", "BUILDKIT_HOST", "GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"}}
+
+
+def local_docker(env) -> list[str]:
+    configured = os.getenv("DOCKER_HOST")
+    if not configured:
+        context_env = dict(env)
+        if os.getenv("DOCKER_CONTEXT"):
+            context_env["DOCKER_CONTEXT"] = os.environ["DOCKER_CONTEXT"]
+        configured = command(["docker", "context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}'],
+                             "inspect current Docker context", env=context_env).strip()
+    need(configured.startswith("unix:///"), "Use a local Docker UNIX socket, never a remote daemon")
+    socket_path = Path(configured[len("unix://"):]).resolve()
+    local_paths = {Path("/run/docker.sock"), Path(f"/run/user/{os.getuid()}/docker.sock"),
+                   (Path.home() / ".docker/run/docker.sock").resolve()}
+    need(socket_path in local_paths and socket_path.is_socket(), "Docker endpoint is not a recognized local daemon socket")
+    args = ["docker", "--host", f"unix://{socket_path}"]
+    ver = command(args + ["version", "--format", "{{.Server.Version}}"], "Docker Engine version", env=env).strip()
+    head = re.match(r"^(\d+)\.", ver)
+    need(head is not None and int(head.group(1)) >= 28, "Docker Engine 28+ is required for loopback port isolation")
+    return args
+
+
+def config_is_isolated(model, project, image, port, secrets_dir) -> None:
+    services = model["services"]
+    need(model["name"] == project and set(services) == LONG_RUNNING | {"migrate"}, "Unexpected Compose project or service graph")
+    net = model["networks"]["sandbox"]
+    ingress = model["networks"]["ingress"]
+    need(set(model["networks"]) == {"sandbox", "ingress"} and net["internal"] and not net.get("external")
+         and net["name"] == f"{project}_sandbox" and ingress["name"] == f"{project}_ingress"
+         and not ingress.get("external") and not ingress.get("internal"),
+         "Expected project-owned internal and relay ingress networks")
+    configs = model["configs"]
+    need(set(configs) == {"relay_config"}
+         and configs["relay_config"].get("file") == str(ROOT / "deploy/staging-proxy.conf"),
+         "Relay must use the fixed staging proxy configuration")
+    volumes = model["volumes"]
+    need(set(volumes) == {"pg-sandbox"} and volumes["pg-sandbox"]["name"] == f"{project}_pg-sandbox"
+         and not volumes["pg-sandbox"].get("external"), "Expected a project-owned disposable database volume")
+    needed = {name: str(secrets_dir / name) for name in SECRET_FILES}
+    refs = model["secrets"]
+    need(set(refs) == set(needed) and all(refs[name].get("file") == path and not refs[name].get("external")
+                                          for name, path in needed.items()), "Unexpected Compose secret source")
+    for name, service in services.items():
+        expected_nets = {"sandbox", "ingress"} if name == "relay" else {"sandbox"}
+        need(set(service["networks"]) == expected_nets and not service.get("network_mode")
+             and not service.get("privileged") and not service.get("devices"), f"{name}: unsafe service isolation")
+        if name == "relay":
+            [binding] = service["ports"]
+            need(binding["host_ip"] == "127.0.0.1" and int(binding["published"]) == port
+                 and binding["target"] == 8080, "Unexpected relay port binding")
+            need(not service.get("secrets") and not service.get("environment") and service.get("read_only")
+                 and service.get("user") == "101:101" and "ALL" in service.get("cap_drop", [])
+                 and service.get("entrypoint") == ["nginx"] and service.get("configs", [{}])[0].get("source") == "relay_config",
+                 "Relay must remain unprivileged, secret-free and fixed to its static config")
+        else:
+            need(not service.get("ports"), f"{name}: unexpected published port")
+        mounts = service.get("volumes", [])
+        if name == "db":
+            need(len(mounts) == 1 and mounts[0]["type"] == "volume" and mounts[0]["source"] == "pg-sandbox",
+                 "Database uses an unexpected volume")
+        elif name != "relay":
+            need(not mounts and service["image"] == image and service["environment"]["MOCK_MODE"] == "1"
+                 and service["environment"]["HOPE_STAGING_OFFLINE"] == "1", f"{name}: expected the synthetic app profile")
+
+
+def compose_ps(output: str):
+    if not output.strip():
+        return {}
+    # Compose v2 has emitted either a JSON sequence (newline-separated objects) or a JSON array.
+    rows = json.loads(output) if output.lstrip().startswith("[") else [json.loads(line) for line in output.splitlines() if line]
+    return {row["Service"]: row for row in rows}
+
+
+def wait_for_graph(compose, env):
+    deadline = monotonic() + 90
+    while monotonic() < deadline:
+        current = compose_ps(command(compose + ["ps", "--all", "--format", "json"], "Compose service status", env=env))
+        init = current.get("migrate", {})
+        if init.get("State") == "exited":
+            need(init.get("ExitCode") == 0, "Schema migration failed")
+            if all(current.get(role, {}).get("Health") == "healthy"
+                   and current[role].get("State") == "running" for role in LONG_RUNNING):
+                return current
+        for role in LONG_RUNNING:
+            need(current.get(role, {}).get("Health") != "unhealthy", f"{role}: container became unhealthy")
+        sleep(1)
+    raise SmokeError("Roles did not become healthy after migration")
+
+
+def check_runtime(docker, env, final, project, port) -> None:
+    networks = json.loads(command(docker + ["network", "inspect", f"{project}_sandbox", f"{project}_ingress"],
+                                 "runtime network inspection", env=env))
+    need({network["Name"]: network["Internal"] for network in networks}
+         == {f"{project}_sandbox": True, f"{project}_ingress": False}
+         and all(network["Labels"].get("com.docker.compose.project") == project for network in networks),
+         "Unexpected runtime network isolation")
+    ids = [final[role]["ID"] for role in sorted(LONG_RUNNING)]
+    instances = json.loads(command(docker + ["container", "inspect", *ids], "runtime port inspection", env=env))
+    for instance in instances:
+        role = instance["Config"]["Labels"]["com.docker.compose.service"]
+        attached = instance["NetworkSettings"]
+        expected_nets = {f"{project}_sandbox"}
+        if role == "relay":
+            expected_nets.add(f"{project}_ingress")
+        need(set(attached["Networks"]) == expected_nets, f"{role}: unexpected runtime network")
+        ports = {target: binds for target, binds in (attached["Ports"] or {}).items() if binds}
+        expected = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]} if role == "relay" else {}
+        need(ports == expected, f"{role}: unexpected runtime port publishing")
+
+
+def wait_for_readiness(origin):
+    opener = build_opener(ProxyHandler({}))
+    try:
+        with opener.open(origin + "/readyz", timeout=5) as response:
+            ready = json.load(response)
+    except (OSError, ValueError):
+        raise SmokeError("Host loopback readiness could not be reached") from None
+    need(ready == {"ready": True, "mode": "synthetic"}, "Readiness did not report the synthetic profile")
+
+
+def smoke() -> None:
+    need(shutil.which("docker") is not None and shutil.which("node") is not None, "Docker and Node are required")
+    env = docker_environment()
+    docker = local_docker(env)
+    command(["node", "-e", "require('playwright')"], "check locally installed Playwright", env=env)
+    with TemporaryDirectory(prefix="hope-compose-smoke-", dir=os.getenv("RUNNER_TEMP")) as scratch:
+        folder = Path(scratch)
+        folder.chmod(0o700)
+        for filename, variable in SECRET_FILES.items():
+            path = folder / filename
+            value = ("stage=" if filename == "field_encryption_keys" else "") + secrets.token_urlsafe(32)
+            path.write_text(value, encoding="utf-8")
+            # The host directory is private; distinct container UIDs must be able to read the bind mounts.
+            path.chmod(0o444)
+            env[variable] = str(path)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        project = "hope-ci-" + secrets.token_hex(10)
+        need(re.fullmatch(r"hope-ci-[0-9a-f]{20}", project) is not None, "Invalid smoke project name")
+        image = project + ":synthetic"
+        override = folder / "isolated-images.json"
+        override.write_text(json.dumps({"services": {name: {"image": image} for name in STAGE_APP_ROLES}}))
+        env["HOPE_STAGING_HTTP_PORT"] = str(port)
+        origin = f"http://127.0.0.1:{port}"
+        compose = docker + ["compose", "--env-file", os.devnull, "--file", str(COMPOSE),
+                            "--file", str(override), "--project-name", project, "--profile", "staging"]
+
+        rendered = command(compose + ["config", "--format", "json"], "resolve staging Compose configuration", env=env)
+        config_is_isolated(json.loads(rendered), project, image, port, folder)
+        tagged = command(docker + ["image", "ls", "--quiet", image], "check fresh image tag", env=env).strip()
+        found = command(docker + ["ps", "--all", "--quiet", "--filter", f"label=com.docker.compose.project={project}"],
+                        "check fresh container namespace", env=env).strip()
+        storage = command(docker + ["volume", "ls", "--quiet", "--filter", f"name=^{project}_pg-sandbox$"],
+                          "check fresh volume namespace", env=env).strip()
+        nets = command(docker + ["network", "ls", "--quiet", "--filter", f"name=^{project}_(sandbox|ingress)$"],
+                       "check fresh network namespace", env=env).strip()
+        need(not tagged and not found and not storage and not nets, "Refusing to reuse an existing Docker project")
+
+        started = False
+        try:
+            command(compose + ["build", "api"], "build shared synthetic app image", env=env, limit=420)
+            started = True
+            command(compose + ["up", "-d", "--no-build"], "start disposable Compose roles", env=env, limit=180)
+            final = wait_for_graph(compose, env)
+            check_runtime(docker, env, final, project, port)
+            wait_for_readiness(origin)
+            print("PASS: migration exited cleanly; all roles healthy; runtime network and ports isolated", flush=True)
+            command(compose + ["exec", "-T", "api", "python", "-m", "app.hope.staging", "smoke"],
+                    "synthetic API and admin smoke", env=env, limit=40)
+            command(["node", str(ROOT / "deploy/staging-browser-smoke.cjs")], "isolated H5 browser smoke",
+                    env={**env, "HOPE_BROWSER_ORIGIN": origin}, limit=85)
+            totals = command(compose + ["exec", "-T", "db", "sh", "-ec", PSQL, "sh", SQL],
+                             "assert synthetic database counts", env=env).strip()
+            need(totals == "2|2|2|2|8|0", "Expected two paid orders, two entitlements, eight seats and no split intent")
+            print("PASS: API + Chromium mock orders; duplicate confirmations produced exactly two entitlements; no browser egress", flush=True)
+        finally:
+            # Scope cleanup to the verified, newly created project, never a user/project-supplied volume.
+            if started:
+                try:
+                    command(compose + ["down", "--volumes", "--remove-orphans", "--timeout", "5"],
+                            "remove this run's containers, networks and synthetic volume", env=env, limit=40)
+                finally:
+                    if command(docker + ["image", "ls", "--quiet", image], "find run image for teardown", env=env).strip():
+                        command(docker + ["image", "rm", image], "remove this run's image tag", env=env)
+            elif command(docker + ["image", "ls", "--quiet", image], "find partially built image", env=env).strip():
+                command(docker + ["image", "rm", image], "remove this run's partial image", env=env)
+
+
+def interrupted(_signum, _frame):
+    raise SmokeError("Interrupted")
+
+
+if __name__ == "__main__":
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, interrupted)
+    try:
+        smoke()
+    except SmokeError as exc:
+        raise SystemExit(f"FAIL: {exc}") from None
+    except (KeyError, TypeError, ValueError):
+        raise SystemExit("FAIL: unexpected Compose, Docker or readiness response format") from None
