@@ -1,0 +1,142 @@
+"""Explicit, credential-free-by-default runtime entry point for live deployments."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import sys
+
+from .live_preflight import emit_checks, inspect
+
+APP_ROOT = Path(__file__).resolve().parents[2]
+COMMANDS = {"check", "database", "migrate", "api", "worker"}
+
+
+def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False) -> None:
+    """Inspect only the target schema's version/realm. A new schema must really be empty."""
+    import psycopg
+    from .pg import MIGRATIONS_DIR
+
+    packaged = {p.name for p in MIGRATIONS_DIR.glob("*.sql")}
+    if not packaged:
+        raise RuntimeError("migration bundle required")
+    with psycopg.connect(cfg.database_url, connect_timeout=5) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        search_path, username, can_create, powerful = conn.execute("""
+            SELECT current_schema(), current_user, has_schema_privilege(current_user, 'public', 'CREATE'),
+                   (SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_catalog.pg_roles WHERE rolname=current_user)
+        """).fetchone()
+        if search_path != "public" or username != expected_role or powerful is not False or can_create != migration:
+            raise RuntimeError("database role or default schema not valid for this release operation")
+        conn.execute("SET LOCAL search_path = public")
+        row = conn.execute("""SELECT current_setting('server_version_num')::int, pg_is_in_recovery(),
+            to_regclass('public.identity_realm') IS NOT NULL, to_regclass('public.schema_migrations') IS NOT NULL""").fetchone()
+        version, recovery, realm, ledger = row
+        if not 180000 <= version < 190000 or recovery:
+            raise RuntimeError("expected writable PostgreSQL 18 primary")
+        if not realm and not ledger and migration and not post_migration:
+            # Refuse to stamp a historical, unrelated or partially restored database.
+            if conn.execute("""SELECT EXISTS(SELECT 1 FROM pg_namespace
+                WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_'
+                UNION ALL SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace
+                UNION ALL SELECT 1 FROM pg_proc WHERE pronamespace='public'::regnamespace
+                UNION ALL SELECT 1 FROM pg_type WHERE typnamespace='public'::regnamespace)""").fetchone()[0]:
+                raise RuntimeError("refuse nonempty, unidentified database")
+            return
+        if not (realm and ledger):
+            raise RuntimeError("both realm and migration ledger required")
+        if conn.execute("SELECT realm_key FROM public.identity_realm WHERE id=1").fetchone() != (cfg.realm_key,):
+            raise RuntimeError("identity realm mismatch")
+        existing = {r[0] for r in conn.execute("SELECT version FROM public.schema_migrations")}
+        # On upgrade require a known prefix, not scattered holes. All processes use the same image.
+        if not existing or sorted(existing) != sorted(packaged)[:len(existing)]:
+            raise RuntimeError("unknown or discontinuous migration history")
+        if (not migration or post_migration) and existing != packaged:
+            raise RuntimeError("run matching migrator before bringing up the application")
+
+
+def planned_role(role: str) -> str:
+    prefix = os.getenv("HOPE_LIVE_DB_ROLE_PREFIX", "")
+    if not re.fullmatch("[a-z][a-z0-9_]{1,43}", prefix) or role not in {"migrate", "api", "worker"}:
+        raise ValueError("invalid database role plan")
+    return prefix + "_" + role
+
+
+def run(command: str) -> int:
+    if not emit_checks():
+        return 2
+    if command == "check":
+        return 0
+    gate = {"database": "HOPE_LIVE_ALLOW_DB_CHECK", "migrate": "HOPE_LIVE_ALLOW_MIGRATE",
+            "api": "HOPE_LIVE_ALLOW_API", "worker": "HOPE_LIVE_ALLOW_WORKER"}[command]
+    if os.getenv(gate) != "1":
+        print(f"{gate}: BLOCKED", flush=True)
+        return 2
+
+    role = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else command
+    try:
+        if command == "database" and role == "migrate":
+            raise ValueError("database check expects a runtime role")
+        expected_role = planned_role(role)
+    except ValueError:
+        print("DATABASE_ROLE_PLAN: BLOCKED", flush=True)
+        return 2
+    # Config/approval failures and DATABASE are resolved before any vendor client is imported.
+    phase = "DATABASE"
+    try:
+        from .config import load_hope_settings
+        cfg = load_hope_settings()
+        check_database(cfg, migration=command == "migrate", expected_role=expected_role)
+        if command == "database":
+            print("DATABASE: OK", flush=True)
+            return 0
+        if command == "migrate":
+            from .pg import PgDatabase
+            pg = PgDatabase(cfg)
+            try:
+                check_database(cfg, migration=True, expected_role=expected_role, post_migration=True)
+            finally:
+                pg.close()
+            print("DATABASE: OK", flush=True)
+            return 0
+        if command == "api":
+            phase = "API"
+            import uvicorn
+            logging_config = str(APP_ROOT / "app/hope/http-logging.json")
+            # Only one explicitly designated same-host TLS proxy can supply HTTPS scheme; no public port.
+            config = uvicorn.Config("app.hope.release:application", factory=True, host="127.0.0.1", port=cfg.base.port,
+                                    access_log=False, log_config=logging_config, forwarded_allow_ips="127.0.0.1",
+                                    proxy_headers=True)
+            server = uvicorn.Server(config)
+            server.run()
+            return 0 if server.started else 2
+        phase = "WORKER"
+        from .worker import main
+        main(cfg=cfg, run_migrations=False)
+        return 0
+    except Exception:
+        # Do not serialize paths, connection params, provider secrets or exceptions.
+        print(f"{phase}: BLOCKED", flush=True)
+        return 2
+
+
+def application():
+    if os.getenv("HOPE_LIVE_ALLOW_API") != "1" or any(s != "OK" for s in inspect().values()):
+        raise RuntimeError("API startup not authorized or preflight blocked")
+    from .config import load_hope_settings
+    cfg = load_hope_settings()
+    check_database(cfg, migration=False, expected_role=planned_role("api"))
+    from .router import create_hope_app
+    return create_hope_app(cfg, run_migrations=False)
+
+
+def main() -> int:
+    cmd = sys.argv[1:] or ["check"]
+    if len(cmd) != 1 or cmd[0] not in COMMANDS:
+        print("COMMAND: BLOCKED")
+        return 2
+    return run(cmd[0])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

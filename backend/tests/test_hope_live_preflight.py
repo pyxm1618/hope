@@ -175,8 +175,8 @@ def test_image_command_and_default_logging_contract():
     import json
     cmd = next(line[4:] for line in (BACKEND / "Dockerfile").read_text().splitlines() if line.startswith("CMD "))
     args = json.loads(cmd)
-    assert "--no-access-log" in args
-    cfg = args[args.index("--log-config")+1]
+    assert args == ["python", "-m", "app.hope.release", "check"]
+    cfg = "app/hope/http-logging.json"
     # Uvicorn applies the same configuration path as in the image, with no listener or ASGI startup.
     program = """
 import logging, sys, time, uvicorn

@@ -9,9 +9,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 COPY migrations ./migrations
-RUN mkdir -p /app/data /app/certs/platform_certs
+RUN groupadd --gid 10001 hope && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin hope
+USER 10001:10001
 
-ENV PORT=8000
+ENV PORT=8000 HOPE_SKIP_DOTENV=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 EXPOSE 8000
 
-CMD ["uvicorn", "app.hope.server:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--log-config", "app/hope/http-logging.json"]
+CMD ["python", "-m", "app.hope.release", "check"]

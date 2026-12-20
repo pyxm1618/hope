@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import time
 from datetime import timedelta
@@ -104,16 +105,24 @@ def run_worker_cycle(
     return {"jobs": processed, "sms": sms_results}
 
 
-def main() -> None:
+def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(SafeHttpFormatter())
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    cfg = load_hope_settings()
+    cfg = cfg or load_hope_settings()
     validate_hope_settings(cfg)
+    if not cfg.mock_mode:
+        if run_migrations or os.getenv("HOPE_LIVE_ALLOW_WORKER") != "1":
+            raise RuntimeError("Use the staged release entry point for live worker")
+        from .live_preflight import inspect
+        from .release import planned_role, check_database
+        if any(s != "OK" for s in inspect().values()):
+            raise RuntimeError("Worker preflight blocked")
+        check_database(cfg, migration=False, expected_role=planned_role("worker"))
     clock = Clock()
-    pg = PgDatabase(cfg, clock=clock)
+    pg = PgDatabase(cfg, clock=clock, run_migrations=run_migrations)
     cipher = cfg.build_cipher()
     pay_gw = WeChatPayGateway(cfg.base)
     sms_svc = SmsReminderService(pg, cipher, cfg, clock)

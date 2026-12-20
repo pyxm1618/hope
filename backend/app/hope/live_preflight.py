@@ -9,7 +9,11 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-REPO = Path(__file__).resolve().parents[3]
+APP_ROOT = Path(__file__).resolve().parents[2]
+# A packaged /app is not the filesystem root. Also refuse all sibling files
+# in a source checkout, including git worktrees with a .git indirection file.
+_CHECKOUT = APP_ROOT.parent
+MATERIAL_EXCLUSIONS = (APP_ROOT,) + ((_CHECKOUT,) if (_CHECKOUT / ".git").exists() else ())
 REQUIRED = """
 APP_ENV MOCK_MODE WX_CHANNEL PUBLIC_BASE_URL WX_APPID WX_APPSECRET WXPAY_MCHID
 WXPAY_APIV3_KEY WXPAY_CERT_SERIAL_NO WXPAY_PRIVATE_KEY_PATH
@@ -28,7 +32,7 @@ def _outside_tree(raw: str) -> Path | None:
         return None
     resolved = path.resolve(strict=True)
     if any(p.is_relative_to(root) for p in (path, resolved)
-           for root in (REPO, Path('/proc'), Path('/dev'), Path('/sys'))):
+           for root in (*MATERIAL_EXCLUSIONS, Path('/proc'), Path('/dev'), Path('/sys'))):
         return None
     return resolved
 
@@ -115,6 +119,7 @@ def inspect() -> dict[str, str]:
         "SMS_PROVIDER": {"tencent"}, "KIMI_BASE_URL": {"https://api.moonshot.cn/v1"},
     }.items():
         field(k, lambda s: s in allowed)
+    check("PORT", env.get("PORT", "8000").isdigit() and 1024 <= int(env.get("PORT", "8000")) <= 65535)
     field("PUBLIC_BASE_URL", _origin)
     field("DATABASE_URL", _database)
     field("WX_APPID", lambda s: re.fullmatch(r"wx[0-9a-fA-F]{16}", s) and len(set(s[2:])) > 1)
@@ -163,20 +168,24 @@ def inspect() -> dict[str, str]:
     return checks
 
 
-def main() -> int:
-    if len(sys.argv) != 1:  # No credential-bearing CLI flags, no echo of invalid argv.
-        print("ARGUMENTS: BLOCKED")
-        return 2
+def emit_checks() -> bool:
     try:
         checks = inspect()
     except Exception:
         print("PREFLIGHT: BLOCKED")
-        return 2
+        return False
     for name, status in checks.items():
         print(f"{name}: {status}")
     ok = all(s == "OK" for s in checks.values())
     print("LOCAL_STRUCTURE: " + ("OK" if ok else "BLOCKED"))
-    return 0 if ok else 2
+    return ok
+
+
+def main() -> int:
+    if len(sys.argv) != 1:  # Don't echo credential-bearing flags.
+        print("ARGUMENTS: BLOCKED")
+        return 2
+    return 0 if emit_checks() else 2
 
 
 if __name__ == "__main__":
