@@ -49,6 +49,8 @@ ORDER_FULFILLMENT_VERIFIED = """(o.pay_status IN ('PAID','REFUNDED') OR (o.pay_s
         SELECT 1 FROM experiences e WHERE e.order_id=o.id AND e.paid_at=o.paid_at)))"""
 ORDER_CASH_ONLY = """(o.channel_payment_verified AND NOT EXISTS(
         SELECT 1 FROM experiences e WHERE e.order_id=o.id))"""
+ORDER_VENDOR_CONTEXT = """(o.entry_source='DIRECT_SCAN' AND o.profit_sharing_enabled
+        AND NOT o.promo_entitlement_detached AND o.buyer_openid<>o.distributor_openid)"""
 
 
 def _order_base(paid_verified_sql: str) -> str:
@@ -65,6 +67,8 @@ def _order_base(paid_verified_sql: str) -> str:
       o.absorbed_commission_fen AS absorbed_fen,
       {paid_verified_sql} AS paid_verified,
       {ORDER_CASH_ONLY} AS cash_only, o.promo_entitlement_detached,
+      {ORDER_VENDOR_CONTEXT} AS vendor_promo_context,
+      ({ORDER_VENDOR_CONTEXT} AND {ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY}) AS vendor_attributable,
       CASE WHEN o.commission_fen=0 THEN 'NONE'
            WHEN s.status='SUCCESS' THEN 'SETTLED'
            WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
@@ -136,7 +140,7 @@ def _scope(q: ReportQuery, params: dict, conn, user) -> str:
         params["vendor_id"]=row["id"]
     # Existing owned anomaly case references can remain visible to a seller,
     # but an entitlement detached from an earlier checkout is not their sale.
-    parts = ["NOT b.promo_entitlement_detached"] if user is not None else []
+    parts = ["b.vendor_promo_context"] if user is not None else []
     for name in ("batch","batch_id","vendor_id","code","source","seats","payment","payout"):
         value = params.get(name,getattr(q,name))
         if value is not None:
@@ -185,7 +189,8 @@ CODES_ROWS = """
           COALESCE(sum(x.expected_fen) FILTER(WHERE x.payout='SETTLED'),0) AS settled_fen,
           COALESCE(sum(x.expected_fen) FILTER(WHERE x.payout='PROCESSING'),0) AS processing_fen,
           COALESCE(sum(x.expected_fen) FILTER(WHERE x.payout='VERIFY'),0) AS verify_fen
-       FROM scoped x WHERE x.code=p.code AND x.paid_verified AND x.first_confirmed_at<=%(asof)s
+       FROM scoped x WHERE x.code=p.code AND x.paid_verified AND x.vendor_attributable
+          AND x.first_confirmed_at<=%(asof)s
             AND x.paid_at >= %(from)s AND x.paid_at < %(until)s
     ) o
     WHERE p.created_at<=%(asof)s AND
@@ -276,34 +281,32 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
                     headers={**NO_STORE,"Content-Disposition":f'attachment; filename="hope_{view}.csv"'})
 
 
-def read_project_usage(pg: PgDatabase, clock: Clock) -> dict[str, Any]:
-    """One unsegmented cumulative view; do not derive this from a payment-day report."""
-    asof = clock.now_utc()
-    with pg.transaction("api") as c:
-        row = c.execute(f"""
-          WITH cohort AS (
-            SELECT x.id, x.buyer_user_id, x.write_deadline_at
-            FROM experiences x JOIN orders o ON o.id=x.order_id
-            WHERE o.created_at<=%(asof)s AND o.paid_at<=%(asof)s
-              AND o.first_confirmed_at<=%(asof)s AND {ORDER_FULFILLMENT_VERIFIED}
-          ), eligible AS (
-            SELECT count(DISTINCT buyer_user_id)>=10 AS release FROM cohort
-          )
-          SELECT count(*) FILTER(WHERE s.role='BUYER' AND w.id IS NOT NULL) AS buyer_sealed,
-             count(*) FILTER(WHERE s.role='COMPANION' AND w.id IS NOT NULL) AS invited_sealed,
-             count(*) FILTER(WHERE s.mode='GIFT_BY_BUYER' AND s.status='GIFT_SEALED') AS gifted_sealed,
-             count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date) AS due,
-             count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
-                AND wo.opened_at<=%(asof)s) AS opened,
-             count(*) FILTER(WHERE s.role='COMPANION' AND s.mode='UNASSIGNED' AND s.status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
-             count(*) FILTER(WHERE e.write_deadline_at<=%(asof)s AND w.id IS NULL
-                AND (s.mode='SELF_WRITE' OR s.status='INVITED')) AS expired_incomplete
-          FROM cohort e JOIN seats s ON s.experience_id=e.id
-          LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
-          LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
-          WHERE (SELECT release FROM eligible)
-          HAVING (SELECT release FROM eligible)
-        """, {"asof": asof}).fetchone()
+def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
+    """Use one disclosure policy for all views of cumulative project usage."""
+    row = c.execute(f"""
+      WITH cohort AS (
+        SELECT x.id, x.buyer_user_id, x.write_deadline_at
+        FROM experiences x JOIN orders o ON o.id=x.order_id
+        WHERE o.created_at<=%(asof)s AND o.paid_at<=%(asof)s
+          AND o.first_confirmed_at<=%(asof)s AND {ORDER_FULFILLMENT_VERIFIED}
+      ), eligible AS (
+        SELECT count(DISTINCT buyer_user_id)>=10 AS release FROM cohort
+      )
+      SELECT count(*) FILTER(WHERE s.role='BUYER' AND w.id IS NOT NULL) AS buyer_sealed,
+         count(*) FILTER(WHERE s.role='COMPANION' AND w.id IS NOT NULL) AS invited_sealed,
+         count(*) FILTER(WHERE s.mode='GIFT_BY_BUYER' AND s.status='GIFT_SEALED') AS gifted_sealed,
+         count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date) AS due,
+         count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
+            AND wo.opened_at<=%(asof)s) AS opened,
+         count(*) FILTER(WHERE s.role='COMPANION' AND s.mode='UNASSIGNED' AND s.status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
+         count(*) FILTER(WHERE e.write_deadline_at<=%(asof)s AND w.id IS NULL
+            AND (s.mode='SELF_WRITE' OR s.status='INVITED')) AS expired_incomplete
+      FROM cohort e JOIN seats s ON s.experience_id=e.id
+      LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
+      LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
+      WHERE (SELECT release FROM eligible)
+      HAVING (SELECT release FROM eligible)
+    """, {"asof": asof}).fetchone()
     usage = None
     if row is not None:
         usage = {key: (value if value >= 10 else None) for key, value in row.items()}
@@ -314,6 +317,14 @@ def read_project_usage(pg: PgDatabase, clock: Clock) -> dict[str, Any]:
             usage["opened"] = None
         if min(row["due"], row["opened"], unopened) >= 10:
             usage["open_rate"] = round(row["opened"] / row["due"], 2)
+    return usage
+
+
+def read_project_usage(pg: PgDatabase, clock: Clock) -> dict[str, Any]:
+    """One unsegmented cumulative view; do not derive this from a payment-day report."""
+    asof = clock.now_utc()
+    with pg.transaction("api") as c:
+        usage = project_usage_for_connection(c, asof)
     return {"as_of": asof, "timezone": "Asia/Shanghai", "usage": usage}
 
 
@@ -345,7 +356,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
         if view == "funds" and user is not None:
             # Seller money events are limited to their fulfilled sale cohort.
             # The organization still sees and reconciles quarantined cash.
-            filt += " AND b.paid_verified"
+            filt += " AND b.vendor_attributable AND b.paid_verified"
         if token is not None:
             existing=c.execute("""SELECT filters,payload FROM operational_report_snapshots
                 WHERE token=%s AND requester=%s AND expires_at>%s""",

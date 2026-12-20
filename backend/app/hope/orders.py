@@ -219,6 +219,24 @@ def _release_entitlement_if_valid(conn: Any, entitlement_id: int | None, order_i
     )
 
 
+def _require_same_checkout_qualification(
+    conn: Any, order: Any, *, buyer_user_id: int, entry_source: str, token: str,
+) -> None:
+    """Treat a changed direct-scan qualification as a new checkout context."""
+    original_source = order["entry_source"]
+    if "DIRECT_SCAN" not in (original_source, entry_source):
+        return
+    if original_source == entry_source:
+        qualification = conn.execute(
+            "SELECT id FROM promo_entitlements WHERE token=%s AND buyer_user_id=%s",
+            (token, buyer_user_id),
+        ).fetchone() if token else None
+        original_id = order["checkout_promo_entitlement_id"]
+        if qualification and original_id is not None and qualification["id"] == original_id:
+            return
+    raise HTTPException(409, "扫码资格已变化；请在原订单中查看或使用新的结账请求")
+
+
 def create_order(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -269,6 +287,8 @@ def create_order(
         ).fetchone()
 
         if existing is not None:
+            _require_same_checkout_qualification(conn, existing, buyer_user_id=buyer_user_id,
+                                                 entry_source=entry_source, token=promo_entitlement_token)
             same_params = (
                 int(existing["seat_count"]) == int(seat_count)
                 and existing["unlock_date"] == unlock_date
@@ -341,6 +361,7 @@ def create_order(
 
     # Transaction 1: validate attribution, lock entitlement, create UNPAID order BEFORE external prepay
     entitlement_id: int | None = None
+    checkout_promo_entitlement_id: int | None = None
     promo_code_snap = ""
     distributor_id_snap: int | None = None
     distributor_openid_snap = ""
@@ -357,6 +378,8 @@ def create_order(
                 (buyer_user_id, checkout_intent),
             ).fetchone()
             if race_existing is not None:
+                _require_same_checkout_qualification(conn, race_existing, buyer_user_id=buyer_user_id,
+                                                     entry_source=entry_source, token=promo_entitlement_token)
                 same_params = (
                     int(race_existing["seat_count"]) == int(seat_count)
                     and race_existing["unlock_date"] == unlock_date
@@ -418,6 +441,7 @@ def create_order(
                     )
                     raise HTTPException(400, "本次扫码资格已超过 30 分钟，请重新扫描摊位码")
 
+                checkout_promo_entitlement_id = int(ent["id"])
                 promo_code_snap = str(ent["promo_code"])
                 distributor_id_snap = int(ent["distributor_id"])
                 distributor_openid_snap = str(ent["distributor_openid"])
@@ -482,7 +506,7 @@ def create_order(
                 """
                 INSERT INTO orders (
                     out_trade_no, buyer_user_id, buyer_openid, checkout_intent,
-                    entry_source, promo_entitlement_id, promo_code, distributor_id, distributor_openid,
+                    entry_source, promo_entitlement_id, checkout_promo_entitlement_id, promo_code, distributor_id, distributor_openid,
                     receiver_snapshot_json, pricing_version, commission_rule_version,
                     after_sales_terms_version, after_sales_agreed_at,
                     seat_count, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
@@ -492,7 +516,7 @@ def create_order(
                 )
                 VALUES (
                     %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s,
                     %s, %s,
                     %s, 1, %s, 'CNY', %s, %s,
@@ -509,6 +533,7 @@ def create_order(
                     checkout_intent,
                     entry_source,
                     entitlement_id,
+                    checkout_promo_entitlement_id,
                     promo_code_snap,
                     distributor_id_snap,
                     distributor_openid_snap,
@@ -560,6 +585,8 @@ def create_order(
                 (buyer_user_id, checkout_intent),
             ).fetchone()
             if winner is not None:
+                _require_same_checkout_qualification(conn, winner, buyer_user_id=buyer_user_id,
+                                                     entry_source=entry_source, token=promo_entitlement_token)
                 same_params = (
                     int(winner["seat_count"]) == int(seat_count)
                     and winner["unlock_date"] == unlock_date

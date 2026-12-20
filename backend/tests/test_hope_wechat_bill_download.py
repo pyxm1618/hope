@@ -88,7 +88,7 @@ def _transport(monkeypatch, responses):
 def test_download_metadata_signature_fixed_target_and_exact_signed_path(monkeypatch, kind):
     raw = b"verified fixture text"
     compressed = gzip.compress(raw)
-    statement_digest = hashlib.sha1(raw if kind == "SPLIT" else compressed).hexdigest()
+    statement_digest = hashlib.sha1(raw).hexdigest()
     requests, signed = _transport(monkeypatch, [
         _metadata(compressed, digest=statement_digest), Response(200, compressed)
     ])
@@ -96,6 +96,13 @@ def test_download_metadata_signature_fixed_target_and_exact_signed_path(monkeypa
     expected = "/v3/bill/tradebill?bill_date=2026-12-24&bill_type=ALL" if kind == "TRANSACTION" else (
         "/v3/profitsharing/bills?bill_date=2026-12-24")
     assert requests == signed == [expected, "/v3/billdownload/file?token=synthetic-only%2Babc"]
+
+
+def test_gzip_transaction_digest_must_match_decoded_statement():
+    raw = b"synthetic billing row"
+    compressed = gzip.compress(raw)
+    with pytest.raises(wire.OfficialBillError, match="INTEGRITY_FAILED"):
+        wire._verified_csv(compressed, hashlib.sha1(compressed).hexdigest(), "TRANSACTION")
 
 
 @pytest.mark.parametrize("url", [

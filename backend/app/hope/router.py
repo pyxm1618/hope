@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -45,7 +45,7 @@ from .auth import (
     validate_return_path,
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
-from .clock import Clock
+from .clock import Clock, is_unlocked
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
     apply_for_gift_claim,
@@ -249,7 +249,33 @@ class DisablePromoReq(BaseModel):
 
 
 class JssdkReq(BaseModel):
-    page_url: str
+    page_url: str = Field(min_length=1, max_length=2048)
+
+
+def _public_share_page_url(value: str, public_base: str) -> str:
+    """Validate share scope without normalizing the URL sent to WeChat."""
+    try:
+        if "#" in value or "\\" in value or any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
+            raise ValueError
+        page, configured = urlsplit(value), urlsplit(public_base)
+        def origin(parts):
+            if (parts.scheme not in {"http", "https"} or not parts.hostname
+                    or parts.username is not None or parts.password is not None):
+                raise ValueError
+            port = parts.port
+            if port == 0:
+                raise ValueError
+            return parts.scheme, parts.hostname, port if port is not None else (443 if parts.scheme == "https" else 80)
+
+        if origin(page) != origin(configured) or page.path != "/h5/app":
+            raise ValueError
+        if page.query and parse_qsl(page.query, keep_blank_values=True, strict_parsing=True, max_num_fields=2) not in (
+            [("view", "home")], [("view", "checkout")],
+        ):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "只可为本站公开入口生成微信分享配置") from None
+    return value
 
 
 def _json_no_store(data: Any, status_code: int = 200) -> JSONResponse:
@@ -577,10 +603,11 @@ def create_hope_app(
 
     @app.post("/api/hope/jssdk-config")
     def api_jssdk(req: JssdkReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        page_url = _public_share_page_url(req.page_url, cfg.public_base_url)
         # Fix R01 & I05: sanitized upstream errors ONLY (NEVER expose AppSecret/access_token/URLs to client or logs!)
         try:
             ticket = ticket_cache.get_ticket()
-            sig = build_jssdk_signature(cfg, page_url=req.page_url, jsapi_ticket=ticket)
+            sig = build_jssdk_signature(cfg, page_url=page_url, jsapi_ticket=ticket)
         except JsapiTicketError as exc:
             logger.warning("JS-SDK ticket refresh failed: code=%s", str(exc))
             raise HTTPException(502, "获取微信分享配置失败，请稍后重试") from None
@@ -1129,9 +1156,25 @@ def create_hope_app(
         elif kind in ("gift", "blessing"):
             if not SAFE_TOKEN_RE.fullmatch(token):
                 raise HTTPException(400, "卡片标识格式无效")
-            prefix = {"invite": "c", "gift": "g", "blessing": "b"}[kind]
+            uid, now = int(user["uid"]), app_clock.now_utc()
+            with pg.transaction("api") as conn:
+                if kind == "gift":
+                    allowed = conn.execute("""
+                        SELECT 1 FROM gifted_wishes WHERE active_card_token=%s
+                        AND author_user_id=%s AND recipient_user_id IS NULL
+                        AND active_card_expires_at>%s AND body_encrypted<>''
+                    """, (token, uid, now)).fetchone() is not None
+                else:
+                    own = conn.execute("""
+                        SELECT unlock_date FROM sealed_wishes WHERE blessing_card_token=%s
+                        AND owner_user_id=%s AND NOT deleted_by_owner
+                    """, (token, uid)).fetchone()
+                    allowed = own is not None and not is_unlocked(own["unlock_date"], now)
+            if not allowed:
+                raise HTTPException(404, "这张卡不可导出")
+            prefix = {"gift": "g", "blessing": "b"}[kind]
             url = f"{base}/h5/{prefix}/{token}"
-            header = {"invite": "HOPE Wish Invite", "gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
+            header = {"gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
             sub = "Private card - open in WeChat"
         else:
             raise HTTPException(400, "不支持的卡片类型")

@@ -262,6 +262,9 @@
     // private cards retain their explicit copy/QR actions instead.
     const sdkUrl=document.querySelector('meta[name="hope-wechat-sdk"]')?.content;
     if(privateLanding || !sdkUrl || !session || location.href.split('#')[0]!==documentUrl)return;
+    const page=new URL(documentUrl), query=[...page.searchParams];
+    if(page.pathname!=='/h5/app' || query.length>1 ||
+       (query.length===1 && (query[0][0]!=='view' || !['home','checkout'].includes(query[0][1]))))return;
     const owner=sessionOwner(session), lifetime=pageLifetime;
     const current=()=>!stopped&&!parked&&lifetime===pageLifetime&&owner===sessionOwner(session);
     try {
