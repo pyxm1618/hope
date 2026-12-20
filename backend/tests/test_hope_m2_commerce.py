@@ -355,7 +355,8 @@ def test_split_receiver_verification_and_refund_lifecycle():
         )
         assert dec2["refund"]["requested_fen"] == 1000
         assert dec2["refund"]["split_already_succeeded"] is True
-        assert dec2["refund"]["company_absorbed_commission_fen"] == FIXED_COMMISSION_FEN
+        assert dec2["refund"]["company_absorbed_commission_fen"] == 0  # only booked on actual refund success
+        assert dec2["refund"]["estimated_company_absorbed_commission_fen"] == FIXED_COMMISSION_FEN
 
         # Order 3: Unfreeze-only response (FINISHED without receiver detail) MUST NOT be treated as SUCCESS!
         o3 = create_order(

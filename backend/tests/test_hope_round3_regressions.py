@@ -34,7 +34,7 @@ from app.hope.profit_sharing import (
 from app.hope.router import create_hope_app
 from app.hope.sms import MockSmsProvider, SmsReminderService
 from app.wechat_pay import PayResult, WeChatPayGateway
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings, observed_draft_version
 
 
 def _wx_paid(o, cfg, openid, paid_bj):
@@ -172,9 +172,20 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
             finally:
                 pay_gw.query_profitsharing = orig_qps  # type: ignore[assignment]
 
-            # Now confirm split externally never existed (404 RESOURCE_NOT_EXISTS) -> refund approval succeeds
+            # Round 4: A transient 404 cannot prove an already-dispatched request
+            # will never pay out, and must NOT clear its financial hold.
             pay_gw.query_profitsharing = lambda **kw: PayResult(404, '{"code":"RESOURCE_NOT_EXISTS"}', {"code": "RESOURCE_NOT_EXISTS"})  # type: ignore[assignment]
             try:
+                with pytest.raises(HTTPException) as ei_not_seen:
+                    review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
+                assert ei_not_seen.value.status_code == 409
+                with pg.transaction("api") as conn:
+                    intent = conn.execute("SELECT * FROM profit_sharing_intents WHERE out_trade_no = %s", (o2["out_trade_no"],)).fetchone()
+                    assert intent["request_dispatched"] is True
+                pay_gw.query_profitsharing = lambda **kw: PayResult(200, "{}", {
+                    "transaction_id": kw["transaction_id"], "out_order_no": kw["out_order_no"], "state": "FINISHED",
+                    "receivers": [{"type": "PERSONAL_OPENID", "account": intent["receiver_openid"], "amount": 300, "result": "CLOSED", "detail_id": "CLOSED_DETAIL"}],
+                })  # type: ignore[assignment]
                 dec_short = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
             finally:
                 pay_gw.query_profitsharing = orig_qps  # type: ignore[assignment]
@@ -183,6 +194,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
             short_res = handle_refund_notify_resource(
                 pg, cfg, clock,
                 resource={
+                    "mchid": cfg.wxpay_mchid,
                     "out_trade_no": o2["out_trade_no"],
                     "transaction_id": f"TX_{o2['out_trade_no']}",
                     "out_refund_no": dec_short["refund"]["out_refund_no"],
@@ -275,7 +287,7 @@ def test_c08_sms_crash_recovery_no_resend_and_pre_send_cancel_abort():
             exp_id = paid["experience_id"]
             seat_id = list_my_wishes(pg, clock, user_id=u["id"])["items"][0]["my_seat_id"]
             save_wish_draft(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, wish_text="愿望C08")
-            confirm_seal_wish(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, confirmed_explicitly=True)
+            confirm_seal_wish(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_id))
 
             sms_prov = MockSmsProvider()
             sms_svc = SmsReminderService(pg, cipher, cfg, clock, provider=sms_prov)

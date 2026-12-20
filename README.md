@@ -27,11 +27,13 @@ APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.
   DATABASE_URL=postgresql://localhost/hope_dev \
   uvicorn app.hope.server:app --host 127.0.0.1 --port 8000
 
-# 另开终端启动独立后台任务进程（分账、超时关单、退款轮询、到期清理与短信提醒）
+# 另开终端启动独立后台任务进程（分账、超时关单、退款快/低频对账、到期清理与短信提醒）
 APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.1:8000 \
   DATABASE_URL=postgresql://localhost/hope_dev \
   python -m app.hope.worker
 ```
+
+已有 HOPE PostgreSQL 库须先按 [`Docs/upgrade-runbook.md`](Docs/upgrade-runbook.md) 停写、备份并执行 SQL 与全字段密文升级，再恢复服务。退款待核后台入口 `/h5/admin`，使用本实例管理员密码；凭证只保存在页面内存中，查单不会重复发款。
 
 ---
 
@@ -70,4 +72,7 @@ WX_CHANNEL=h5 MOCK_MODE=true uvicorn app.main:app --host 127.0.0.1 --port 8000
 node miniprogram/tests/test_miniprogram.mjs
 node --check backend/app/h5.js
 node --check backend/app/hope/static/app.js
+node --check backend/app/hope/static/admin.js
 ```
+
+当前先提交开发快照，尚未通过终审；专项并发/DOM 与完整旧库升级回归的待办见 [`Docs/review-status.md`](Docs/review-status.md)。

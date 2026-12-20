@@ -1176,6 +1176,7 @@ def share_sentence_with_companion(
     author_user_id: int,
     seat_id: int,
     target_user_id: int,
+    expected_draft_version: int,
 ) -> dict[str, Any]:
     now = clock.now_utc()
     if int(author_user_id) == int(target_user_id):
@@ -1191,6 +1192,8 @@ def share_sentence_with_companion(
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()
         if draft is None or draft["status"] != "EDITING":
             raise HTTPException(400, "请先写下愿望再分享（封存后不可新增分享）")
+        if int(draft["draft_version"]) != int(expected_draft_version):
+            raise HTTPException(409, "愿望草稿已更新，请重新查看最新内容后再确认分享")
 
         wish_text = cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()
         if not wish_text:
@@ -1354,13 +1357,16 @@ def confirm_seal_wish(
     user_id: int,
     seat_id: int,
     confirmed_explicitly: bool,
+    expected_draft_version: int,
     final_wish_override: str | None = None,
 ) -> dict[str, Any]:
     """
-    Fixes B14 & I02:
-    - Acquires user-level barrier lock `users FOR UPDATE` FIRST (same barrier as delete_own_private_content)
-      so concurrent deletion & sealing strictly serialize!
-    - Uses distinct per-field AADs on every encrypted column!
+    Fixes B14, C06/C07, R07:
+    - Acquires transaction-level advisory barrier `_acquire_user_privacy_barrier(conn, user_id)` FIRST
+      (same barrier as delete_own_private_content, with zero FK KEY SHARE deadlock risk).
+    - Validates `expected_draft_version` in the same transaction under `wish_drafts FOR UPDATE` so
+      cross-device / AI concurrent edits NEVER get silently sealed without re-confirmation (409).
+    - Uses distinct per-field AADs on every encrypted column.
     """
     if not confirmed_explicitly:
         raise HTTPException(400, "须本人明确点击「确认并封存」后才能生效")
@@ -1392,6 +1398,8 @@ def confirm_seal_wish(
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()
         if draft is None or draft["status"] != "EDITING":
             raise HTTPException(400, "请先填写愿望内容")
+        if int(draft["draft_version"]) != int(expected_draft_version):
+            raise HTTPException(409, "愿望草稿已更新，请重新查看最新内容后再确认封存")
 
         cur_saved = cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()
         wish_text = final_wish_override.strip() if final_wish_override is not None else cur_saved

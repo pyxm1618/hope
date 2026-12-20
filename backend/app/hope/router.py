@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import hmac
+import logging
 import re
 import threading
 import time
@@ -22,6 +23,7 @@ from .admin import (
     disable_promo_code,
     export_promo_batch_zip,
     get_daily_reconciliation,
+    get_financial_review_queue,
     get_funnel_metrics,
     get_vendor_dashboard,
 )
@@ -40,7 +42,7 @@ from .auth import (
     set_secure_cookie,
     validate_return_path,
 )
-from .cards import JsapiTicketCache, build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
+from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
 from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
@@ -70,16 +72,18 @@ from .experiences import (
     submit_content_report,
     submit_free_blessing,
 )
-from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_quote, sync_order_with_wechat
+from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
     complete_manual_offline_refund,
     handle_refund_notify_resource,
+    reconcile_refund_now,
     review_appeal_and_decide,
     submit_after_sales_appeal,
 )
 from .sms import SmsProvider, SmsReminderService
 
+logger = logging.getLogger("hope.router")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,96}$")
 MAX_WEBHOOK_BODY_BYTES = 256 * 1024
@@ -164,6 +168,7 @@ class AIToneReq(BaseModel):
 
 class ShareSentenceReq(BaseModel):
     target_user_id: int
+    expected_draft_version: int = Field(ge=1)
 
 
 class RespondSharedReq(BaseModel):
@@ -172,6 +177,7 @@ class RespondSharedReq(BaseModel):
 
 class ConfirmSealReq(BaseModel):
     confirmed_explicitly: bool = False
+    expected_draft_version: int = Field(ge=1)
     final_wish_override: str | None = None
 
 
@@ -238,6 +244,31 @@ class JssdkReq(BaseModel):
 
 def _json_no_store(data: Any, status_code: int = 200) -> JSONResponse:
     return JSONResponse(content=data, status_code=status_code, headers=SECURITY_HEADERS)
+
+
+class _BodyTooLargeError(Exception):
+    pass
+
+
+async def _read_limited_body(request: Request, max_bytes: int) -> bytes:
+    """Fix I05: Pre-check Content-Length AND stream-cap body reads so huge payloads abort early before buffering in RAM!"""
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > max_bytes:
+                raise _BodyTooLargeError()
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise _BodyTooLargeError()
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def create_hope_app(
@@ -449,9 +480,13 @@ def create_hope_app(
     def h5_app_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", media_type="text/html", headers=SECURITY_HEADERS)
 
+    @app.get("/h5/admin")
+    def h5_admin() -> FileResponse:
+        return FileResponse(STATIC_DIR / "admin.html", media_type="text/html", headers=SECURITY_HEADERS)
+
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:
-        if filename not in {"styles.css", "app.js"}:
+        if filename not in {"styles.css", "app.js", "admin.js"}:
             raise HTTPException(404, "静态资源不存在")
         media = "text/css" if filename.endswith(".css") else "application/javascript"
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
@@ -477,12 +512,16 @@ def create_hope_app(
 
     @app.post("/api/hope/jssdk-config")
     def api_jssdk(req: JssdkReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        # Fix I02: fetch/cache real WeChat jsapi_ticket in production, mock in dev/test
+        # Fix R01 & I05: sanitized upstream errors ONLY (NEVER expose AppSecret/access_token/URLs to client or logs!)
         try:
             ticket = ticket_cache.get_ticket()
             sig = build_jssdk_signature(cfg, page_url=req.page_url, jsapi_ticket=ticket)
-        except Exception as exc:
-            raise HTTPException(502, f"获取微信分享配置失败：{exc}") from exc
+        except JsapiTicketError as exc:
+            logger.warning("JS-SDK ticket refresh failed: code=%s", str(exc))
+            raise HTTPException(502, "获取微信分享配置失败，请稍后重试") from None
+        except Exception:
+            logger.warning("JS-SDK config generation failed unexpectedly")
+            raise HTTPException(502, "获取微信分享配置失败，请稍后重试") from None
         return _json_no_store(sig)
 
     # ---------------- Checkout, Orders, Pay Notify & Appeals ----------------
@@ -520,6 +559,12 @@ def create_hope_app(
             confirm_duplicate_purchase=req.confirm_duplicate_purchase,
         )
         return _json_no_store(data)
+
+    @app.get("/api/hope/checkout/intents/{checkout_intent}")
+    def api_recover_checkout(checkout_intent: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(recover_checkout_intent(
+            pg, cfg, buyer_user_id=int(user["uid"]), checkout_intent=checkout_intent,
+        ))
 
     @app.get("/api/hope/orders/mine")
     def api_my_orders(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -580,8 +625,9 @@ def create_hope_app(
 
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:
-        raw_body = await request.body()
-        if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
+        try:
+            raw_body = await _read_limited_body(request, MAX_WEBHOOK_BODY_BYTES)
+        except _BodyTooLargeError:
             return JSONResponse({"code": "FAIL", "message": "Payload too large"}, status_code=413)
         hdrs = dict(request.headers)
 
@@ -601,8 +647,9 @@ def create_hope_app(
 
     @app.post("/api/pay/refund-notify")
     async def api_refund_notify(request: Request) -> JSONResponse:
-        raw_body = await request.body()
-        if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
+        try:
+            raw_body = await _read_limited_body(request, MAX_WEBHOOK_BODY_BYTES)
+        except _BodyTooLargeError:
             return JSONResponse({"code": "FAIL", "message": "Payload too large"}, status_code=413)
         hdrs = dict(request.headers)
 
@@ -825,6 +872,7 @@ def create_hope_app(
                 author_user_id=int(user["uid"]),
                 seat_id=seat_id,
                 target_user_id=req.target_user_id,
+                expected_draft_version=req.expected_draft_version,
             )
         )
 
@@ -857,6 +905,7 @@ def create_hope_app(
             seat_id=seat_id,
             confirmed_explicitly=req.confirmed_explicitly,
             final_wish_override=req.final_wish_override,
+            expected_draft_version=req.expected_draft_version,
         )
         res["ticket_png_url"] = f"/api/hope/tickets/{res['sealed_wish_id']}/png"
         res["blessing_share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/b/{res['blessing_card_token']}"
@@ -1109,6 +1158,23 @@ def create_hope_app(
                 cfg=cfg,
             )
         )
+
+    @app.post("/api/hope/admin/refunds/{out_refund_no}/reconcile")
+    def api_admin_reconcile_refund(out_refund_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(
+            reconcile_refund_now(
+                pg,
+                pay_gw,
+                cfg,
+                app_clock,
+                out_refund_no=out_refund_no,
+                operator_id=str(admin.get("sub", "admin")),
+            )
+        )
+
+    @app.get("/api/hope/admin/financial-review-queue")
+    def api_admin_financial_queue(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(get_financial_review_queue(pg))
 
     @app.get("/api/hope/admin/reconciliation")
     def api_admin_reconciliation(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:

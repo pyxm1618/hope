@@ -64,7 +64,7 @@ def run_worker_cycle(
                 else:
                     complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": st})
-            elif job.job_type == "REFUND_EXECUTE":
+            elif job.job_type in ("REFUND_EXECUTE", "REFUND_RECONCILE_SLOW"):
                 out = execute_refund_job(pg, pay_gw, clock, job, cfg=cfg)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
@@ -76,16 +76,20 @@ def run_worker_cycle(
                 complete_job(pg, job, clock=clock)
         except Exception as exc:
             logger.exception("Worker failed job id=%s type=%s: %s", job.id, job.job_type, exc)
-            _, exhausted = reschedule_job(
+            # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
+            ok, exhausted = reschedule_job(
                 pg,
                 job,
                 run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
                 last_error=str(exc)[:500],
                 clock=clock,
+                mark_needs_escalation_on_exhaust=True,
             )
-            if exhausted:
+            if ok and exhausted:
                 escalate_exhausted_job(
                     pg,
+                    job_id=job.id,
+                    lease_version=job.lease_version,
                     job_type=job.job_type,
                     dedupe_key=job.dedupe_key,
                     payload=job.payload,

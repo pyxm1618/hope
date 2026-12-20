@@ -50,7 +50,7 @@ from app.hope.sms import (
     build_tc3_headers,
 )
 from app.wechat_pay import PayResult, WeChatPayGateway
-from tests.pg_test_helper import _assert_safe_test_db_url, isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import _assert_safe_test_db_url, isolated_test_schema, make_test_hope_settings, observed_draft_version
 
 
 def _seed_vendor(pg, pay_gw, cfg, clock, openid="wx_rv_v", code="RV001_ABCDEFGHJK"):
@@ -284,7 +284,7 @@ def test_b07_b08_b09_b13_b14_gift_reissue_ai_staleness_and_concurrency():
 
             # Reset clock inside window, seal wish -> verify B09: get_or_init_draft NEVER returns EDITING or text!
             clock.set(start + timedelta(hours=1))
-            confirm_seal_wish(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id, confirmed_explicitly=True)
+            confirm_seal_wish(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, buyer_seat_id))
             d_after = get_or_init_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id)
             assert d_after["status"] == "SEALED"
             assert "current_wish" not in d_after
@@ -362,7 +362,7 @@ def test_b10_b11_b12_i03_i05_i08_sms_tc3_tz_lease_sanitization_and_guards():
             exp_id = paid["experience_id"]
             seat_id = list_my_wishes(pg, clock, user_id=u["id"])["items"][0]["my_seat_id"]
             save_wish_draft(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, wish_text="我的愿望")
-            confirm_seal_wish(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, confirmed_explicitly=True)
+            confirm_seal_wish(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_id))
 
             sms_prov = MockSmsProvider(always_unknown=True)
             sms_svc = SmsReminderService(pg, cipher, cfg, clock, provider=sms_prov)

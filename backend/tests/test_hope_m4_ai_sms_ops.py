@@ -27,7 +27,7 @@ from app.hope.pg import PgDatabase
 from app.hope.sms import MockSmsProvider, SmsReminderService
 from app.hope.worker import run_worker_cycle
 from app.wechat_pay import WeChatPayGateway
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings, observed_draft_version
 
 
 @contextmanager
@@ -115,7 +115,7 @@ def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
         assert e_tone2.value.status_code == 409
 
         # Confirm & seal
-        sealed = confirm_seal_wish(pg, cipher, clock, user_id=user["id"], seat_id=seat_id, confirmed_explicitly=True)
+        sealed = confirm_seal_wish(pg, cipher, clock, user_id=user["id"], seat_id=seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_id))
 
         # Late AI turn after seal is rejected!
         with pytest.raises(HTTPException) as e_late:
@@ -212,6 +212,7 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         sealed = confirm_seal_wish(
             pg, cipher, clock, user_id=buyer["id"], seat_id=seat_id,
             confirmed_explicitly=True,
+            expected_draft_version=observed_draft_version(pg, seat_id),
         )
         ticket_png = render_commemorative_ticket_png(
             ticket_no=sealed["ticket_no"],

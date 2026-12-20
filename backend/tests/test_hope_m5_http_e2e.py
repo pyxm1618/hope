@@ -144,7 +144,7 @@ def test_full_hope_v1_http_e2e_lifecycle():
             lin_seal = xiaolin_c.post(
                 f"/api/hope/seats/{lin_seat_id}/seal",
                 headers=_csrf(lin_sess),
-                json={"confirmed_explicitly": True},
+                json={"confirmed_explicitly": True, "expected_draft_version": xiaolin_c.get(f"/api/hope/seats/{lin_seat_id}/draft").json()["draft_version"]},
             ).json()
             # Ticket PNG is valid PNG & owner-only
             t_png = xiaolin_c.get(lin_seal["ticket_png_url"])
@@ -179,7 +179,7 @@ def test_full_hope_v1_http_e2e_lifecycle():
             ning_seal = aning_c.post(
                 f"/api/hope/seats/{claim['seat_id']}/seal",
                 headers=_csrf(ning_sess),
-                json={"confirmed_explicitly": True},
+                json={"confirmed_explicitly": True, "expected_draft_version": aning_c.get(f"/api/hope/seats/{claim['seat_id']}/draft").json()["draft_version"]},
             ).json()
 
             # Worker executes fixed ¥3 split on ¥15 order!

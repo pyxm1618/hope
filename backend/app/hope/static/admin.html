@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HOPE 财务待核后台</title>
+  <link rel="stylesheet" href="/h5/static/styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <div class="card">
+      <h1>HOPE 财务待核</h1>
+      <p class="muted">退款受理不等于成功。未知状态保留额度；查询对账只查询原单，不会重复发款。</p>
+      <form id="admin-login" class="row">
+        <input id="admin-password" type="password" autocomplete="current-password" placeholder="管理员密码" required />
+        <button class="btn primary" type="submit">登录</button>
+      </form>
+      <div id="admin-actions" class="row" hidden>
+        <button id="admin-refresh" class="btn">刷新待办与账本</button>
+        <button id="admin-logout" class="btn">退出并清空页面</button>
+      </div>
+      <p id="admin-message" role="status"></p>
+    </div>
+    <section id="admin-workspace" hidden>
+      <div class="card"><h2>待审核申诉</h2><div id="admin-appeals" class="stack"></div></div>
+      <div class="card"><h2>退款查询与人工待核</h2><div id="admin-refunds" class="stack"></div></div>
+      <div class="card">
+        <h2>按退款单号查询</h2>
+        <form id="admin-query" class="row">
+          <input id="admin-refund-no" placeholder="商户退款单号" required />
+          <button class="btn" type="submit">仅查询并对账</button>
+        </form>
+      </div>
+      <div class="card"><h2>每日账本</h2><pre id="admin-ledger" class="small"></pre></div>
+    </section>
+  </main>
+  <script defer src="/h5/static/admin.js"></script>
+</body>
+</html>

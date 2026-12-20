@@ -103,3 +103,11 @@ def make_test_hope_settings(database_url: str, **overrides) -> HopeSettings:
     data["database_url"] = database_url
     data.update(overrides)
     return HopeSettings(**data)
+
+
+def observed_draft_version(pg, seat_id: int) -> int:
+    """Test-side equivalent of reading the version shown to a user before confirming."""
+    with pg.transaction("api") as conn:
+        row = conn.execute("SELECT draft_version FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
+        assert row is not None
+        return int(row["draft_version"])

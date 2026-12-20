@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import secrets
 import threading
 import time
@@ -12,6 +13,20 @@ import qrcode
 from PIL import Image, ImageDraw, ImageFont
 
 from .config import HopeSettings
+
+
+class _WeChatCredentialLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # HTTPX logs full URLs at INFO even when our own exception handling is
+        # sanitized. These two requests carry credentials in their query string.
+        text = record.getMessage()
+        if "api.weixin.qq.com" in text and ("secret=" in text or "access_token=" in text):
+            record.msg = "WeChat upstream HTTP request (credential-bearing URL omitted)"
+            record.args = ()
+        return True
+
+
+logging.getLogger("httpx").addFilter(_WeChatCredentialLogFilter())
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -91,14 +106,24 @@ def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
     return buf.getvalue()
 
 
+class JsapiTicketError(Exception):
+    """Sanitized error raised when fetching Official Account JSAPI ticket fails. NEVER contains secrets/URLs."""
+
+
 class JsapiTicketCache:
-    """Fix I02: Fetches and caches Official Account jsapi_ticket in memory for production JS-SDK signing."""
+    """
+    Fixes R01 & I05:
+    - Single-flight refresh lock coalesces concurrent ticket refreshes into ONE upstream call.
+    - Sanitizes ALL HTTP/upstream failures so WX_APPSECRET and access_token are NEVER leaked in exceptions or logs!
+    """
 
     def __init__(self, cfg: HopeSettings) -> None:
         self.cfg = cfg
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
         self._ticket = ""
         self._expires_at = 0.0
+        self._retry_after = 0.0
 
     def get_ticket(self) -> str:
         if self.cfg.mock_mode:
@@ -107,34 +132,72 @@ class JsapiTicketCache:
         with self._lock:
             if self._ticket and now < self._expires_at - 120:
                 return self._ticket
+            if now < self._retry_after:
+                raise JsapiTicketError("WX_UPSTREAM_UNAVAILABLE")
 
-        # External WeChat API call OUTSIDE lock
-        with httpx.Client(timeout=6.0) as client:
-            tok_resp = client.get(
-                "https://api.weixin.qq.com/cgi-bin/token",
-                params={"grant_type": "client_credential", "appid": self.cfg.wx_appid, "secret": self.cfg.base.wx_appsecret},
-            )
-            tok_resp.raise_for_status()
-            tok_data = tok_resp.json()
-            access_token = str(tok_data.get("access_token") or "")
-            if not access_token:
-                raise RuntimeError("获取微信 access_token 失败")
+        # Only one upstream refresh at a time; waiting callers have a bounded wait.
+        if not self._refresh_lock.acquire(timeout=12.0):
+            raise JsapiTicketError("WX_TICKET_REFRESH_BUSY")
+        try:
+            # Double-check cache after acquiring single-flight refresh lock
+            now = time.monotonic()
+            with self._lock:
+                if self._ticket and now < self._expires_at - 120:
+                    return self._ticket
+                if now < self._retry_after:
+                    raise JsapiTicketError("WX_UPSTREAM_UNAVAILABLE")
 
-            t_resp = client.get(
-                "https://api.weixin.qq.com/cgi-bin/ticket/getticket",
-                params={"access_token": access_token, "type": "jsapi"},
-            )
-            t_resp.raise_for_status()
-            t_data = t_resp.json()
-            ticket = str(t_data.get("ticket") or "")
-            ttl = int(t_data.get("expires_in") or 7200)
-            if not ticket:
-                raise RuntimeError("获取微信 jsapi_ticket 失败")
+            try:
+                with httpx.Client(timeout=6.0) as client:
+                    tok_resp = client.get(
+                        "https://api.weixin.qq.com/cgi-bin/token",
+                        params={
+                            "grant_type": "client_credential",
+                            "appid": self.cfg.wx_appid,
+                            "secret": self.cfg.base.wx_appsecret,
+                        },
+                    )
+                    if tok_resp.status_code != 200:
+                        raise JsapiTicketError(f"WX_TOKEN_HTTP_{tok_resp.status_code}")
+                    tok_data = tok_resp.json()
+                    if not isinstance(tok_data, dict) or tok_data.get("errcode"):
+                        # Never echo vendor-controlled strings, even an errcode.
+                        raise JsapiTicketError("WX_TOKEN_INVALID_RESPONSE")
+                    access_token = tok_data.get("access_token")
+                    if not isinstance(access_token, str) or not access_token:
+                        raise JsapiTicketError("WX_TOKEN_EMPTY")
 
-        with self._lock:
-            self._ticket = ticket
-            self._expires_at = time.monotonic() + ttl
-            return self._ticket
+                    t_resp = client.get(
+                        "https://api.weixin.qq.com/cgi-bin/ticket/getticket",
+                        params={"access_token": access_token, "type": "jsapi"},
+                    )
+                    if t_resp.status_code != 200:
+                        raise JsapiTicketError(f"WX_TICKET_HTTP_{t_resp.status_code}")
+                    t_data = t_resp.json()
+                    if not isinstance(t_data, dict) or t_data.get("errcode"):
+                        raise JsapiTicketError("WX_TICKET_INVALID_RESPONSE")
+                    ticket = t_data.get("ticket")
+                    ttl = t_data.get("expires_in")
+                    if not isinstance(ticket, str) or not ticket:
+                        raise JsapiTicketError("WX_TICKET_EMPTY")
+                    if not isinstance(ttl, int) or isinstance(ttl, bool) or not 180 <= ttl <= 7200:
+                        raise JsapiTicketError("WX_TICKET_INVALID_TTL")
+            except JsapiTicketError:
+                with self._lock:
+                    self._retry_after = time.monotonic() + 5.0
+                raise
+            except Exception:
+                with self._lock:
+                    self._retry_after = time.monotonic() + 5.0
+                raise JsapiTicketError("WX_UPSTREAM_UNAVAILABLE") from None
+
+            with self._lock:
+                self._ticket = ticket
+                self._expires_at = time.monotonic() + ttl
+                self._retry_after = 0.0
+                return self._ticket
+        finally:
+            self._refresh_lock.release()
 
 
 def build_jssdk_signature(cfg: HopeSettings, *, page_url: str, jsapi_ticket: str = "") -> dict[str, Any]:

@@ -42,7 +42,7 @@ from app.hope.experiences import (
 from app.hope.orders import confirm_payment_from_wx_payload, create_order
 from app.hope.pg import PgDatabase
 from app.wechat_pay import WeChatPayGateway
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings, observed_draft_version
 
 
 @contextmanager
@@ -116,7 +116,7 @@ def test_async_two_person_journey_and_isolation():
         my_lin = list_my_wishes(pg, clock, user_id=xiaolin["id"])
         lin_seat_id = my_lin["items"][0]["my_seat_id"]
         save_wish_draft(pg, cipher, clock, user_id=xiaolin["id"], seat_id=lin_seat_id, wish_text="明年和妈妈去看一次海")
-        lin_seal = confirm_seal_wish(pg, cipher, clock, user_id=xiaolin["id"], seat_id=lin_seat_id, confirmed_explicitly=True)
+        lin_seal = confirm_seal_wish(pg, cipher, clock, user_id=xiaolin["id"], seat_id=lin_seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, lin_seat_id))
         assert lin_seal["ticket_no"].startswith("HOPE-")
         assert "看一次海" not in str(lin_seal)  # Commemorative ticket NEVER leaks wish body!
 
@@ -169,7 +169,7 @@ def test_async_two_person_journey_and_isolation():
         )
         # Aning seals own wish
         save_wish_draft(pg, cipher, clock, user_id=aning["id"], seat_id=claimed["seat_id"], wish_text="完成人生第一次个人演出")
-        aning_seal = confirm_seal_wish(pg, cipher, clock, user_id=aning["id"], seat_id=claimed["seat_id"], confirmed_explicitly=True)
+        aning_seal = confirm_seal_wish(pg, cipher, clock, user_id=aning["id"], seat_id=claimed["seat_id"], confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, claimed["seat_id"]))
 
         # Jump to 2027-12-23 23:59:59 BJ -> still locked!
         clock.set(datetime(2027, 12, 23, 23, 59, 59, tzinfo=BJ_TZ))
@@ -351,7 +351,7 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
 
         # A drafts v1 & shares with B; B responds
         save_wish_draft(pg, cipher, clock, user_id=u_a["id"], seat_id=seat_a_id, wish_text="第一版愿望")
-        sh1 = share_sentence_with_companion(pg, cipher, clock, author_user_id=u_a["id"], seat_id=seat_a_id, target_user_id=u_b["id"])
+        sh1 = share_sentence_with_companion(pg, cipher, clock, author_user_id=u_a["id"], seat_id=seat_a_id, target_user_id=u_b["id"], expected_draft_version=observed_draft_version(pg, seat_a_id))
         live_b = list_live_shared_sentences_for_target(pg, cipher, clock, viewer_user_id=u_b["id"], experience_id=exp_id)
         assert len(live_b) == 1 and live_b[0]["sentence"] == "第一版愿望"
         respond_to_shared_sentence(pg, cipher, clock, responder_user_id=u_b["id"], shared_sentence_id=sh1["shared_sentence_id"], body="加油v1")
@@ -362,16 +362,16 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         assert list_live_shared_sentences_for_target(pg, cipher, clock, viewer_user_id=u_b["id"], experience_id=exp_id) == []
 
         # A shares v2 with B, B responds, A seals v2!
-        sh2 = share_sentence_with_companion(pg, cipher, clock, author_user_id=u_a["id"], seat_id=seat_a_id, target_user_id=u_b["id"])
+        sh2 = share_sentence_with_companion(pg, cipher, clock, author_user_id=u_a["id"], seat_id=seat_a_id, target_user_id=u_b["id"], expected_draft_version=observed_draft_version(pg, seat_a_id))
         respond_to_shared_sentence(pg, cipher, clock, responder_user_id=u_b["id"], shared_sentence_id=sh2["shared_sentence_id"], body="支持v2")
-        confirm_seal_wish(pg, cipher, clock, user_id=u_a["id"], seat_id=seat_a_id, confirmed_explicitly=True)
+        confirm_seal_wish(pg, cipher, clock, user_id=u_a["id"], seat_id=seat_a_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_a_id))
 
         # Immediately after A seals, live preview stops!
         assert list_live_shared_sentences_for_target(pg, cipher, clock, viewer_user_id=u_b["id"], experience_id=exp_id) == []
 
         # B shares draft with A, A responds, BUT B NEVER SEALS before 24h deadline!
         save_wish_draft(pg, cipher, clock, user_id=u_b["id"], seat_id=claim_b["seat_id"], wish_text="B未封存的草稿")
-        sh_b = share_sentence_with_companion(pg, cipher, clock, author_user_id=u_b["id"], seat_id=claim_b["seat_id"], target_user_id=u_a["id"])
+        sh_b = share_sentence_with_companion(pg, cipher, clock, author_user_id=u_b["id"], seat_id=claim_b["seat_id"], target_user_id=u_a["id"], expected_draft_version=observed_draft_version(pg, claim_b["seat_id"]))
         respond_to_shared_sentence(pg, cipher, clock, responder_user_id=u_a["id"], shared_sentence_id=sh_b["shared_sentence_id"], body="A对B草稿的回应")
 
         # Expire 24h write window & run cleanup

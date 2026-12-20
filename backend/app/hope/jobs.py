@@ -33,6 +33,7 @@ def enqueue_job(
     now: datetime,
     max_attempts: int = 12,
     reset_if_cancelled: bool = False,
+    allow_reopen_failed: bool = False,
     extend_attempts_on_resume: int = 0,
 ) -> int:
     if max_attempts < 1:
@@ -72,13 +73,18 @@ def enqueue_job(
         raise ValueError(
             f"Job dedupe_key={dedupe_key} already exists with job_type={existing['job_type']} != {job_type}"
         )
-    if reset_if_cancelled and existing["status"] in ("CANCELLED", "PAUSED"):
+    reopenable = set()
+    if reset_if_cancelled:
+        reopenable.update({"CANCELLED", "PAUSED"})
+    if allow_reopen_failed:
+        reopenable.add("FAILED")
+    if existing["status"] in reopenable:
         new_max = max(int(existing["max_attempts"]), int(existing["attempts"]) + max(1, extend_attempts_on_resume))
         conn.execute(
             """
             UPDATE background_jobs
             SET status = 'PENDING', run_after = %s, lease_until = NULL,
-                max_attempts = %s, last_error = '', updated_at = %s
+                max_attempts = %s, needs_escalation = FALSE, last_error = '', updated_at = %s
             WHERE id = %s
             """,
             (run_after_utc, new_max, now_utc, existing["id"]),
@@ -89,48 +95,98 @@ def enqueue_job(
 def escalate_exhausted_job(
     pg: PgDatabase,
     *,
+    job_id: int,
+    lease_version: int,
     job_type: str,
     dedupe_key: str,
     payload: dict[str, Any],
     worker_id: str,
     clock: Clock,
     reason: str = "JOB_BUDGET_EXHAUSTED_MANUAL_CHECK_REQUIRED",
-) -> None:
+) -> bool:
     """
-    Fix C06 & I04: Separate short transaction AFTER releasing background_jobs locks,
-    following strict global lock order: orders -> profit_sharing_intents / refunds!
-    Never marks unknown/in-flight external funds as verified failed — escalates to MANUAL_REVIEW / UNKNOWN_PENDING_QUERY!
+    Fixes I01 & R05:
+    Runs in an independent short transaction following global lock order:
+      orders -> profit_sharing_intents / refunds -> background_jobs!
+    - Escalates stuck PROCESSING intents to MANUAL_REVIEW.
+    - Escalates stuck refunds to UNKNOWN_PENDING_QUERY AND schedules a persistent
+      low-frequency REFUND_RECONCILE_SLOW job (every 6h x 28 attempts = 7 days) so
+      unknown bank refunds are NEVER orphaned!
+    - Checks the durable FAILED flag and exact lease version before any business mutation.
+      Reopened jobs and completed business facts cannot be escalated by an old retirement.
     """
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
+        intent = None
+        ref = None
         if job_type == "PROFIT_SHARE" and payload.get("order_id"):
             oid = int(payload["order_id"])
             conn.execute("SELECT id FROM orders WHERE id = %s FOR UPDATE", (oid,))
+            intent = conn.execute(
+                "SELECT id, status FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE", (oid,)
+            ).fetchone()
+        elif job_type in ("REFUND_EXECUTE", "REFUND_RECONCILE_SLOW") and payload.get("refund_id"):
+            rid = int(payload["refund_id"])
+            rmeta = conn.execute("SELECT order_id FROM refunds WHERE id = %s", (rid,)).fetchone()
+            if rmeta:
+                conn.execute("SELECT id FROM orders WHERE id = %s FOR UPDATE", (rmeta["order_id"],))
+                ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (rid,)).fetchone()
+
+        current = conn.execute(
+            "SELECT * FROM background_jobs WHERE id = %s FOR UPDATE", (job_id,)
+        ).fetchone()
+        if (
+            current is None
+            or current["status"] != "FAILED"
+            or not current["needs_escalation"]
+            or int(current["lease_version"]) != lease_version
+            or current["job_type"] != job_type
+            or current["dedupe_key"] != dedupe_key
+        ):
+            return False
+
+        if intent:
             conn.execute(
                 """
                 UPDATE profit_sharing_intents
                 SET status = 'MANUAL_REVIEW',
                     last_error = %s,
                     updated_at = %s
-                WHERE order_id = %s AND status IN ('PENDING', 'PROCESSING')
+                WHERE id = %s AND status IN ('PENDING', 'PROCESSING', 'FAILED')
                 """,
-                (reason[:500], now, oid),
+                (reason[:500], now, intent["id"]),
             )
-        elif job_type == "REFUND_EXECUTE" and payload.get("refund_id"):
-            rid = int(payload["refund_id"])
-            rmeta = conn.execute("SELECT order_id FROM refunds WHERE id = %s", (rid,)).fetchone()
-            if rmeta:
-                conn.execute("SELECT id FROM orders WHERE id = %s FOR UPDATE", (rmeta["order_id"],))
-                conn.execute(
-                    """
-                    UPDATE refunds
-                    SET status = 'UNKNOWN_PENDING_QUERY',
-                        last_error = %s,
-                        updated_at = %s
-                    WHERE id = %s AND status IN ('PENDING', 'PROCESSING')
-                    """,
-                    (reason[:500], now, rid),
+        elif ref and ref["status"] not in ("SUCCESS", "MANUAL_COMPLETED", "CLOSED", "SHORT_REFUND_REVIEW"):
+            conn.execute(
+                """
+                UPDATE refunds
+                SET status = 'UNKNOWN_PENDING_QUERY', last_error = %s, updated_at = %s
+                WHERE id = %s AND status IN ('PENDING', 'PROCESSING', 'UNKNOWN_PENDING_QUERY')
+                """,
+                (reason[:500], now, ref["id"]),
+            )
+            if job_type == "REFUND_EXECUTE":
+                enqueue_job(
+                    conn, job_type="REFUND_RECONCILE_SLOW",
+                    dedupe_key=f"refund_slow:{ref['out_refund_no']}",
+                    payload={"refund_id": int(ref["id"]), "out_refund_no": ref["out_refund_no"]},
+                    run_after=now + timedelta(hours=6), now=now, max_attempts=28,
+                    allow_reopen_failed=True, extend_attempts_on_resume=7,
                 )
+            else:
+                conn.execute(
+                    "UPDATE refunds SET last_error = %s, updated_at = %s WHERE id = %s",
+                    ("SLOW_RECONCILIATION_EXHAUSTED_MANUAL_CHECK_REQUIRED", now, ref["id"]),
+                )
+
+        conn.execute(
+            """
+            UPDATE background_jobs
+            SET needs_escalation = FALSE, updated_at = %s
+            WHERE id = %s AND lease_version = %s AND status = 'FAILED' AND needs_escalation = TRUE
+            """,
+            (now, job_id, lease_version),
+        )
         conn.execute(
             """
             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
@@ -138,36 +194,30 @@ def escalate_exhausted_job(
             """,
             (worker_id, job_type, dedupe_key, reason[:500], now),
         )
+        return True
 
 
-def claim_due_jobs(
+def retire_and_escalate_exhausted_jobs(
     pg: PgDatabase,
     *,
     job_types: list[str] | None = None,
     worker_id: str,
     clock: Clock,
-    lease_seconds: int = 60,
-    limit: int = 5,
-) -> list[ClaimedJob]:
+    limit: int = 10,
+) -> int:
     """
-    Fix C06: NEVER touch business tables while holding background_jobs locks!
-    1) Short TX 1 retires exhausted jobs on background_jobs ONLY, commits & releases locks.
-    2) Escalates retired financial jobs in separate TXs following orders -> intent/refund order.
-    3) Short TX 2 claims due jobs with attempts < max_attempts.
+    Fix I01:
+    1) Short TX 1 marks exhausted jobs FAILED + needs_escalation=TRUE and collects ANY
+       previously crashed needs_escalation=TRUE rows, commits & releases background_jobs locks.
+    2) Escalates each retired row in a separate TX BEFORE claiming any new job
+       (so newly claimed jobs get their full 60s lease!).
     """
-    if lease_seconds <= 0:
-        raise ValueError("lease_seconds must be > 0")
-    if limit <= 0:
-        raise ValueError("limit must be > 0")
-
     now = clock.now_utc()
-    lease_until = now + timedelta(seconds=lease_seconds)
-    exhausted_to_escalate: list[tuple[str, str, dict[str, Any]]] = []
-    claimed: list[ClaimedJob] = []
+    to_escalate: list[tuple[int, int, str, str, dict[str, Any]]] = []
 
     with pg.transaction("worker") as conn:
         exhausted_sql = """
-            SELECT id, job_type, dedupe_key, payload_json
+            SELECT id, lease_version, job_type, dedupe_key, payload_json
             FROM background_jobs
             WHERE attempts >= max_attempts
               AND (
@@ -191,6 +241,7 @@ def claim_due_jobs(
                 """
                 UPDATE background_jobs
                 SET status = 'FAILED',
+                    needs_escalation = TRUE,
                     lease_until = NULL,
                     last_error = 'LEASE_EXPIRED_MAX_ATTEMPTS_EXHAUSTED',
                     updated_at = %s
@@ -201,8 +252,63 @@ def claim_due_jobs(
             payload = ex["payload_json"]
             if isinstance(payload, str):
                 payload = json.loads(payload)
-            exhausted_to_escalate.append((ex["job_type"], ex["dedupe_key"], payload if isinstance(payload, dict) else {}))
+            to_escalate.append((int(ex["id"]), int(ex["lease_version"]), ex["job_type"], ex["dedupe_key"], payload if isinstance(payload, dict) else {}))
 
+        # Durable crash recovery: also pick up any previously failed rows whose escalation didn't finish!
+        pending_sql = """
+            SELECT id, lease_version, job_type, dedupe_key, payload_json
+            FROM background_jobs
+            WHERE status = 'FAILED' AND needs_escalation = TRUE
+        """
+        pending_params: list[Any] = []
+        if job_types:
+            pending_sql += " AND job_type = ANY(%s)"
+            pending_params.append(job_types)
+        pending_params.append(limit)
+        pending_esc = conn.execute(pending_sql + " ORDER BY id ASC LIMIT %s", tuple(pending_params)).fetchall()
+        seen_ids = {x[0] for x in to_escalate}
+        for pe in pending_esc:
+            if int(pe["id"]) not in seen_ids:
+                payload = pe["payload_json"]
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                to_escalate.append((int(pe["id"]), int(pe["lease_version"]), pe["job_type"], pe["dedupe_key"], payload if isinstance(payload, dict) else {}))
+
+    escalated = 0
+    for jid, version, jtype, dkey, pl in to_escalate:
+        escalated += int(escalate_exhausted_job(
+            pg, job_id=jid, lease_version=version, job_type=jtype, dedupe_key=dkey,
+            payload=pl, worker_id=worker_id, clock=clock,
+        ))
+    return escalated
+
+
+def claim_due_jobs(
+    pg: PgDatabase,
+    *,
+    job_types: list[str] | None = None,
+    worker_id: str,
+    clock: Clock,
+    lease_seconds: int = 60,
+    limit: int = 5,
+) -> list[ClaimedJob]:
+    """
+    1) Retires & escalates exhausted jobs FIRST (in independent TXs).
+    2) Claims due jobs with attempts < max_attempts in a fresh short TX so every claimed job
+       starts with its full `lease_seconds` budget!
+    """
+    if lease_seconds <= 0:
+        raise ValueError("lease_seconds must be > 0")
+    if limit <= 0:
+        raise ValueError("limit must be > 0")
+
+    retire_and_escalate_exhausted_jobs(pg, job_types=job_types, worker_id=worker_id, clock=clock, limit=limit)
+
+    now = clock.now_utc()
+    lease_until = now + timedelta(seconds=lease_seconds)
+    claimed: list[ClaimedJob] = []
+
+    with pg.transaction("worker") as conn:
         if job_types:
             rows = conn.execute(
                 """
@@ -268,11 +374,6 @@ def claim_due_jobs(
                     lease_owner=worker_id,
                 )
             )
-
-    # Escalate retired jobs OUTSIDE background_jobs lock!
-    for jtype, dkey, pl in exhausted_to_escalate:
-        escalate_exhausted_job(pg, job_type=jtype, dedupe_key=dkey, payload=pl, worker_id=worker_id, clock=clock)
-
     return claimed
 
 
@@ -286,6 +387,7 @@ def complete_job_in_tx(
         """
         UPDATE background_jobs
         SET status = 'SUCCEEDED',
+            needs_escalation = FALSE,
             lease_until = NULL,
             last_error = '',
             updated_at = %s
@@ -303,6 +405,7 @@ def reschedule_job_in_tx(
     run_after: datetime,
     last_error: str,
     now: datetime,
+    mark_needs_escalation_on_exhaust: bool = False,
 ) -> tuple[bool, bool]:
     exhausted = job.attempts >= job.max_attempts
     next_status = "FAILED" if exhausted else "PENDING"
@@ -310,6 +413,7 @@ def reschedule_job_in_tx(
         """
         UPDATE background_jobs
         SET status = %s,
+            needs_escalation = %s,
             run_after = %s,
             lease_until = NULL,
             last_error = %s,
@@ -318,6 +422,7 @@ def reschedule_job_in_tx(
         """,
         (
             next_status,
+            bool(exhausted and mark_needs_escalation_on_exhaust),
             require_aware_utc(run_after, name="run_after"),
             last_error[:1000],
             require_aware_utc(now, name="now"),
@@ -339,6 +444,7 @@ def fail_job_in_tx(
         """
         UPDATE background_jobs
         SET status = 'FAILED',
+            needs_escalation = FALSE,
             lease_until = NULL,
             last_error = %s,
             updated_at = %s
@@ -361,10 +467,17 @@ def reschedule_job(
     run_after: datetime,
     last_error: str,
     clock: Clock,
+    mark_needs_escalation_on_exhaust: bool = False,
 ) -> tuple[bool, bool]:
-    """Returns (updated_ok, exhausted) so worker can escalate financial state if budget exhausted!"""
     with pg.transaction("worker") as conn:
-        return reschedule_job_in_tx(conn, job, run_after=run_after, last_error=last_error, now=clock.now_utc())
+        return reschedule_job_in_tx(
+            conn,
+            job,
+            run_after=run_after,
+            last_error=last_error,
+            now=clock.now_utc(),
+            mark_needs_escalation_on_exhaust=mark_needs_escalation_on_exhaust,
+        )
 
 
 def fail_job(pg: PgDatabase, job: ClaimedJob, *, last_error: str, clock: Clock) -> bool:

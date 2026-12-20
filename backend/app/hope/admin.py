@@ -254,6 +254,46 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock) 
         }
 
 
+def get_financial_review_queue(pg: PgDatabase) -> dict[str, Any]:
+    """Actionable reconciliation inbox; no OpenID, phone or wish content is returned."""
+    with pg.transaction("api") as conn:
+        refunds = conn.execute(
+            """
+            SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
+                   r.status, r.last_error, r.updated_at, o.out_trade_no,
+                   ap.appeal_no, slow.status AS slow_job_status, slow.run_after AS next_query_at,
+                   slow.attempts AS query_attempts, slow.max_attempts AS max_query_attempts
+            FROM refunds r JOIN orders o ON o.id = r.order_id
+            LEFT JOIN after_sales_appeals ap ON ap.id = r.appeal_id
+            LEFT JOIN background_jobs slow ON slow.dedupe_key = 'refund_slow:' || r.out_refund_no
+            WHERE r.status NOT IN ('SUCCESS', 'MANUAL_COMPLETED')
+            ORDER BY r.created_at ASC, r.id ASC LIMIT 100
+            """
+        ).fetchall()
+        appeals = conn.execute(
+            """
+            SELECT ap.appeal_no, ap.status, ap.reason_code, ap.reason_detail,
+                   ap.exceeds_365_days, o.out_trade_no, o.amount_fen
+            FROM after_sales_appeals ap JOIN orders o ON o.id = ap.order_id
+            WHERE ap.status IN ('SUBMITTED', 'UNDER_REVIEW')
+            ORDER BY ap.created_at ASC, ap.id ASC LIMIT 100
+            """
+        ).fetchall()
+        return {
+            "refunds": [
+                {
+                    **dict(row),
+                    "updated_at": row["updated_at"].isoformat(),
+                    "next_query_at": row["next_query_at"].isoformat() if row["next_query_at"] else None,
+                    "manual_check_required": row["status"] in ('ABNORMAL', 'SHORT_REFUND_REVIEW', 'CLOSED')
+                    or row["slow_job_status"] == 'FAILED',
+                }
+                for row in refunds
+            ],
+            "appeals": [dict(row) for row in appeals],
+        }
+
+
 def get_funnel_metrics(pg: PgDatabase) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
     with pg.transaction("api") as conn:

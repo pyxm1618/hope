@@ -8,6 +8,9 @@
   let activeExpId = null;
   let studioEpoch = 0;
   let studioSealed = false;
+  let studioReady = false;
+  let checkoutBusy = false;
+  let inMemoryCheckoutDraft = null;
 
   function toast(msg) {
     const t = $('toast');
@@ -33,13 +36,22 @@
   }
 
   function checkoutDraftKey() {
-    return 'hope_v1_checkout_' + (session ? session.appid : 'default');
+    return 'hope_v1_checkout_' + (session ? session.appid + ':' + session.user_id : 'default');
   }
   function loadCheckoutDraft() {
-    try { return JSON.parse(sessionStorage.getItem(checkoutDraftKey()) || 'null'); }
-    catch (_) { return null; }
+    // Fix R08: In-memory draft is authoritative for same-page dedupe even if sessionStorage throws!
+    if (inMemoryCheckoutDraft) return { ...inMemoryCheckoutDraft };
+    try {
+      const parsed = JSON.parse(sessionStorage.getItem(checkoutDraftKey()) || 'null');
+      if (parsed && typeof parsed === 'object') {
+        inMemoryCheckoutDraft = { ...parsed };
+        return { ...parsed };
+      }
+    } catch (_) {}
+    return null;
   }
   function saveCheckoutDraft(d) {
+    inMemoryCheckoutDraft = d ? { ...d } : null;
     try {
       if (d) sessionStorage.setItem(checkoutDraftKey(), JSON.stringify(d));
       else sessionStorage.removeItem(checkoutDraftKey());
@@ -48,12 +60,18 @@
 
   function clearPrivateStudioDom() {
     studioEpoch += 1;
+    studioReady = false;
     $('draft-text').value = '';
     $('ai-input').value = '';
     $('ai-log').replaceChildren();
     $('ai-options').replaceChildren();
     $('ai-analysis-box').textContent = '';
     $('ai-analysis-box').hidden = true;
+    $('share-companions').replaceChildren();
+    $('incoming-shared-list').replaceChildren();
+    $('incoming-shared-box').hidden = true;
+    ['btn-save-draft', 'btn-ai-send', 'btn-ai-finish', 'btn-tone-gentle', 'btn-tone-firm', 'btn-confirm-seal']
+      .forEach(id => { $(id).disabled = true; });
   }
 
   async function api(path, method = 'GET', body = undefined) {
@@ -72,7 +90,11 @@
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请重试');
+    if (!resp.ok) {
+      const err = new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请重试');
+      err.status = resp.status;
+      throw err;
+    }
     return data;
   }
 
@@ -187,26 +209,39 @@
   }
 
   $('btn-pay').onclick = async () => {
+    if (checkoutBusy) return;
     if (!$('agree-terms').checked) return toast('请先勾选确认售后与封存规则');
     if (quote && quote.duplicate_purchase_warning && !$('confirm-dup').checked) {
       return toast('请先确认并非重复购买');
     }
+    checkoutBusy = true;
     $('btn-pay').disabled = true;
     const box = $('pay-result');
     try {
       const chosenDate = $('unlock-date').value;
       const curEntry = quote ? quote.entry_source : 'ORGANIC';
       let draft = loadCheckoutDraft();
+      if (draft && !draft.orderNo) {
+        // Recover by EXACT key, never by a fuzzy match in the latest 50 orders.
+        const recovered = await api('/api/hope/checkout/intents/' + encodeURIComponent(draft.intent));
+        if (recovered.order) {
+          draft.orderNo = recovered.order.out_trade_no;
+          draft.seatCount = recovered.order.seat_count;
+          draft.unlockDate = recovered.order.unlock_date;
+          draft.entry = recovered.order.entry_source;
+          saveCheckoutDraft(draft);
+        }
+      }
 
-      // Fix C09: If a previous unconfirmed order exists, ALWAYS query it first before creating anything new!
+      // Fix C09 & R08: If a previous unconfirmed order exists, ALWAYS query it first before creating anything new!
       if (draft && draft.orderNo) {
         const prior = await api('/api/hope/orders/' + encodeURIComponent(draft.orderNo));
         if (['PAID', 'CLOSED', 'REFUNDED', 'ANOMALY_REVIEW'].includes(prior.pay_status)) {
           saveCheckoutDraft(null);
           draft = null;
-          if (prior.pay_status === 'PAID') {
+          if (prior.pay_status !== 'CLOSED') {
             box.hidden = false;
-            box.innerHTML = `<div class="banner">上一笔订单 ${esc(prior.out_trade_no)} 已支付成功，无须重复付款！</div>`;
+            box.textContent = `上一笔订单 ${prior.out_trade_no} 已确认（${prior.pay_status}），无须重复付款。新购请重新确认选择后再点击。`;
             return;
           }
         } else {
@@ -221,8 +256,14 @@
             box.textContent = `原订单 ${prior.out_trade_no} 尚未确认完成，请先处理原单或等待关单后再修改人数/日期，切勿重复付款。`;
             return;
           }
-          // Same choice -> reuse exact same checkout_intent!
         }
+      } else if (draft && !draft.orderNo) {
+        // Even when GET saw no order, an older POST could still commit later.
+        // Correct the selection but KEEP THE SAME KEY so unique(buyer, intent)
+        // selects one winner and cannot produce a second charge.
+        draft.seatCount = selectedSeats;
+        draft.unlockDate = chosenDate;
+        draft.entry = curEntry;
       }
 
       if (!draft) {
@@ -232,25 +273,37 @@
           seatCount: selectedSeats,
           unlockDate: chosenDate,
           entry: curEntry,
+          uncertain: false,
         };
-        saveCheckoutDraft(draft);
       }
+      // Mark uncertain BEFORE sending POST so network/5xx failure preserves same intent in-memory & storage!
+      draft.uncertain = true;
+      saveCheckoutDraft(draft);
 
-      const ord = await api('/api/hope/orders', 'POST', {
-        seat_count: draft.seatCount,
-        unlock_date: draft.unlockDate,
-        checkout_intent: draft.intent,
-        agreed_after_sales: true,
-        confirm_duplicate_purchase: $('confirm-dup').checked,
-      });
+      let ord;
+      try {
+        ord = await api('/api/hope/orders', 'POST', {
+          seat_count: draft.seatCount,
+          unlock_date: draft.unlockDate,
+          checkout_intent: draft.intent,
+          agreed_after_sales: true,
+          confirm_duplicate_purchase: $('confirm-dup').checked,
+        });
+      } catch (postErr) {
+        // Some 4xx errors can happen AFTER an order was created (for example
+        // upstream prepay). No error code alone may discard the key.
+        saveCheckoutDraft(draft);
+        throw postErr;
+      }
       draft.orderNo = ord.out_trade_no;
+      draft.uncertain = false;
       saveCheckoutDraft(draft);
 
       if (ord.mock) {
         await api('/api/hope/mock/pay-success/' + encodeURIComponent(ord.out_trade_no), 'POST', {});
       } else if (ord.pay_params) {
         // Always proceed to server order query regardless of bridge result (never skip query!)
-        await invokeWechatPay({ appId: session.appid, ...ord.pay_params });
+        await invokeWechatPay({ appId: session.appid, ...ord.pay_params }).catch(() => ({ ok: false }));
       }
 
       const checked = await api('/api/hope/orders/' + encodeURIComponent(ord.out_trade_no));
@@ -279,6 +332,7 @@
     } catch (e) {
       toast(e.message);
     } finally {
+      checkoutBusy = false;
       $('btn-pay').disabled = false;
     }
   };
@@ -322,12 +376,28 @@
         b.onclick = () => loadSentSeats(item.experience_id);
         actions.append(b);
       }
-      // Fix I05: Independent sealed notes & live shared responses available even AFTER own wish is sealed!
+      // Fix I03 & I05: Independent sealed notes (pick ANY companion in 2-6 group) & ALL live shared items!
+      let liveBox = null;
       if (item.write_window_active && item.companions_for_notes && item.companions_for_notes.length) {
+        let compSelect = null;
+        if (item.companions_for_notes.length > 1) {
+          compSelect = document.createElement('select');
+          compSelect.className = 'btn small';
+          compSelect.setAttribute('aria-label', '选择同伴');
+          item.companions_for_notes.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = String(c.user_id);
+            opt.textContent = c.display_name;
+            compSelect.append(opt);
+          });
+          actions.append(compSelect);
+        }
+
         const bNote = document.createElement('button');
         bNote.className = 'btn small'; bNote.textContent = '给同伴寄密封便笺';
         bNote.onclick = async () => {
-          const comp = item.companions_for_notes[0];
+          const chosenId = compSelect ? Number(compSelect.value) : item.companions_for_notes[0].user_id;
+          const comp = item.companions_for_notes.find(c => c.user_id === chosenId) || item.companions_for_notes[0];
           const sender = prompt('你的署名：', '我') || '同伴';
           const body = prompt(`写给 ${comp.display_name} 的密封便笺（开封日才看得见）：`);
           if (!body) return;
@@ -335,22 +405,41 @@
             await api(`/api/hope/experiences/${item.experience_id}/notes`, 'POST', {
               recipient_user_id: comp.user_id, sender_display_name: sender, body,
             });
-            toast('密封便笺已确认寄出！');
+            toast(`写给 ${comp.display_name} 的密封便笺已确认寄出！`);
           } catch (e) { toast(e.message); }
         };
         actions.append(bNote);
 
+        liveBox = document.createElement('div');
+        liveBox.hidden = true;
+        liveBox.className = 'small';
         const bLive = document.createElement('button');
         bLive.className = 'btn small'; bLive.textContent = '查看同伴分享';
         bLive.onclick = async () => {
           try {
             const live = await api(`/api/hope/experiences/${item.experience_id}/shared-live`);
-            if (!live.items.length) return toast('暂无同伴正在分享的愿望句子');
-            const s = live.items[0];
-            const reply = prompt(`${s.author_display_name} 分享给你：「${s.sentence}」\n\n写下你的回应（仅双方可见）：`);
-            if (!reply) return;
-            await api(`/api/hope/shared/${s.shared_sentence_id}/respond`, 'POST', { body: reply });
-            toast('回应已记录！');
+            if (!live.items.length) {
+              liveBox.hidden = true;
+              return toast('暂无同伴正在分享的愿望句子');
+            }
+            liveBox.hidden = false;
+            liveBox.replaceChildren(...live.items.map(s => {
+              const row = document.createElement('div');
+              row.className = 'notice-box';
+              row.innerHTML = `<strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」`;
+              const btn = document.createElement('button');
+              btn.className = 'btn small'; btn.textContent = `回应 ${s.author_display_name}`;
+              btn.onclick = async () => {
+                const reply = prompt(`回应 ${s.author_display_name}（仅双方可见）：`);
+                if (!reply) return;
+                try {
+                  await api(`/api/hope/shared/${s.shared_sentence_id}/respond`, 'POST', { body: reply });
+                  toast('回应已记录！');
+                } catch (e) { toast(e.message); }
+              };
+              row.append(btn);
+              return row;
+            }));
           } catch (e) { toast(e.message); }
         };
         actions.append(bLive);
@@ -361,11 +450,12 @@
         b.onclick = () => loadUnlock(item.experience_id, item.sealed_wish_id);
         actions.append(b);
       }
-      // Fix I05: Keep "取消短信提醒" available whenever ACTIVE even on/after unlock date!
-      if (item.sms_reminder_status === 'ACTIVE') {
+      // Fix I03 & I05: Keep "取消短信提醒" available for ALL 3 active statuses (ACTIVE / SENDING / UNKNOWN_PENDING_QUERY) regardless of unlock date!
+      const cancellableSmsStatuses = ['ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY'];
+      if (cancellableSmsStatuses.includes(item.sms_reminder_status)) {
         const b = document.createElement('button');
         b.className = 'btn small'; b.textContent = '取消短信提醒';
-        b.onclick = () => toggleSmsReminder(item.experience_id, 'ACTIVE');
+        b.onclick = () => toggleSmsReminder(item.experience_id, item.sms_reminder_status);
         actions.append(b);
       } else if (!item.is_unlocked && item.has_unlockable_content) {
         const b = document.createElement('button');
@@ -374,13 +464,14 @@
         actions.append(b);
       }
       card.append(actions);
+      if (liveBox) card.append(liveBox);
       return card;
     }));
   }
 
   async function toggleSmsReminder(expId, currentStatus) {
     try {
-      if (currentStatus === 'ACTIVE') {
+      if (['ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY'].includes(currentStatus)) {
         await api(`/api/hope/experiences/${expId}/sms-reminder`, 'DELETE');
         toast('已取消开封短信并清理手机号');
         return loadHome();
@@ -445,6 +536,9 @@
     }
     $('tab-ai').disabled = false;
     $('tab-hand').disabled = false;
+    studioReady = true;
+    ['btn-save-draft', 'btn-ai-send', 'btn-ai-finish', 'btn-tone-gentle', 'btn-tone-firm', 'btn-confirm-seal']
+      .forEach(id => { $(id).disabled = false; });
     $('studio-sealed-panel').hidden = true;
     $('studio-draft-panel').hidden = false;
     $('studio-ai-panel').hidden = false;
@@ -464,9 +558,17 @@
         b.className = 'btn small';
         b.textContent = '给 ' + c.display_name + ' 看这一句';
         b.onclick = async () => {
+          if (!studioReady || studioSealed || seatId !== activeSeatId || myEpoch !== studioEpoch) return;
+          const mySeat = seatId;
+          const clickEpoch = studioEpoch;
+          const wishText = $('draft-text').value;
           try {
-            await api(`/api/hope/seats/${seatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
-            await api(`/api/hope/seats/${seatId}/share`, 'POST', { target_user_id: c.user_id });
+            const saved = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: wishText });
+            if (clickEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
+            await api(`/api/hope/seats/${mySeat}/share`, 'POST', {
+              target_user_id: c.user_id,
+              expected_draft_version: saved.draft_version,
+            });
             toast('已分享给 ' + c.display_name);
           } catch (e) { toast(e.message); }
         };
@@ -512,7 +614,7 @@
   };
 
   async function sendAi(finishNow) {
-    if (studioSealed) return;
+    if (!studioReady || studioSealed) return;
     const text = $('ai-input').value.trim();
     if (!text && !finishNow) return toast('请先写一句想法');
     const myEpoch = studioEpoch;
@@ -550,15 +652,18 @@
   $('btn-ai-finish').onclick = () => sendAi(true);
 
   $('btn-save-draft').onclick = async () => {
-    if (studioSealed) return;
+    if (!studioReady || studioSealed) return;
+    const mySeat = activeSeatId;
+    const myEpoch = studioEpoch;
     try {
-      const r = await api(`/api/hope/seats/${activeSeatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
+      const r = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: $('draft-text').value });
+      if (mySeat !== activeSeatId || myEpoch !== studioEpoch || studioSealed) return;
       toast(r.shares_invalidated ? '草稿已更新（原分享与回应已失效，新稿默认私密）' : '草稿已保存');
     } catch (e) { toast(e.message); }
   };
 
   async function switchTone(tone) {
-    if (studioSealed) return;
+    if (!studioReady || studioSealed) return;
     const myEpoch = studioEpoch;
     const mySeat = activeSeatId;
     try {
@@ -572,11 +677,26 @@
   $('btn-tone-firm').onclick = () => switchTone('firm');
 
   $('btn-confirm-seal').onclick = async () => {
-    if (studioSealed) return;
+    if (!studioReady || studioSealed) return;
+    const mySeat = activeSeatId;
+    const myEpoch = studioEpoch;
+    const wishText = $('draft-text').value;
+    if (!mySeat) return;
     if (!confirm('确认封存这句愿望？封存后连本人也不可修改或提前查看。')) return;
     try {
-      await api(`/api/hope/seats/${activeSeatId}/draft`, 'PUT', { wish_text: $('draft-text').value });
-      const res = await api(`/api/hope/seats/${activeSeatId}/seal`, 'POST', { confirmed_explicitly: true });
+      // Fix R06 & R07: Capture mySeat + myEpoch BEFORE any await, pass saved draft_version to /seal,
+      // abort if user switched seats before sealing, and NEVER lock a different seat on late response!
+      const saved = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: wishText });
+      if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) {
+        return toast('页面已切换，已取消本次封存，请回到原愿望页重新确认');
+      }
+      const res = await api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
+        confirmed_explicitly: true,
+        expected_draft_version: saved.draft_version,
+      });
+      if (myEpoch !== studioEpoch || mySeat !== activeSeatId) {
+        return toast('原席位愿望已完成封存');
+      }
       lockStudioAsSealed(res);
       toast('愿望已封存！');
     } catch (e) { toast(e.message); }
@@ -591,10 +711,10 @@
   }
   $('btn-close-card').onclick = () => { $('share-card-modal').hidden = true; };
 
-  async function loadSentSeats(expId) {
+  async function loadSentSeats(expId, opts = {}) {
     activeExpId = expId;
     showView('sent');
-    $('share-card-modal').hidden = true;
+    if (!opts.keepCardModal) $('share-card-modal').hidden = true;
     const data = await api(`/api/hope/experiences/${expId}/sent`);
     $('sent-meta').textContent = `共同开封日：${data.unlock_date} · 填写截止：${data.write_deadline_at}`;
     const list = $('sent-seats-list');
@@ -615,8 +735,8 @@
             const r = await api(`/api/hope/seats/${s.seat_id}/invite`, 'POST', {
               sender_display_name: sender, recipient_label: label, attached_note_body: note,
             });
+            await loadSentSeats(expId, { keepCardModal: true });
             showShareCard('自填邀请卡（请私发给朋友）', r.qr_png_url, r.share_url);
-            loadSentSeats(expId);
           } catch (e) { toast(e.message); }
         };
         row.append(bInv);
@@ -652,8 +772,8 @@
             const r = await api(`/api/hope/seats/${s.seat_id}/gift`, 'POST', {
               author_display_name: sender, recipient_label: label, body,
             });
+            await loadSentSeats(expId, { keepCardModal: true });
             showShareCard('代写礼物卡（可立即送或到期再送）', r.qr_png_url, r.share_url);
-            loadSentSeats(expId);
           } catch (e) { toast(e.message); }
         };
         row.append(bGift);
@@ -674,8 +794,8 @@
         bRe.className = 'btn small'; bRe.textContent = '重发礼物卡';
         bRe.onclick = async () => {
           const r = await api(`/api/hope/gifts/${s.gift.gift_id}/reissue`, 'POST', {});
+          await loadSentSeats(expId, { keepCardModal: true });
           showShareCard('新代写礼物卡', r.qr_png_url, r.share_url);
-          loadSentSeats(expId);
         };
         row.append(bRe);
         (s.gift.pending_claims || []).forEach(c => {

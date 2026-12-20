@@ -592,6 +592,20 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[st
     }
 
 
+def recover_checkout_intent(
+    pg: PgDatabase, cfg: HopeSettings, *, buyer_user_id: int, checkout_intent: str,
+) -> dict[str, Any]:
+    """Look up the exact buyer-bound idempotency key; absence NEVER authorizes a fresh key."""
+    if not 4 <= len(checkout_intent) <= 64:
+        raise HTTPException(400, "结账幂等标识格式无效")
+    with pg.transaction("api") as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE buyer_user_id = %s AND checkout_intent = %s",
+            (buyer_user_id, checkout_intent),
+        ).fetchone()
+        return {"order": _serialize_order_checkout(row, cfg) if row else None}
+
+
 def _gen_experience_no(now: datetime) -> str:
     return f"EXP{now.astimezone(BJ_TZ).strftime('%Y%m%d')}{secrets.token_hex(4).upper()}"
 
