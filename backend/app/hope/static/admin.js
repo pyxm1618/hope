@@ -48,8 +48,12 @@
     const myEpoch = epoch;
     const generation = ++refreshGeneration;
     const day = $('ledger-day').value;
+    const filter=new URLSearchParams();
+    for(const [key,id] of [['start','work-start'],['end','work-end'],['vendor_id','work-vendor'],['reason','work-reason']]) {
+      const value=$(id)?.value; if(value) filter.set(key,value);
+    }
     const [queue, ledger, metrics] = await Promise.all([
-      api('/api/hope/admin/financial-review-queue'), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')), api('/api/hope/admin/metrics'),
+      api('/api/hope/admin/financial-review-queue'+(filter.size?'?'+filter:'')), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')), api('/api/hope/admin/metrics'),
     ]);
     if (myEpoch !== epoch || !csrf || generation !== refreshGeneration) return;
     $('ledger-day').value=ledger.day;
@@ -57,8 +61,22 @@
     $('previous-exceptions').disabled=ledgerOffset===0;
     $('next-exceptions').disabled=ledgerNext===null;
     const f=metrics.funnel,c=f.promo_codes;
-    $('admin-metrics').textContent = `生成码 ${c.generated}，已绑定 ${c.active_bound}，未绑定 ${c.unbound}，停用 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${f.buyer_sealed}，同伴封存 ${f.companion_sealed}，已开封 ${f.opened_wishes}。`;
+    $('admin-metrics').textContent = `已生成 ${c.generated}，实际已发 ${c.delivered}，历史已绑定 ${c.ever_bound}，当前可推广 ${c.available}，作废 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${f.buyer_sealed}，同伴封存 ${f.companion_sealed}，已开封 ${f.opened_wishes}。`;
     $('admin-ledger').textContent = JSON.stringify(ledger, null, 2);
+    const list=$('admin-work-items');
+    if(list) {
+      const when = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'});
+      const rows=(queue.items||[]).map(x=>{
+        const p=document.createElement('p'), a=document.createElement('a');
+        const reason=$('work-reason')?.querySelector?.('option[value="'+x.reason+'"]')?.textContent || x.reason;
+        a.href=x.target;
+        a.textContent=[reason,x.out_trade_no,x.distributor_id?'摊主 '+x.distributor_id:'',when.format(new Date(x.seen)),x.status].filter(Boolean).join(' · ');
+        p.append(a);return p;
+      });
+      list.replaceChildren(...rows);
+      if(!rows.length)list.textContent='当前范围无未结事项。';
+      if(queue.truncated){const p=document.createElement('p');p.textContent='超过 100 项，请缩小范围查看其余事项。';list.append(p);}
+    }
     $('admin-appeals').replaceChildren(...queue.appeals.map(ap => {
       const card = document.createElement('div'); card.className = 'subcard';
       const info = document.createElement('p');
@@ -241,6 +259,7 @@
   $('cash-flow-next').onclick = () => {
     if (flowNext !== null) loadCashFlow(flowNext).catch(e=>message(e.message));
   };
+  if ($('work-filter')) $('work-filter').onsubmit=e=>{e.preventDefault();refresh().catch(err=>message(err.message));};
   function clearAdminSession() {
     $('cash-flow-form').reset(); $('cash-flow-items').textContent='';
     flowNext=null; $('cash-flow-next').disabled=true;
@@ -248,7 +267,7 @@
     clearPrivateLinks();
     csrf = ''; epoch += 1;
     $('admin-password').value = ''; $('admin-refund-no').value = '';
-    ['admin-refunds', 'admin-appeals', 'admin-ledger','admin-metrics'].forEach(id => $(id).replaceChildren());
+    ['admin-refunds', 'admin-appeals', 'admin-ledger','admin-metrics','admin-work-items'].forEach(id => $(id)?.replaceChildren());
     $('admin-login').hidden = false; $('admin-actions').hidden = true; $('admin-workspace').hidden = true;
     announceSession(false);
   }

@@ -63,6 +63,23 @@
         </form>
       </div>
       <div class="card"><h2>摊主身份核验</h2><form id="vendor-attest"><label>已绑定的推广码 <input id="attest-code" required></label><label>线下已核验的凭证编号（不填证件或手机号） <input id="attest-ref" required></label><button type="submit">登记线下核验结果</button></form></div></div>
+      <div class="card"><h2>待处理（默认全站未结）</h2>
+        <form id="work-filter" class="row">
+          <label>首见起日 <input id="work-start" type="date"></label>
+          <label>首见止日（含） <input id="work-end" type="date"></label>
+          <label>摊主编号 <input id="work-vendor" type="number" min="1"></label>
+          <label>原因 <select id="work-reason"><option value="">全部</option>
+            <option value="BUYER_CASE">买家工单</option><option value="VENDOR_CASE">摊主报错</option>
+            <option value="APPEAL">售后申诉</option><option value="REFUND">退款待核</option>
+            <option value="PAYMENT_REVIEW">支付待核</option><option value="PAID_WITHOUT_ENTITLEMENT">扣款未交付</option>
+            <option value="SPLIT_STALE">分账超时</option><option value="SPLIT_REVIEW">分账异常</option>
+            <option value="REMINDER_REVIEW">提醒异常</option><option value="BILL_DIFFERENCE">账单差异</option>
+            <option value="DUPLICATE_PAYMENT_REVIEW">重复扣款待核</option>
+            <option value="REFUND_REVIEW">退款异常</option></select></label>
+          <button type="submit">筛选待处理</button>
+        </form>
+        <div id="admin-work-items"></div>
+      </div>
       <div class="card"><h2>待审核申诉</h2><div id="admin-appeals" class="stack"></div></div>
       <div class="card"><h2>退款查询与人工待核</h2><div id="admin-refunds" class="stack"></div></div>
       <div class="card">

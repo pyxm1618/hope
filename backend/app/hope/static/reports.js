@@ -12,7 +12,7 @@
   };
   const heading = {
     order_no:'原单号', channel:'渠道',source:'来源',batch:'批次',code:'码号',seats:'套餐人数',
-    payment:'支付状态',payout:'分账状态',paid_at:'支付时间',moment:'归集或成功时间',row_id:'编号',
+    payment:'支付状态',payout:'分账状态',paid_at:'支付时间',split_at:'到账时间（微信接收成功）',moment:'归集或成功时间',row_id:'编号',
     amount_fen:'金额（分）',customer_fen:'顾客金额（分）',refund_fen:'成功退款（分）',
     expected_fen:'应分（分）',transaction_id:'微信交易号',split_no:'分账单号',
     receiver_detail_no:'接收明细号',anomaly_reason:'差异原因',external_no:'外部编号',event_type:'事件类型',
@@ -66,7 +66,27 @@
     const next=node('button','下一页');next.type='button';next.disabled=true;form.append(next);
     const status=node('p');status.setAttribute('role','status');details.append(status);
     const summary=node('div');details.append(summary);
-    const detail=node('p'); detail.setAttribute('role','status'); details.append(detail);
+    const detail=node('div'); detail.setAttribute('role','status'); details.append(detail);
+    function renderChecks(items) {
+      detail.replaceChildren();
+      if(!items.length){detail.textContent='尚无原单核对记录。';return;}
+      const reasons={ORDER_NUMBER:'订单号不符',MERCHANT_APP:'商户或应用不符',TRANSACTION:'交易编号不符',
+        TOTAL:'订单金额不符',PAYER:'付款身份不符',CURRENCY:'币种不符或缺失',SUCCESS_TIME:'成功时间不符或缺失',
+        CUSTOMER_PAID:'实付不符或未核验',TRADE_STATE:'渠道与本地支付状态不符',DETAIL:'接收明细不符',
+        CHANNEL_ORDER:'微信分账单号不符'};
+      const evidence={currency:'币种',success_time:'成功时间',total_fen:'渠道订单额（分）',local_total_fen:'原订单额（分）',
+        payer_fen:'渠道实付（分）',local_payer_fen:'原实付（分）',amount_fen:'核验金额（分）'};
+      for(const x of items) {
+        detail.append(node('p',(x.mock?'模拟核对':'只读核对')+' · '+times.format(new Date(x.checked_at))+'（北京时间）'+
+          (x.operator_session?' · '+x.operator_session:'')+'。未变更资金状态。'));
+        for(const [name,record] of [['支付',x.payment],['分账',x.split]]) {
+          const proof=Object.entries(record?.evidence||{}).map(([k,v])=>evidence[k]+'：'+(v==null?'待核':k==='success_time'?times.format(new Date(v)):v));
+          const differences=(record?.differences||[]).map(k=>reasons[k]||'待核');
+          detail.append(node('p',name+' '+(record?.outcome||'待核')+(proof.length?' · '+proof.join(' · '):'')+
+            (differences.length?' · 差异：'+differences.join('、'):'')+(record?.reason?' · '+record.reason:'')));
+        }
+      }
+    }
     const dataTable=node('table');details.append(dataTable);el.append(details);
     let snapshotQuery=new URLSearchParams();
     function params() {
@@ -90,12 +110,12 @@
         cursor=result.next_cursor;next.disabled=!cursor;
         snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;exportBtn.disabled=!snapshot;
         lastOk=times.format(new Date(result.as_of));
-        status.textContent='快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
+        status.textContent=(result.range_mode==='ORDER_LIFETIME'?'该订单全周期（含跨日）；原日期不参与筛选。查询号：'+(result.filters?.search||'')+'。':'')+'快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
         summary.replaceChildren();
         const labels={...heading,rows:'记录数',refund_fen:'成功退款（分）',reference_balance_fen:'参考余额（分）',
           known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',usage:'项目使用情况（小样本不显示）',
           buyer_sealed:'买家封存',invited_sealed:'受邀封存',gifted_sealed:'代写封存',due:'已到期',opened:'已打开',
-          promotion:'推广概览',generated:'已生成',delivered:'已交付',bound:'已绑定',available:'可推广',open_rate:'开封率'};
+          promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广',open_rate:'开封率'};
         for(const [key,value] of Object.entries(result.summary)) {
           if(value==null || !labels[key]) continue;
           if(typeof value==='object') {
@@ -113,23 +133,28 @@
             const cell=node('td');
             if(vendor && k==='case_ref' && item[k]){
               const a=node('a',item[k]);a.href='/h5/cases?role=vendor&ref='+encodeURIComponent(item[k]);cell.append(a);
-            } else cell.textContent=item[k]===null?'待核':(['moment','paid_at','delivered_at','bound_at'].includes(k)?times.format(new Date(item[k])):String(item[k]));
+            } else cell.textContent=item[k]===null?'待核':(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k)?times.format(new Date(item[k])):String(item[k]));
             r.append(cell);
           }
           if (actions && item.order_no) {
-            const cell=node('td'), drill=node('button','跨日流水'), check=node('button','微信原单核对');
-            drill.type=check.type='button';
+            const cell=node('td'), drill=node('button','跨日流水'), check=node('button','微信原单核对'), history=node('button','查看核对历史');
+            drill.type=check.type=history.type='button';
             drill.onclick=()=>{view.value='funds';search.value=item.order_no;crossday.checked=true;load();};
             check.onclick=async()=>{
               check.disabled=true;
               try {
                 const live=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(item.order_no)+'/channel-check','POST');
-                if (!stopped) detail.textContent=(live.mock?'模拟核对':'只读核对')+'：支付 '+live.payment.outcome+
-                  (live.payment.matches_local===false?'（与原单待核）':'')+'；分账 '+live.split.outcome+'。未变更资金状态。';
+                if (!stopped) renderChecks([live]);
               }catch(e){if(!stopped)detail.textContent=e.message;}
               finally{check.disabled=false;}
             };
-            cell.append(drill,check); r.append(cell);
+            history.onclick=async()=>{
+              try{
+                const data=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(item.order_no)+'/channel-check');
+                if(!stopped) renderChecks(data.items);
+              }catch(e){if(!stopped)detail.textContent=e.message;}
+            };
+            cell.append(drill,check,history); r.append(cell);
           }
           if (actions && requestedView==='vendors' && item.vendor_id) {
             const cell=node('td'), b=node('button','该摊位逐单对账'); b.type='button';

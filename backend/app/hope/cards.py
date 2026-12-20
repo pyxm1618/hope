@@ -42,6 +42,7 @@ def render_commemorative_ticket_png(
     unlock_date: str,
     remaining_days: int,
     home_url: str,
+    generated: bool = False,
 ) -> bytes:
     """
     Generate a body-free commemorative ticket PNG with fixed /h5 home QR code.
@@ -68,7 +69,7 @@ def render_commemorative_ticket_png(
     draw.text((56, 56), "HOPE NEW YEAR WISH", fill="#18181B", font=f_title)
     draw.text((56, 110), f"TICKET NO: {ticket_no}", fill="#52525B", font=f_sub)
     draw.text((56, 152), f"UNLOCK DATE: {unlock_date} 00:00 (Beijing)", fill="#18181B", font=f_sub)
-    draw.text((56, 194), f"DAYS REMAINING AT SEAL: {remaining_days} DAYS", fill="#B45309", font=f_sub)
+    draw.text((56, 194), f"DAYS REMAINING {'AT CARD CREATION' if generated else 'AT SEAL'}: {remaining_days} DAYS", fill="#B45309", font=f_sub)
 
     draw.line([(56, 248), (width - 56, 248)], fill="#E4E4E7", width=2)
 
@@ -82,6 +83,45 @@ def render_commemorative_ticket_png(
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: str) -> bytes:
+    """Private invite image: explicitly allowed metadata and an invite QR; no messages or identity keys."""
+    from PIL.PngImagePlugin import PngInfo
+
+    def font(size):
+        try:
+            return ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",size,index=2)
+        except OSError:
+            return _load_font(size)
+
+    sender=" ".join(sender.split())[:40] or "朋友"
+    rows=[("邀请你一起许愿",font(28)),("发件人："+sender,font(20)),
+          ("填写截止："+deadline+"（北京时间）",font(18)),
+          ("开封日："+unlock_date+" 00:00（北京时间）",font(18))]
+    qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H,box_size=8,border=4)
+    qr.add_data(url); qr.make(fit=True)
+    image=Image.new("RGB",(640,620),"#FFFFFF")
+    draw=ImageDraw.Draw(image)
+    y=30
+    for label, face in rows:
+        remaining=label
+        while remaining:
+            pos=len(remaining)
+            while pos>1 and draw.textlength(remaining[:pos],font=face)>550:
+                pos-=1
+            draw.text((36,y),remaining[:pos],font=face,fill="#111827")
+            remaining=remaining[pos:]
+            y+=32
+        y+=5
+    square=qr.make_image(fill_color="#111827",back_color="#FFFFFF").convert("RGB").resize((320,320),Image.Resampling.NEAREST)
+    image.paste(square,(160,max(210,y+10)))
+    info=PngInfo()
+    for key,value in (("Sender",sender),("DeadlineBeijing",deadline),("UnlockDateBeijing",unlock_date)):
+        info.add_itxt(key,value)
+    buf=io.BytesIO()
+    image.save(buf,format="PNG",pnginfo=info)
     return buf.getvalue()
 
 

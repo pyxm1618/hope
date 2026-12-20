@@ -131,6 +131,7 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
     start = datetime.combine(first, time.min, tzinfo=BJ_TZ) if period != "all" else datetime(1970,1,1,tzinfo=BJ_TZ)
     end = datetime.combine(last+timedelta(days=1), time.min, tzinfo=BJ_TZ)
     with pg.transaction("api") as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         dist = conn.execute("SELECT * FROM distributors WHERE openid=%s", (vendor_openid,)).fetchone()
         if not dist or not dist["identity_verified"]:
             raise HTTPException(404, "当前微信尚未绑定摊主身份")
@@ -168,75 +169,54 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
     now = clock.now_utc()
     day = day or now.astimezone(BJ_TZ).date()
     start = datetime.combine(day, time.min, tzinfo=BJ_TZ)
-    window = (start, start + timedelta(days=1))
-    # Cohort based on confirmed payment date, or creation date for unpaid orders.
-    cohort = """WITH day_orders AS (SELECT * FROM orders WHERE
-        COALESCE(paid_at,created_at) >= %s AND COALESCE(paid_at,created_at) < %s) """
+    from .reporting import ORDER_BASE
+    args = {"asof":now,"from":start,"until":start+timedelta(days=1),"offset":offset}
+    # Same owned, independently verified payment cohort as the operational report.
+    cohort = """WITH facts AS ("""+ORDER_BASE+"""), day_orders AS (
+        SELECT * FROM facts WHERE CASE WHEN paid_verified THEN paid_at ELSE created_at END >= %(from)s
+          AND CASE WHEN paid_verified THEN paid_at ELSE created_at END < %(until)s
+          AND (NOT paid_verified OR first_confirmed_at<=%(asof)s)
+    ) """
     with pg.transaction("api") as conn:
-        order_stats = conn.execute(cohort +
-            """
-            SELECT
-                COUNT(*) AS total_orders,
-                COUNT(*) FILTER (WHERE o.pay_status = 'PAID') AS paid_orders,
-                COUNT(*) FILTER (WHERE o.pay_status = 'REFUNDED') AS refunded_orders,
-                COUNT(*) FILTER (WHERE o.pay_status = 'ANOMALY_REVIEW') AS anomaly_orders,
-                COALESCE(SUM(o.amount_fen) FILTER (WHERE o.pay_status IN ('PAID', 'REFUNDED')), 0) AS gross_paid_fen,
-                COALESCE(SUM(o.payer_total_fen) FILTER (WHERE o.pay_status IN ('PAID', 'REFUNDED')), 0) AS payer_total_fen,
-                COALESCE(SUM(o.commission_fen) FILTER (
-                    WHERE o.pay_status IN ('PAID', 'REFUNDED')
-                      AND o.profit_sharing_enabled
-                      AND NOT (COALESCE(psi.status,'NONE')='CANCELLED'
-                          AND psi.receiver_success_at IS NULL
-                          AND (SELECT COALESCE(sum(fr.actual_refund_fen),0) FROM refunds fr
-                               WHERE fr.order_id=o.id AND fr.status IN ('SUCCESS','MANUAL_COMPLETED'))>=o.amount_fen)
-                ), 0) AS expected_split_fen
-            FROM day_orders o
-            LEFT JOIN profit_sharing_intents psi ON psi.order_id = o.id
-            """, window
-        ).fetchone()
-        split_stats = conn.execute(cohort +
-            """
-            SELECT
-                COUNT(*) FILTER (WHERE status = 'SUCCESS') AS split_success_count,
-                COALESCE(SUM(amount_fen) FILTER (WHERE status = 'SUCCESS'), 0) AS actual_split_fen,
-                COUNT(*) FILTER (WHERE status IN ('PENDING', 'PROCESSING')) AS split_backlog_count,
-                COUNT(*) FILTER (WHERE status IN ('MANUAL_REVIEW', 'FAILED')) AS split_alert_count,
-                COUNT(*) FILTER (WHERE unfreeze_executed) AS unfrozen_count
-            FROM profit_sharing_intents WHERE order_id IN (SELECT id FROM day_orders)
-            """, window
-        ).fetchone()
-        refund_stats = conn.execute(cohort +
-            """
-            SELECT
-                COUNT(*) FILTER (WHERE status IN ('SUCCESS', 'MANUAL_COMPLETED')) AS completed_refunds,
-                COALESCE(SUM(actual_refund_fen) FILTER (WHERE status IN ('SUCCESS', 'MANUAL_COMPLETED')), 0) AS total_refunded_fen,
-                (SELECT COALESCE(SUM(absorbed_commission_fen), 0) FROM day_orders) AS absorbed_commission_fen
-            FROM refunds WHERE order_id IN (SELECT id FROM day_orders)
-            """, window
-        ).fetchone()
-
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        order_stats = conn.execute(cohort+"""
+            SELECT count(*) AS total_orders,
+                count(*) FILTER (WHERE paid_verified) AS paid_orders,
+                count(*) FILTER (WHERE paid_verified AND payment='REFUNDED') AS refunded_orders,
+                count(*) FILTER (WHERE payment='ANOMALY_REVIEW') AS anomaly_orders,
+                COALESCE(sum(amount_fen) FILTER (WHERE paid_verified),0) AS gross_paid_fen,
+                COALESCE(sum(customer_fen) FILTER (WHERE paid_verified),0) AS payer_total_fen,
+                COALESCE(sum(expected_fen) FILTER (WHERE paid_verified),0) AS expected_split_fen
+            FROM day_orders""",args).fetchone()
+        split_stats = conn.execute(cohort+"""
+            SELECT count(*) FILTER (WHERE payout='SETTLED') AS split_success_count,
+                COALESCE(sum(expected_fen) FILTER (WHERE payout='SETTLED'),0) AS actual_split_fen,
+                count(*) FILTER (WHERE payout='PROCESSING') AS split_backlog_count,
+                count(*) FILTER (WHERE payout='VERIFY') AS split_alert_count,
+                count(*) FILTER (WHERE unfreeze_executed) AS unfrozen_count
+            FROM day_orders WHERE paid_verified""", args).fetchone()
+        refund_stats = conn.execute(cohort+"""
+            SELECT (SELECT count(*) FROM refunds r JOIN day_orders d ON d.id=r.order_id
+                    WHERE d.paid_verified AND ((r.status='SUCCESS' AND r.attribution_verified_at<=%(asof)s)
+                       OR (r.status='MANUAL_COMPLETED' AND r.succeeded_at<=%(asof)s))) AS completed_refunds,
+                COALESCE(sum(refund_fen),0) AS total_refunded_fen,
+                COALESCE(sum(absorbed_fen),0) AS absorbed_commission_fen
+            FROM day_orders WHERE paid_verified""",args).fetchone()
         exceptions = conn.execute(cohort + """
             , order_reconciliation AS (
-                SELECT o.id, o.out_trade_no, o.pay_status,
-                    COALESCE(psi.status,'NONE') AS split_status,
-                    CASE WHEN o.pay_status IN ('PAID','REFUNDED') AND o.profit_sharing_enabled
-                         AND NOT (COALESCE(psi.status,'NONE')='CANCELLED'
-                          AND psi.receiver_success_at IS NULL
-                          AND (SELECT COALESCE(sum(fr.actual_refund_fen),0) FROM refunds fr
-                               WHERE fr.order_id=o.id AND fr.status IN ('SUCCESS','MANUAL_COMPLETED'))>=o.amount_fen) THEN o.commission_fen ELSE 0 END AS expected_split_fen,
-                    CASE WHEN psi.status='SUCCESS' THEN psi.amount_fen ELSE 0 END AS actual_split_fen,
-                    COALESCE(psi.unfreeze_executed, FALSE) AS unfreeze_executed,
+                SELECT o.id,o.order_no AS out_trade_no,o.payment AS pay_status,
+                    COALESCE(o.raw_split_status,'NONE') AS split_status,
+                    CASE WHEN o.paid_verified THEN o.expected_fen ELSE 0 END AS expected_split_fen,
+                    CASE WHEN o.paid_verified AND o.payout='SETTLED' THEN o.expected_fen ELSE 0 END AS actual_split_fen,
+                    COALESCE(o.unfreeze_executed,FALSE) AS unfreeze_executed,
                     EXISTS(SELECT 1 FROM experiences e WHERE e.order_id=o.id) AS has_experience,
-                    r.refund_requests, r.refund_requested_fen, r.refund_settled_fen,
-                    r.refund_needs_review, r.refund_in_progress,
+                    r.refund_requests,r.refund_requested_fen,o.refund_fen AS refund_settled_fen,
+                    r.refund_needs_review,r.refund_in_progress,
                     EXISTS(SELECT 1 FROM after_sales_appeals a WHERE a.order_id=o.id AND
                            a.status IN ('SUBMITTED','UNDER_REVIEW')) AS appeal_needs_review
                 FROM day_orders o
-                LEFT JOIN profit_sharing_intents psi ON psi.order_id=o.id
                 CROSS JOIN LATERAL (
-                    SELECT count(*) AS refund_requests,
-                        COALESCE(sum(requested_fen),0) AS refund_requested_fen,
-                        COALESCE(sum(actual_refund_fen) FILTER (WHERE status IN ('SUCCESS','MANUAL_COMPLETED')),0) AS refund_settled_fen,
+                    SELECT count(*) AS refund_requests,COALESCE(sum(requested_fen),0) AS refund_requested_fen,
                         COALESCE(bool_or(status IN ('CLOSED','ABNORMAL','SHORT_REFUND_REVIEW')),FALSE) AS refund_needs_review,
                         COALESCE(bool_or(status NOT IN ('SUCCESS','MANUAL_COMPLETED','CLOSED','ABNORMAL','SHORT_REFUND_REVIEW')),FALSE)
                             AS refund_in_progress
@@ -256,7 +236,7 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
             WHERE pay_status='ANOMALY_REVIEW' OR (pay_status='PAID' AND NOT has_experience)
                 OR expected_split_fen<>actual_split_fen OR split_status IN ('FAILED','MANUAL_REVIEW')
                 OR refund_needs_review OR refund_in_progress OR appeal_needs_review
-            ORDER BY id LIMIT 51 OFFSET %s""", (*window,offset)).fetchall()
+            ORDER BY id LIMIT 51 OFFSET %(offset)s""", args).fetchall()
         conn.execute(
             """
             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, created_at)
@@ -279,9 +259,47 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
         }
 
 
-def get_financial_review_queue(pg: PgDatabase) -> dict[str, Any]:
+def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date | None = None,
+                               end: date | None = None, vendor_id: int | None = None,
+                               reason: str | None = None) -> dict[str, Any]:
     """Actionable reconciliation inbox; no OpenID, phone or wish content is returned."""
+    if (start and end and start>end) or end==date.max:
+        raise HTTPException(422,"待处理日期区间无效")
+    p={"mch":cfg.wxpay_mchid,"app":cfg.wx_appid,"vendor":vendor_id,"reason":reason,
+       "start":datetime.combine(start,time.min,tzinfo=BJ_TZ) if start else None,
+       "end":datetime.combine(end+timedelta(days=1),time.min,tzinfo=BJ_TZ) if end else None}
+    shared = """ AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s
+                 AND (%(vendor)s::bigint IS NULL OR o.distributor_id=%(vendor)s) """
     with pg.transaction("api") as conn:
+        overview = conn.execute("""WITH order_scope AS (
+            SELECT id,out_trade_no,distributor_id FROM orders WHERE payment_mchid=%(mch)s AND payment_appid=%(app)s
+        ), tasks AS (
+            SELECT 'CASE:'||c.case_no AS key,CASE WHEN c.author_role='VENDOR' THEN 'VENDOR_CASE' ELSE 'BUYER_CASE' END AS reason,
+                o.out_trade_no,o.distributor_id,c.created_at AS seen,c.status,'/h5/cases?role=admin' AS target
+            FROM support_cases c JOIN order_scope o ON o.id=c.order_id WHERE c.status<>'CLOSED'
+            UNION ALL
+            SELECT 'APPEAL:'||a.appeal_no,'APPEAL',o.out_trade_no,o.distributor_id,a.created_at,a.status,'#admin-appeals'
+            FROM after_sales_appeals a JOIN order_scope o ON o.id=a.order_id
+            WHERE a.status IN ('SUBMITTED','UNDER_REVIEW') AND NOT EXISTS (
+              SELECT 1 FROM support_cases c WHERE c.appeal_no=a.appeal_no AND c.status<>'CLOSED')
+            UNION ALL
+            SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
+            FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
+            UNION ALL
+            SELECT 'WATCH:'||f.id,f.signal,o.out_trade_no,o.distributor_id,f.first_seen_at,f.local_state,'/h5/admin/bills'
+            FROM hope_financial_watch f LEFT JOIN order_scope o ON o.out_trade_no=f.order_ref
+            WHERE f.present AND f.mchid=%(mch)s AND f.appid=%(app)s
+            UNION ALL
+            SELECT 'BILL:'||d.id,'BILL_DIFFERENCE',o.out_trade_no,o.distributor_id,d.first_seen_at,d.reason,'/h5/admin/bills'
+            FROM hope_bill_differences d JOIN hope_bill_imports b ON b.id=d.bill_id
+            LEFT JOIN order_scope o ON o.out_trade_no=d.evidence->>'order_ref'
+            WHERE b.mchid=%(mch)s AND d.present AND d.status<>'RESOLVED'
+        ) SELECT key,reason,out_trade_no,distributor_id,seen,status,target FROM tasks WHERE
+              (%(start)s::timestamptz IS NULL OR seen >= %(start)s)
+          AND (%(end)s::timestamptz IS NULL OR seen < %(end)s)
+          AND (%(vendor)s::bigint IS NULL OR distributor_id = %(vendor)s)
+          AND (%(reason)s::text IS NULL OR reason = %(reason)s)
+        ORDER BY seen DESC,key DESC LIMIT 101""",p).fetchall()
         refunds = conn.execute(
             """
             SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
@@ -292,8 +310,12 @@ def get_financial_review_queue(pg: PgDatabase) -> dict[str, Any]:
             LEFT JOIN after_sales_appeals ap ON ap.id = r.appeal_id
             LEFT JOIN background_jobs slow ON slow.dedupe_key = 'refund_slow:' || r.out_refund_no
             WHERE r.status NOT IN ('SUCCESS', 'MANUAL_COMPLETED')
+            """+shared+"""
+              AND (%(start)s::timestamptz IS NULL OR r.created_at>=%(start)s)
+              AND (%(end)s::timestamptz IS NULL OR r.created_at<%(end)s)
+              AND (%(reason)s::text IS NULL OR %(reason)s='REFUND')
             ORDER BY r.created_at ASC, r.id ASC LIMIT 100
-            """
+            """,p
         ).fetchall()
         appeals = conn.execute(
             """
@@ -301,10 +323,16 @@ def get_financial_review_queue(pg: PgDatabase) -> dict[str, Any]:
                    ap.exceeds_365_days, o.out_trade_no, o.amount_fen
             FROM after_sales_appeals ap JOIN orders o ON o.id = ap.order_id
             WHERE ap.status IN ('SUBMITTED', 'UNDER_REVIEW')
+            """+shared+"""
+              AND (%(start)s::timestamptz IS NULL OR ap.created_at>=%(start)s)
+              AND (%(end)s::timestamptz IS NULL OR ap.created_at<%(end)s)
+              AND (%(reason)s::text IS NULL OR %(reason)s IN ('APPEAL','BUYER_CASE'))
             ORDER BY ap.created_at ASC, ap.id ASC LIMIT 100
-            """
+            """,p
         ).fetchall()
         return {
+            "items":[dict(row,seen=row["seen"].isoformat()) for row in overview[:100]],
+            "truncated":len(overview)>100,
             "refunds": [
                 {
                     **dict(row),
@@ -319,13 +347,18 @@ def get_financial_review_queue(pg: PgDatabase) -> dict[str, Any]:
         }
 
 
-def get_funnel_metrics(pg: PgDatabase) -> dict[str, Any]:
+def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
     with pg.transaction("api") as conn:
         codes = conn.execute("""SELECT count(*) AS generated,
-            count(*) FILTER (WHERE status='BOUND') AS active_bound,
-            count(*) FILTER (WHERE status='UNBOUND') AS unbound,
-            count(*) FILTER (WHERE status='DISABLED') AS disabled FROM promo_codes""").fetchone()
+            count(*) FILTER (WHERE p.delivered_at IS NOT NULL) AS delivered,
+            count(*) FILTER (WHERE p.bound_at IS NOT NULL) AS ever_bound,
+            count(*) FILTER (WHERE p.status='BOUND' AND p.delivered_at IS NOT NULL AND p.paused_at IS NULL
+              AND (p.expires_at IS NULL OR p.expires_at>%s) AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added) AS available,
+            count(*) FILTER (WHERE p.status='BOUND') AS active_bound,
+            count(*) FILTER (WHERE p.status='UNBOUND') AS unbound,
+            count(*) FILTER (WHERE p.status='DISABLED') AS disabled FROM promo_codes p
+              LEFT JOIN distributors d ON d.id=p.distributor_id""",((clock or Clock()).now_utc(),)).fetchone()
         converted = conn.execute("""SELECT count(*) AS n FROM promo_entitlements e
             JOIN orders o ON o.id=e.consumed_order_id WHERE o.pay_status IN ('PAID','REFUNDED')
             AND o.profit_sharing_enabled""").fetchone()["n"]

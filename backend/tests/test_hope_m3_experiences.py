@@ -396,3 +396,30 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         assert all(s["sentence"] != "B未封存的草稿" for s in a_open["shared_sentences"])
         assert any(sn["status_label"] == "未领取，便笺未送达" for sn in a_open["sent_notes_status"])
         assert open_experience_items(pg, cipher, clock, user_id=u_c["id"], experience_id=exp_id)["received_notes"] == []
+
+
+def test_locked_share_author_keeps_return_right_after_soft_deleting_own_wish():
+    from app.hope.experiences import can_save_return_card, delete_own_private_content
+
+    start = datetime(2026, 12, 24, 20, 0, tzinfo=BJ_TZ)
+    with _setup(start) as (pg,pay_gw,cfg,cipher,clock):
+        with pg.transaction("api") as conn:
+            a,b,c=[resolve_or_create_user(conn,cfg,openid=key,now=clock.now_utc())
+                   for key in ("share_return_a","share_return_b","share_return_outside")]
+        exp_id=_buy_experience(pg,pay_gw,cfg,clock,a,seat_count=2,unlock="2027-12-24")["experience_id"]
+        second=list_sent_seats(pg,clock,buyer_user_id=a["id"],experience_id=exp_id)["seats"][0]["seat_id"]
+        inv=create_self_write_invite(pg,cipher,clock,buyer_user_id=a["id"],seat_id=second,sender_display_name="A")
+        confirm_claim_invite(pg,cipher,clock,token=inv["token"],claimer_user_id=b["id"],claimer_display_name="B")
+        seat=list_my_wishes(pg,clock,user_id=a["id"])["items"][0]["my_seat_id"]
+        draft=save_wish_draft(pg,cipher,clock,user_id=a["id"],seat_id=seat,wish_text="锁定双方共同约定")
+        share_sentence_with_companion(pg,cipher,clock,author_user_id=a["id"],seat_id=seat,target_user_id=b["id"],
+                                      expected_draft_version=draft["draft_version"])
+        confirm_seal_wish(pg,cipher,clock,user_id=a["id"],seat_id=seat,confirmed_explicitly=True,
+                          expected_draft_version=draft["draft_version"])
+        delete_own_private_content(pg,clock,user_id=a["id"],impact_acknowledged=True)
+        for person in (a,b):
+            item=list_my_wishes(pg,clock,user_id=person["id"])["items"][0]
+            assert item["sealed_wish_id"] is None and item["can_save_return_card"] is True
+            assert item["received_notes_count"] == 0
+        with pg.transaction("api") as conn:
+            assert not can_save_return_card(conn,exp_id,c["id"])

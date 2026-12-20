@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+import csv as csv_parser
+from io import BytesIO, StringIO
+
+from PIL import Image
+from app.wechat_pay import PayResult, WeChatPayError
 
 from fastapi.testclient import TestClient
 
+from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
@@ -26,7 +32,34 @@ def _csrf(sess: dict) -> dict[str, str]:
     return {"X-Hope-CSRF": sess["csrf"]}
 
 
-def test_full_hope_v1_http_e2e_lifecycle():
+def test_prepay_records_only_allowlisted_provider_code(monkeypatch):
+    with isolated_test_schema() as dsn:
+        clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
+        cfg = make_test_hope_settings(dsn)
+        app = create_hope_app(cfg, clock=clock)
+        with TestClient(app, base_url=cfg.public_base_url) as buyer:
+            sess = _enter(buyer, "/h5", "wx_prepay_fixture")
+
+            def unavailable(**_):
+                raise WeChatPayError("synthetic provider-only detail", status_code=503,
+                                     raw_body='{"code":"SYSTEM_ERROR","message":"synthetic provider-only detail"}')
+
+            with monkeypatch.context() as patch:
+                patch.setattr(app.state.hope_pay_gw, "create_miniprogram_payment", unavailable)
+                result = buyer.post("/api/hope/orders", headers=_csrf(sess), json={
+                    "quote_day":"2026-12-24","seat_count":2,"unlock_date":"2027-12-24",
+                    "checkout_intent":"ci_provider_fixture","terms_version":AFTER_SALES_TERMS_VERSION,
+                    "agreed_after_sales":True,
+                })
+            assert result.status_code == 502
+            assert result.json() == {"detail":"暂未能发起微信支付，请先查看我的订单，勿重复支付"}
+            with app.state.hope_pg.transaction("api") as conn:
+                row = conn.execute("SELECT pay_status,prepay_error FROM orders WHERE checkout_intent=%s",
+                                   ("ci_provider_fixture",)).fetchone()
+            assert row == {"pay_status":"UNPAID","prepay_error":"SYSTEM_ERROR"}
+
+
+def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
     """
     Full HTTP end-to-end verification across separate WeChat browser clients:
     Admin -> Vendor private activation -> Buyer scans QR -> Pays ¥15 (3 seats) ->
@@ -75,7 +108,7 @@ def test_full_hope_v1_http_e2e_lifecycle():
             r_bad_ord = xiaolin_c.post(
                 "/api/hope/orders",
                 headers=_csrf(bad_scan),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
             )
             assert r_bad_ord.status_code == 400
 
@@ -104,7 +137,7 @@ def test_full_hope_v1_http_e2e_lifecycle():
             lin_sess = _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")
             assert lin_sess["has_promo_entitlement"] is True
             # Missing CSRF rejected
-            assert xiaolin_c.post("/api/hope/orders", json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "agreed_after_sales": True}).status_code == 403
+            assert xiaolin_c.post("/api/hope/orders", json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True}).status_code == 403
 
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
@@ -113,17 +146,26 @@ def test_full_hope_v1_http_e2e_lifecycle():
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
                 "agreed_after_sales":True,"terms_version":"old"})
             assert prev.status_code == 409
+            missing = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
+                "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_no_terms",
+                "agreed_after_sales":True})
+            assert missing.status_code == 409
             stale = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess), json={
                 "quote_day":"2026-12-23", "seat_count":3, "unlock_date":"2027-12-24",
-                "checkout_intent":"ci_stale_day", "agreed_after_sales":True})
+                "checkout_intent":"ci_stale_day", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales":True})
             assert stale.status_code == 409 and "报价日期" in stale.text
             ord_res = xiaolin_c.post(
                 "/api/hope/orders",
                 headers=_csrf(lin_sess),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
             ).json()
             assert ord_res["amount_fen"] == 1500
             assert ord_res["commission_fen"] == 300
+            resumed = xiaolin_c.post("/api/hope/orders",headers=_csrf(lin_sess),json={
+                "quote_day":"2026-12-23","seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_lin_15",
+                "agreed_after_sales":True,"terms_version":"prior"})
+            assert resumed.json()["out_trade_no"] == ord_res["out_trade_no"]
+
 
             pay_res = xiaolin_c.post(
                 f"/api/hope/mock/pay-success/{ord_res['out_trade_no']}",
@@ -141,7 +183,14 @@ def test_full_hope_v1_http_e2e_lifecycle():
                 headers=_csrf(lin_sess),
                 json={"sender_display_name": "小林", "recipient_label": "阿宁", "attached_note_body": "等你登台，我坐第一排"},
             ).json()
-            assert xiaolin_c.get(inv["qr_png_url"]).content[:8] == b"\x89PNG\r\n\x1a\n"
+            invite_png=xiaolin_c.get(inv["qr_png_url"])
+            assert invite_png.content[:8] == b"\x89PNG\r\n\x1a\n"
+            with Image.open(BytesIO(invite_png.content)) as card:
+                assert card.info["Sender"] == "小林"
+                assert card.info["DeadlineBeijing"].startswith("2026-12-25")
+                assert card.info["UnlockDateBeijing"] == "2027-12-24"
+                assert "等你登台" not in str(card.info)
+            assert stranger_c.get(inv["qr_png_url"]).status_code == 401
 
             gift = xiaolin_c.post(
                 f"/api/hope/seats/{sent[1]['seat_id']}/gift",
@@ -351,6 +400,23 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert summary["gross_fen"]==1500 and summary["refund_fen"]==1000
             assert summary["reference_balance_fen"]==200 and summary["promotion"]["converted_visits"]==1
             assert summary["expected_fen"] == summary["settled_fen"]+summary["processing_fen"]+summary["verify_fen"]
+            legacy=admin_c.get("/api/hope/admin/reconciliation?day=2026-12-24",headers=admin_h).json()
+            assert legacy["orders"]["gross_paid_fen"] == summary["gross_fen"]
+            assert legacy["orders"]["expected_split_fen"] == legacy["splits"]["actual_split_fen"] == 300
+            assert legacy["refunds"]["total_refunded_fen"] == summary["refund_fen"]
+            assert legacy["exceptions"][0]["review_status"] == "PAYMENT_REVIEW"
+            assert legacy["orders"]["paid_orders"] == summary["paid_count"] == 1
+            with app.state.hope_pg.transaction("api") as conn:
+                conn.execute("UPDATE orders SET pay_status='REFUNDED' WHERE id=%s", (oid,))
+            refunded = admin_c.get("/api/hope/admin/reconciliation?day=2026-12-24",headers=admin_h).json()
+            assert refunded["orders"]["paid_orders"] == refunded["orders"]["refunded_orders"] == summary["paid_count"]
+            with app.state.hope_pg.transaction("api") as conn:
+                conn.execute("UPDATE orders SET pay_status='ANOMALY_REVIEW' WHERE id=%s", (oid,))
+            assert summary["promotion"]["period_delivered"] >= 1
+            assert summary["promotion"]["period_bound"] >= 1
+            assert summary["promotion"]["available"] >= 1
+
+
             pay_dates="?start=2026-12-25&end=2026-12-25"
             vendor_events=vendor_c.get("/api/hope/vendor/reports/funds"+pay_dates).json()["items"]
             assert len(vendor_events)==2
@@ -358,7 +424,10 @@ def test_full_hope_v1_http_e2e_lifecycle():
                        for e in vendor_events)
 
             assert admin_c.get(report_url+"funds"+pay_dates,headers=admin_h).json()["summary"]["split_fen"]==300
-            assert admin_c.get(report_url+"orders"+pay_dates,headers=admin_h).json()["summary"]["gross_fen"]==0
+            day_two = admin_c.get(report_url+"orders"+pay_dates,headers=admin_h).json()["summary"]
+            assert day_two["gross_fen"] == 0
+            assert day_two["promotion"]["period_delivered"] == day_two["promotion"]["period_bound"] == 0
+            assert day_two["promotion"]["available"] == summary["promotion"]["available"]
             codes=admin_c.get(report_url+"codes"+dates,headers=admin_h).json()
             assert codes["summary"]["rows"] == 2
             assert set(x["code"] for x in codes["items"]) == set(x["code"] for x in batch)
@@ -377,14 +446,42 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert "usage" not in vendor_c.get("/api/hope/vendor/reports/orders"+dates).json()["summary"]
             case_ref = vendor_events[0]["case_ref"]
             assert admin_c.get(report_url+"orders"+dates+"&search="+case_ref,headers=admin_h).json()["items"][0]["order_no"] == ord_res["out_trade_no"]
-            joined = admin_c.get(report_url+"funds",params={"search":case_ref,"crossday":True},headers=admin_h).json()
+            drill = {"search":case_ref,"crossday":True,"start":"2026-12-24","end":"2026-12-24"}
+            joined = admin_c.get(report_url+"funds",params=drill,headers=admin_h).json()
+            assert joined["range_mode"]=="ORDER_LIFETIME" and joined["from"] is joined["to"] is None
+            assert joined["filters"]["search"]==case_ref and joined["filters"]["start"]=="2026-12-24"
+            export=admin_c.get(report_url+"funds/export",params=drill|{"snapshot":joined["snapshot"]},headers=admin_h)
+            book=list(csv_parser.reader(StringIO(export.text)))
+            assert book[1][1:3] == ["",""] and "该订单全周期" in book[1][3]
+            assert case_ref in book[1][4] and len(book[3:])==3
+            assert {x[0].split("T")[0].split(" ")[0] for x in book[3:]}=={"2026-12-24","2026-12-25"}
             assert {e["event_type"] for e in joined["items"]} == {"PAYMENT","SPLIT","REFUND"}
             check = f"/api/hope/admin/orders/{case_ref}/channel-check"
             assert xiaolin_c.post(check,headers=_csrf(lin_s2)).status_code == 401
+            with app.state.hope_pg.transaction("api") as conn:
+                stored=conn.execute("SELECT * FROM orders WHERE id=%s",(oid,)).fetchone()
+            provider={"trade_state":"SUCCESS","out_trade_no":stored["out_trade_no"],"mchid":cfg.wxpay_mchid,
+                      "appid":cfg.wx_appid,"transaction_id":stored["transaction_id"],"payer":{"openid":stored["buyer_openid"]},
+                      "amount":{"currency":"CNY","total":1500,"payer_total":1500},"success_time":stored["paid_at"].isoformat()}
+            monkeypatch.setattr(app.state.hope_pay_gw,"query_order",lambda **_: PayResult(200,"private provider detail",provider))
             report = admin_c.post(check,headers=admin_h)
             assert report.status_code == 200, report.text
             assert report.json()["mock"] is True and report.json()["split"]["outcome"] == "SUCCESS"
-            assert "wx_vendor" not in report.text
+            assert report.json()["payment"]["matches_local"] is True
+            assert report.json()["payment"]["evidence"]["currency"]=="CNY"
+            assert report.json()["payment"]["evidence"]["payer_fen"]==1500
+            assert "wx_vendor" not in report.text and stored["buyer_openid"] not in report.text
+            operator_ref=report.json()["operator_session"]
+            assert operator_ref.startswith("OPS-")
+            provider["amount"]["payer_total"]=1499
+            provider["amount"]["currency"]="USD"
+            later=admin_c.post(check,headers=admin_h).json()
+            assert {"CURRENCY","CUSTOMER_PAID"} <= set(later["payment"]["differences"])
+            history=admin_c.get(check,headers=admin_h).json()["items"]
+            assert len(history)==2 and all(r["operator_session"]==operator_ref for r in history)
+            assert xiaolin_c.get(check).status_code == 401
+            assert history[0]["payment"]["evidence"]["currency"] is None
+            assert "private provider detail" not in str(history)
             returned=vendor_c.get("/api/hope/vendor/dashboard?period=all").json()["summary"]
             assert returned["expected_fen"] == summary["expected_fen"] and returned["settled_commission_fen"] == summary["settled_fen"]
             current=vendor_c.get("/api/hope/vendor/dashboard").json()["summary"]
@@ -398,9 +495,9 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert "reference_balance_fen" not in vrep.json()["summary"]
             assert vendor_c.get(vendor_url+dates+"&vendor_id=99999999").status_code == 403
             assert xiaolin_c.get(vendor_url+dates).status_code == 403
-            csv=admin_c.get(report_url+"orders/export"+dates,headers=admin_h)
-            assert csv.status_code==200 and "amount_fen(分)" in csv.text
-            assert rep.json()["items"][0]["order_no"] in csv.text
+            csv_response=admin_c.get(report_url+"orders/export"+dates,headers=admin_h)
+            assert csv_response.status_code==200 and "amount_fen(分)" in csv_response.text
+            assert rep.json()["items"][0]["order_no"] in csv_response.text
             from app.hope import reporting
             original = reporting.PAGE_SIZE
             try:
@@ -499,14 +596,14 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             o1 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_v1),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-06-24", "checkout_intent": "ci_v1_ord", "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-06-24", "checkout_intent": "ci_v1_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
             ).json()
 
             b_v2 = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
             o2 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_v2),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v2_ord", "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v2_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
             ).json()
 
             # Order 1 paid at 2026-12-25 00:00:05 with unlock_date=2027-06-24 (< 6 months from Dec 25!) -> ANOMALY_REVIEW!

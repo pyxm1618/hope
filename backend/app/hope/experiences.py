@@ -1640,6 +1640,19 @@ def submit_free_blessing(
 # ---------------- 8. My Wishes Retrieval, Opening & Outcomes ----------------
 
 
+def can_save_return_card(conn, experience_id: int, user_id: int) -> bool:
+    """One ownership rule for the Home capability and the actual PNG route."""
+    return bool(conn.execute("""SELECT 1 WHERE
+      EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=%(exp)s AND n.status='BOUND'
+        AND (n.sender_user_id=%(uid)s OR n.recipient_user_id=%(uid)s))
+      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=%(exp)s
+        AND (g.recipient_user_id=%(uid)s OR g.author_user_id=%(uid)s))
+      OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=%(exp)s AND w.owner_user_id=%(uid)s AND NOT w.deleted_by_owner)
+      OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=%(exp)s AND t.status='LOCKED'
+        AND (t.author_user_id=%(uid)s OR t.target_user_id=%(uid)s))
+      """,{"exp":experience_id,"uid":user_id}).fetchone())
+
+
 def list_my_wishes(
     pg: PgDatabase,
     clock: Clock,
@@ -1655,7 +1668,7 @@ def list_my_wishes(
                 UNION
                 SELECT experience_id FROM seats WHERE holder_user_id = %s
                 UNION
-                SELECT experience_id FROM sealed_notes WHERE recipient_user_id = %s AND status = 'BOUND'
+                SELECT experience_id FROM sealed_notes WHERE (recipient_user_id = %s OR sender_user_id = %s) AND status = 'BOUND'
                 UNION
                 SELECT experience_id FROM gifted_wishes WHERE recipient_user_id = %s OR author_user_id = %s
                 UNION
@@ -1664,7 +1677,7 @@ def list_my_wishes(
                 SELECT experience_id FROM free_blessings WHERE recipient_user_id = %s
             ) t
             """,
-            (user_id, user_id, user_id, user_id, user_id, user_id, user_id, user_id),
+            (user_id, user_id, user_id, user_id, user_id, user_id, user_id, user_id, user_id),
         ).fetchall()
         exp_ids = [int(r["experience_id"]) for r in exp_ids_rows]
         if not exp_ids:
@@ -1777,6 +1790,7 @@ def list_my_wishes(
                     "received_gifts_count": received_gifts_count,
                     "authored_gifts_count": authored_gifts_count,
                     "locked_shares_count": locked_shares_count,
+                    "can_save_return_card": can_save_return_card(conn,eid,user_id),
                     "sms_reminder_status": sms_sub["status"] if sms_sub else "NOT_SUBSCRIBED",
                     "companions_for_notes": companions_for_notes,
                     "has_unlockable_content": bool(

@@ -19,7 +19,9 @@
     get('codes-list').replaceChildren(...items.map(r=>{
       const row=document.createElement('div'); row.className='subcard';
       const p=document.createElement('p');
-      p.textContent=[r.label,r.code,r.delivery_name,r.delivered_at?'已交付':'未交付',r.status,
+      const display = value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
+      p.textContent=[r.label,r.code,r.delivery_name,r.delivered_at?'实际交付 '+display(r.delivered_at):'未交付',
+        r.bound_at?'历史绑定 '+display(r.bound_at):'未绑定',r.status,
         r.available?'可推广':(r.paused_at?'已暂停':'不可推广')].filter(Boolean).join(' · ');
       row.append(p);
       const path='/api/hope/admin/codes/'+encodeURIComponent(r.code);

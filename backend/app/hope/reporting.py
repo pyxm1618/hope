@@ -54,6 +54,7 @@ ORDER_BASE = """
       o.paid_at,o.created_at, o.first_confirmed_at,
       o.amount_fen,o.payer_total_fen AS customer_fen,s.out_order_no AS split_no,
       s.wx_detail_id AS receiver_detail_no,s.channel_event_at AS split_at,s.receiver_success_at,
+      s.status AS raw_split_status,s.amount_fen AS actual_split_raw,s.unfreeze_executed,
       o.absorbed_commission_fen AS absorbed_fen,
       (o.pay_status IN ('PAID','REFUNDED') OR (o.pay_status='ANOMALY_REVIEW' AND EXISTS(
         SELECT 1 FROM experiences e WHERE e.order_id=o.id AND e.paid_at=o.paid_at))) AS paid_verified,
@@ -199,6 +200,10 @@ def _promotion_totals(conn, p, q):
                  AND (to_jsonb(p)->>'delivered_at')::timestamptz<=%(asof)s) AS period_delivered,
           count(*) FILTER(WHERE to_jsonb(p)->>'paused_at' IS NOT NULL AND status='BOUND') AS paused,
           count(*) FILTER(WHERE bound_at >= %(from)s AND bound_at < %(until)s AND bound_at<=%(asof)s) AS period_bound,
+          count(*) FILTER(WHERE status='BOUND' AND p.delivered_at<=%(asof)s AND bound_at<=%(asof)s
+                 AND p.paused_at IS NULL AND (p.expires_at IS NULL OR p.expires_at>%(asof)s)
+                 AND EXISTS (SELECT 1 FROM distributors d WHERE d.id=p.distributor_id
+                     AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added)) AS available,
           count(*) FILTER(WHERE status='DISABLED') AS disabled
        FROM promo_codes p WHERE p.created_at<=%(asof)s AND """+vendor_filter,p).fetchone()
     return {**scans,**codes,"conversion_rate": round(scans["converted_visits"]/scans["visits"],4)
@@ -244,10 +249,10 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
     w=csv.writer(io_buf)
     def when(ts):
         return _csv_value(datetime.fromisoformat(ts)) if ts else ""
-    w.writerow(["统计截至(北京时间)", "开始（含，北京时间）", "结束（不含，北京时间）", "筛选条件", "导出行数"])
-    w.writerow([when(blob["as_of"]),when(blob["from"]),when(blob["to"]),_csv_value(q.model_dump_json()),len(rows)])
+    w.writerow(["统计截至(北京时间)", "生效开始（含，北京时间）", "生效结束（不含，北京时间）", "生效范围", "原筛选条件", "导出行数"])
+    w.writerow([when(blob["as_of"]),when(blob["from"]),when(blob["to"]),("该订单全周期（含跨日）" if blob.get("range_mode")=="ORDER_LIFETIME" else "所选时段"),_csv_value(q.model_dump_json()),len(rows)])
     w.writerow(["事件或归集时间(北京时间)",*(f+"(分)" if f.endswith("_fen") else f for f in fields)])
-    time_fields={"paid_at","bound_at","delivered_at"}
+    time_fields={"paid_at","bound_at","delivered_at","split_at"}
     for row in rows:
         w.writerow([when(row["moment"]),*(when(row[f]) if f in time_fields else _csv_value(row[f]) for f in fields)])
     return Response(io_buf.getvalue(),media_type="text/csv; charset=utf-8",
@@ -294,7 +299,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             source=f"""SELECT 'O:'||{identifier} AS row_id,scope.*,CASE WHEN paid_verified THEN paid_at ELSE created_at END AS moment
                       FROM scoped scope"""
             fields=("order_no","case_ref","channel","batch","batch_id","vendor_id","code","source","seats","payment","payout","paid_at","amount_fen",
-                "customer_fen","refund_fen","expected_fen","transaction_id","split_no","receiver_detail_no","anomaly_reason")
+                "customer_fen","refund_fen","expected_fen","split_at","transaction_id","split_no","receiver_detail_no","anomaly_reason")
             summary="""count(*) FILTER(WHERE paid_verified) AS paid_count, count(*) FILTER(WHERE NOT paid_verified AND payment='ANOMALY_REVIEW') AS anomaly_count,
                 COALESCE(sum(amount_fen) FILTER(WHERE paid_verified),0) AS gross_fen,
                 COALESCE(sum(customer_fen) FILTER(WHERE paid_verified),0) AS known_customer_fen,
@@ -398,8 +403,11 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 if view in ("codes","vendors") else "")
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
-        blob=jsonable_encoder({"basis":"北京时间；同一快照中的汇总、分页与导出一致",
-            "as_of":p["asof"],"from":start,"to":end,"timezone":"Asia/Shanghai","filters":q.model_dump(mode="json"),
+        lifetime = view=="funds" and q.crossday
+        blob=jsonable_encoder({"basis":"该订单全周期（含跨日）；原日期仅作记录" if lifetime else "北京时间；同一快照中的汇总、分页与导出一致",
+            "range_mode":"ORDER_LIFETIME" if lifetime else "PERIOD",
+            "as_of":p["asof"],"from":None if lifetime else start,"to":None if lifetime else end,
+            "timezone":"Asia/Shanghai","filters":q.model_dump(mode="json"),
             "summary":agg,"items":rows,"fields":fields,"expires_at":p["asof"]+SNAPSHOT_TTL})
         if len(json.dumps(blob,ensure_ascii=False,separators=(",",":")).encode("utf-8"))>SNAPSHOT_MAX_BYTES:
             raise HTTPException(422,"报表内容过大，请缩小日期或筛选")

@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 os.environ["HOPE_SKIP_DOTENV"] = "1"
 from rehearse_local import LocalPostgres, START, require
 
+from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import Clock
 from app.hope.router import create_hope_app
@@ -113,7 +114,7 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         quote = call(buyer, "GET", "/api/hope/checkout/quote").json()
         order = call(buyer, "POST", "/api/hope/orders", headers=h, json={
             "checkout_intent": f"load-intent-{prefix}-{sample}", "seat_count": 2,
-            "quote_day": quote["quote_day"], "unlock_date": quote["unlock_date_default"], "agreed_after_sales": True,
+            "quote_day": quote["quote_day"], "unlock_date": quote["unlock_date_default"], "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
         }).json()
         require(order["amount_fen"] == 1000 and order["commission_fen"] == 300, "Wrong price or attribution")
         ref = order["out_trade_no"]

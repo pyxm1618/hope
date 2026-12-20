@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi.testclient import TestClient
 
+from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
@@ -38,7 +39,7 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
             oh = _csrf(_enter(other, "/h5", "other_cases"))
             order = buyer.post("/api/hope/orders",headers=bh,json={
                 "quote_day":"2026-12-24","seat_count":2,"unlock_date":"2027-12-24",
-                "checkout_intent":"case_order","agreed_after_sales":True}).json()["out_trade_no"]
+                "checkout_intent":"case_order","terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales":True}).json()["out_trade_no"]
             assert buyer.post(f"/api/hope/mock/pay-success/{order}",headers=bh,json={}).status_code == 200
             vref = seller.get("/api/hope/vendor/dashboard").json()["orders"][0]["case_ref"]
             assert UUID(vref).version == 4
@@ -56,6 +57,17 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
             duplicate = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"重复点按"}).json()
             assert duplicate == b
             assert {x["case_no"] for x in admin.get("/api/hope/admin/cases",headers=ah).json()["items"]} == {b["case_no"],v["case_no"]}
+            queue="/api/hope/admin/financial-review-queue"
+            entries=admin.get(queue,headers=ah)
+            assert entries.status_code==200, entries.text
+            assert {"BUYER_CASE","VENDOR_CASE"} <= {x["reason"] for x in entries.json()["items"]}
+            vendor_id=next(x["distributor_id"] for x in entries.json()["items"] if x["reason"]=="VENDOR_CASE")
+            only=admin.get(queue,params={"vendor_id":vendor_id,"start":"2026-12-24","end":"2026-12-24",
+                                         "reason":"VENDOR_CASE"},headers=ah).json()
+            assert [x["key"] for x in only["items"]]==["CASE:"+v["case_no"]]
+            assert admin.get(queue,params={"vendor_id":99999999},headers=ah).json()["items"]==[]
+            assert admin.get(queue,params={"end":"2026-12-23"},headers=ah).json()["items"]==[]
+
             endpoint = "/api/hope/admin/cases/"+b["case_no"]
             for payload in ({"action":"ASSIGN","assignee":"值班人"},
                             {"action":"NOTE","message":"内部记录仅运营"},

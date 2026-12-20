@@ -31,6 +31,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
@@ -165,7 +166,7 @@ def context(app, cfg, openid, path="/h5"):
 def order(client, headers, intent, seats=2):
     return body(client.post("/api/hope/orders", headers=headers, json={
         "quote_day": "2026-12-24", "seat_count": seats, "unlock_date": "2027-12-24",
-        "checkout_intent": intent, "agreed_after_sales": True,
+        "checkout_intent": intent, "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
     }))
 
 

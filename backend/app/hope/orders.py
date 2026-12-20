@@ -26,6 +26,7 @@ from .config import (
     HopeSettings,
     price_fen_for_seats,
 )
+from .financial_diagnostics import split_log_json
 from .jobs import enqueue_job
 from .pg import PgDatabase
 
@@ -225,6 +226,7 @@ def create_order(
     promo_entitlement_token: str = "",
     confirm_duplicate_purchase: bool = False,
     quote_day: str | None = None,
+    terms_version: str | None = None,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
         raise HTTPException(400, "请先阅读并确认售后与封存规则")
@@ -277,6 +279,10 @@ def create_order(
                 )
 
     def check_quote(at: datetime) -> None:
+        # Existing settled/prepay recovery returns above. Every HTTP creation,
+        # including commits after lock contention, requires current disclosure.
+        if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "保存及退出说明已更新，请重新确认")
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
             raise HTTPException(409, "报价日期已变更，请重新确认日期及售价")
         min_d, max_d, _, spans_midnight = checkout_unlock_date_window(at, pay_window_minutes=cfg.order_expire_minutes)
@@ -293,19 +299,22 @@ def create_order(
 
     if need_close_prior is not None:
         check_quote(clock.now_utc())
-        synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=need_close_prior["out_trade_no"])
+        try:
+            synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=need_close_prior["out_trade_no"])
+        except WeChatPayError:
+            raise HTTPException(502, "原订单结果未明，请稍后查询，勿重复付款") from None
         if synced["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
             raise HTTPException(409, f"原订单 {synced['out_trade_no']} 已付款，无需重复支付")
         if synced["pay_status"] == "UNPAID":
             # Fix B01: ONLY close local order & release entitlement when WeChat confirms close!
             try:
                 close_res = pay_gw.close_order(out_trade_no=synced["out_trade_no"])
-            except WeChatPayError as exc:
-                raise HTTPException(502, f"关闭原未付订单失败，原单结果未明，请勿重复支付：{exc}") from exc
+            except WeChatPayError:
+                raise HTTPException(502, "关闭原未付订单失败，原单结果未明，请勿重复支付") from None
             if not _is_wx_close_confirmed(close_res):
                 raise HTTPException(
                     502,
-                    f"微信关单未确认（HTTP {close_res.http_status}），原单保留待确认，请勿重复付款",
+                    "微信关单未确认，原单保留待确认，请勿重复付款",
                 )
             now_close = clock.now_utc()
             with pg.transaction("api") as conn:
@@ -564,13 +573,14 @@ def create_order(
             time_expire=_format_wx_rfc3339_bj(order_expires_at),
         )
     except WeChatPayError as exc:
+        safe_code = json.loads(split_log_json(exc.raw_body)).get("code", "PROVIDER_ERROR")
         now_err = clock.now_utc()
         with pg.transaction("api") as conn:
             conn.execute(
                 "UPDATE orders SET prepay_error = %s, updated_at = %s WHERE out_trade_no = %s",
-                (str(exc)[:500], now_err, out_trade_no),
+                (safe_code, now_err, out_trade_no),
             )
-        raise HTTPException(exc.status_code if exc.status_code >= 400 else 502, str(exc)) from exc
+        raise HTTPException(502, "暂未能发起微信支付，请先查看我的订单，勿重复支付") from None
 
     now_save = clock.now_utc()
     with pg.transaction("api") as conn:

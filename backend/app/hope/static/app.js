@@ -114,10 +114,30 @@
   function showView(name) {
     if (name !== 'vendor' && vendorPage) clearVendor();
     if (name !== 'studio') clearPrivateStudioDom();
-    if (name !== 'sent') { const card=$('share-card-modal'); if (card) card.hidden=true; }
+    if (name !== 'sent') clearShareCard();
     document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
     const target = $('view-' + name);
     if (target) target.hidden = false;
+  }
+
+  let wxShareReady=false, privateInviteShare=null;
+  function publishAppShare() {
+    if(!wxShareReady) return;
+    const common={title:'HOPE 跨年愿望',desc:'今晚写下一句愿望，明年今天免费开封。',
+                  link:new URL('/h5/share',location.origin).href};
+    window.wx?.updateAppMessageShareData?.(privateInviteShare||common);
+    // Never put private invitation capability on public timeline.
+    window.wx?.updateTimelineShareData?.(common);
+  }
+  function resetInviteShare() {
+    if(privateInviteShare){privateInviteShare=null;publishAppShare();}
+  }
+  function prepareInviteShare(url) {
+    const link=new URL(url,location.origin);
+    if(link.origin===location.origin && /^\/h5\/c\/[A-Za-z0-9_-]+$/.test(link.pathname) && !link.search && !link.hash) {
+      privateInviteShare={title:'你收到了一份 HOPE 私人邀请',desc:'和朋友一起留下一段给明年的心意。请只发给受邀好友。',link:link.href};
+      publishAppShare();
+    }
   }
 
   async function initWechatShareSdk() {
@@ -133,15 +153,7 @@
         signature: cfg.signature,
         jsApiList: cfg.jsApiList || ['updateAppMessageShareData', 'updateTimelineShareData'],
       });
-      window.wx.ready(() => {
-        const shareData = {
-          title: 'HOPE 跨年愿望',
-          desc: '今晚写下一句愿望，明年今天免费开封。',
-          link: new URL('/h5/share', location.origin).href,
-        };
-        if (window.wx.updateAppMessageShareData) window.wx.updateAppMessageShareData(shareData);
-        if (window.wx.updateTimelineShareData) window.wx.updateTimelineShareData(shareData);
-      });
+      window.wx.ready(() => { wxShareReady=true; publishAppShare(); });
     } catch (_) {}
   }
 
@@ -385,7 +397,7 @@
         b.onclick=()=>showShareCard(type,url,new URL('/h5',location.origin).href);
         actions.append(b);
       };
-      if (item.sealed_wish_id || item.received_notes_count || item.received_gifts_count || item.authored_gifts_count || item.locked_shares_count) {
+      if (item.can_save_return_card) {
         addCard('保存我的回访凭证','回访凭证 · '+item.unlock_date,
                 '/api/hope/experiences/'+item.experience_id+'/return-card.png');
         addCard('分享开封提醒卡','开封提醒 · '+item.unlock_date,'/api/hope/experiences/'+item.experience_id+'/return-card.png?reminder=true');
@@ -761,19 +773,29 @@
   };
 
   // ---- 4. Sent Seats (Fix I05: show saveable inline QR card!) ----
-  function showShareCard(title, qrUrl, shareUrl, info = "") {
+  function clearShareCard() {
+    const card=$('share-card-modal');
+    if (card) card.hidden=true;
+    $('share-card-qr')?.removeAttribute?.('src');
+    const link=$('share-card-url'), meta=$('share-card-meta');
+    if(link) link.textContent='';
+    if(meta) meta.textContent='';
+    resetInviteShare();
+  }
+  function showShareCard(title, qrUrl, shareUrl, info = "", invitation = false) {
     $('share-card-title').textContent = title;
     const meta=$('share-card-meta'); if (meta) meta.textContent=info;
     $('share-card-qr').src = qrUrl;
     $('share-card-url').textContent = shareUrl;
     $('share-card-modal').hidden = false;
+    if(invitation) prepareInviteShare(shareUrl); else resetInviteShare();
   }
-  $('btn-close-card').onclick = () => { $('share-card-modal').hidden = true; };
+  $('btn-close-card').onclick = clearShareCard;
 
   async function loadSentSeats(expId, opts = {}) {
     activeExpId = expId;
     showView('sent');
-    if (!opts.keepCardModal) $('share-card-modal').hidden = true;
+    if (!opts.keepCardModal) clearShareCard();
     const data = await api(`/api/hope/experiences/${expId}/sent`);
     $('sent-meta').textContent = `共同开封日：${data.unlock_date} · 填写截止：${data.write_deadline_at}`;
     const list = $('sent-seats-list');
@@ -794,9 +816,11 @@
             const r = await api(`/api/hope/seats/${s.seat_id}/invite`, 'POST', {
               sender_display_name: sender, recipient_label: label, attached_note_body: note,
             });
+            if ($('view-sent').hidden || activeExpId!==expId) return;
             await loadSentSeats(expId, { keepCardModal: true });
+            if ($('view-sent').hidden || activeExpId!==expId) return;
             showShareCard('自填邀请卡（请私发给朋友）', r.qr_png_url, r.share_url,
-              '发件人：'+sender+' · 填写截止：'+new Date(r.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+r.unlock_date);
+              '发件人：'+sender+' · 填写截止：'+new Date(r.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+r.unlock_date,true);
           } catch (e) { toast(e.message); }
         };
         row.append(bInv);
@@ -807,10 +831,11 @@
           bShow.onclick = async () => {
             try {
               const info=await api('/api/hope/invites/'+encodeURIComponent(s.active_invite_token));
+              if ($('view-sent').hidden || activeExpId!==expId || info.status!=='SELF_SENDER') return;
               showShareCard('自填邀请卡（请私发给朋友）',
                 `/api/hope/cards/qr.png?kind=invite&token=${encodeURIComponent(s.active_invite_token)}`,
                 new URL(`/h5/c/${s.active_invite_token}`,location.origin).href,
-                '发件人：'+info.sender_display_name+' · 填写截止：'+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date);
+                '发件人：'+info.sender_display_name+' · 填写截止：'+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date,true);
             } catch(e) { toast(e.message); }
           };
           row.append(bShow);
@@ -1115,7 +1140,9 @@
         page.lastOk=when.format(new Date(d.observed_at));
         page.status.textContent='状态更新：'+page.lastOk+'（北京时间）';
         page.live.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(fenToYuan(d.summary.pending_verify_fen))} · 本期实际到账：${esc(fenToYuan(d.summary.arrived_in_period_fen))}</p>`
-          + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong> · <a href="/h5/cases?role=vendor&amp;ref=${encodeURIComponent(o.case_ref)}">反馈或查看工单</a></div>`).join('');
+          + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 订单原价 ${esc(fenToYuan(o.order_amount_fen))} · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong>
+          <div>支付：${esc(when.format(new Date(o.paid_at)))} · 到账：${o.receiver_success_at?esc(when.format(new Date(o.receiver_success_at))):'待确认'}（北京时间）
+          · 退款：${esc(fenToYuan(o.refund_fen))}${o.refund_fen>0?'（已退款）':''}</div><a href="/h5/cases?role=vendor&amp;ref=${encodeURIComponent(o.case_ref)}">反馈或查看工单</a></div>`).join('');
         const nav = (title, next) => {const b=document.createElement('button');b.textContent=title;b.onclick=()=>loadVendor('',next,period).catch(e=>toast(e.message));page.live.append(b);};
         for(const [k,label] of [['today','今天'],['yesterday','昨天'],['week','近 7 天'],['all','累计']]) {
           const b=document.createElement('button'); b.textContent=label; b.disabled=k===period;

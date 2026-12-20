@@ -579,9 +579,6 @@ def create_hope_app(
 
     @app.post("/api/hope/orders")
     def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        from .config import AFTER_SALES_TERMS_VERSION
-        if req.terms_version is not None and req.terms_version != AFTER_SALES_TERMS_VERSION:
-            raise HTTPException(409,"保存及退出说明已更新，请重新确认")
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
         data = create_order(
             pg,
@@ -598,6 +595,7 @@ def create_hope_app(
             promo_entitlement_token=str(user.get("promo_entitlement", "")),
             confirm_duplicate_purchase=req.confirm_duplicate_purchase,
             quote_day=req.quote_day,
+            terms_version=req.terms_version or "",
         )
         return _json_no_store(data)
 
@@ -661,7 +659,10 @@ def create_hope_app(
                 raise HTTPException(404, "订单不存在")
             if int(row["buyer_user_id"]) != int(user["uid"]):
                 raise HTTPException(403, "无权查看该订单")
-        data = sync_order_with_wechat(pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no)
+        try:
+            data = sync_order_with_wechat(pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no)
+        except WeChatPayError:
+            raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
         return _json_no_store(data)
 
     @app.post("/api/pay/notify")
@@ -676,7 +677,7 @@ def create_hope_app(
             try:
                 event = pay_gw.verify_and_decrypt_notify(hdrs, raw_body)
             except WeChatPayError as exc:
-                return exc.status_code, {"code": "FAIL", "message": str(exc)}
+                return exc.status_code, {"code": "FAIL", "message": "Invalid notification"}
             resource = event.get("resource") if isinstance(event, dict) else None
             if not isinstance(resource, dict):
                 return 400, {"code": "FAIL", "message": "Invalid notify payload"}
@@ -698,7 +699,7 @@ def create_hope_app(
             try:
                 event = pay_gw.verify_and_decrypt_notify(hdrs, raw_body)
             except WeChatPayError as exc:
-                return exc.status_code, {"code": "FAIL", "message": str(exc)}
+                return exc.status_code, {"code": "FAIL", "message": "Invalid notification"}
             resource = event.get("resource") if isinstance(event, dict) else None
             if not isinstance(resource, dict) or not resource.get("out_refund_no"):
                 return 400, {"code": "FAIL", "message": "Invalid refund notify"}
@@ -1013,22 +1014,18 @@ def create_hope_app(
     @app.get("/api/hope/experiences/{experience_id}/return-card.png")
     def api_return_card(experience_id: int, reminder: bool = False, user: dict[str, Any] = Depends(_current_user)) -> Response:
         from .clock import remaining_days_to_unlock
+        from .experiences import can_save_return_card
         with pg.transaction("api") as conn:
-            row = conn.execute("""SELECT e.experience_no, e.unlock_date FROM experiences e WHERE e.id=%s AND
-              (EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.recipient_user_id=%s AND n.status='BOUND')
-               OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND (g.recipient_user_id=%s OR g.author_user_id=%s))
-               OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=e.id AND w.owner_user_id=%s AND NOT w.deleted_by_owner)
-               OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=e.id AND t.target_user_id=%s AND t.status='LOCKED'))
-                """,(experience_id,*([int(user["uid"])]*5))).fetchone()
-            if not row:
+            if not can_save_return_card(conn,experience_id,int(user["uid"])):
                 raise HTTPException(404,"该微信没有可回访的凭证")
+            row=conn.execute("SELECT experience_no,unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()
         home = f"{cfg.public_base_url.rstrip('/')}/h5"
         if reminder:
             return Response(render_share_card_qr_png(url=home,header="HOPE Unlock Reminder",
                 subtitle=f"Unlock: {row['unlock_date'].isoformat()} 00:00 (Beijing)"),media_type="image/png",headers=SECURITY_HEADERS)
         return Response(render_commemorative_ticket_png(ticket_no=row["experience_no"],unlock_date=row["unlock_date"].isoformat(),
             remaining_days=max(0,remaining_days_to_unlock(row["unlock_date"],app_clock.now_utc())),
-            home_url=f"{cfg.public_base_url.rstrip('/')}/h5"),media_type="image/png",headers=SECURITY_HEADERS)
+            generated=True, home_url=f"{cfg.public_base_url.rstrip('/')}/h5"),media_type="image/png",headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/tickets/{sealed_wish_id}/png")
     def api_ticket_png(sealed_wish_id: int, user: dict[str, Any] = Depends(_current_user)) -> Response:
@@ -1059,7 +1056,21 @@ def create_hope_app(
         if kind == "home_reminder":
             url = f"{base}/h5"
             header, sub = "HOPE Unlock Reminder", "Scan in WeChat to open My Wishes"
-        elif kind in ("invite", "gift", "blessing"):
+        elif kind == "invite":
+            from .cards import render_invite_qr_png
+            from .clock import BJ_TZ
+            from datetime import datetime
+
+            if not SAFE_TOKEN_RE.fullmatch(token):
+                raise HTTPException(400,"卡片标识格式无效")
+            invite=preview_self_write_invite(pg,app_clock,token=token,viewer_user_id=int(user["uid"]))
+            if invite["status"]!="SELF_SENDER":
+                raise HTTPException(404,"这张邀请卡不可导出")
+            deadline=datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
+            return Response(render_invite_qr_png(url=f"{base}/h5/c/{token}",
+                sender=invite["sender_display_name"],deadline=deadline,unlock_date=invite["unlock_date"]),
+                media_type="image/png",headers=SECURITY_HEADERS)
+        elif kind in ("gift", "blessing"):
             if not SAFE_TOKEN_RE.fullmatch(token):
                 raise HTTPException(400, "卡片标识格式无效")
             prefix = {"invite": "c", "gift": "g", "blessing": "b"}[kind]
@@ -1281,60 +1292,50 @@ def create_hope_app(
             )
         )
 
-    @app.post("/api/hope/admin/orders/{order_no}/channel-check")
-    def api_admin_channel_check(order_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
-        # Provider query only. Never route data to payment callbacks, enqueue work,
-        # change an order, or expose payer/receiver identifiers or raw payloads.
-        from .profit_sharing import _verify_receiver_success
-        from .financial_diagnostics import safe_financial_reason
-        from ..wechat_pay import WeChatPayError
+    def _channel_check_order(order_no: str):
         with pg.transaction("api") as conn:
-            order = conn.execute("""SELECT o.*,s.out_order_no AS split_no,s.receiver_openid,s.amount_fen AS split_fen
+            order = conn.execute("""SELECT o.*,s.out_order_no AS split_no,s.receiver_openid,s.amount_fen AS split_fen,
+                s.wx_detail_id AS split_detail_id,s.wx_order_id AS split_channel_no,s.channel_event_at AS split_channel_at
                 FROM orders o LEFT JOIN profit_sharing_intents s ON s.order_id=o.id
                 WHERE (o.out_trade_no=%s OR o.vendor_case_ref::text=%s)
                 AND o.payment_mchid=%s AND o.payment_appid=%s""",
                 (order_no,order_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
         if not order:
             raise HTTPException(404,"找不到当前商户原单")
-        seen = app_clock.now_utc()
-        def lookup(call, **kwargs):
-            try:
-                result=call(**kwargs)
-            except WeChatPayError:
-                return {"http_status":None,"outcome":"UNAVAILABLE"}, {}
-            return {"http_status":result.http_status,"outcome":"UNAVAILABLE"}, (
-                result.data if result.http_status==200 and isinstance(result.data,dict) else {})
-        payment, raw = lookup(pay_gw.query_order,out_trade_no=order["out_trade_no"])
-        allowed = {"SUCCESS","NOTPAY","USERPAYING","CLOSED","REFUND","REVOKED","PAYERROR"}
-        if isinstance(raw.get("trade_state"),str) and raw["trade_state"] in allowed:
-            payment["outcome"] = raw["trade_state"]
-            if raw["trade_state"] == "SUCCESS":
-                money=raw.get("amount") if isinstance(raw.get("amount"),dict) else {}
-                payer=raw.get("payer") if isinstance(raw.get("payer"),dict) else {}
-                payment["matches_local"] = (raw.get("out_trade_no")==order["out_trade_no"] and
-                    raw.get("mchid")==cfg.wxpay_mchid and raw.get("appid")==cfg.wx_appid and
-                    bool(order["transaction_id"]) and raw.get("transaction_id")==order["transaction_id"] and
-                    type(money.get("total")) is int and money["total"]==order["amount_fen"] and
-                    payer.get("openid")==order["buyer_openid"])
-        split = {"outcome":"NOT_APPLICABLE"}
-        if order["transaction_id"] and order["split_no"]:
-            split, remote = lookup(pay_gw.query_profitsharing,
-                                  transaction_id=order["transaction_id"],out_order_no=order["split_no"])
-            if remote:
-                state, _, _, reason = _verify_receiver_success(remote,expected_tx_id=order["transaction_id"],
-                    expected_out_order_no=order["split_no"],expected_openid=order["receiver_openid"],
-                    expected_amount=order["split_fen"])
-                split.update(outcome=state,reason=safe_financial_reason(reason))
+        return order
+
+    @app.post("/api/hope/admin/orders/{order_no}/channel-check")
+    def api_admin_channel_check(order_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        # Provider query only. Never route data to payment callbacks, enqueue work,
+        # change an order, or expose payer/receiver identities or raw payloads.
+        from .channel_check import inspect_channels, session_reference
+
+        order = _channel_check_order(order_no)
+        payment,split=inspect_channels(pay_gw,order,cfg)
+        seen=app_clock.now_utc()
+        result={"order_no":order["out_trade_no"],"checked_at":seen.isoformat(),"mock":cfg.mock_mode,
+                "payment":payment,"split":split,"operator_session":session_reference(admin["cookie_digest"])}
         with pg.transaction("api") as conn:
             conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,metadata_json,created_at)
               VALUES ('ADMIN',%s,'ORDER_CHANNEL_CHECK','ORDER',%s,%s::jsonb,%s)""",
-              (str(admin["sub"]),order["out_trade_no"],json.dumps({"payment":payment,"split":split,"mock":cfg.mock_mode}),seen))
-        return _json_no_store({"order_no":order["out_trade_no"],"checked_at":seen.isoformat(),
-                               "mock":cfg.mock_mode,"payment":payment,"split":split})
+              (str(admin["sub"]),order["out_trade_no"],json.dumps(result),seen))
+        return _json_no_store(result)
+
+    @app.get("/api/hope/admin/orders/{order_no}/channel-check")
+    def api_admin_check_history(order_no: str,admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        order=_channel_check_order(order_no)
+        with pg.transaction("api") as conn:
+            rows=conn.execute("""SELECT metadata_json,created_at FROM audit_events
+               WHERE actor_type='ADMIN' AND event_type='ORDER_CHANNEL_CHECK' AND resource_type='ORDER'
+                 AND resource_id=%s ORDER BY id DESC LIMIT 20""",(order["out_trade_no"],)).fetchall()
+        return _json_no_store({"items":[dict(row["metadata_json"],checked_at=row["created_at"].isoformat())
+                                        for row in rows]})
 
     @app.get("/api/hope/admin/financial-review-queue")
-    def api_admin_financial_queue(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
-        return _json_no_store(get_financial_review_queue(pg))
+    def api_admin_financial_queue(start: date | None = None,end: date | None = None,
+                                  vendor_id: int | None = Query(None,ge=1),reason: str | None = Query(None,max_length=64),
+                                  admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(get_financial_review_queue(pg,cfg,start=start,end=end,vendor_id=vendor_id,reason=reason))
 
     @app.get("/api/hope/admin/reconciliation")
     def api_admin_reconciliation(day: date | None = None, offset: int = Query(0, ge=0), admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
@@ -1349,7 +1350,7 @@ def create_hope_app(
 
     @app.get("/api/hope/admin/metrics")
     def api_admin_metrics(_admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
-        return _json_no_store(get_funnel_metrics(pg))
+        return _json_no_store(get_funnel_metrics(pg,app_clock))
 
     from .support_cases import register_support_cases
 
