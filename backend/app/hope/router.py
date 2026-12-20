@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import hmac
 import json
 import logging
@@ -523,7 +523,7 @@ def create_hope_app(
 
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:
-        if filename not in {"styles.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js"}:
+        if filename not in {"styles.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}:
             raise HTTPException(404, "静态资源不存在")
         media = "text/css" if filename.endswith(".css") else "application/javascript"
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
@@ -577,6 +577,16 @@ def create_hope_app(
         )
         return _json_no_store(data)
 
+    def _with_cashier_window(order: dict[str, Any]) -> dict[str, Any]:
+        # The business Clock, not the phone or the HTTP server's wall clock, owns
+        # this deadline. These fields do not change order state or payment terms.
+        seen = app_clock.now_utc()
+        expiry = order.get("order_expires_at")
+        ms = max(0, int((datetime.fromisoformat(expiry) - seen).total_seconds() * 1000)) if expiry else 0
+        eligible = order["pay_status"] == "UNPAID" and bool(order.get("pay_params")) and ms > 0
+        return {**order, "cashier_evaluated_at": seen.isoformat(), "cashier_eligible": eligible,
+                "cashier_ttl_ms": ms if eligible else 0}
+
     @app.post("/api/hope/orders")
     def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
@@ -597,13 +607,14 @@ def create_hope_app(
             quote_day=req.quote_day,
             terms_version=req.terms_version or "",
         )
-        return _json_no_store(data)
+        return _json_no_store(_with_cashier_window(data))
 
     @app.get("/api/hope/checkout/intents/{checkout_intent}")
     def api_recover_checkout(checkout_intent: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(recover_checkout_intent(
-            pg, cfg, buyer_user_id=int(user["uid"]), checkout_intent=checkout_intent,
-        ))
+        result = recover_checkout_intent(pg, cfg, buyer_user_id=int(user["uid"]), checkout_intent=checkout_intent)
+        if result["order"] is not None:
+            result["order"] = _with_cashier_window(result["order"])
+        return _json_no_store(result)
 
     @app.get("/api/hope/orders/mine")
     def api_my_orders(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -621,6 +632,8 @@ def create_hope_app(
                 """,
                 (int(user["uid"]),),
             ).fetchall()
+            evaluated = app_clock.now_utc()
+            recent_since = evaluated - timedelta(minutes=30)
             items = []
             for r in rows:
                 appeals = conn.execute(
@@ -633,6 +646,9 @@ def create_hope_app(
                         "seat_count": int(r["seat_count"]),
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
+                        # Conservative for an anomalous future timestamp: let the buyer
+                        # resolve the original rather than encouraging a second charge.
+                        "recent_checkout": (r["paid_at"] or r["created_at"]) >= recent_since,
                         "unlock_date": r["unlock_date"].isoformat(),
                         "paid_at": r["paid_at"].isoformat() if r["paid_at"] else None,
                         "write_deadline_at": r["write_deadline_at"].isoformat() if r["write_deadline_at"] else None,
@@ -649,7 +665,7 @@ def create_hope_app(
                         ],
                     }
                 )
-        return _json_no_store({"items": items})
+        return _json_no_store({"items": items, "recovery_evaluated_at": evaluated.isoformat()})
 
     @app.get("/api/hope/orders/{out_trade_no}")
     def api_get_order(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -663,7 +679,7 @@ def create_hope_app(
             data = sync_order_with_wechat(pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no)
         except WeChatPayError:
             raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
-        return _json_no_store(data)
+        return _json_no_store(_with_cashier_window(data))
 
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:

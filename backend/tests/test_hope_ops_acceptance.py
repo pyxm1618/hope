@@ -112,6 +112,14 @@ def test_operations_acceptance_document_example():
         assert tuple(traffic[k] for k in ("visits", "visitors", "converted_visits", "conversion_rate")) == (4, 3, 3, 0.75)
         assert read_report(pg, clock, cohort, "orders")["summary"]["gross_fen"] == 5500
         assert read_report(pg, clock, ReportQuery(start=day2, end=day2), "orders")["summary"]["promotion"]["conversion_rate"] is None
+        # The seller sees only their own stable merchant-directory reference,
+        # the same distributors.id used by the operator across replacement codes.
+        from app.hope.admin import get_vendor_dashboard
+        directory = {r["vendor_name"]: r["vendor_id"] for r in read_report(pg,clock,full,"vendors")["items"]}
+        for viewer, display in [(a,"模拟花摊"),(b,"模拟糖葫芦摊")]:
+            own = get_vendor_dashboard(pg, clock=clock, vendor_openid=viewer["openid"])
+            assert own["vendor_id"] == directory[display] and own["vendor_name"] == display
+            assert "openid" not in own and "user_id" not in own
         a_data = read_report(pg, clock, full, "orders", user=a)["summary"]
         assert (a_data["paid_count"], a_data["gross_fen"], a_data["settled_fen"]) == (2, 4000, 600)
         b_data = read_report(pg, clock, full, "orders", user=b)["summary"]

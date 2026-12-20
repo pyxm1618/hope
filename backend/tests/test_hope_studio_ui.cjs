@@ -8,7 +8,7 @@ const vm = require('node:vm');
 test('wish studio isolates late operations across navigation by seat', async () => {
   const nodes = new Map(), requests = [], pending = new Map(), dialogs = [];
   const node = () => ({value:'', textContent:'', hidden:false, children:[],
-    classList:{add(){},remove(){}}, append(...items){this.children.push(...items)},
+    removeAttribute(){},classList:{add(){},remove(){}}, append(...items){this.children.push(...items)},
     replaceChildren(...items){this.children = items}});
   const get = id => { if (!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); };
   const nav = {...node(), getAttribute: () => 'home'};
@@ -28,7 +28,7 @@ test('wish studio isolates late operations across navigation by seat', async () 
   }
   const tick = () => new Promise(resolve=>setImmediate(resolve));
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/app.js'),'utf8'),{
-    window:{addEventListener(){}},document,fetch,URLSearchParams,location:{search:''},
+    window:{addEventListener(){},HopeMobile:{enter(){},closeDialog(){},wait(){},failure(e){throw e;},form:async(title,fields,submit,note)=>{dialogs.push(note);return [];}}},document,fetch,URLSearchParams,location:{search:''},
     crypto:{getRandomValues:b=>b.fill(1)},setTimeout(){},clearTimeout(){},
     confirm: msg=>{dialogs.push(msg); return true;}
   });
@@ -40,6 +40,7 @@ test('wish studio isolates late operations across navigation by seat', async () 
   get('ai-input').value='AI input A';
   const aiA=get('btn-ai-send').onclick();
   const sealA=get('btn-confirm-seal').onclick();
+  await tick();
   assert.equal(requests.at(-1).body.expected_draft_version,11);
   assert.equal(requests.at(-1).body.final_wish_override,'edit A');
   assert.match(dialogs.at(-1),/2027-12-24/);

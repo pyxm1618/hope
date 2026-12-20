@@ -95,3 +95,36 @@ h4 { font-size: 14px; margin: 0 0 6px; }
 .seal-box { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .warn-text { color: #9a3412; font-size: 13px; margin: 0 0 8px; }
 .unbox { text-align: center; padding: 18px 10px; background: var(--accent-bg); border-radius: 12px; }
+
+/* Handheld H5 shell; scoped so the operator desktop and legacy checkout stay intact. */
+.mobile-app { --hand-width:36rem; overflow-wrap:anywhere; -webkit-text-size-adjust:100%; }
+.mobile-app .shell { max-width:var(--hand-width); padding:0 max(12px,env(safe-area-inset-right)) calc(88px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); }
+.mobile-app .topbar { position:sticky; top:0; z-index:2; padding:calc(8px + env(safe-area-inset-top)) 2px 8px; min-height:52px; background:var(--bg); justify-content:flex-start; }
+.mobile-app .mock-mark { margin-inline-start:auto; font-size:.8rem; }
+.mobile-app .nav { position:fixed; inset:auto 0 0; z-index:5; margin:auto; max-width:var(--hand-width); background:#fff; border-top:1px solid var(--border); display:flex; flex-wrap:nowrap; gap:0; padding:4px 4px calc(4px + env(safe-area-inset-bottom)); }
+.mobile-app .nav-btn { flex:1; border:0; border-radius:6px; }
+.mobile-app [aria-current=page] { color:#78350f; background:var(--accent-bg); font-weight:700; }
+.mobile-app :is(button,a,summary), .mobile-flow :is(button,a,summary) { min-height:44px; touch-action:manipulation; }
+.mobile-app a, .mobile-flow a { display:inline-flex; align-items:center; }
+.mobile-app :focus-visible, .mobile-flow :focus-visible { outline:3px solid #2764a1; outline-offset:2px; }
+.mobile-app :is(input:not([type=checkbox]),textarea,select), .mobile-flow :is(input:not([type=checkbox]),textarea,select) { font-size:16px; max-width:100%; min-width:0; }
+.mobile-app :is(main,article,section,div,fieldset), .mobile-flow main { min-width:0; }
+.mobile-app .check { align-items:center; min-height:44px; }
+.mobile-app .back-btn { border:0; background:transparent; font-size:1rem; }
+.mobile-app dialog { width:min(calc(100% - 20px),32rem); max-height:80vh; max-height:80dvh; overflow:auto; overscroll-behavior:contain; border:1px solid var(--border); border-radius:16px; padding:18px; color:var(--ink); }
+.mobile-app dialog::backdrop { background:rgb(0 0 0 / .42); }
+.mobile-app #sheet-note { white-space:pre-line; }
+.mobile-app .toast { position:fixed; bottom:calc(68px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); max-width:calc(100% - 28px); width:max-content; z-index:6; pointer-events:none; }
+.mobile-app .card, .mobile-flow main { padding:14px; }
+.mobile-app #vendor-body details { overflow:auto; }
+.mobile-app #vendor-body details form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+.mobile-app #vendor-body details table { display:block; max-width:100%; overflow-x:auto; }
+.mobile-app[data-checking-identity] :is(#page-views,.nav,dialog,.toast,.mock-mark) { visibility:hidden; pointer-events:none; }
+.mobile-flow { max-width:36rem; margin:auto; padding:env(safe-area-inset-top) 12px calc(24px + env(safe-area-inset-bottom)); overflow-wrap:anywhere; }
+.mobile-app button:disabled, .mobile-flow button:disabled { opacity:.65; cursor:not-allowed; }
+
+.mobile-app .fallback-sheet[open] { display:block; z-index:12; position:fixed; inset:auto 0 max(8px,env(safe-area-inset-bottom)); margin:auto; background:#fff; }
+.mobile-app.has-fallback-sheet::after { content:""; position:fixed; inset:0; z-index:11; background:rgb(0 0 0 / .42); }
+
+#checkout-controls { margin:0; border:0; padding:0; }
+#checkout-controls legend { font-size:1.05rem; font-weight:bold; margin-bottom:10px; }

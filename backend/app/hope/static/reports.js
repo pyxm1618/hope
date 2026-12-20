@@ -87,8 +87,18 @@
         }
       }
     }
-    const dataTable=node('table');details.append(dataTable);el.append(details);
+    const dataTable=node(vendor?'div':'table');details.append(dataTable);el.append(details);
     let snapshotQuery=new URLSearchParams();
+    const enumText={PROCESSING:'处理中',VERIFY:'待核实',SETTLED:'已到账',CANCELLED:'已取消',NONE:'不计佣',UNPAID:'未支付',
+      PAID:'已支付',REFUNDED:'已退款',CLOSED:'已关闭',ANOMALY_REVIEW:'待核实',PAYMENT:'支付',SPLIT:'分账',REFUND:'退款',
+      BOUND:'已绑定',UNBOUND:'未绑定',DISABLED:'已作废',PAUSED:'已暂停',DIRECT_SCAN:'摊位扫码',H5:'微信 H5'};
+    const viewLabel=(label,k)=>vendor && k.endsWith('_fen')?label.replace('（分）','')+'（元）':label;
+    const viewValue=(k,v)=>{
+      if(v==null)return '待确认';
+      if(vendor && k.endsWith('_fen'))return (Number(v)/100).toFixed(2);
+      if(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k))return times.format(new Date(v))+'（北京时间）';
+      return (vendor && enumText[v]) || String(v);
+    };
     function params() {
       const p=new URLSearchParams([...new FormData(form)].filter(([k,v])=>k!=='view' && v!==''));
       if(view.value!=='funds'){p.delete('event');p.delete('undated');p.delete('crossday');}
@@ -121,7 +131,24 @@
           if(typeof value==='object') {
             summary.append(node('h4',labels[key]));
             for(const [k,v] of Object.entries(value)) if(v!=null && labels[k]) summary.append(node('p',labels[k]+'：'+v));
-          } else summary.append(node('p',labels[key]+'：'+value));
+          } else summary.append(node('p',viewLabel(labels[key],key)+'：'+viewValue(key,value)));
+        }
+        if(vendor){
+          // An order-sized disclosure fits the handheld viewport even at 200% text.
+          const rows=result.items.map(item=>{
+            const card=node('details');card.className='subcard';
+            card.append(node('summary',(item.case_ref||item.code||item.label||'记录')+' · '+
+              (enumText[item.payout]||enumText[item.event_type]||enumText[item.code_status]||'查看明细')));
+            for(const [k,v] of Object.entries(item))if(heading[k])
+              card.append(node('p',viewLabel(heading[k],k)+'：'+viewValue(k,v)));
+            if(item.case_ref){
+              const link=node('a','反馈或查看这笔工单');
+              link.href='/h5/cases?role=vendor&ref='+encodeURIComponent(item.case_ref);card.append(link);
+            }
+            return card;
+          });
+          dataTable.replaceChildren(...rows);
+          return;
         }
         const thead=node('thead'), head=node('tr'), tbody=node('tbody');
         const cols=Object.keys(result.items[0]||{}).filter(k=>heading[k]);

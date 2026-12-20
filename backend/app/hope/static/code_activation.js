@@ -1,70 +1,91 @@
 'use strict';
 (async () => {
-  const get = id => document.getElementById(id);
-  const incoming = location.hash.slice(1);
-  let token = incoming;
-  try {
-    if (incoming) sessionStorage.setItem('hopeActivationInvite', incoming);
-    else token = sessionStorage.getItem('hopeActivationInvite') || '';
-  } catch (_) { /* A signed-in browser can still use a fragment. */ }
-  history.replaceState(null, '', location.pathname);
-  if (!token) { get('status').textContent = '请重新打开项目方私发的邀请。'; return; }
-  try {
-    const session = await fetch('/api/hope/session', {cache:'no-store'});
-    if (session.status === 401) { get('signin').hidden = false; return; }
-    if (!session.ok) throw new Error('暂时无法读取微信授权。');
-    const {csrf} = await session.json();
-    async function poll() {
-      try {
-        const r=await fetch('/api/hope/vendor/activation/status',{
-          method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},
-          body:JSON.stringify({token,agreed:true})
-        });
-        if(!r.ok)return;
-        const {state}=await r.json();
-        if(state==='BOUND' || state==='EXPIRED'){
-          get('status').textContent=state==='BOUND'?'已通过核验，可以前往摊主工作台。':'邀请已失效，请联系项目方。';
-          get('apply').hidden=true;
-          try {sessionStorage.removeItem('hopeActivationInvite');} catch(_){}
-        } else if(state==='REVIEW'){
-          get('status').textContent='正在核对微信收款关系。核对完成前不会开放推广。';
-        }
-      } catch (_) { /* Preserve the last verified status. */ }
+  const $=id=>document.getElementById(id);
+  const storageKey='hopeActivationInvite';
+  let token=location.hash.slice(1), csrf='', timer=0, revision=0, busy=false, done=false;
+  let short='', stall='', reason='';
+  try{
+    if(token)sessionStorage.setItem(storageKey,token);
+    else token=sessionStorage.getItem(storageKey)||'';
+  }catch(_){}
+  history.replaceState(null,'',location.pathname);
+  function clearStorage(){try{sessionStorage.removeItem(storageKey);}catch(_){}}
+  function clearPrivate(){
+    $('status').textContent='';$('stall').textContent='';$('agree').checked=false;$('apply').disabled=true;
+  }
+  function finish(msg,changed=false){
+    ++revision;done=true;clearTimeout(timer);short='';stall='';csrf='';token='';clearStorage();clearPrivate();
+    $('apply').hidden=true;$('retry').hidden=true;$('status').textContent=msg;
+    if(changed)$('signin').hidden=true;
+  }
+  async function session(){
+    const r=await fetch('/api/hope/session',{cache:'no-store',credentials:'same-origin'});
+    if(r.status===401){
+      if(csrf)finish('微信会话已失效，请重新打开项目方给你的私密邀请。',true);
+      else{$('signin').hidden=false;$('status').textContent='授权后再核对摊位、决定是否同意登记。';}
+      return false;
     }
-    let interval;
-    function watch(){
-      clearInterval(interval);
-      if(!document.hidden){poll();interval=setInterval(poll,10000);}
-    }
-    document.addEventListener('visibilitychange',watch);
-    window.addEventListener('pagehide',()=>clearInterval(interval));
-    watch();
-    const detail=await fetch('/api/hope/vendor/activation/preview',{
-      method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},
-      body:JSON.stringify({token,agreed:false})
-    });
-    if(detail.ok){
-      const d=await detail.json();
-      get('stall').textContent='核对摊位：'+d.delivery_name+' · '+d.code;
-      get('apply').disabled=false;
-    } else {
-      get('stall').textContent='邀请不能用于新申请。已提交的申请仍可查看状态。';
-      return;
-    }
-    get('apply').onclick = async () => {
-      if (!get('agree').checked) { get('status').textContent = '须先同意分账登记。'; return; }
-      get('apply').disabled = true;
-      try {
-        const resp = await fetch('/api/hope/vendor/activation/apply', {
-          method:'POST', cache:'no-store', headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},
-          body:JSON.stringify({token, agreed:true})
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || '申请失败');
-        get('status').textContent = '码 ' + data.code + '：仅向项目方提供核对码 ' + data.short_code;
-        watch();
-      } catch (e) { get('status').textContent = e.message; }
-      finally { get('apply').disabled = false; }
-    };
-  } catch (e) { get('status').textContent = e.message; }
+    if(!r.ok)throw Error('暂时无法核对微信身份，请重试。');
+    const fresh=await r.json();
+    if(csrf && fresh.csrf!==csrf){finish('微信身份或入口已更换，已清除旧资料。请重新打开私密邀请。',true);return false;}
+    csrf=fresh.csrf;return true;
+  }
+  async function post(part,agreed){
+    const r=await fetch('/api/hope/vendor/activation/'+part,{method:'POST',cache:'no-store',credentials:'same-origin',
+      headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},body:JSON.stringify({token,agreed})});
+    if(r.status===401||r.status===403){finish('微信身份已失效，请重新打开项目方私发的邀请。',true);throw Error('');}
+    return r;
+  }
+  function active(id){return !done && !document.hidden && id===revision;}
+  async function refresh(){
+    clearTimeout(timer);
+    if(done||document.hidden||busy)return;
+    const id=++revision;
+    try{
+      if(!await session()||!active(id))return;
+      $('signin').hidden=true;
+      const r=await post('status',true);if(!active(id))return;
+      if(!r.ok && r.status!==404)throw Error('状态查询未完成，请重试。');
+      const state=r.ok?(await r.json()).state:null;
+      if(!active(id))return;
+      if(state==='BOUND'){finish('已通过核验，可以前往摊主工作台。');return;}
+      if(state==='EXPIRED'){finish('邀请已失效，请联系项目方重新发起。');return;}
+      if(state==='REVIEW'){
+        short='';$('apply').disabled=true;
+        $('status').textContent='正在核对微信收款关系，核验完成前不能推广。';
+      }else{
+        const preview=await post('preview',false);if(!active(id))return;
+        if(preview.status===404){finish('当前邀请已过期或不可使用，请联系项目方。');return;}
+        if(!preview.ok)throw Error('暂时无法核对摊位，请重试。');
+        const d=await preview.json();if(!active(id))return;
+        stall='核对摊位：'+d.delivery_name+' · '+d.code;
+        $('stall').textContent=stall;$('apply').disabled=false;
+        $('apply').textContent=state==='PENDING'?'再次查看我的核对码':'申请并查看核对码';
+        $('status').textContent=short?'仅向项目方提供核对码：'+short:state==='PENDING'?'已申请，请查看本人核对码并交给项目方。':reason;
+      }
+      $('retry').hidden=false;
+    }catch(e){if(active(id)){$('status').textContent=e.message||'网络未确认，请重试。';$('retry').hidden=false;}}
+    finally{if(active(id))timer=setTimeout(refresh,10000);}
+  }
+  $('apply').onclick=async()=>{
+    if(done||busy||!csrf)return;
+    if(!$('agree').checked){$('status').textContent='请先核对摊位并同意收款登记。';return;}
+    busy=true;clearTimeout(timer);const id=++revision;$('apply').disabled=true;
+    try{
+      const r=await post('apply',true), d=await r.json();
+      if(!active(id))return;
+      if(!r.ok)throw Error(d.detail||'申请暂未确认，请刷新状态。');
+      short=d.short_code;reason='';$('status').textContent='仅向项目方提供核对码：'+short;
+    }catch(e){if(active(id))reason=e.message||'申请结果未确认，请先查询状态。';}
+    finally{busy=false;if(!done&&!document.hidden)refresh();}
+  };
+  $('retry').onclick=refresh;
+  document.addEventListener('visibilitychange',()=>{
+    clearTimeout(timer);++revision;
+    if(document.hidden)clearPrivate();else refresh();
+  });
+  window.addEventListener('pagehide',()=>{clearTimeout(timer);++revision;clearPrivate();short='';});
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+  if(!token){finish('请重新打开项目方私发的邀请。');return;}
+  await refresh();
 })();
