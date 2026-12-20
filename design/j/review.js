@@ -12,12 +12,15 @@ function decorate() {
     const caption = document.createElement('a');
     caption.className = 'caption';
     caption.href = '#' + tile.id;
-    const date =
-      Number(number) < 7 ? '<time>2026.12.31</time>' : '<time data-date>2027.12.31</time>';
+    const date = tile.dataset.when
+      ? '<time>' + tile.dataset.when + '</time>'
+      : Number(number) < 7
+        ? '<time>2026.12.31</time>'
+        : '<time data-date>2027.12.31</time>';
     caption.innerHTML =
       '<b>J ' + number + '</b><span>' + label + '</span>' + date + '<i data-icon="expand"></i>';
     tile.prepend(caption);
-    $('.paper', tile).insertAdjacentHTML(
+    $('.paper', tile)?.insertAdjacentHTML(
       'afterbegin',
       '<div class="frame" aria-hidden="true">' + '<i data-icon="leaf"></i>'.repeat(4) + '</div>',
     );
@@ -38,11 +41,40 @@ let current = -1;
 function navigate() {
   current = tiles.findIndex((tile) => tile.id === location.hash.slice(1));
   const focused = current >= 0;
+  const target = location.hash.slice(1);
+  const isAdmin =
+    target === 'ops' ||
+    document.querySelector('#operations [data-panel="' + CSS.escape(target) + '"]') !== null;
+  const catalog = $$('.catalog a');
+  const section = focused
+    ? tiles[current].dataset.group || 'all'
+    : isAdmin
+      ? 'ops'
+      : catalog.some((a) => a.hash === '#' + target)
+        ? target
+        : 'all';
+  document.body.classList.toggle('team', isAdmin);
+  catalog.forEach((a) => a.setAttribute('aria-current', String(a.hash === '#' + section)));
+  tiles.forEach((tile) => (tile.hidden = (tile.dataset.group || 'all') !== section));
+  if (isAdmin) {
+    $$('#operations [data-panel]').forEach(
+      (el) => (el.hidden = el.dataset.panel !== (target === 'ops' ? 'ops-summary' : target)),
+    );
+    $$('#operations aside a').forEach((a) =>
+      a.setAttribute(
+        'aria-current',
+        String(a.hash === '#' + (target === 'ops' ? 'ops-summary' : target)),
+      ),
+    );
+  }
+  $('#all').href = '#' + section;
+  if (!focused && !isAdmin) $('#solo').href = '#' + tiles.find((t) => !t.hidden).id;
+
   document.body.classList.toggle('focus', focused);
   tiles.forEach((tile, i) => tile.classList.toggle('active', i === current));
   if (focused) {
     $('#solo').href = location.hash;
-    $('#position').textContent = tiles[current].getAttribute('aria-label') + '  /  08';
+    $('#position').textContent = tiles[current].getAttribute('aria-label') + '  /  36';
     $('[data-step="-1"]').disabled = current === 0;
     $('[data-step="1"]').disabled = current === tiles.length - 1;
   }
@@ -62,16 +94,11 @@ function step(by) {
 }
 window.addEventListener('hashchange', navigate);
 window.addEventListener('keydown', (event) => {
-  if (
-    $('dialog').open ||
-    event.target.closest('input,textarea,select') ||
-    event.altKey ||
-    event.metaKey
-  )
+  if ($('dialog').open || event.target.closest('input,textarea,select') || event.altKey || event.metaKey)
     return;
   if (event.key === 'ArrowLeft') step(-1);
   if (event.key === 'ArrowRight') step(1);
-  if (event.key === 'Escape') go('all');
+  if (event.key === 'Escape') go($('#all').hash.slice(1));
 });
 navigate();
 
@@ -206,10 +233,7 @@ const originalWish = '毕业前，我想在台上\n唱完自己写的那首歌�
 const originalAnswer = '紧张也能唱完整首歌';
 const drafts = [
   [originalWish, '哪怕会紧张，你也想把这首歌唱到最后。'],
-  [
-    '毕业前，我想在台上唱自己的歌，听见台下有人跟着唱。',
-    '你说，最想听到的是台下有人跟着你一起唱。',
-  ],
+  ['毕业前，我想在台上唱自己的歌，听见台下有人跟着唱。', '你说，最想听到的是台下有人跟着你一起唱。'],
   ['毕业前，我想唱一次自己的歌，唱完还想再上一次台。', '你在意的是，唱完这一次，还想有下一次。'],
 ];
 let variant = 0;
@@ -291,7 +315,7 @@ function showAnswer(skip) {
   go('reveal');
 }
 const actions = {
-  all: () => go('all'),
+  all: () => go($('#all').hash.slice(1)),
   hand: ownWords,
   keep() {
     if (!idea.value.trim()) {
@@ -324,9 +348,7 @@ const actions = {
     }
     let tone = '温柔';
     sheet('换一次语气', ['保留你的本意。正式版会将这句愿望交给 Kimi 润色。'], '采用这一版', () => {
-      revise(
-        tone === '温柔' ? original.replace('我想', '我想试着') : original.replace('我想', '我要'),
-      );
+      revise(tone === '温柔' ? original.replace('我想', '我想试着') : original.replace('我想', '我要'));
       $('.ready [data-action="tone"]').disabled = true;
     });
     options(['温柔', '坚定'], tone, (value) => {
@@ -340,15 +362,10 @@ const actions = {
   skip: () => showAnswer(true),
   open: () => showAnswer(false),
   restart() {
-    sheet(
-      '再许一个愿',
-      ['开封和回看都免费。再次许愿需要另购。此处只会重置示例。'],
-      '回到首页',
-      () => {
-        location.hash = 'start';
-        location.reload();
-      },
-    );
+    sheet('再许一个愿', ['开封和回看都免费。再次许愿需要另购。此处只会重置示例。'], '回到首页', () => {
+      location.hash = 'start';
+      location.reload();
+    });
   },
 };
 
@@ -517,5 +534,34 @@ document.addEventListener('click', (event) => {
   if (party === 'group') modals.party();
   else if (party) choose(Number(party));
   if (action) actions[action]();
-  if (modal) modals[modal]();
+  if (modal) {
+    const link = { reminder: 'j22', invite: 'j09', bless: 'j19' };
+    if (modal === 'mine' && button.closest('.front')) go('j21');
+    else if (link[modal] && button.closest('.j-screen')) go(link[modal]);
+    else modals[modal]();
+  }
+  if (button.dataset.preview === 'verify') {
+    sheet(
+      '向工作人员出示核对码',
+      [
+        '示例核对码　A 6 3 9',
+        '15 分钟内有效。请当面或私聊核对，不要贴在顾客海报上。接收关系核验通过后才能推广。',
+      ],
+      '查看通过后的工作台',
+      () => go('j34'),
+    );
+  }
+  if (button.dataset.preview === 'code') {
+    sheet('小林花摊 · 公开码 A', ['仅演示顾客码的展示方式，不能用于付款或激活。']);
+    const img = document.querySelector('#j34 .sample').cloneNode();
+    img.className = 'sample-large';
+    body.append(img);
+  }
+  if (button.dataset.preview === 'report') {
+    sheet('反馈已受理', [
+      '查询编号 B1 · 未到账',
+      '正在核对收款明细。处理结果会留在本单，核实前仍显示待核实。',
+      '这是工作台预览，没有发送反馈。',
+    ]);
+  }
 });

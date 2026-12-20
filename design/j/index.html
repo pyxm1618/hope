@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#68152a">
   <meta name="robots" content="noindex">
-  <title>HOPE · 丝绒腰封 | 核心八页</title>
+  <title>HOPE · 丝绒腰封 | 全套设计预览</title>
   <link rel="stylesheet" href="velvet-j.css">
   <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="suite.css">
+  <link rel="stylesheet" href="operator.css">
+  <script src="suite.js" defer></script>
+  <script src="operator.js" defer></script>
   <script src="review.js" defer></script>
 </head>
 <body>
@@ -16,10 +20,15 @@
     <h1>J <span>·</span> 丝绒腰封</h1>
     <small>设计预览 <span> / </span> 模拟数据</small>
     <nav aria-label="设计稿视图">
-      <a href="#all" id="all"><i data-icon="stack"></i>八页总览</a>
+      <a href="#all" id="all"><i data-icon="stack"></i>本组总览</a>
       <a href="#start" id="solo"><i data-icon="page"></i>逐页看</a>
     </nav>
   </div>
+  <nav class="catalog" aria-label="浏览各组页面">
+    <a href="#all">核心八页</a><a href="#send">送给朋友</a><a href="#receive">收到礼物</a>
+    <a href="#friends">分享与祝福</a><a href="#mine">我的愿望</a><a href="#orders">订单售后</a>
+    <a href="#states">更多状态</a><a href="#seller">摊主工作台</a><a href="#ops">运营后台</a>
+  </nav>
   <main class="gallery">
     <section id="start" class="tile" aria-label="01 首页选购">
       <article class="j-screen front">
@@ -294,6 +303,7 @@
     <button id="position" data-action="all"></button>
     <button data-step="1">下一页<i data-icon="right"></i></button>
   </nav>
+  <section id="operations" aria-label="运营后台样稿"></section>
   <dialog aria-labelledby="dialog-title">
     <form method="dialog">
       <button class="dismiss" formnovalidate value="cancel" aria-label="关闭"><i data-icon="close"></i></button>
