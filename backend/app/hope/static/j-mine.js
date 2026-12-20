@@ -67,32 +67,56 @@ window.HopeJMine = (() => {
     const status=(text,sent=false)=>{
       note.toggleAttribute('data-sms-fit',sent);note.textContent=text;
     };
-    let currentPhone='',requesting=false,saving=false;
+    let currentPhone='',requesting=false,saving=false,verifyFromArchive=false,phoneEdit=0;
     const ready=()=>!!currentPhone&&phone.value===currentPhone&&code.validity.valid;
     const sync=()=>{
-      submit.disabled=requesting||saving||!ready();get.disabled=requesting||saving;
-      phone.disabled=code.disabled=saving;
+      submit.disabled=requesting||saving||verifyFromArchive||!ready();get.disabled=requesting||saving||verifyFromArchive;
+      phone.disabled=code.disabled=saving||verifyFromArchive;
     };
     const submit=primary('确认订阅',async()=>{
-      if(saving||requesting||!ready())return;
+      if(saving||requesting||verifyFromArchive||!ready())return;
       note.removeAttribute('data-sms-fit');
       saving=true;sync();
       try{await save(currentPhone,code.value);phone.value='';code.value='';currentPhone='';}
-      finally{saving=false;if(submit.isConnected)sync();}
+      catch(err){
+        if(!note.isConnected||err?.name==='StalePage')return;
+        if(err?.status===400&&err.message==='已到开封日，可直接打开查看，无须订阅过期短信'){
+          verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
+        }else if(err?.status===400&&err.message==='验证码错误次数过多，请重新获取验证码'){
+          currentPhone='';code.value='';code.hidden=true;status('验证码未通过，原码已不能使用。请手动获取新码。');
+        }else if(err?.status===400){
+          status('验证码未通过。请核对最新短信；如果已经过期，请重新获取验证码。');
+        }else{
+          // A lost reply can follow an already-committed subscription. Let
+          // the authenticated archive provide the outcome; never retry it for the user.
+          verifyFromArchive=true;
+          status('订阅结果未确认。请返回「我的愿望」刷新查看，不要重复提交。');
+        }
+      }finally{saving=false;if(submit.isConnected)sync();}
     });
-    phone.oninput=()=>{currentPhone='';code.value='';code.hidden=true;status('');sync();};
+    phone.oninput=()=>{++phoneEdit;currentPhone='';code.value='';code.hidden=true;status('');sync();};
     code.oninput=sync;
     const get=button('获取验证码',async()=>{
-      if(requesting||saving||!phone.reportValidity())return;
-      const number=phone.value;requesting=true;sync();
+      if(requesting||saving||verifyFromArchive||!phone.reportValidity())return;
+      const number=phone.value,edit=phoneEdit;requesting=true;sync();
       note.removeAttribute('data-sms-fit');
       try{
         await request(number);
-        if(phone.isConnected&&phone.value===number){
+        if(phone.isConnected&&edit===phoneEdit&&phone.value===number){
           currentPhone=number;code.value='';code.hidden=false;
           status(mock?'模拟环境，不发送真实短信。':'请使用 5 分钟内收到的验证码。',true);
           code.focus();
         }
+      }catch(err){
+        if(!note.isConnected||edit!==phoneEdit||phone.value!==number||err?.name==='StalePage')return;
+        if(err?.status===429&&err.message==='今日验证码发送额度已用完；无需短信也可使用')status('今日验证码请求已达限额。不订阅也能按时开封。');
+        else if(err?.status===429)status('验证码请求已受限，请稍后再试。不订阅也能开封。');
+        else if(err?.status===400&&err.message==='已到开封日，无须订阅短信'){
+          verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
+        }
+        else if(err?.status===403||err?.status===404)status('当前不能为这份愿望订阅提醒，请返回「我的愿望」核对。');
+        else if(err?.status===503)status('暂时无法获取验证码。不订阅也能按时开封。');
+        else status('未确认验证码是否发出。请先查看短信，稍后再试。');
       }finally{requesting=false;if(get.isConnected)sync();}
     },'tag');
     sync();
