@@ -22,11 +22,13 @@ async function main() {
     let attemptedOutside = 0;
     let pageErrors = 0;
     let orderPosts = 0;
+    let modelPosts = 0;
     const allowed = url => new URL(url).origin === origin;
     context.on('request', request => {
       const url = new URL(request.url());
       if (url.origin !== origin) attemptedOutside++;
       if (url.origin === origin && url.pathname === '/api/hope/orders' && request.method() === 'POST') orderPosts++;
+      if (url.origin === origin && /\/ai\/(?:turn|tone)$/.test(url.pathname) && request.method() === 'POST') modelPosts++;
     });
     await context.route('**/*', route => allowed(route.request().url()) ? route.continue() : route.abort('blockedbyclient'));
     const page = await context.newPage();
@@ -103,6 +105,27 @@ async function main() {
     await receipt.getByText('6 人 · 含本人', {exact: true}).waitFor();
     await receipt.getByLabel('查看完整订单编号', {exact: true}).tap();
     assert.equal(await receipt.getByRole('textbox', {name: '完整订单编号', exact: true}).inputValue(), order.out_trade_no);
+    phase = 'write and restore original words in J studio';
+    await page.goto(home.href);
+    async function enterStudio() {
+      await page.locator('#view-home').getByRole('button', {name: /继续写|去写|开始写/}).first().tap();
+    }
+    await enterStudio();
+    const opening = page.locator('article[data-j-page="03"]:visible');
+    await opening.locator('#j-idea').fill('我想保留每周一起吃饭的时间');
+    await opening.getByRole('button', {name: '就用这句话'}).tap();
+    const draft = page.locator('article[data-j-page="05"]:visible');
+    await draft.locator('#j-wish').waitFor();
+    assert.equal(await draft.locator('#j-wish').inputValue(), '我想保留每周一起吃饭的时间');
+    const saved = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith('/draft'));
+    await draft.getByRole('button', {name: '保存草稿'}).tap();
+    assert.ok((await saved).ok());
+    await page.goto(home.href);
+    await enterStudio();
+    await draft.locator('#j-wish').waitFor();
+    assert.equal(await draft.locator('#j-wish').inputValue(), '我想保留每周一起吃饭的时间');
+    assert.equal(await page.locator('article[data-j-page="06"]:visible').count(), 0);
+    assert.equal(modelPosts, 0);
     assert.equal(orderPosts, 1);
     assert.equal(pageErrors, 0);
     assert.equal(attemptedOutside, 0);

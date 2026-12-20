@@ -7,7 +7,7 @@
 | 手机操作 | 使用的既有服务端契约 | 本地可核对的边界 |
 | --- | --- | --- |
 | 从摊位扫码或固定首页选择人数、开封日与告知 | `checkout/quote`、`checkout/intents/{key}`、`orders`、`orders/{no}`、`orders/mine` | 报价来自服务端；失效摊位不降级。按钮双击、丢失建单响应先恢复同一意图。已有待付记录可单独查询，查单不发起支付。确认成功后「开始写」「送给朋友」定位原单。 |
-| 我的愿望 → 自填/手写 → 封存 | `wishes/mine`、`seats/{id}/draft`、`ai/turn`、`ai/tone`、`share`、`seal` | 身份、版本、四轮上限和时限由服务端裁决。给谁看哪一句、改稿影响、封存日与不可逆操作均需核对；关闭输入框不提交。离开清除私密显示，旧请求晚到不能覆盖新席。 |
+| 我的愿望 → 自填/手写 → 封存 | `wishes/mine`、`seats/{id}/draft`、`ai/turn`、`ai/restart`、`ai/tone`、`share`、`seal` | 检查本人确认、话题切换和试写后重答，身份、版本、费用预算和时限由服务端裁决。给谁看哪一句、改稿影响、封存日与不可逆操作均需核对；关闭输入框不提交。离开清除私密显示，旧请求晚到不能覆盖新席。 |
 | 我送出的愿望 → 自填邀请、便笺、代写礼物 | `experiences/{id}/sent`、`seats/{id}/invite`、`gifts/card/{token}`、`gifts/claims/{id}/confirm`、`experiences/{id}/notes` | 首位合资格者确认才领席，次日可独立领取留言；旧邀请可撤回，礼物须申请及双方核短码。公开卡不含正文。 |
 | 独立找回 → 短信提醒/取消 → 到期读回 | `return-card.png`、`sms/verify-code`、`sms-reminder`、`wishes/{id}/open`、`open-items`、`outcome` | 原微信从首页找回；本人主动订阅，不影响免费开封。本人有原题时先答或明确跳过才回显；只收件可直接打开，原稿超时不影响独立收件。免费祝福到期停止收集。 |
 | 私密激活 → 我的摊位 → 查账和工单 | `vendor/activation/{preview,apply,status}`、`vendor/dashboard`、`vendor/reports/*`、`vendor/orders/{ref}/case` | 项目方核验后才可推广。本人稳定摊主编号与运营相同；停码不显示公开码，不抹掉历史；按原支付期间和实际到账分开。查询失败标记旧数据。 |

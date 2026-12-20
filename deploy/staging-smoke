@@ -24,7 +24,7 @@ LONG_RUNNING = {"db", "api", "worker", "bills-local", "alerts-local", "relay"}
 BROWSER_FAILURE_LINES = frozenset(
     f"Synthetic H5 failed during: {phase}" for phase in (
         "validate sandbox", "open H5", "select six-seat package", "confirm quote and pay",
-        "confirm mock order twice", "verify consumer order and browser isolation",
+        "confirm mock order twice", "verify consumer order and browser isolation", "write and restore original words in J studio",
     )
 )
 STAGE_APP_ROLES = (LONG_RUNNING - {"db", "relay"}) | {"migrate"}

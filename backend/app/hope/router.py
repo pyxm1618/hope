@@ -68,6 +68,7 @@ from .experiences import (
     record_wish_outcome,
     reissue_gift_card,
     respond_to_shared_sentence,
+    restart_wish_topic,
     revoke_self_write_invite,
     save_wish_draft,
     seal_gifted_wish,
@@ -163,11 +164,20 @@ class SaveDraftReq(BaseModel):
     mode: str | None = None
 
 
+class RestartTopicReq(BaseModel):
+    expected_draft_version: int = Field(ge=1)
+    expected_step: int = Field(ge=0)
+    confirmed_explicitly: bool = Field(strict=True)
+
+
 class AITurnReq(BaseModel):
+    expected_step: int | None = Field(default=None, ge=0)
     expected_draft_version: int = Field(ge=1)
     request_id: str = Field(min_length=2, max_length=64)
     user_input: str = ""
     finish_now: bool = False
+    editor_text: str | None = Field(default=None, max_length=500)
+    editor_feedback: bool = False
 
 
 class AIToneReq(BaseModel):
@@ -1008,7 +1018,10 @@ def create_hope_app(
 
     @app.get("/api/hope/seats/{seat_id}/draft")
     def api_get_draft(seat_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(get_or_init_draft(pg, cipher, app_clock, user_id=int(user["uid"]), seat_id=seat_id))
+        return _json_no_store(get_or_init_draft(
+            pg, cipher, app_clock, user_id=int(user["uid"]), seat_id=seat_id,
+            guide_day_budget=cfg.ai_day_attempt_budget,
+        ))
 
     @app.put("/api/hope/seats/{seat_id}/draft")
     def api_save_draft(seat_id: int, req: SaveDraftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1026,6 +1039,14 @@ def create_hope_app(
             )
         )
 
+    @app.post("/api/hope/seats/{seat_id}/ai/restart")
+    def api_restart_topic(seat_id: int, req: RestartTopicReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(restart_wish_topic(
+            pg, app_clock, user_id=int(user["uid"]), seat_id=seat_id,
+            expected_draft_version=req.expected_draft_version, expected_step=req.expected_step,
+            confirmed_explicitly=req.confirmed_explicitly,
+        ))
+
     @app.post("/api/hope/seats/{seat_id}/ai/turn")
     def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(
@@ -1035,6 +1056,9 @@ def create_hope_app(
                 request_id=req.request_id,
                 user_input=req.user_input,
                 finish_now=req.finish_now,
+                editor_text=req.editor_text,
+                editor_feedback=req.editor_feedback,
+                observed_step=req.expected_step,
                 observed_draft_version=req.expected_draft_version,
             )
         )

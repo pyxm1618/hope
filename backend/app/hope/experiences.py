@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window, remaining_days_to_unlock
+from .config import MAX_GUIDE_ATTEMPTS
 from .crypto import FieldCipher
 from .pg import PgDatabase
 
@@ -957,6 +958,25 @@ def confirm_gift_claim(
 # ---------------- 5. Wish Draft, Voluntary Share Sentence & Responses ----------------
 
 
+def guide_turn_role(cipher: FieldCipher, seat_id: int, row: dict[str, Any]) -> str:
+    if row["role"] == "USER_ANSWER" and row["metadata_encrypted"]:
+        meta = cipher.decrypt_json(row["metadata_encrypted"], default={},
+                                   aad=f"ai_turns:{seat_id}:{row['request_id']}:meta")
+        if meta.get("editor_feedback") is True:
+            return "USER_FEEDBACK"
+    return row["role"]
+
+
+def answered_pairs(turns: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
+    """Only a reply immediately following an actual question can be replayed next year."""
+    return [
+        (int(reply["id"]), question["content"], reply["content"])
+        for question, reply in zip(turns, turns[1:])
+        if question["role"] == "AI_ASK" and reply["role"] == "USER_ANSWER"
+        and reply["step_no"] == question["step_no"] + 1
+    ]
+
+
 def get_or_init_draft(
     pg: PgDatabase,
     cipher: FieldCipher,
@@ -964,6 +984,7 @@ def get_or_init_draft(
     *,
     user_id: int,
     seat_id: int,
+    guide_day_budget: int | None = None,
 ) -> dict[str, Any]:
     """
     Fix B09: Consistent locked snapshot on seat -> check sealed_wishes AND draft.status == 'SEALED'
@@ -1047,11 +1068,28 @@ def get_or_init_draft(
 
         last_turn = conn.execute("SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no DESC LIMIT 1", (seat_id,)).fetchone()
         pending = None
-        if last_turn and last_turn["role"] == "AI_ASK" and not draft["ai_finished"]:
+        budget = conn.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+        daily = None if guide_day_budget is None else conn.execute(
+            "SELECT attempts FROM ai_daily_budgets WHERE budget_date = %s",
+            (now.astimezone(BJ_TZ).date(),),
+        ).fetchone()
+        runtime_available = guide_day_budget is None or (daily["attempts"] if daily else 0) < guide_day_budget
+        # This private picker contains only the writer's own words, never a companion's.
+        phrases = conn.execute(
+            """SELECT step_no, content_encrypted FROM ai_turns
+               WHERE seat_id = %s AND role IN ('USER_INITIAL', 'USER_ANSWER')
+               ORDER BY step_no DESC LIMIT %s""", (seat_id, MAX_GUIDE_ATTEMPTS),
+        ).fetchall()
+        if last_turn and last_turn["role"] == "AI_ASK":
             step = last_turn["step_no"]
             pending = {"question": cipher.decrypt_text(last_turn["content_encrypted"], aad=f"ai_turns:{seat_id}:{step}:content"),
                        "options": cipher.decrypt_json(last_turn["options_encrypted"], default=[], aad=f"ai_turns:{seat_id}:{step}:options")}
 
+        history = conn.execute(
+            """SELECT step_no, role, request_id, content_encrypted, metadata_encrypted FROM ai_turns
+               WHERE seat_id = %s AND role IN ('USER_INITIAL', 'USER_ANSWER', 'AI_ASK')
+               ORDER BY step_no DESC LIMIT 8""", (seat_id,),
+        ).fetchall()
         companions = conn.execute(
             """
             SELECT holder_user_id, seat_index, role, holder_display_name
@@ -1075,7 +1113,18 @@ def get_or_init_draft(
             "ai_candidate": cipher.decrypt_text(draft["ai_candidate_encrypted"], aad=_draft_aad(seat_id, "ai_candidate")),
             "followup_count": int(draft["followup_count"]),
             "tone_switch_used": bool(draft["tone_switch_used"]),
-            "ai_finished": bool(draft["ai_finished"]),
+            "guide_step": last_turn["step_no"] if last_turn else 0,
+            "guide_available": not budget or budget["guide_attempts"] < MAX_GUIDE_ATTEMPTS,
+            "guide_runtime_available": runtime_available,
+            "recent_guide_history": [
+                {"role": guide_turn_role(cipher, seat_id, t), "content": cipher.decrypt_text(
+                    t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")}
+                for t in reversed(history)
+            ],
+            "my_phrases": [
+                cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
+                for t in reversed(phrases)
+            ],
             "unlock_date": exp["unlock_date"].isoformat(),
             "write_deadline_at": exp["write_deadline_at"].isoformat(),
             "pending_question": pending,
@@ -1120,6 +1169,40 @@ def invalidate_active_shares_in_tx(conn: Any, *, seat_id: int, reason: str, now:
         )
         return True
     return False
+
+
+def restart_wish_topic(
+    pg: PgDatabase, clock: Clock, *, user_id: int, seat_id: int,
+    expected_draft_version: int, expected_step: int, confirmed_explicitly: bool,
+) -> dict[str, Any]:
+    """Discard only this unsealed topic. Keep the seat, deadline, tone use and cost ledgers."""
+    if not confirmed_explicitly:
+        raise HTTPException(400, "请先确认要清空这次的对话和草稿")
+    with pg.transaction("api") as conn:
+        _acquire_user_privacy_barrier(conn, user_id)
+        seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
+        if not seat or seat["holder_user_id"] != user_id or seat["mode"] != "SELF_WRITE" or seat["status"] != "CLAIMED":
+            raise HTTPException(403, "无权编辑该席位愿望")
+        now = clock.now_utc()
+        _check_write_window(_require_experience(conn, int(seat["experience_id"])), now)
+        draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()
+        if not draft or draft["status"] != "EDITING" or conn.execute(
+            "SELECT 1 FROM sealed_wishes WHERE seat_id = %s", (seat_id,)
+        ).fetchone():
+            raise HTTPException(409, "当前愿望不能重新开始")
+        step = conn.execute("SELECT COALESCE(MAX(step_no),0) AS n FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["n"]
+        if draft["draft_version"] != expected_draft_version or step != expected_step:
+            raise HTTPException(409, "对话或草稿已更新，请重新打开核对")
+        invalidate_active_shares_in_tx(conn, seat_id=seat_id, reason="TOPIC_RESTART", now=now)
+        conn.execute("DELETE FROM ai_turns WHERE seat_id = %s", (seat_id,))
+        conn.execute(
+            """UPDATE wish_drafts SET draft_version = draft_version + 1, mode = 'AI_GUIDED',
+                   original_input_encrypted = '', current_wish_encrypted = '', ai_analysis_encrypted = '',
+                   ai_candidate_encrypted = '', ai_cited_turn_ids = '[]', revisit_question_turn_id = NULL,
+                   slots_encrypted = '', followup_count = 0, ai_finished = FALSE, updated_at = %s
+               WHERE id = %s""", (now, draft["id"]),
+        )
+        return {"draft_version": expected_draft_version + 1}
 
 
 def save_wish_draft(
@@ -1198,10 +1281,12 @@ def save_wish_draft(
                 mode = %s,
                 original_input_encrypted = %s,
                 current_wish_encrypted = %s,
+                revisit_question_turn_id = CASE WHEN %s THEN NULL ELSE revisit_question_turn_id END,
+                ai_analysis_encrypted = CASE WHEN %s THEN '' ELSE ai_analysis_encrypted END,
                 updated_at = %s
             WHERE id = %s
             """,
-            (new_version, new_mode, enc_orig, enc_wish, now, draft["id"]),
+            (new_version, new_mode, enc_orig, enc_wish, changed, changed, now, draft["id"]),
         )
         return {
             "seat_id": seat_id,
@@ -1463,28 +1548,24 @@ def confirm_seal_wish(
 
         turns = conn.execute("SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no ASC", (seat_id,)).fetchall()
         qa_history: list[dict[str, Any]] = []
-        last_ask_text = ""
-        answered_pairs: list[tuple[int, str, str]] = []
         for t in turns:
             t_text = cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
-            qa_history.append({"id": int(t["id"]), "step_no": int(t["step_no"]), "role": t["role"], "content": t_text})
-            if t["role"] == "AI_ASK":
-                last_ask_text = t_text
-            elif t["role"] == "USER_ANSWER" and last_ask_text:
-                answered_pairs.append((int(t["id"]), last_ask_text, t_text))
-                last_ask_text = ""
+            qa_history.append({"id": int(t["id"]), "step_no": int(t["step_no"]), "role": guide_turn_role(cipher, seat_id, t), "content": t_text})
 
-        revisit_q = ""
-        revisit_a = ""
-        preferred_turn_id = draft["revisit_question_turn_id"]
-        if answered_pairs:
-            chosen = answered_pairs[-1]
-            if preferred_turn_id is not None:
-                for pair in answered_pairs:
-                    if pair[0] == int(preferred_turn_id):
-                        chosen = pair
-                        break
-            _, revisit_q, revisit_a = chosen
+        pairs = answered_pairs(qa_history)
+        preferred = draft["revisit_question_turn_id"]
+        revisit_q, revisit_a = "", ""
+        if pairs and wish_text == cur_saved:
+            # A manual rewrite can change the topic entirely. Do not infer
+            # that the model's previously chosen question still applies.
+            # During exploration, use an actual reply only if it is the exact
+            # text the writer leaves; never pair a draft with feedback.
+            if preferred is None and not draft["ai_candidate_encrypted"]:
+                preferred = next((i for i, _, answer in reversed(pairs) if wish_text == answer.strip()), None)
+            for answer_id, question, answer in pairs:
+                if answer_id == preferred:
+                    revisit_q, revisit_a = question, answer
+                    break
 
         conn.execute(
             """
@@ -1519,7 +1600,7 @@ def confirm_seal_wish(
         )
 
         orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or wish_text
-        ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis"))
+        ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")) if wish_text == cur_saved else ""
         ai_assisted = draft["mode"] == "AI_GUIDED" and bool(qa_history or ai_analysis)
 
         ticket_no = _gen_ticket_no(now)

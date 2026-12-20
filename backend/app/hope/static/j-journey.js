@@ -51,16 +51,18 @@ window.HopeJJourney = (() => {
     if(!current){
       current=document.createElement('article');current.id='j-'+id+'-screen';view.append(current);
     }
-    const changed=current.dataset.jPage!==page;
+    const changed=current.dataset.jPage!==page||current.className!=='j-screen '+cls;
     current.className='j-screen '+cls;
     current.dataset.jPage=page;
     current.innerHTML=inner;
+    if(id==='studio'&&page!=='06')current.querySelector('.actions')?.classList.add('j-guide-actions');
     for(const b of current.querySelectorAll('[data-j-act]')){
       const handler=handlers[b.dataset.jAct];
-      if(handler)b.onclick=evt=>handler(current,evt);
+      if(handler)b.onclick=evt=>handler(current,evt,b);
       else b.hidden=true;
     }
     view.classList.add('j-journey-active');
+    current.removeAttribute('aria-busy');
     if(changed){
       window.scrollTo(0,0);
       const title=current.querySelector('.bar h2')||current.querySelector('.paper h2');
@@ -78,44 +80,88 @@ window.HopeJJourney = (() => {
     $('j-'+id+'-screen')?.remove();
     $('view-'+id)?.classList.remove('j-journey-active');
   };
-  const opening = (p, h) => section('studio','03','opening',
-    bar('写下心愿',button('hand','自己写'))+
-    paper('letter',dear(p.date?.slice(0,4))+
-    '<h3>'+e(p.when||'未来')+'，有什么事<br>你想为自己做一次？</h3>'+
-    '<p>不必想好怎么说，先写下一点念头。</p>'+
-    lines('j-idea','我的想法','这一刻，你想到了什么？',p.input,3)+
-    button('inspire','还没想好，给我一点灵感','help','star')+seam()+
-    '<p class="privacy">'+icon('key')+'发送后，Kimi 会根据你写下的内容提问。<br>请别写入真实姓名、地址等个人信息。</p>')+
-    actions(primary('ask','陪我想一想'),secondary('keep','就用这句话')),h);
-  const questioning = (p,h) => section('studio','04','questioning',
-    bar('写下心愿',button('hand','自己写'))+
-    paper('question',ornament('AI · 第 '+e(p.count)+' 问')+
-    (p.previous?'<div class="previous"><small>'+e(p.echoLabel||'你刚才说')+'</small><p class="j-private-text">“'+clauses(p.previous)+'”</p></div>':'')+
-    (isMusical(p.previous)||isMusical(p.question)?icon('music'):'')+
-    '<h3 class="j-private-text">'+clauses(p.question)+'</h3>'+
-    '<fieldset class="answers"><legend class="sr">选择你的回答</legend>'+
-    p.options.map((option,i)=>'<label><input type="radio" name="j-answer" value="'+i+'"'+(i===0?' checked':'')+'><span>'+e(option)+'</span></label>').join('')+
-    button('other','写下其他答案','','pen')+
-    '<div class="j-other-answer" hidden>'+lines('j-followup','我的回答','写下你自己的答案',p.input,2)+'</div></fieldset>')+
-    actions(primary('ask','继续'),secondary('finish','我已经想清楚了')),h);
+  const status = p => p.status?'<p class="j-guide-status" role="status">'+e(p.status)+'</p>':'';
+  const deadline = p => p.deadline?'<div class="hint j-guide-deadline">'+icon('clock2')+
+    '<span>填写截止 <time datetime="'+e(p.deadline)+'" title="北京时间">'+e(dateTime(p.deadline))+'</time></span></div>':'';
+  const phrases = p => p.phrases?.length && !p.busy?'<details class="j-phrases"><summary>从我说过的话里挑一句</summary>'+
+    p.phrases.map((value,i)=>'<button type="button" data-j-act="phrase" data-phrase="'+i+'" class="j-private-text">'+e(value)+'</button>').join('')+'</details>':'';
+  const busy = screen => {
+    if(!screen)return screen;
+    screen.querySelectorAll('[data-j-act]').forEach(b=>{
+      if(b.hidden&&['ask','finish','hand','keep','retry'].includes(b.dataset.jAct)){b.hidden=false;b.disabled=true;}
+      if(b.dataset.jAct==='inspire')b.disabled=true;
+    });
+    screen.querySelector('.actions')?.setAttribute('aria-busy','true');
+    return screen;
+  };
+  const opening = (p, h) => {
+    const screen=section('studio','03','opening',
+      bar('写下心愿',button('hand','自己写'))+
+      paper('letter',dear(p.date?.slice(0,4))+
+      '<h3>'+e(p.starter)+'</h3>'+
+      '<p>不必想好怎么说，先写下一点念头。</p>'+
+      lines('j-idea','我的想法','一句话，几个词，都可以',p.input,3)+
+      button('inspire','还没想好，给我一点灵感','help','star')+seam()+
+      '<p class="privacy">'+icon('key')+'选择 AI 帮忙时，Kimi 会收到相关问答。别写真实姓名、住址或联系方式；自己写不会发送给模型。</p>'+
+      status(p)+deadline(p))+
+      actions(primary('ask','陪我想一想'),primary('hand','自己写'),secondary('finish','先试写一句'),secondary('keep','就用这句话')),h);
+    if(p.busy)busy(screen);
+    if(h.ask||p.busy)screen?.querySelector('.actions [data-j-act="hand"]')?.setAttribute('hidden','');
+    return screen;
+  };
+  const questioning = (p,h) => {
+    const free=!p.options.length||!!p.input.trim();
+    const screen=section('studio','04','questioning',
+      bar('写下心愿',button('hand','自己写'))+
+      paper('question',ornament('想清楚一点')+
+      (p.previous?'<div class="previous"><small>'+e(p.echoLabel||'你刚才说')+'</small><p class="j-private-text">“'+clauses(p.previous)+'”</p></div>':'')+
+      (isMusical(p.previous)||isMusical(p.question)?icon('music'):'')+
+      '<h3 class="j-private-text">'+clauses(p.question)+'</h3>'+
+      '<fieldset class="answers"><legend class="sr">选择或写下你的回答</legend>'+
+      p.options.map((option,i)=>'<label><input type="radio" name="j-answer" value="'+i+'"><span>'+e(option)+'</span></label>').join('')+
+      (p.options.length?button('other','写下其他答案','','pen'):'')+
+      '<div class="j-other-answer"'+(free?'':' hidden')+'>'+lines('j-followup','我的回答','用自己的话说就好',p.input,2)+'</div></fieldset>'+
+      status(p)+deadline(p)+phrases(p))+
+      actions(primary('ask','继续'),secondary('finish','先试写一句'),secondary('restart','换件事，重新想')),h);
+    screen?.querySelectorAll('input[name="j-answer"]').forEach(radio=>{
+      radio.addEventListener('change',()=>{screen.querySelector('.j-other-answer').hidden=true;});
+      if(p.busy)radio.disabled=true;
+    });
+    return p.busy?busy(screen):screen;
+  };
   const ready = (p,h) => section('studio','05','ready',
     bar('最后读一遍',locked)+paper('manuscript',
-    ornament(p.analysis?'AI 帮你整理的愿望':'我想给未来留下一句')+
-    (p.wish ? '<h3 class="j-private-text">'+e(p.wish)+'</h3>' : '<h3>写下你的愿望</h3>')+
-    (p.unsaved?'<p class="j-unsaved">这次修改还没有保存，请先复制或重试保存。</p>':'')+
-    '<div class="tools">'+button('edit','亲手改','','pen')+button('tone','换一次语气','','turn')+'</div>'+
-    seam()+thought(p.analysis)+
+    ornament(p.isTrial?'AI 试写 · 尚未封存':'我想给未来留下一句')+
+    '<h3>'+ (p.isTrial?'这句话，像你想说的吗？':'写下你想留下的愿望')+'</h3>'+
+    lines('j-wish','愿望正文','只写你自己的意思',p.wish,3)+
+    '<p class="j-unsaved" id="j-unsaved"'+(p.unsaved?'':' hidden')+'>这次修改尚未保存。也可以核对全文后直接封存。</p>'+
+    '<div class="tools j-guide-tools">'+button('save','保存草稿','','pen')+button('tone','换一次语气','','turn')+'</div>'+
+    seam()+thought(p.analysis)+status(p)+
     '<div class="closing"><p>'+icon('cali')+'<span>开封日</span><b>'+e(date(p.date))+'</b></p>'+
     button('audience', '<span>提前分享这一句</span><span>'+e(p.targets?.length ? p.targets.map(t=>t.target_name).join('、') : '未分享')+'</span>','','people','right')+'</div>'+
-    '<p class="warning">'+icon('key')+'一旦封存，连自己也不能提前查看、<br>修改或追加内容。</p>')+
-    actions(primary('seal','确认并封存','key',''),secondary('history','回看刚才的问答')),h);
+    '<p class="warning">'+icon('key')+'一旦封存，连自己也不能提前查看或修改。</p>'+
+    deadline(p)+phrases(p))+
+    actions(primary('seal','确认并封存','key',''),secondary('feedback','还差一点'),secondary('history','回看刚才的问答'),secondary('restart','换件事，重新想')),h);
+  const feedback = (p,h) => {
+    const screen=section('studio','05','ready j-guide-feedback',
+      bar('还差一点',locked)+paper('manuscript',ornament('还没有封存')+
+      (p.wish?'<div class="previous"><small>这次正文</small><p class="j-private-text">'+e(p.wish)+'</p></div>':'')+
+      '<h3>哪里不像你想说的？</h3>'+
+      lines('j-feedback','告诉我哪里不对','可以改意思，也可以只改几个字',p.input,3)+
+      '<p class="privacy">'+icon('key')+'请 AI 继续时，Kimi 会收到当前正文和相关问答。你也可以直接改正文，不发送给模型。</p>'+
+      status(p)+phrases(p)+deadline(p))+
+      actions(primary('ask','继续想一想'),secondary('finish','再试写一句'),secondary('hand','直接改正文'),secondary('restart','换件事，重新想')),h);
+    return p.busy?busy(screen):screen;
+  };
   const paused = (p,h) => section('studio','30','additional stationery',
     bar('写下心愿')+paper('',
-    ornament('暂时没能接上')+'<h3>你刚才写的，还在。</h3>'+
-    '<div class="message"><h4>已为你保留'+icon('quill')+'</h4><p class="hand j-private-text">'+e(p.input)+'</p></div>'+
-    '<div class="info"><b>还可以直接手写</b><p>接着写完，或稍后重试。手写保存不会把内容交给模型。</p></div>'+
-    (p.deadline?'<div class="hint">'+icon('clock2')+'<span>填写截止　<time datetime="'+e(p.deadline)+'" title="北京时间">'+e(dateTime(p.deadline))+'</time></span></div>':''))+
-    actions(primary('hand','保留原文，自己写'),secondary('retry','重试这一问')),h);
+    ornament(h.retry?'暂时没能接上':'可以自己继续写')+'<h3>愿望仍未封存。</h3>'+
+    (p.input?'<div class="message"><h4>你刚才写的'+icon('quill')+'</h4><p class="hand j-private-text">'+e(p.input)+'</p></div>':'')+
+    status(p)+'<div class="info"><b>还可以直接手写</b><p>自己保存和确认不会把内容交给模型。</p></div>'+
+    phrases(p)+deadline(p))+
+    actions(primary('hand',p.hasDraft?'回到愿望草稿':'保留原文，自己写'),
+      secondary('retry','稍后重试这一问'),secondary('reload','重新打开草稿核对'),
+      secondary('keep','把这句放进正文'),secondary('restart','换件事，重新想')),h);
   function sealed(p,h){
     const sealDays=Number.isSafeInteger(p.remaining_days_at_seal)?p.remaining_days_at_seal:null;
     const days=Number.isSafeInteger(p.remaining_days_now)?p.remaining_days_now:sealDays;
@@ -170,5 +216,5 @@ window.HopeJJourney = (() => {
     screen?.querySelector('.insight')?.setAttribute('aria-label',w?.ai_analysis?'查看当年的想法和简析':'查看当年的想法');
     return screen;
   }
-  return {clear,opening,questioning,ready,paused,sealed,revisit,reveal};
+  return {clear,opening,questioning,ready,feedback,paused,sealed,revisit,reveal};
 })();

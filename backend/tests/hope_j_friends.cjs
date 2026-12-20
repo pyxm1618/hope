@@ -242,7 +242,7 @@ try{
   await guest.locator('#btn-unbox-skip').click();await shot(guest,'13');
   assert(!await guest.getByText('朋友不能提前看到的便笺').count());
   await tap(guest,'确认领取，开始写'); await sheet(guest,['阿宁']);
-  await guest.locator('[data-j-act=hand]:visible').click();await sheet(guest,['想把这句话给同伴读']);
+  await guest.locator('[data-j-act=hand]:visible').click();await guest.locator('#j-wish').fill('想把这句话给同伴读');
   await guest.locator('[data-j-act=audience]:visible').click();await sheet(guest,['1']);
   await shot(guest,'17');
   const disclosure=await guest.locator('[data-j-page="17"] .paper').innerText();
@@ -400,9 +400,8 @@ try{
   const confirmation=p.locator('[data-j-page="17"]:visible'), changes=[];
   p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/share'))changes.push(r);});
   const prepare=async value=>{
-    await p.locator('[data-j-act=hand]:visible,[data-j-act=edit]:visible').click();
-    await sheet(p,[value]);
-    await p.waitForFunction(w=>document.querySelector('[data-j-page="05"] h3')?.textContent===w,value);
+    if(!await p.locator('#j-wish').isVisible())await p.locator('[data-j-act=hand]:visible').click();
+    await p.locator('#j-wish').fill(value);
     await p.locator('[data-j-act=audience]:visible').click();
     await sheet(p,['1']);
     await confirmation.getByText('阿宁 · 已领取',{exact:true}).waitFor();

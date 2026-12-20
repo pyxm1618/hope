@@ -35,7 +35,7 @@ async function captureMotion(page,id,kind,samples){
   await box.evaluate(el=>el.removeAttribute('data-velvet-motion'));
 }
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
-const initial='想换工作，也想有时间陪家人',old='能保住周末就不换了，答应带妈妈去看海',wish='我的私密愿望是留下团聚的周末';
+const initial='想换工作，也想有时间陪家人',old='能保住周末就不换了，答应带妈妈去看海',wish=old;
 const note='这句便笺等你明年再读',gift='我希望你保持好奇',blessing='祝明年归来仍有好心情';
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--disable-dev-shm-usage']});
@@ -208,9 +208,9 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await nav(buyer,'home');await tap(buyer,'继续写');
       await j(buyer,'03').locator('#j-idea').fill(initial);await tap(buyer,'陪我想一想');
       await j(buyer,'04').locator('.answers').waitFor();
-      await tap(buyer,'写下其他答案');await j(buyer,'04').locator('#j-followup').fill(old);await tap(buyer,'我已经想清楚了');
+      await tap(buyer,'写下其他答案');await j(buyer,'04').locator('#j-followup').fill(old);await tap(buyer,'先试写一句');
       await j(buyer,'05').locator('.thought').waitFor();
-      await tap(buyer,'亲手改');await form(buyer,[wish]);await j(buyer,'05').getByText(wish,{exact:true}).waitFor();
+      assert.equal(await j(buyer,'05').locator('#j-wish').inputValue(),wish);
       await capture(buyer,'02-studio');
       const sealPath='**/api/hope/seats/*/seal';
       await buyer.route(sealPath,r=>r.fulfill({status:503,json:{detail:'模拟走神，请重试封存'}}),{times:1});

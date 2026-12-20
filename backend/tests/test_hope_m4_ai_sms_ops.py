@@ -103,7 +103,7 @@ def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
         # Turn 3: user clicks finish / answers -> draft with real citations & revisit_question_turn_id
         r3 = ai.submit_turn(user_id=user["id"], seat_id=seat_id, request_id="req3", user_input="守住陪妈妈的时间", finish_now=True)
         assert r3["type"] == "draft"
-        assert "看一次海" in r3["candidate_wish"]
+        assert r3["candidate_wish"] == "守住陪妈妈的时间"
         assert r3["revisit_question_turn_id"] is not None
         assert r3["can_switch_tone"] is True
 
@@ -146,7 +146,7 @@ def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
         assert step3["stage"] == "OPENED"
 
 
-def test_ai_hard_4_followup_cap_and_timeout_fallback():
+def test_ai_can_ask_beyond_four_and_timeout_preserves_input():
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
     with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
         with pg.transaction("api") as conn:
@@ -154,16 +154,20 @@ def test_ai_hard_4_followup_cap_and_timeout_fallback():
         _buy_paid(pg, pay_gw, cfg, clock, u1, intent="ci_cap")
         seat_id = list_my_wishes(pg, clock, user_id=u1["id"])["items"][0]["my_seat_id"]
 
-        # Misbehaving model that ALWAYS tries to ask -> server caps at 4 followups and forces draft on 5th call!
+        # A useful fifth question must not be replaced by the opening words.
         bad_provider = MockAIGuideProvider(fail_mode="always_ask")
         ai = AIGuideService(pg, cipher, cfg, clock, provider=bad_provider)
         for i in range(1, 5):
             r = ai.submit_turn(user_id=u1["id"], seat_id=seat_id, request_id=f"c{i}", user_input=f"回答{i}")
             assert r["type"] == "ask"
             assert r["followup_count"] == i
-        # 5th submit (after 4 followups) MUST return draft, NEVER a 5th ask!
+        # A request to write may not turn a noncompliant question into a made-up draft.
         r5 = ai.submit_turn(user_id=u1["id"], seat_id=seat_id, request_id="c5", user_input="最后回答")
-        assert r5["type"] == "draft"
+        assert r5["type"] == "ask" and r5["followup_count"] == 5
+        assert "max_followups" not in r5
+        r6 = ai.submit_turn(user_id=u1["id"], seat_id=seat_id, request_id="c6", user_input="试写", finish_now=True)
+        assert r6["type"] == "fallback_handwritten" and "candidate_wish" not in r6
+        assert r6["error_code"] == "MODEL_UNHELPFUL_ASK"
 
         # Timeout fault injection -> returns handwritten fallback, preserves input, logs usage failures without losing data!
         with pg.transaction("api") as conn:

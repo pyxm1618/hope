@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from ..config import Settings, load_settings, validate_production_settings
 from .crypto import FieldCipher
 
+MAX_GUIDE_ATTEMPTS = 10  # Per-seat external attempts, including retries and topic changes.
 KIMI_CN_BASE = "https://api.moonshot.cn/v1"
 FIXED_COMMISSION_FEN = 300
 COMMISSION_RULE_VERSION = "FIXED_300_V1"

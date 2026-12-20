@@ -210,7 +210,7 @@ async function main() {
     await buyer.unroute(draftURL,delayReload);
     const own='把时间留给在意的人';
     await buyer.locator('[data-j-act=hand]:visible').click();
-    await sheet(buyer,[own]);
+    await buyer.locator('#j-wish').fill(own);
 
     const seal=posted(buyer,'/seal');
     await buyer.locator('[data-j-act=seal]:visible').click();

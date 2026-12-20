@@ -82,3 +82,28 @@ def test_j_named_ceremony_uses_real_seal_open_and_authorized_note():
         run("hope_j_journey.cjs",HOPE_J_WIDTH="390",HOPE_J_PHASE="ceremony-seal")
         clock.set(datetime(2027,12,31,0,0,tzinfo=BJ_TZ))
         run("hope_j_journey.cjs",HOPE_J_WIDTH="390",HOPE_J_PHASE="ceremony-open")
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_j_wish_conversation_states(width):
+    from app.hope.ai_guide import AIProviderResult, _guide_answer_ids
+
+    class LocalGuide:
+        def next_step(self, *, turns, slots, followup_count, force_draft):
+            text = next(t["content"] for t in reversed(turns) if t["role"].startswith("USER_"))
+            eligible = _guide_answer_ids(turns)
+            if force_draft:
+                answer_ref = eligible[-1] if eligible else None
+                obj = {"type": "draft", "candidate_wish": text, "cited_turn_ids": [answer_ref] if answer_ref else [],
+                       "revisit_question_turn_id": answer_ref, "analysis": ""}
+            elif followup_count:
+                obj = {"type": "ask", "question": "你最想兑现对妈妈的哪件事？", "options": []}
+            else:
+                obj = {"type": "ask", "question": "现在最想给什么留时间？", "options": ["陪家人", "留给自己"]}
+            return AIProviderResult(obj, "mock", "j-state-fixture", 1, 1, 1)
+
+    with local_browser_server() as (clock, run):
+        clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
+        _fixture(run.app, clock)
+        run.app.state.hope_ai.provider = LocalGuide()
+        run("hope_j_journey.cjs", HOPE_J_WIDTH=str(width), HOPE_J_PHASE="guide-states")

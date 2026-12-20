@@ -143,6 +143,11 @@
   function clearPrivateStudioDom() {
     window.HopeJJourney?.clear('studio');
     jStudio=null;
+    guideStep=0;guideAvailable=true;guideBusy=false;starterIndex=0;legacyFeedback=false;
+    $('ai-status').hidden=true;$('ai-status').textContent='';
+    $('ai-phrases').hidden=true;$('ai-phrases').open=false;$('ai-phrase-list').replaceChildren();
+    $('btn-ai-revise').hidden=true;$('btn-ai-restart').hidden=true;
+    $('ai-opening').hidden=false;$('ai-starter').textContent=guideStarters[0];
     studioEpoch += 1;
     studioReady = false;
     seenVersion=null;seenText='';seenTargets=[];seenDate=null;aiIntent=null;toneIntent=null;
@@ -963,37 +968,61 @@
   // Keep transient editor state in memory; clear it with the existing seat epoch.
   let journey=window.HopeJJourney;
   let jStudio=null;
+  let guideStep=0, guideAvailable=true, guideBusy=false, starterIndex=0, legacyFeedback=false;
+  const guideStarters=['明年这个时候，你最希望有什么不一样，或者有什么能一直不变？',
+    '过去一年，有没有一个瞬间，你希望以后还能再有一次？','如果能少一件烦心事，你想先放下哪件？'];
   function renderJStudio(stage=jStudio?.stage) {
     if(!journey||!jStudio||!studioReady||studioSealed||$('view-studio').hidden)return;
     const current=jStudio, epoch=studioEpoch;
     const isCurrent=()=>epoch===studioEpoch&&jStudio===current&&studioReady&&!studioSealed;
     const readInput=root=>{
-      const free=root.querySelector('#j-idea') || root.querySelector('.j-other-answer:not([hidden]) textarea');
+      const free=root.querySelector('#j-idea, #j-feedback, .j-other-answer:not([hidden]) textarea');
       if(free)return free.value;
       const option=root.querySelector('input[name="j-answer"]:checked');
       return option?current.options[Number(option.value)]||'':'';
     };
-    const runAi=(root,finish=false)=>{
-      current.input=readInput(root);$('ai-input').value=current.input;
+    const capture=root=>{
+      if(['opening','questioning','feedback'].includes(stage)) current.input=readInput(root);
+      const editor=root.querySelector('#j-wish');
+      if(editor)$('draft-text').value=editor.value;
+    };
+    const advance=(root,finish=false)=>{
+      capture(root);
+      $('ai-input').value=current.input;
       return sendAi(finish);
     };
-    const show=(next)=>{current.stage=next;window.scrollTo(0,0);renderJStudio(next);};
-    const history=() => decide('刚才的问答',current.history.length?current.history.map(t=>t[0]+'：'+t[1]).join('\n\n'):'没有保存的问答。','返回');
-    const hand=async(root, fromPause=false)=>{
-      const local=fromPause?current.input:readInput(root);
-      let value=$('draft-text').value||local||current.previous||'';
-      // Do not silently replace an already saved or shared wish with AI input.
-      if(fromPause&&!$('draft-text').value)value=current.input;
-      const [wish]=await mobile.form('自己写',[field('愿望正文',{long:true,value,required:true,max:500})],
-        '保存并核对','不会发送给 Kimi。改稿会让原分享及回应失效。')||[];
-      if(!isCurrent()||!wish?.trim())return;
-      $('draft-text').value=wish;
-      await $('btn-save-draft').onclick();
-      if(isCurrent())show('ready');
+    const show=next=>{current.stage=next;renderJStudio(next);};
+    const use=async value=>{
+      if(!value?.trim())return toast('请先写一句，或挑一句自己说过的话');
+      if(value.trim().length>500)return toast('请先把原话缩短到 500 字以内');
+      const edit=$('draft-text').value;
+      if(edit.trim() && edit.trim()!==seenText && edit!==value &&
+        !await decide('替换尚未保存的正文','当前还未保存的正文将被替换。','使用这句'))return;
+      if(!isCurrent()||guideBusy)return;
+      $('draft-text').value=value;
+      current.unsavedOriginal=true;
+      show('ready');
+      $('j-wish')?.focus();
+    };
+    const hand=async root=>{
+      capture(root);
+      const existing=$('draft-text').value;
+      if(existing.trim()){
+        if(current.input.trim()&&current.input.trim()!==existing.trim()){
+          rememberPhrase(current.input.trim());
+          guideStatus('原正文未替换。刚写的这句在下方，可以自己选用。');
+        }
+        show('ready');$('j-wish')?.focus();return;
+      }
+      if((current.input||'').trim())return use(current.input);
+      current.unsavedOriginal=true;
+      show('ready');
+      $('j-wish')?.focus();
     };
     const tone=async()=>{
-      const [choice]=await mobile.form('换一次语气',[field('输入「温柔」或「坚定」',{required:true,max:2})],'继续','这段已保存的愿望会交给 Kimi 润色，每席限一次。')||[];
-      if(!isCurrent()||!choice)return;
+      const [choice]=await mobile.form('换一次语气',[field('输入「温柔」或「坚定」',{required:true,max:2})],
+        '继续','这段已保存的愿望会交给 Kimi 润色，每席限一次。')||[];
+      if(!isCurrent()||!choice||guideBusy)return;
       const id=({'温柔':'btn-tone-gentle','坚定':'btn-tone-firm'})[choice.trim()];
       if(!id)return toast('请选择温柔或坚定');
       if($(id).disabled)return toast('本席已使用过换语气');
@@ -1006,47 +1035,79 @@
       const summary=targets.map((b,i)=>(i+1)+' · '+b.textContent).join('\n');
       const [number]=await mobile.form('提前分享这一句',[field('选择同伴的编号',{mode:'numeric',required:true,pattern:'[1-5]',max:1})],
         '核对分享对象',summary+'\n只分享这一句，不分享问答与简析。')||[];
-      if(!isCurrent()||!number)return;
+      if(!isCurrent()||!number||guideBusy)return;
       const button=targets[Number(number)-1];
       if(!button)return toast('没有这个编号的同伴');
       await button.onclick();
       if(isCurrent())renderJStudio();
     };
+    const status=stage==='paused'?current.failure?.message:current.message;
+    const canGuide=guideAvailable&&!guideBusy&&!current.needsReload;
     const h={
       mine:loadHome,
-      back:()=>{
-        if(stage==='ready'||stage==='paused'){
-          show(current.question?'questioning':'opening');
-        }else if(stage==='questioning'){return loadHome();}
-        else return loadHome();
+      back:async root=>{
+        capture(root);
+        if(stage==='feedback'){current.feedback=current.input;current.input='';show('ready');return;}
+        if($('draft-text').value.trim()!==seenText || current.input.trim()){
+          if(!await decide('离开写愿望？','已经保存的草稿和对话仍在。本页未保存的改动不会保留。','离开'))return;
+        }
+        if(isCurrent())return loadHome();
       },
-      ask:!$('btn-ai-send').disabled?root=>runAi(root):null,
-      finish:!$('btn-ai-finish').disabled?root=>runAi(root,true):null,
-      keep:async root=>{
-        const raw=readInput(root);
-        if(!raw.trim())return toast('请先写下一句愿望');
-        $('draft-text').value=raw;
-        await $('btn-save-draft').onclick();
-        if(isCurrent())show('ready');
-      },
-      hand:root=>hand(root,stage==='paused'),
-      edit:root=>hand(root),
-      inspire:()=>decide('给自己一点灵感',
-        '最近哪一次，你想试却没有试？\n如果不必向别人解释，你想为自己做什么？','回去写写'),
+      ask:canGuide?root=>advance(root):null,
+      finish:canGuide?root=>advance(root,true):null,
+      keep:!guideBusy?root=>use(readInput(root)||current.input):null,
+      phrase:!guideBusy?(root,evt,button)=>use(current.phrases[Number(button.dataset.phrase)]):null,
+      hand:!guideBusy?hand:null,
+      save:!guideBusy?async root=>{capture(root);await $('btn-save-draft').onclick();if(isCurrent())renderJStudio();}:null,
+      feedback:canGuide?root=>{capture(root);current.input=current.feedback||'';show('feedback');$('j-feedback')?.focus();}:null,
+      inspire:root=>{capture(root);current.starter=(current.starter+1)%guideStarters.length;renderJStudio();$('j-idea')?.focus();},
       other:root=>{
-        const box=root.querySelector('.j-other-answer');box.hidden=!box.hidden;
-        if(!box.hidden)box.querySelector('textarea').focus();
+        const box=root.querySelector('.j-other-answer');
+        box.hidden=false;
+        root.querySelectorAll('input[name="j-answer"]').forEach(radio=>radio.checked=false);
+        box.querySelector('textarea').focus();
       },
-      retry:()=>{$('ai-input').value=current.input;return sendAi(current.retryFinish);},
-      tone:!$('btn-tone-gentle').disabled&&$('draft-text').value.trim()?tone:null,
-      audience, history, seal:()=>$('btn-confirm-seal').onclick(),
+      retry:canGuide&&current.failure?.retry?()=>{
+        $('ai-input').value=current.failure.input;
+        return sendAi(current.failure.finish,current.failure.requestId,current.failure.editorText,current.failure.editorFeedback);
+      }:null,
+      reload:current.needsReload?async root=>{
+        capture(root);
+        const text=$('draft-text').value;
+        const input=current.input;
+        const seat=activeSeatId, exp=activeExpId;
+        await openStudio(seat,exp);
+        if(activeSeatId===seat&&studioReady&&!studioSealed&&jStudio){
+          if(text.trim()&&text.trim()!==seenText){
+            $('draft-text').value=text;jStudio.unsavedOriginal=true;jStudio.stage='ready';
+          }
+          if(input.trim())rememberPhrase(input);
+          renderJStudio();
+        }
+      }:null,
+      tone:canGuide&&!$('btn-tone-gentle').disabled&&$('draft-text').value.trim()?tone:null,
+      audience:!guideBusy?async root=>{capture(root);return audience();}:null,
+      restart:!guideBusy&&!current.needsReload&&(guideStep||seenText)?restartGuide:null,
+      history:current.history.length?()=>decide('最近的问答',current.history.map(t=>t[0]+'：'+t[1]).join('\n\n'),'返回'):null,
+      seal:!guideBusy?root=>{capture(root);return $('btn-confirm-seal').onclick();}:null,
     };
     const root=journey[stage]({
-      date:seenDate,when:current.when,count:current.count,input:current.input,previous:current.previous,echoLabel:current.echoLabel,
+      date:seenDate,when:current.when,starter:current.starter===0
+        ? (current.when==='明年'?'明年这个时候':'到开封那天')+'，你最希望有什么不一样，或者有什么能一直不变？'
+        : guideStarters[current.starter],input:current.input,previous:current.previous,echoLabel:current.echoLabel,
       unsaved:$('draft-text').value.trim()!==seenText,
       question:current.question,options:current.options,wish:$('draft-text').value,
-      analysis:current.analysis,targets:seenTargets,deadline:current.deadline,
+      analysis:current.unsavedOriginal?'':current.analysis,targets:seenTargets,deadline:current.deadline,
+      phrases:current.phrases,status,busy:guideBusy,isTrial:!!current.candidate&&!current.unsavedOriginal,
+      hasDraft:!!$('draft-text').value.trim(),canGuide,
     },h);
+    root?.querySelector('#j-wish')?.addEventListener('input',event=>{
+      const value=event.target.value;
+      $('draft-text').value=value;
+      const edited=value.trim()!==seenText;
+      $('j-unsaved').hidden=!edited;
+      const analysis=root.querySelector('.thought');if(analysis)analysis.hidden=edited;
+    });
     const incoming=$('incoming-shared-box');
     if(!incoming.hidden && root){
       const extras=document.createElement('details');
@@ -1143,29 +1204,37 @@
     $('studio-draft-panel').hidden = false;
     $('studio-ai-panel').hidden = false;
     aiIntent=null;toneIntent=null;
-    $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${bjTime(d.write_deadline_at)} · 已追问 ${d.followup_count}/4 次`;
+    $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${bjTime(d.write_deadline_at)}`;
     seenVersion = d.draft_version; seenText = d.current_wish || ''; seenDate = d.unlock_date; seenTargets = d.shared_targets || [];
+    guideStep=d.guide_step||0;
+    guideAvailable=d.guide_available!==false&&d.guide_runtime_available!==false;
     if(journey)jStudio={
-      stage:d.pending_question?'questioning':d.current_wish?'ready':'opening',
+      stage:d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
+      candidate:d.ai_candidate||'',phrases:[],message:guideAvailable?'':d.guide_available===false
+        ?'这份愿望的 AI 用量已用完，还可以用原话或自己写。':'AI 暂不可用，还可以用原话或自己写。',
+      starter:0,
       input:'',previous:d.original_input||'',question:d.pending_question?.question||'',
-      options:d.pending_question?.options||[],count:d.followup_count||1,echoLabel:d.followup_count>1?'你最初说':'你刚才说',
-      analysis:d.ai_analysis||'',deadline:d.write_deadline_at,
+      options:d.pending_question?.options||[],echoLabel:d.followup_count>1?'你最初说':'你刚才说',
+      analysis:d.current_wish===d.ai_candidate?(d.ai_analysis||''):'',deadline:d.write_deadline_at,
+      unsavedOriginal:!!d.current_wish&&d.current_wish!==d.ai_candidate,
       when:d.write_deadline_at&&Number(d.unlock_date.slice(0,4))-
         Number(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric'}).formatToParts(
           new Date(Date.parse(d.write_deadline_at)-86400000)).find(x=>x.type==='year')?.value)===1?'明年':'到开封那天',
-      history:d.original_input?[['你说',d.original_input]]:[],
+      history:(d.recent_guide_history||[]).map(t=>[t.role==='AI_ASK'?'AI 提问':'你说',t.content]),
     };
     $('draft-text').value = seenText;
     $('draft-text').disabled = false;
     $('ai-input').disabled = false;
     if (d.mode==='HANDWRITTEN' && d.current_wish && !d.pending_question)$('tab-hand').onclick();
-    if(d.ai_finished){$('btn-ai-send').disabled=true;$('btn-ai-finish').disabled=true;}
+    (d.my_phrases||[]).forEach(rememberPhrase);
+    setGuideControls();
+    if(d.ai_candidate)$('btn-ai-revise').hidden=false;
     if(d.tone_switch_used){$('btn-tone-gentle').disabled=true;$('btn-tone-firm').disabled=true;}
     if (d.pending_question) {
       $('ai-log').textContent = d.pending_question.question;
       $('ai-options').replaceChildren(...d.pending_question.options.map(opt => { const b = document.createElement('button'); b.textContent = opt; b.onclick = () => { $('ai-input').value = opt; }; return b; }));
     }
-    if (d.ai_analysis) {
+    if (d.ai_analysis && d.current_wish===d.ai_candidate) {
       $('ai-analysis-box').hidden = false;
       $('ai-analysis-box').textContent = 'AI 简析（仅供参考）：' + d.ai_analysis;
     } else {
@@ -1180,7 +1249,7 @@
         b.className = 'btn small';
         b.textContent = '给 ' + c.display_name + ' 看这一句';
         b.onclick = async () => {
-          if (!studioReady || studioSealed || seatId !== activeSeatId || myEpoch !== studioEpoch) return;
+          if (!studioReady || studioSealed || guideBusy || seatId !== activeSeatId || myEpoch !== studioEpoch) return;
           const mySeat = seatId;
           const clickEpoch = studioEpoch;
           const wishText = $('draft-text').value;
@@ -1194,7 +1263,7 @@
             '改稿后，这次分享和回应会失效。对方已经看过的内容无法收回。',
             {id:'17',heading:'分享这一句',intro:friends.ornament('先让谁读到？')+friends.title(wishText,true)+
               friends.explain(['只有你选中的人能提前看到这一句。','问答和分析始终只属于你。'])+friends.seam+targets},async()=>{
-              const valid=()=>clickEpoch===studioEpoch && mySeat===activeSeatId && !studioSealed;
+              const valid=()=>clickEpoch===studioEpoch && mySeat===activeSeatId && !studioSealed && !guideBusy;
               if(!valid())throw new Error('愿望已切换，请返回重新选择。');
               const saved=await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', {wish_text:wishText, expected_draft_version:seenVersion});
               if(!valid())throw new Error('愿望已切换，请返回重新选择。');
@@ -1242,89 +1311,190 @@
     $('studio-ai-panel').hidden = true;
   };
 
-  async function sendAi(finishNow) {
-    if (!studioReady || studioSealed) return;
-    const text = $('ai-input').value.trim();
-    if (!text && !finishNow) return toast('请先写一句想法');
-    const myEpoch = studioEpoch;
-    const mySeat = activeSeatId;
-    const wishAtRequest = $('draft-text').value;
-    const fingerprint=JSON.stringify([mySeat,seenVersion,text,finishNow]);
-    if(aiIntent && aiIntent.key!==fingerprint)return toast('上一轮结果尚不明确，请回到我的愿望重新打开草稿后再修改。');
-    if(seenTargets.length && !aiIntent && !await decide('继续 AI 引导','若它生成新稿，原分享与回应将失效。','继续'))return;
-    const first=!aiIntent;
-    aiIntent=aiIntent||{key:fingerprint,id:randId('ai_')};
+  function rememberPhrase(text) {
+    if (!text || text.length>500)return;
+    if(jStudio&&!jStudio.phrases.includes(text))jStudio.phrases.push(text);
+    const list=$('ai-phrase-list');
+    if(Array.from(list.children).some(b=>b.textContent===text))return;
+    const b=document.createElement('button');b.className='btn small';b.textContent=text;
+    b.onclick=()=>useLegacyWords(text);
+    list.append(b);$('ai-phrases').hidden=false;
+  }
+  function guideStatus(message='') {
+    $('ai-status').textContent=message;$('ai-status').hidden=!message;
+    if(jStudio)jStudio.message=message;
+  }
+  function setGuideControls() {
+    $('btn-ai-send').disabled=guideBusy||!guideAvailable;
+    $('btn-ai-finish').disabled=guideBusy||!guideAvailable;
+    $('btn-ai-own').disabled=guideBusy;
+    $('btn-ai-restart').disabled=guideBusy;
+    $('btn-ai-restart').hidden=!guideStep&&!seenText;
+  }
+  function legacyQuestion(question,options=[]) {
+    $('ai-opening').hidden=true;
+    $('ai-log').textContent=question;
+    $('ai-options').replaceChildren(...options.map(opt=>{
+      const b=document.createElement('button');b.textContent=opt;b.className='btn small';
+      b.onclick=()=>{if(!guideBusy)$('ai-input').value=opt;};return b;
+    }));
+  }
+  function useLegacyWords(text) {
+    if(!studioReady||studioSealed||guideBusy)return;
+    if(!text.trim())return toast('先写一句，或挑一句原话');
+    $('draft-text').value=text;
+    $('tab-hand').onclick();
+    $('ai-analysis-box').hidden=true;
+    $('draft-text').focus();
+  }
+  $('btn-ai-own').onclick=()=>useLegacyWords($('ai-input').value.trim());
+  $('btn-ai-starter').onclick=()=>{
+    starterIndex=(starterIndex+1)%guideStarters.length;
+    $('ai-starter').textContent=guideStarters[starterIndex];
+  };
+  $('btn-ai-revise').onclick=()=>{
+    if(!studioReady||studioSealed||guideBusy)return;
+    legacyFeedback=true;
+    $('tab-ai').onclick();legacyQuestion('这句里，哪里还差一点？');
+    $('ai-input').focus();
+  };
+  async function restartGuide() {
+    if(!studioReady||studioSealed||guideBusy)return;
+    const epoch=studioEpoch,seat=activeSeatId,version=seenVersion,step=guideStep;
+    if(!await decide('换件事，重新想','将清空这一席未封存的对话和草稿，原分享和回应会失效，无法恢复。填写截止时间和已用 AI 额度不变。','清空并重新开始'))return;
+    if(epoch!==studioEpoch||studioSealed||guideBusy||step!==guideStep||version!==seenVersion)return;
+    guideBusy=true;setGuideControls();
     try {
-      if (text && first) {
-        const u = document.createElement('div'); u.className = 'msg user'; u.textContent = text;
-        $('ai-log').append(u);
-      }
-      const res = await api(`/api/hope/seats/${mySeat}/ai/turn`, 'POST', {
-        request_id: aiIntent.id, expected_draft_version: seenVersion, user_input: text, finish_now: finishNow,
+      await api('/api/hope/seats/'+seat+'/ai/restart','POST',{
+        expected_draft_version:version,expected_step:step,confirmed_explicitly:true,
       });
-      // Fix C10: drop stale late response if user navigated, sealed, or switched seat!
-      if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
-      aiIntent=null;
-      if(jStudio){
-        if(text)jStudio.history.push(['你说',text]);
-        if(res.type==='ask')jStudio.history.push(['AI 提问',res.question]);
+      if(epoch===studioEpoch&&!studioSealed)await openStudio(seat,activeExpId);
+    } catch(e) {
+      if(epoch===studioEpoch&&!studioSealed){
+        guideStatus(e.message);
+        if(jStudio&&e.status===409){jStudio.needsReload=true;jStudio.stage='paused';}
       }
-      if(Number.isInteger(res.followup_count))$('studio-meta').textContent=$('studio-meta').textContent.replace(/已追问 [0-9]+\/4 次/,'已追问 '+res.followup_count+'/4 次');
-      if($('ai-input').value.trim()===text)$('ai-input').value = '';
-      if (res.type !== 'draft' && Number.isInteger(res.draft_version) && res.draft_version > seenVersion) {
-        const localEdit = $('draft-text').value.trim() !== seenText;
-        if (localEdit) return toast('AI 已保留原话；当前未保存编辑请先复制，再重新打开草稿核对。');
-        seenVersion = res.draft_version;
-        seenText = res.current_wish;
-        seenTargets = [];
-        $('draft-text').value = seenText;
-      }
-      if (res.type === 'ask') {
-        const m = document.createElement('div'); m.className = 'msg ai'; m.textContent = res.question;
-        $('ai-log').append(m);
-        $('ai-options').replaceChildren(...(res.options || []).map(opt => {
-          const c = document.createElement('button'); c.className = 'btn small'; c.textContent = opt;
-          c.onclick = () => { if (!studioSealed) $('ai-input').value = opt; };
-          return c;
-        }));
-        if(jStudio){
-          Object.assign(jStudio,{stage:'questioning',input:'',previous:text||jStudio.previous,question:res.question,
-            options:res.options||[],count:res.followup_count||1,echoLabel:'你刚才说'});
-          renderJStudio();
-        }
-      } else if (res.type === 'draft') {
-        $('btn-ai-send').disabled=true;$('btn-ai-finish').disabled=true;$('ai-options').replaceChildren();
-        if ($('draft-text').value !== wishAtRequest) {
-          return toast('AI 已保存候选愿望；你的本地修改仍保留。请先复制修改，再重新打开草稿核对。');
-        }
-        $('ai-analysis-box').hidden = false;
-        $('ai-analysis-box').textContent = 'AI 简析：' + res.analysis;
-        if (res.draft_version !== seenVersion) seenTargets = [];
-        seenVersion = res.draft_version; seenText = res.candidate_wish;
-        $('draft-text').value = res.candidate_wish;
-        if(jStudio){Object.assign(jStudio,{stage:'ready',analysis:res.analysis||''});renderJStudio();}
-        toast('已整理出候选愿望，可自由修改或确认封存');
-      } else {
-        if(jStudio){
-          Object.assign(jStudio,{stage:'paused',input:text||res.preserved_input||'',retryFinish:finishNow});
-          renderJStudio();
-        }else toast(res.message || 'AI 暂不可用，已保留原话，可直接手写');
-      }
-    } catch (e) {
-      if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed){
-        if(jStudio&&(!e.status||e.status>=500)){
-          $('page-feedback').hidden=true;
-          Object.assign(jStudio,{stage:'paused',input:text,retryFinish:finishNow});
-          renderJStudio();
-        }else toast(e.message);
+    } finally {
+      if(epoch===studioEpoch&&!studioSealed){
+        guideBusy=false;setGuideControls();renderJStudio();
       }
     }
   }
-  $('btn-ai-send').onclick = () => sendAi(false);
-  $('btn-ai-finish').onclick = () => sendAi(true);
+  $('btn-ai-restart').onclick=restartGuide;
+  async function sendAi(finishNow,retryId=null,retryEditor=null,retryFeedback=null) {
+    if(!studioReady||studioSealed||guideBusy||!guideAvailable)return;
+    const text=$('ai-input').value.trim();
+    if(!text&&(!finishNow||!guideStep))return toast(finishNow?'先写一点想法，才能试写':'请选择一个回答，或用自己的话写下来');
+    const myEpoch=studioEpoch,mySeat=activeSeatId,requestVersion=seenVersion,requestStep=guideStep;
+    const current=jStudio,wishAtRequest=$('draft-text').value;
+    const unsaved=wishAtRequest.trim()!==seenText;
+    const editorText=retryEditor??(current&&wishAtRequest.trim()!==current.candidate?.trim()&&(current.stage==='feedback'||current.editorContext)
+      ?wishAtRequest.trim():'');
+    const editorFeedback=retryFeedback??(current?.stage==='feedback'||!current&&legacyFeedback);
+    const fingerprint=JSON.stringify([mySeat,requestVersion,requestStep,text,finishNow,editorText,editorFeedback]);
+    if(aiIntent&&aiIntent.key!==fingerprint)return toast('上一轮还没核实，请重试原请求或重新打开草稿。');
+    if(seenTargets.length&&!aiIntent&&!await decide('继续 AI 引导','若生成新稿，原分享和回应将失效。','继续'))return;
+    const valid=()=>myEpoch===studioEpoch&&mySeat===activeSeatId&&!studioSealed;
+    if(!valid()||guideBusy||requestVersion!==seenVersion||requestStep!==guideStep)return;
+    aiIntent=aiIntent||{key:fingerprint,id:retryId||randId('ai_')};
+    const requestId=aiIntent.id;
+    guideBusy=true;setGuideControls();
+    if(current){
+      // During a radio selection keep the answer visible; never silently choose it.
+      if(current.failure)current.failure={...current.failure,message:'正在重试…'};
+      current.needsReload=false;
+    }
+    guideStatus(finishNow?'正在试写这一句…':'正在读你的想法…');
+    renderJStudio();
+    try{
+      const res=await api('/api/hope/seats/'+mySeat+'/ai/turn','POST',{
+        request_id:aiIntent.id,expected_draft_version:requestVersion,expected_step:requestStep,
+        user_input:text,finish_now:finishNow,editor_feedback:editorFeedback,...(editorText?{editor_text:editorText}:{}),
+      });
+      if(!valid())return;
+      aiIntent=null;
+      if(res.draft_version<seenVersion||res.guide_step<guideStep)return;
+      const inputEl=document.querySelector('#j-idea, #j-feedback, .j-other-answer:not([hidden]) textarea');
+      const newerInput=inputEl && inputEl.value.trim()!==text?inputEl.value:'';
+      const liveEditor=document.querySelector('#j-wish');
+      if(liveEditor)$('draft-text').value=liveEditor.value;
+      const explicitlyRewriting=!!editorText&&(editorFeedback||current?.editorContext);
+      // Edits written after the request always win. If the writer expressly
+      // asked to revise an already edited sentence, show the returned trial
+      // while keeping that manual version as a selectable local alternative.
+      const freshEdit=$('draft-text').value!==wishAtRequest;
+      const useNewTrial=res.type==='draft'&&explicitlyRewriting&&!freshEdit;
+      const localEdit=freshEdit||(unsaved&&!useNewTrial);
+      if(useNewTrial&&unsaved)rememberPhrase(wishAtRequest.trim());
+      guideStep=res.guide_step??guideStep;
+      guideAvailable=res.guide_available!==false;
+      if(res.draft_version!==seenVersion)seenTargets=[];
+      seenVersion=res.draft_version;
+      seenText=res.type==='draft'?res.candidate_wish:(res.current_wish??seenText);
+      if(!localEdit)$('draft-text').value=seenText;
+      rememberPhrase(text);
+      if(current&&text)current.history.push(['你说',text]);
+      guideStatus('');
+      if(res.type==='ask'){
+        legacyFeedback=false;
+        legacyQuestion(res.question,res.options);
+        if(current){
+          current.history.push(['AI 提问',res.question]);
+          current.history=current.history.slice(-8);
+          current.editorContext=!!editorText;
+          Object.assign(current,{stage:'questioning',question:res.question,options:res.options||[],
+            previous:text||current.previous,echoLabel:'你刚才说',input:newerInput,failure:null});
+        }
+      }else if(res.type==='draft'){
+        legacyFeedback=false;
+        $('studio-ai-panel').hidden=true;
+        $('ai-analysis-box').textContent=res.analysis||'';
+        $('ai-analysis-box').hidden=!res.analysis||localEdit;
+        $('btn-ai-revise').hidden=false;
+        if(current){
+          Object.assign(current,{stage:newerInput?'feedback':'ready',candidate:res.candidate_wish,
+            analysis:localEdit?'':res.analysis||'',unsavedOriginal:localEdit,input:newerInput,feedback:'',failure:null,editorContext:false});
+          if(localEdit||newerInput)guideStatus('你的新输入还在；试写没有覆盖它。');
+          else if(useNewTrial&&unsaved)guideStatus('新试写还未封存。上次手改的正文仍可在本页选回。');
+        }
+      }else{
+        const code=res.error_code,message=res.message||'AI 暂时无法继续，可以自己写。';
+        guideStatus(message);
+        if(current){
+          if(code==='AI_DAILY_BUDGET'){guideAvailable=false;}
+          const retry=res.retryable===true&&guideAvailable;
+          Object.assign(current,{stage:'paused',input:newerInput||text||res.preserved_input||current.input,
+            failure:{message,retry,input:text,finish:finishNow,requestId,editorText,editorFeedback},needsReload:false});
+        }
+        $('ai-phrases').open=true;
+      }
+      if(!guideAvailable&&res.type==='ask'&&current){
+        current.stage='paused';
+        current.failure={message:'这份愿望的 AI 用量已用完。可以挑一句原话，也可以自己写完。',retry:false};
+      }else if(!guideAvailable&&res.type==='draft'){
+        guideStatus('这份愿望的 AI 用量已用完，仍可以亲手修改并封存。');
+      }
+    }catch(e){
+      if(!valid())return;
+      const uncertain=!e.status||e.status>=500;
+      if(!uncertain)aiIntent=null;
+      guideStatus(e.message);
+      if(current){
+        const latest=document.querySelector('#j-idea, #j-feedback, .j-other-answer:not([hidden]) textarea')?.value;
+        current.input=latest||text||current.input;
+        current.stage='paused';
+        current.needsReload=e.status===409;
+        current.failure={message:e.message,retry:uncertain,input:text,finish:finishNow,requestId,editorText,editorFeedback};
+      }
+    }finally{
+      if(valid()){guideBusy=false;setGuideControls();renderJStudio();}
+    }
+  }
+  $('btn-ai-send').onclick=()=>sendAi(false);
+  $('btn-ai-finish').onclick=()=>sendAi(true);
 
   $('btn-save-draft').onclick = async () => {
-    if (!studioReady || studioSealed) return;
+    if (!studioReady || studioSealed || guideBusy) return;
     const mySeat = activeSeatId;
     const myEpoch = studioEpoch;
     try {
@@ -1332,14 +1502,14 @@
       if(seenTargets.length && text!==seenText && !await decide('保存修改并撤销旧分享','旧分享与回应将失效。此前对方已经看过的内容无法收回。','保存修改'))return;
       const r = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: text, expected_draft_version: seenVersion });
       if (mySeat !== activeSeatId || myEpoch !== studioEpoch || studioSealed) return;
-      if(jStudio&&seenText!==text)jStudio.analysis='';
+      if(jStudio&&seenText!==text){jStudio.analysis='';jStudio.unsavedOriginal=true;}
       seenVersion = r.draft_version; seenText = text; if (r.shares_invalidated) seenTargets = [];
       toast(r.shares_invalidated ? '草稿已更新（原分享与回应已失效，新稿默认私密）' : '草稿已保存');
     } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
   };
 
   async function switchTone(tone) {
-    if (!studioReady || studioSealed) return;
+    if (!studioReady || studioSealed || guideBusy) return;
     const myEpoch = studioEpoch;
     const mySeat = activeSeatId;
     const wishAtRequest = $('draft-text').value;
@@ -1352,6 +1522,7 @@
       toneIntent=toneIntent||{key:k,id:randId('tn_')};
       const r = await api(`/api/hope/seats/${mySeat}/ai/tone`, 'POST', { request_id: toneIntent.id, expected_draft_version: seenVersion, target_tone: tone });
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
+      guideStep=r.guide_step ?? guideStep;
       toneIntent=null;$('btn-tone-gentle').disabled=true;$('btn-tone-firm').disabled=true;
       if ($('draft-text').value !== wishAtRequest) {
         return toast('换语气结果已保存；你的本地修改仍保留。请先复制修改，再重新打开草稿核对。');
@@ -1359,6 +1530,7 @@
       if (r.draft_version !== seenVersion) seenTargets = [];
       seenVersion = r.draft_version; seenText = r.candidate_wish;
       $('draft-text').value = r.candidate_wish;
+      if(jStudio){jStudio.candidate=r.candidate_wish;jStudio.unsavedOriginal=false;}
       toast('已完成换语气（每席限一次）');
     } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
   }
@@ -1366,13 +1538,16 @@
   $('btn-tone-firm').onclick = () => switchTone('firm');
 
   $('btn-confirm-seal').onclick = async () => {
-    if (!studioReady || studioSealed) return;
+    if (!studioReady || studioSealed || guideBusy) return;
     const mySeat = activeSeatId;
     const myEpoch = studioEpoch;
     const wishText = $('draft-text').value;
+    const versionAtConfirmation=seenVersion;
+    const changedText=wishText.trim()!==seenText;
     if (!mySeat || !wishText.trim())return toast('请先写下要封存的愿望');
     const targets = wishText.trim() === seenText ? seenTargets : [];
-    if (!await decide('确认并封存',`确认封存：${wishText}\n开封日：${seenDate}\n可看这一句：${targets.map(t=>t.target_name).join('、') || '仅本人'}\n封存后不可修改。`,'确认并封存')) return;
+    if (!await decide('确认并封存',`确认封存：${wishText}\n开封日：${seenDate}\n可看这一句：${targets.map(t=>t.target_name).join('、') || '仅本人'}\n封存后不可修改。${changedText&&jStudio?.candidate?'\n本次手改不会沿用旧题。':''}`,'确认并封存')) return;
+    if(myEpoch!==studioEpoch||mySeat!==activeSeatId||studioSealed||guideBusy||seenVersion!==versionAtConfirmation)return;
     try {
       const res = await api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
         confirmed_explicitly: true, final_wish_override: wishText,
