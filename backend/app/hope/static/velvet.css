@@ -133,6 +133,19 @@
 .velvet-h5 .velvet-writing .tab { flex:1 1 7.4rem; padding:4px 9px; font:500 .85rem var(--v-ui); border:1px solid transparent; border-radius:9px; background:transparent; }
 .velvet-h5 .velvet-writing .tab.active { background:var(--v-cream); border-color:var(--v-rule); box-shadow:0 2px 4px #48122514; color:var(--v-wine); }
 .velvet-letter { background:#fff9ef; border:1px solid var(--v-rule); border-radius:13px; margin:0 0 12px; padding:13px; box-shadow:0 2px 0 #f0e5d9; }
+.velvet-writing .guide-link, .velvet-writing summary {
+  background:transparent; border:0; padding:10px 0; color:var(--v-wine); font:500 .88rem var(--v-ui);
+  cursor:pointer; min-height:44px;
+}
+.velvet-writing #ai-starter { font:600 1.15rem/1.55 var(--v-title); color:var(--v-deep); }
+.velvet-writing #ai-status { color:var(--v-wine); line-height:1.6; }
+.velvet-writing #ai-phrases { border-top:1px dashed var(--v-rule); }
+.velvet-writing #ai-phrase-list button {
+  display:block; width:100%; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere;
+  padding:10px; min-height:44px; margin-bottom:6px; line-height:1.5;
+}
+.velvet-writing :is(.msg,.chip-row button,#ai-analysis-box) { overflow-wrap:anywhere; }
+.velvet-writing #ai-log:empty, .velvet-writing #ai-options:empty { display:none; }
 .velvet-letter h3 { margin:0 0 4px; }
 .velvet-letter .small { color:var(--v-muted); }
 .velvet-h5 .velvet-letter textarea, .velvet-h5 #revisit-ans {

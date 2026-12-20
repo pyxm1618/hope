@@ -139,7 +139,16 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await form(buyer,['小林','妹妹',gift]);state.gift=await card(buyer);
       await nav(buyer,'home');await tap(buyer,'继续写愿望');
       await buyer.locator('#ai-input').fill(initial);await tap(buyer,'发送');await buyer.locator('#ai-options button').first().waitFor();
-      await buyer.locator('#ai-input').fill(old);await tap(buyer,'已经想清楚了');await buyer.locator('#ai-analysis-box').waitFor();
+      await buyer.locator('#ai-input').fill(old);await tap(buyer,'先试写一句');await buyer.locator('#ai-analysis-box').waitFor();
+      assert.equal(await buyer.locator('#draft-text').inputValue(),old);
+      await tap(buyer,'还差一点');
+      await buyer.locator('#ai-input').fill('不对');await tap(buyer,'发送');
+      await buyer.locator('#ai-log').getByText(/真的如愿/).waitFor();
+      assert.equal(await buyer.locator('#ai-options button').count(),0);
+      assert.equal(await buyer.locator('#draft-text').inputValue(),old);
+      await buyer.locator('#ai-input').fill('我想把周末留给家人');await tap(buyer,'发送');
+      await button(buyer,'还差一点').waitFor();
+      assert.equal(await buyer.locator('#draft-text').inputValue(),'我想把周末留给家人');
       await buyer.locator('#draft-text').fill(wish);
       await capture(buyer,'02-studio');
       if(visual){await tap(buyer,'直接手写');await capture(buyer,'02-paper');}
@@ -200,7 +209,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       assert.equal(await buyer.evaluate(()=>window.velvetEvents.some(([,motion])=>motion==='open')),false);
       for(const val of [wish,old,initial])assert(!before.includes(val),'first stage does not render old text');
       await buyer.locator('#revisit-ans').fill('现在更珍惜那些周末');await tap(buyer,'提交并打开愿望');
-      for(const val of [wish,old,'现在更珍惜那些周末',blessing])await text(buyer,val);
+      for(const val of [wish,old,'我想把周末留给家人','现在更珍惜那些周末',blessing])await text(buyer,val);
       assert(await buyer.locator('#open-velvet-stage').isVisible());
       assert.equal(await buyer.evaluate(()=>window.velvetEvents.some(([,motion])=>motion==='open')),!reduced);
       await captureMotion(buyer,'open-velvet-gift','open',[0,70,135,190,260,320,385,455,550]);

@@ -1,0 +1,229 @@
+"""HOPE guide • synthetic conversations on real isolated PostgreSQL, no network."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from threading import Event
+
+import pytest
+from fastapi import HTTPException
+
+from app.hope.ai_guide import (
+    AIGuideService, AIProviderResult, KimiAIGuideProvider, MAX_GUIDE_ATTEMPTS, MockAIGuideProvider,
+)
+from app.hope.auth import resolve_or_create_user
+from app.hope.clock import BJ_TZ
+from app.hope.experiences import (
+    confirm_seal_wish, get_or_init_draft, list_my_wishes, open_my_wish, restart_wish_topic, save_wish_draft,
+)
+from test_hope_m4_ai_sms_ops import _buy_paid, _setup
+
+
+@pytest.fixture
+def writer():
+    with _setup(datetime(2026, 12, 24, 21, tzinfo=BJ_TZ)) as (pg, pay, cfg, cipher, clock):
+        with pg.transaction() as conn:
+            user = resolve_or_create_user(conn, cfg, openid="guided_wish", now=clock.now_utc())
+        _buy_paid(pg, pay, cfg, clock, user, intent="guided_wish")
+        seat = list_my_wishes(pg, clock, user_id=user["id"])["items"][0]["my_seat_id"]
+        yield pg, cipher, cfg, clock, dict(seat_id=seat, user_id=user["id"])
+
+
+def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
+    pg, cipher, cfg, clock, who = writer
+    svc = AIGuideService(pg, cipher, cfg, clock)
+    first = svc.submit_turn(**who, request_id="start", user_input="我想换工作，就这么写")
+    assert first["type"] == "draft"
+    # In-progress records created before the migration may still carry the legacy flag.
+    with pg.transaction() as conn:
+        conn.execute("UPDATE wish_drafts SET ai_finished = true WHERE seat_id = %s", (who["seat_id"],))
+    question = svc.submit_turn(**who, request_id="reject", user_input="不对", observed_step=first["guide_step"])
+    assert question["type"] == "ask" and question["options"] == []
+    assert question["current_wish"] == first["candidate_wish"]
+    with pytest.raises(HTTPException) as old_tab:
+        svc.submit_turn(**who, request_id="stale", user_input="过期意见", observed_step=first["guide_step"])
+    assert old_tab.value.status_code == 409
+    final = svc.submit_turn(**who, request_id="clarify", user_input="我希望答应妈妈的事都能做到")
+    assert final["type"] == "draft" and final["draft_version"] > first["draft_version"]
+    assert svc.submit_turn(**who, request_id="clarify", user_input="我希望答应妈妈的事都能做到",
+                           observed_step=question["guide_step"])["idempotent"]
+    with pytest.raises(HTTPException) as unconfirmed:
+        confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=final["draft_version"], confirmed_explicitly=False)
+    assert unconfirmed.value.status_code == 400
+    with pytest.raises(HTTPException) as stale:
+        confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=first["draft_version"], confirmed_explicitly=True)
+    assert stale.value.status_code == 409
+    wording = "答应妈妈的事，我要说到做到。"
+    sw = confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=final["draft_version"],
+                           confirmed_explicitly=True, final_wish_override=wording)
+    assert "my_phrases" not in get_or_init_draft(pg, cipher, clock, **who)
+    with pytest.raises(HTTPException):
+        restart_wish_topic(pg, clock, **who, expected_draft_version=final["draft_version"],
+                           expected_step=final["guide_step"], confirmed_explicitly=True)
+    clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
+    opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"],
+                          revisit_action="SKIP")
+    assert opened["final_wish"] == wording and opened["revisit_old_answer"] != "不对"
+
+
+def test_restart_discards_only_this_topic_without_resetting_budgets(writer):
+    pg, cipher, cfg, clock, who = writer
+    svc = AIGuideService(pg, cipher, cfg, clock)
+    svc.submit_turn(**who, request_id="start", user_input="换工作")
+    svc.submit_turn(**who, request_id="answer", user_input="想有周末", finish_now=True)
+    svc.switch_tone_once(**who, request_id="tone", target_tone="firm")
+    before = get_or_init_draft(pg, cipher, clock, **who)
+    args = dict(**who, expected_draft_version=before["draft_version"], expected_step=before["guide_step"],
+                confirmed_explicitly=True)
+    for overrides, status in [({"confirmed_explicitly": False}, 400), ({"expected_step": 0}, 409),
+                              ({"user_id": who["user_id"] + 1}, 403)]:
+        with pytest.raises(HTTPException) as exc:
+            restart_wish_topic(pg, clock, **(args | overrides))
+        assert exc.value.status_code == status
+    restart_wish_topic(pg, clock, **args)
+    with pytest.raises(HTTPException):
+        restart_wish_topic(pg, clock, **args)
+    after = get_or_init_draft(pg, cipher, clock, **who)
+    assert after["write_deadline_at"] == before["write_deadline_at"] and after["tone_switch_used"]
+    assert after["my_phrases"] == [] and after["guide_step"] == 0 and after["pending_question"] is None
+    assert after["current_wish"] == after["original_input"] == after["ai_analysis"] == ""
+    with pg.transaction() as conn:
+        budget = conn.execute("SELECT guide_attempts,tone_attempts FROM ai_seat_budgets WHERE seat_id=%s",
+                              (who["seat_id"],)).fetchone()
+    assert budget == {"guide_attempts": 2, "tone_attempts": 1}
+
+    result = svc.submit_turn(**who, request_id="new", user_input="愿外婆平安，就这么写")
+    sw = confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=result["draft_version"], confirmed_explicitly=True)
+    clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
+    opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"])
+    assert opened["stage"] == "OPENED" and opened["revisit_status"] == "NO_QUESTION"
+    assert opened["final_wish"] == "愿外婆平安" and "工作" not in str(opened)
+
+
+def test_revision_feedback_is_never_a_revisit_answer_and_empty_options_are_valid(writer):
+    pg, cipher, cfg, clock, who = writer
+
+    class IncorrectCitation:
+        def next_step(self, *, turns, **kwargs):
+            if len(turns) == 1:
+                out = {"type": "draft", "candidate_wish": "希望平安", "cited_turn_ids": []}
+            elif turns[-1]["content"] == "改得自然点":
+                out = {"type": "draft", "candidate_wish": "虚构", "cited_turn_ids": [turns[-1]["id"]]}
+            else:
+                out = {"type": "ask", "question": "你最想保留什么？"}
+            return AIProviderResult(out, "mock", "fixture", 10, 5, 1)
+
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=IncorrectCitation())
+    first = svc.submit_turn(**who, request_id="first", user_input="平安")
+    fail = svc.submit_turn(**who, request_id="edit", user_input="改得自然点")
+    assert fail["error_code"] == "MODEL_BAD_OUTPUT" and fail["current_wish"] == first["candidate_wish"]
+    next_q = svc.submit_turn(**who, request_id="new", user_input="想继续聊")
+    assert next_q["options"] == []
+    repeated = svc.submit_turn(**who, request_id="repeat", user_input="没想好")
+    assert repeated["error_code"] == "MODEL_UNHELPFUL_ASK"
+    assert repeated["followup_count"] == 1 and repeated["current_wish"] == "希望平安"
+
+
+def test_budget_never_picks_or_seals_a_wish(writer):
+    pg, cipher, cfg, clock, who = writer
+    provider = MockAIGuideProvider(fail_mode="always_ask")
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=provider)
+    for i in range(MAX_GUIDE_ATTEMPTS):
+        r = svc.submit_turn(**who, request_id=f"q{i}", user_input=f"我的想法 {i}")
+        assert r["type"] == "ask"
+    assert not r["guide_available"]
+    for i in (1, 2):
+        r = svc.submit_turn(**who, request_id=f"more{i}", user_input="我还在想")
+        assert r["error_code"] == "AI_SEAT_BUDGET" and "candidate_wish" not in r
+    assert provider.call_count == MAX_GUIDE_ATTEMPTS
+    d = get_or_init_draft(pg, cipher, clock, **who)
+    assert not d["guide_available"] and d["status"] == "EDITING" and len(d["my_phrases"]) == MAX_GUIDE_ATTEMPTS
+    save_wish_draft(pg, cipher, clock, **who, expected_draft_version=d["draft_version"], wish_text="这句由我来写")
+    assert get_or_init_draft(pg, cipher, clock, **who)["current_wish"] == "这句由我来写"
+    clock.advance(hours=24)
+    assert "my_phrases" not in get_or_init_draft(pg, cipher, clock, **who)
+    with pytest.raises(HTTPException) as expired:
+        restart_wish_topic(pg, clock, **who, expected_draft_version=d["draft_version"] + 1,
+                           expected_step=d["guide_step"], confirmed_explicitly=True)
+    assert expired.value.status_code == 403
+
+
+def test_late_model_cannot_restore_an_abandoned_topic(writer):
+    pg, cipher, cfg, clock, who = writer
+    entered, resume = Event(), Event()
+
+    class Paused(MockAIGuideProvider):
+        def next_step(self, **kwargs):
+            entered.set()
+            assert resume.wait(10)
+            return super().next_step(**kwargs)
+
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=Paused())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        response = pool.submit(svc.submit_turn, **who, request_id="old", user_input="希望换工作")
+        try:
+            assert entered.wait(10)
+            d = get_or_init_draft(pg, cipher, clock, **who)
+            restart_wish_topic(pg, clock, **who, expected_draft_version=d["draft_version"],
+                               expected_step=d["guide_step"], confirmed_explicitly=True)
+        finally:
+            resume.set()
+        with pytest.raises(HTTPException) as late:
+            response.result(timeout=10)
+        assert late.value.status_code == 409
+    assert get_or_init_draft(pg, cipher, clock, **who)["my_phrases"] == []
+
+
+def test_kimi_soft_guidance_and_explicit_request_use_distinct_instructions(monkeypatch):
+    provider = KimiAIGuideProvider(None)
+    monkeypatch.setattr(provider, "_call_chat", lambda messages: messages)
+    history = [
+        {"id": 1, "step_no": 1, "role": "USER_INITIAL", "content": "平安"},
+        {"id": 2, "step_no": 2, "role": "AI_DRAFT", "content": "愿平安"},
+        {"id": 3, "step_no": 3, "role": "USER_ANSWER", "content": "别写成诗"},
+        {"id": 4, "step_no": 4, "role": "AI_ASK", "content": "你希望什么一直不变？"},
+        {"id": 5, "step_no": 5, "role": "USER_ANSWER", "content": "我们一家人一起吃饭"},
+    ]
+    normal, requested = [
+        provider.next_step(turns=history, slots={}, followup_count=5, force_draft=finish)
+        for finish in (False, True)
+    ]
+    assert "可引用的回答编号 [5]" in normal[0]["content"]
+    assert "可继续问" in normal[0]["content"] and "只返回 draft" not in normal[0]["content"]
+    assert "只返回 draft" in requested[0]["content"]
+
+
+def test_real_fifth_answer_survives_reentry_and_reopens_without_its_old_answer(writer):
+    pg, cipher, cfg, clock, who = writer
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider(fail_mode="always_ask"))
+    for i in range(5):
+        question = svc.submit_turn(**who, request_id=f"q{i}", user_input=f"想法 {i}")
+    d = get_or_init_draft(pg, cipher, clock, **who)
+    assert d["pending_question"]["question"] == question["question"]
+    latest = "我想兑现答应妈妈的事"
+    trial = AIGuideService(pg, cipher, cfg, clock).submit_turn(
+        **who, request_id="review", observed_draft_version=d["draft_version"], observed_step=d["guide_step"],
+        user_input=latest, finish_now=True,
+    )
+    assert trial["candidate_wish"] == latest
+    sealed = confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                               expected_draft_version=trial["draft_version"])
+    clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
+    args = dict(user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
+    preview = open_my_wish(pg, cipher, clock, **args)
+    assert preview["revisit_question"] == question["question"] and latest not in str(preview)
+    opened = open_my_wish(pg, cipher, clock, **args, revisit_action="ANSWER", revisit_new_answer="我做到了")
+    assert opened["revisit_old_answer"] == opened["final_wish"] == latest
+
+
+def test_daily_gate_stops_new_external_calls_without_growing_unanswered_history(writer):
+    from dataclasses import replace
+
+    pg, cipher, cfg, clock, who = writer
+    provider = MockAIGuideProvider()
+    svc = AIGuideService(pg, cipher, replace(cfg, ai_day_attempt_budget=1), clock, provider=provider)
+    svc.submit_turn(**who, request_id="one", user_input="想多点自己的时间")
+    for key in ("two", "three"):
+        response = svc.submit_turn(**who, request_id=key, user_input="我还想想")
+        assert response["error_code"] == "AI_DAILY_BUDGET"
+    assert provider.call_count == 1
+    result = get_or_init_draft(pg, cipher, clock, **who)
+    assert result["my_phrases"] == ["想多点自己的时间"] and result["status"] == "EDITING"

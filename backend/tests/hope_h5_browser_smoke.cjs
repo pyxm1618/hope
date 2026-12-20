@@ -116,6 +116,45 @@ async function main() {
     }
 
     await nav(buyer,'home').click();
+    // One writer keeps the exact sentence without sending any text to a model.
+    const [manual, exploring] = guests;
+    const ownWords='希望现在这样的日子能久一点。';
+    let guideCalls=0;
+    manual.on('request',r=>{if(match(r.url(),'/ai/turn'))guideCalls++;});
+    await get(manual,'btn-ai-starter').click();
+    await get(manual,'ai-input').fill(ownWords);
+    await get(manual,'btn-ai-own').click();
+    assert.equal(await get(manual,'draft-text').inputValue(),ownWords);
+    const manualSave=manual.waitForResponse(r=>r.request().method()==='PUT' && match(r.url(),'/draft'));
+    await get(manual,'btn-save-draft').click();
+    assert.ok((await manualSave).ok());
+    assert.equal(guideCalls,0);
+
+    // A first draft is reversible. Cancellation, navigation and a real topic reset
+    // must neither auto-seal nor leave the old phrases in the page.
+    const firstIdea='先把每个周末留出来';
+    await get(exploring,'ai-input').fill(firstIdea);
+    await get(exploring,'btn-ai-finish').click();
+    await get(exploring,'btn-ai-revise').waitFor();
+    await get(exploring,'btn-ai-restart').click();
+    await sheet(exploring,[],false);
+    assert.equal(await get(exploring,'draft-text').inputValue(),firstIdea);
+    await nav(exploring,'home').tap();
+    assert.equal(await get(exploring,'ai-phrase-list').textContent(),'');
+    await text(exploring,'继续写愿望').click();
+    await get(exploring,'btn-ai-revise').click();
+    await get(exploring,'ai-phrases').locator('summary').click();
+    assert.equal(await get(exploring,'ai-phrase-list').textContent(),firstIdea);
+    const restart=posted(exploring,'/ai/restart');
+    await get(exploring,'btn-ai-restart').click();
+    await sheet(exploring,[]);
+    assert.ok((await restart).ok());
+    await get(exploring,'btn-ai-restart').waitFor({state:'hidden'});
+    await exploring.waitForFunction(()=>!document.getElementById('ai-input').disabled);
+    assert.equal(await get(exploring,'draft-text').inputValue(),'');
+    assert.equal(await get(exploring,'ai-phrase-list').textContent(),'');
+    assert(!JSON.stringify(await exploring.evaluate(()=>history.state)).includes(firstIdea));
+
     const choice=buyer.getByLabel('选择同伴');
     await choice.selectOption({label:names[4]});
     const recipient=Number(await choice.inputValue());

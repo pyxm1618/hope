@@ -144,7 +144,19 @@
     $('ai-input').value = '';
     $('draft-text').disabled = true;
     $('ai-input').disabled = true;
+    guideStep=0; guideBusy=false; guideAvailable=true; starterIndex=0;
     $('ai-log').replaceChildren();
+    $('ai-phrases').open=false;
+    $('ai-phrases').hidden=true;
+    $('ai-phrase-list').replaceChildren();
+    $('ai-status').hidden=true;
+    $('ai-status').textContent='';
+    $('btn-ai-restart').hidden=true;
+    $('btn-ai-revise').hidden=true;
+    $('ai-opening').hidden=false;
+    $('ai-starter').textContent=starters[0];
+    $('draft-heading').textContent='愿望正文';
+    $('ai-input').placeholder='一句话，几个词，都可以';
     $('ai-options').replaceChildren();
     $('ai-analysis-box').textContent = '';
     $('ai-analysis-box').hidden = true;
@@ -848,6 +860,62 @@
 
   let seenVersion, seenText, seenTargets, seenDate;
   let aiIntent=null,toneIntent=null;
+  let guideStep=0,guideBusy=false,guideAvailable=true,starterIndex=0;
+  const starters=[
+    '明年这个时候，你最希望有什么不一样？',
+    '今年有哪一刻，你希望明年还能再过一次？',
+    '如果明年能少一件烦心事，你想先放下哪件？',
+  ];
+  function guideStatus(message='') {
+    $('ai-status').textContent=message;
+    $('ai-status').hidden=!message;
+  }
+  function guideControls(busy=false) {
+    guideBusy=busy;
+    $('btn-ai-send').disabled=busy || !guideAvailable;
+    $('btn-ai-finish').disabled=busy || !guideAvailable;
+    $('btn-ai-restart').disabled=busy;
+    $('btn-ai-send').hidden=!guideAvailable;
+    $('btn-ai-finish').hidden=!guideAvailable;
+    $('btn-ai-own').disabled=busy;
+    $('btn-ai-restart').hidden=!guideStep && !seenText;
+    if (!guideAvailable) {
+      guideStatus('这份愿望的 AI 用量已用完。挑一句原话，或写下现在的想法，点「就用这句」继续。');
+      $('ai-phrases').open=true;
+    }
+  }
+  function guideQuestion(question,options=[]) {
+    $('ai-opening').hidden=true;
+    const m=document.createElement('div');
+    m.className='msg ai';m.textContent=question;
+    $('ai-log').replaceChildren(m);
+    $('ai-options').replaceChildren(...options.map(opt=>{
+      const b=document.createElement('button'); b.textContent=opt; b.className='btn small';
+      b.onclick=()=>{if(studioReady && !guideBusy && !studioSealed)$('ai-input').value=opt;};
+      return b;
+    }));
+    $('ai-input').placeholder=options.length?'选一个，或用自己的话说':'用自己的话说就好';
+  }
+  function rememberPhrase(text) {
+    if (!text || text.length>500) return;
+    const list=$('ai-phrase-list');
+    if (Array.from(list.children).some(b=>b.textContent===text))return;
+    const b=document.createElement('button');b.className='btn small';b.textContent=text;
+    b.onclick=()=>useOwnWords(text);
+    list.append(b);$('ai-phrases').hidden=false;
+  }
+  function presentDraft(analysis) {
+    $('studio-ai-panel').hidden=true;
+    $('ai-options').replaceChildren();
+    $('ai-log').replaceChildren();
+    $('ai-opening').hidden=true;
+    $('draft-heading').textContent='这句话，像你想说的吗？';
+    $('ai-analysis-box').textContent=analysis ? 'AI 试写 · '+analysis : '';
+    $('ai-analysis-box').hidden=!analysis;
+    $('btn-ai-revise').hidden=false;
+    $('ai-input').placeholder='哪里不对？也可以只告诉我想改哪几个字';
+  }
+
   async function openStudio(seatId, expId) {
     clearPrivateStudioDom();
     activeSeatId = seatId;
@@ -875,24 +943,23 @@
     $('studio-draft-panel').hidden = false;
     $('studio-ai-panel').hidden = false;
     aiIntent=null;toneIntent=null;
-    $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${bjTime(d.write_deadline_at)} · 已追问 ${d.followup_count}/4 次`;
+    $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${bjTime(d.write_deadline_at)}`;
     seenVersion = d.draft_version; seenText = d.current_wish || ''; seenDate = d.unlock_date; seenTargets = d.shared_targets || [];
     $('draft-text').value = seenText;
     $('draft-text').disabled = false;
     $('ai-input').disabled = false;
-    if (d.mode==='HANDWRITTEN' && d.current_wish && !d.pending_question)$('tab-hand').onclick();
-    if(d.ai_finished){$('btn-ai-send').disabled=true;$('btn-ai-finish').disabled=true;}
+    guideStep=d.guide_step || 0;
+    guideAvailable=d.guide_available!==false;
+    (d.my_phrases || []).forEach(rememberPhrase);
     if(d.tone_switch_used){$('btn-tone-gentle').disabled=true;$('btn-tone-firm').disabled=true;}
     if (d.pending_question) {
-      $('ai-log').textContent = d.pending_question.question;
-      $('ai-options').replaceChildren(...d.pending_question.options.map(opt => { const b = document.createElement('button'); b.textContent = opt; b.onclick = () => { $('ai-input').value = opt; }; return b; }));
+      guideQuestion(d.pending_question.question,d.pending_question.options);
+    } else if (d.ai_candidate && d.current_wish) {
+      presentDraft(d.ai_candidate===seenText ? d.ai_analysis : '');
+    } else if (d.mode==='HANDWRITTEN' && d.current_wish) {
+      $('tab-hand').onclick();
     }
-    if (d.ai_analysis) {
-      $('ai-analysis-box').hidden = false;
-      $('ai-analysis-box').textContent = 'AI 简析（仅供参考）：' + d.ai_analysis;
-    } else {
-      $('ai-analysis-box').hidden = true;
-    }
+    guideControls();
 
     const sc = $('share-companions');
     if (d.eligible_companions && d.eligible_companions.length) {
@@ -962,62 +1029,112 @@
     $('studio-ai-panel').hidden = true;
   };
 
+  $('btn-ai-starter').onclick=()=>{
+    starterIndex=(starterIndex+1)%starters.length;
+    $('ai-starter').textContent=starters[starterIndex];
+  };
+  $('btn-ai-revise').onclick=()=>{
+    if(!studioReady || studioSealed)return;
+    $('tab-ai').onclick();
+    $('btn-ai-revise').hidden=true;
+    guideQuestion('这句里，哪里还差一点？');
+    $('ai-input').placeholder='可以改意思，也可以只改说法';
+    $('ai-input').focus();
+  };
+  async function useOwnWords(text) {
+    if(!studioReady || studioSealed || guideBusy)return;
+    if(!text.trim())return toast('先写一句，或从说过的话里挑一句');
+    const epoch=studioEpoch;
+    const local=$('draft-text').value.trim();
+    if(local && local!==seenText && local!==text && !await decide('替换正文', '将替换尚未保存的文字。', '使用这句'))return;
+    if(epoch!==studioEpoch || studioSealed)return;
+    $('draft-text').value=text;
+    $('ai-input').value='';
+    $('ai-phrases').open=false;
+    $('tab-hand').onclick();
+    $('ai-analysis-box').hidden=true;
+    $('draft-heading').textContent='用我自己的话';
+    $('draft-text').focus();
+    toast('已放入正文。可以继续改，离开前记得保存。');
+  }
+  $('btn-ai-own').onclick=()=>useOwnWords($('ai-input').value.trim());
+  $('btn-ai-restart').onclick=async()=>{
+    if(!studioReady || studioSealed || guideBusy)return;
+    const epoch=studioEpoch, seat=activeSeatId, version=seenVersion, step=guideStep;
+    if(!await decide('换件事，重新想','将清空这份未封存的对话和草稿，旧分享与回应也会失效，无法恢复。填写截止时间和 AI 用量不变。','清空并重新开始'))return;
+    if(epoch!==studioEpoch || studioSealed)return;
+    guideControls(true);
+    try {
+      await api(`/api/hope/seats/${seat}/ai/restart`, 'POST', {
+        expected_draft_version:version, expected_step:step, confirmed_explicitly:true,
+      });
+      if(epoch===studioEpoch && !studioSealed)await openStudio(seat,activeExpId);
+    } catch(e) {
+      if(epoch===studioEpoch && !studioSealed){guideControls();toast(e.message);}
+    }
+  };
+
   async function sendAi(finishNow) {
-    if (!studioReady || studioSealed) return;
+    if (!studioReady || studioSealed || guideBusy || !guideAvailable) return;
     const text = $('ai-input').value.trim();
-    if (!text && !finishNow) return toast('请先写一句想法');
+    if (!text && (!finishNow || !guideStep)) return toast('请先写一句想法');
     const myEpoch = studioEpoch;
     const mySeat = activeSeatId;
     const wishAtRequest = $('draft-text').value;
-    const fingerprint=JSON.stringify([mySeat,seenVersion,text,finishNow]);
+    const unsaved=wishAtRequest.trim()!==seenText;
+    const fingerprint=JSON.stringify([mySeat,seenVersion,guideStep,text,finishNow]);
     if(aiIntent && aiIntent.key!==fingerprint)return toast('上一轮结果尚不明确，请回到我的愿望重新打开草稿后再修改。');
     if(seenTargets.length && !aiIntent && !await decide('继续 AI 引导','若它生成新稿，原分享与回应将失效。','继续'))return;
-    const first=!aiIntent;
+    if (myEpoch!==studioEpoch || studioSealed || guideBusy)return;
     aiIntent=aiIntent||{key:fingerprint,id:randId('ai_')};
+    guideControls(true);
+    guideStatus(finishNow?'正在试写这一句…':'正在读你写的话…');
     try {
-      if (text && first) {
-        const u = document.createElement('div'); u.className = 'msg user'; u.textContent = text;
-        $('ai-log').append(u);
-      }
       const res = await api(`/api/hope/seats/${mySeat}/ai/turn`, 'POST', {
-        request_id: aiIntent.id, expected_draft_version: seenVersion, user_input: text, finish_now: finishNow,
+        request_id:aiIntent.id, expected_draft_version:seenVersion, expected_step:guideStep,
+        user_input:text, finish_now:finishNow,
       });
-      // Fix C10: drop stale late response if user navigated, sealed, or switched seat!
-      if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
+      if (myEpoch!==studioEpoch || mySeat!==activeSeatId || studioSealed)return;
       aiIntent=null;
-      if(Number.isInteger(res.followup_count))$('studio-meta').textContent=$('studio-meta').textContent.replace(/已追问 [0-9]+\/4 次/,'已追问 '+res.followup_count+'/4 次');
-      if($('ai-input').value.trim()===text)$('ai-input').value = '';
-      if (res.type !== 'draft' && Number.isInteger(res.draft_version) && res.draft_version > seenVersion) {
-        const localEdit = $('draft-text').value.trim() !== seenText;
-        if (localEdit) return toast('AI 已保留原话；当前未保存编辑请先复制，再重新打开草稿核对。');
-        seenVersion = res.draft_version;
-        seenText = res.current_wish;
-        seenTargets = [];
-        $('draft-text').value = seenText;
+      if (res.draft_version<seenVersion || res.guide_step<guideStep)return;
+      guideStep=res.guide_step ?? guideStep;
+      guideAvailable=res.guide_available!==false;
+      const localEdit=unsaved || $('draft-text').value!==wishAtRequest;
+      if (res.draft_version!==seenVersion)seenTargets=[];
+      seenVersion=res.draft_version;
+      seenText=res.type==='draft' ? res.candidate_wish : (res.current_wish ?? seenText);
+      if(!localEdit)$('draft-text').value=seenText;
+      rememberPhrase(text);
+      guideStatus();
+      if (res.type==='fallback_handwritten') {
+        if(res.error_code==='MODEL_UNHELPFUL_ASK')guideQuestion('回头看一看，你最想留住哪句话？');
+        guideStatus(res.message);
+        $('ai-options').replaceChildren();
+        $('ai-phrases').open=true;
+        return;
       }
-      if (res.type === 'ask') {
-        const m = document.createElement('div'); m.className = 'msg ai'; m.textContent = res.question;
-        $('ai-log').append(m);
-        $('ai-options').replaceChildren(...(res.options || []).map(opt => {
-          const c = document.createElement('button'); c.className = 'btn small'; c.textContent = opt;
-          c.onclick = () => { if (!studioSealed) $('ai-input').value = opt; };
-          return c;
-        }));
-      } else if (res.type === 'draft') {
-        $('btn-ai-send').disabled=true;$('btn-ai-finish').disabled=true;$('ai-options').replaceChildren();
-        if ($('draft-text').value !== wishAtRequest) {
-          return toast('AI 已保存候选愿望；你的本地修改仍保留。请先复制修改，再重新打开草稿核对。');
+      const newInput=$('ai-input').value.trim()!==text;
+      if (!newInput)$('ai-input').value='';
+      $('ai-phrases').open=false;
+      if (res.type==='ask') {
+        guideQuestion(res.question,res.options);
+      } else if (res.type==='draft') {
+        if(localEdit || newInput){
+          guideQuestion('AI 试写 · '+res.candidate_wish);
+          guideStatus('你的新输入已保留。可以继续改，或保存当前正文。');
+          return;
         }
-        $('ai-analysis-box').hidden = false;
-        $('ai-analysis-box').textContent = 'AI 简析：' + res.analysis;
-        if (res.draft_version !== seenVersion) seenTargets = [];
-        seenVersion = res.draft_version; seenText = res.candidate_wish;
-        $('draft-text').value = res.candidate_wish;
-        toast('已整理出候选愿望，可自由修改或确认封存');
-      } else {
-        toast(res.message || 'AI 暂不可用，已保留原话，可直接手写');
+        presentDraft(res.analysis);
+        $('studio-draft-panel').scrollIntoView?.({block:'nearest'});
       }
-    } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
+    } catch(e) {
+      if(myEpoch===studioEpoch && mySeat===activeSeatId && !studioSealed){
+        if(e.status && e.status<500)aiIntent=null;
+        guideStatus(e.message);
+      }
+    } finally {
+      if(myEpoch===studioEpoch && mySeat===activeSeatId && !studioSealed)guideControls();
+    }
   }
   $('btn-ai-send').onclick = () => sendAi(false);
   $('btn-ai-finish').onclick = () => sendAi(true);
@@ -1032,6 +1149,7 @@
       const r = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: text, expected_draft_version: seenVersion });
       if (mySeat !== activeSeatId || myEpoch !== studioEpoch || studioSealed) return;
       seenVersion = r.draft_version; seenText = text; if (r.shares_invalidated) seenTargets = [];
+      $('btn-ai-restart').hidden=!guideStep && !seenText;
       toast(r.shares_invalidated ? '草稿已更新（原分享与回应已失效，新稿默认私密）' : '草稿已保存');
     } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
   };
@@ -1050,6 +1168,7 @@
       toneIntent=toneIntent||{key:k,id:randId('tn_')};
       const r = await api(`/api/hope/seats/${mySeat}/ai/tone`, 'POST', { request_id: toneIntent.id, expected_draft_version: seenVersion, target_tone: tone });
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
+      guideStep=r.guide_step ?? guideStep;
       toneIntent=null;$('btn-tone-gentle').disabled=true;$('btn-tone-firm').disabled=true;
       if ($('draft-text').value !== wishAtRequest) {
         return toast('换语气结果已保存；你的本地修改仍保留。请先复制修改，再重新打开草稿核对。');

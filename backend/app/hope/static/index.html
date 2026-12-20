@@ -126,20 +126,35 @@
         </div>
 
         <div id="studio-ai-panel" class="velvet-letter velvet-letter--guide">
-          <p id="ai-data-notice" class="muted small">点发送后，Kimi 会收到你在这一席的相关问答。别写真实姓名、住址或联系方式；想把原话留在这里，可以直接手写。</p>
-          <div id="ai-log" class="chat-log"></div>
+          <div id="ai-opening">
+            <h3 id="ai-starter">明年这个时候，你最希望有什么不一样？</h3>
+            <button class="guide-link" id="btn-ai-starter">还没想好</button>
+          </div>
+          <div id="ai-log" class="chat-log" aria-live="polite"></div>
           <div id="ai-options" class="chip-row"></div>
-          <textarea id="ai-input" aria-describedby="ai-data-notice" aria-label="你的想法或对问题的回答" rows="3" placeholder="说说你现在模糊的想法，或直接写下你的愿望（如：明年带妈妈去看海，就这么写）"></textarea>
+          <textarea id="ai-input" aria-describedby="ai-data-notice" aria-label="你的想法或对问题的回答" rows="3" maxlength="500" placeholder="一句话，几个词，都可以"></textarea>
           <div class="row">
             <button id="btn-ai-send" class="btn primary">发送</button>
-            <button id="btn-ai-finish" class="btn">已经想清楚了</button>
+            <button id="btn-ai-finish" class="btn">先试写一句</button>
+            <button id="btn-ai-own" class="guide-link">就用这句</button>
           </div>
+          <p id="ai-data-notice" class="muted small">发送或请 AI 试写时，Kimi 会收到相关问答。别写姓名、住址或联系方式。选「就用这句」可直接编辑，不发给 AI。</p>
+          <p id="ai-status" class="small" role="status" hidden></p>
+          <details id="ai-phrases" hidden>
+            <summary>从我说过的话里挑一句</summary>
+            <div id="ai-phrase-list"></div>
+          </details>
         </div>
 
         <div id="studio-draft-panel" class="velvet-letter velvet-letter--draft">
-          <h3>愿望正文</h3><p class="muted small">手写保存、封存都不会发给 Kimi；只有点「换一次语气」才会把这段愿望交给它润色。离开前记得保存草稿。</p>
+          <h3 id="draft-heading">愿望正文</h3>
           <div id="ai-analysis-box" class="notice-box" hidden></div>
           <textarea id="draft-text" aria-label="愿望正文" rows="3" maxlength="500" placeholder="亲手写下这一句愿望……"></textarea>
+          <div class="row between">
+            <button class="guide-link" id="btn-ai-revise" hidden>还差一点</button>
+            <button class="guide-link" id="btn-ai-restart" hidden>换件事，重新想</button>
+          </div>
+          <p class="muted small">手写保存和封存都不会发给 Kimi。换语气时才会把这句正文交给它润色。离开前记得保存草稿。</p>
           <div class="row">
             <button id="btn-save-draft" class="btn">保存草稿</button>
             <button id="btn-tone-gentle" class="btn small">换一次语气（温柔）</button>

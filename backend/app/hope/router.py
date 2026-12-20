@@ -66,6 +66,7 @@ from .experiences import (
     record_wish_outcome,
     reissue_gift_card,
     respond_to_shared_sentence,
+    restart_wish_topic,
     revoke_self_write_invite,
     save_wish_draft,
     seal_gifted_wish,
@@ -161,7 +162,14 @@ class SaveDraftReq(BaseModel):
     mode: str | None = None
 
 
+class RestartTopicReq(BaseModel):
+    expected_draft_version: int = Field(ge=1)
+    expected_step: int = Field(ge=0)
+    confirmed_explicitly: bool = Field(strict=True)
+
+
 class AITurnReq(BaseModel):
+    expected_step: int | None = Field(default=None, ge=0)
     expected_draft_version: int = Field(ge=1)
     request_id: str = Field(min_length=2, max_length=64)
     user_input: str = ""
@@ -938,6 +946,14 @@ def create_hope_app(
             )
         )
 
+    @app.post("/api/hope/seats/{seat_id}/ai/restart")
+    def api_restart_topic(seat_id: int, req: RestartTopicReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(restart_wish_topic(
+            pg, app_clock, user_id=int(user["uid"]), seat_id=seat_id,
+            expected_draft_version=req.expected_draft_version, expected_step=req.expected_step,
+            confirmed_explicitly=req.confirmed_explicitly,
+        ))
+
     @app.post("/api/hope/seats/{seat_id}/ai/turn")
     def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(
@@ -947,6 +963,7 @@ def create_hope_app(
                 request_id=req.request_id,
                 user_input=req.user_input,
                 finish_now=req.finish_now,
+                observed_step=req.expected_step,
                 observed_draft_version=req.expected_draft_version,
             )
         )
