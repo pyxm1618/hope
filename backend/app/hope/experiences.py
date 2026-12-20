@@ -13,7 +13,20 @@ from .crypto import FieldCipher
 from .pg import PgDatabase
 
 OUTCOME_STATUSES = {"ACHIEVED", "PARTIAL", "IN_PROGRESS", "LET_GO"}
-REPORT_TARGET_TYPES = {"FREE_BLESSING", "SEALED_NOTE", "GIFTED_WISH", "SHARED_RESPONSE", "OTHER"}
+# Each reportable object must be one the reporter actually receives. General
+# complaints go through support rather than accepting arbitrary object IDs.
+REPORT_TARGETS = {
+    "FREE_BLESSING": ("free_blessings", "r.recipient_user_id", "TRUE"),
+    "SEALED_NOTE": ("sealed_notes", "r.recipient_user_id", "r.status='BOUND'"),
+    "GIFTED_WISH": ("gifted_wishes", "r.recipient_user_id", "TRUE"),
+    "SHARED_RESPONSE": ("shared_responses", "r.author_user_id", "r.status='LOCKED'"),
+}
+
+
+def _serialize_submission(conn: Any, operation: str, user_id: int) -> None:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 (f"hope:submission:{operation}:{user_id}",))
+
 
 
 def _acquire_user_privacy_barrier(conn: Any, user_id: int) -> None:
@@ -51,7 +64,7 @@ def _check_write_window(exp: dict[str, Any], now: datetime) -> None:
 
 
 def _gen_ticket_no(now: datetime) -> str:
-    return f"HOPE-{now.strftime('%Y')}-{secrets.token_hex(4).upper()}"
+    return f"HOPE-{now.astimezone(BJ_TZ).year}-{secrets.token_hex(4).upper()}"
 
 
 def _gen_verify_code() -> str:
@@ -106,15 +119,18 @@ def list_sent_seats(
             gift = conn.execute(
                 """
                 SELECT id, recipient_label, recipient_user_id, active_card_token,
-                       active_card_expires_at, sealed_at, bound_at
+                       active_card_expires_at, sealed_at, bound_at, body_encrypted = '' AS withdrawn
                 FROM gifted_wishes
                 WHERE seat_id = %s
                 """,
                 (seat_id,),
             ).fetchone()
 
+            if gift is not None and gift["withdrawn"]:
+                usage_label = "礼物内容已删除"
+
             pending_claims: list[dict[str, Any]] = []
-            if gift is not None and gift["recipient_user_id"] is None:
+            if gift is not None and not gift["withdrawn"] and gift["recipient_user_id"] is None:
                 claim_rows = conn.execute(
                     """
                     SELECT id, applicant_display_name, status, expires_at, created_at
@@ -170,7 +186,7 @@ def list_sent_seats(
                             ),
                             "pending_claims": pending_claims,
                         }
-                        if gift is not None
+                        if gift is not None and not gift["withdrawn"]
                         else None
                     ),
                 }
@@ -208,6 +224,7 @@ def create_self_write_invite(
     attached_note_body = attached_note_body.strip()[:1000]
 
     with pg.transaction("api") as conn:
+        _acquire_user_privacy_barrier(conn, buyer_user_id)
         # Lock order: seats -> seat_invites
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
         if seat is None:
@@ -593,6 +610,7 @@ def seal_gifted_wish(
         raise HTTPException(400, "代写愿望不能为空且不超过 1000 字")
 
     with pg.transaction("api") as conn:
+        _acquire_user_privacy_barrier(conn, buyer_user_id)
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
         if seat is None:
             raise HTTPException(404, "席位不存在")
@@ -701,6 +719,9 @@ def reissue_gift_card(
         if gift["recipient_user_id"] is not None:
             raise HTTPException(409, "该礼物已完成收件人绑定，无需重发")
 
+        if not gift["body_encrypted"]:
+            raise HTTPException(410, "该礼物内容已删除，不可重发")
+
         new_token = "gft_" + secrets.token_urlsafe(20)
         new_exp = now + timedelta(days=7)
         conn.execute(
@@ -762,6 +783,7 @@ def apply_for_gift_claim(
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
+        _serialize_submission(conn, "gift_claim", applicant_user_id)
         g_meta = conn.execute("SELECT id, seat_id FROM gifted_wishes WHERE active_card_token = %s", (card_token.strip(),)).fetchone()
         if g_meta is None:
             raise HTTPException(404, "礼物卡不存在或已失效，请联系赠送人重发")
@@ -787,34 +809,35 @@ def apply_for_gift_claim(
         if existing is not None:
             raise HTTPException(409, "你在本单中已占有一份愿望名额，每人每单只能占一份")
 
-        verify_code = _gen_verify_code()
-        expires_at = now + timedelta(hours=24)
-        req = conn.execute(
-            """
-            INSERT INTO gift_claim_requests (
-                gifted_wish_id, card_token, applicant_user_id, applicant_display_name,
-                verify_code, status, expires_at, created_at, updated_at
-            )
-            VALUES (%s, %s, %s, %s, %s, 'PENDING', %s, %s, %s)
-            RETURNING id
-            """,
-            (
-                gift["id"],
-                card_token.strip(),
-                applicant_user_id,
-                applicant_display_name.strip()[:40] or "收件人",
-                verify_code,
-                expires_at,
-                now,
-                now,
-            ),
-        ).fetchone()
+        token = card_token.strip()
+        req = conn.execute("""SELECT id, verify_code, expires_at FROM gift_claim_requests
+            WHERE gifted_wish_id=%s AND card_token=%s AND applicant_user_id=%s
+              AND status='PENDING' AND expires_at>%s ORDER BY id LIMIT 1""",
+            (gift["id"], token, applicant_user_id, now)).fetchone()
+        if req is None:
+            since = now - timedelta(hours=24)
+            recent = conn.execute("""SELECT
+                (SELECT count(*) FROM gift_claim_requests WHERE applicant_user_id=%s AND created_at>%s) AS by_user,
+                (SELECT count(*) FROM gift_claim_requests WHERE gifted_wish_id=%s AND created_at>%s) AS by_gift""",
+                (applicant_user_id, since, gift["id"], since)).fetchone()
+            if recent["by_user"] >= 10 or recent["by_gift"] >= 20:
+                raise HTTPException(429, "今天的礼物认领申请较多，请稍后再试")
+            expires_at = min(now + timedelta(hours=24), gift["active_card_expires_at"] or now + timedelta(hours=24))
+            req = conn.execute("""
+                INSERT INTO gift_claim_requests (
+                    gifted_wish_id, card_token, applicant_user_id, applicant_display_name,
+                    verify_code, status, expires_at, created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, 'PENDING', %s, %s, %s)
+                RETURNING id, verify_code, expires_at
+                """, (gift["id"], token, applicant_user_id, applicant_display_name.strip()[:40] or "收件人",
+                      _gen_verify_code(), expires_at, now, now)).fetchone()
         assert req is not None
         return {
             "claim_request_id": int(req["id"]),
             "gift_id": int(gift["id"]),
-            "verify_code": verify_code,
-            "expires_at": expires_at.isoformat(),
+            "verify_code": req["verify_code"],
+            "expires_at": req["expires_at"].isoformat(),
             "notice": "请将此 6 位核对短码告诉赠送人，赠送人确认后即完成绑定。",
         }
 
@@ -1325,6 +1348,7 @@ def respond_to_shared_sentence(
         raise HTTPException(400, "回应内容不能为空且不超过 500 字")
 
     with pg.transaction("api") as conn:
+        _acquire_user_privacy_barrier(conn, responder_user_id)
         ss_meta = conn.execute("SELECT seat_id FROM shared_sentences WHERE id = %s", (shared_sentence_id,)).fetchone()
         if ss_meta is None:
             raise HTTPException(404, "分享记录不存在")
@@ -1595,8 +1619,9 @@ def submit_free_blessing(
 
     now = clock.now_utc()
     with pg.transaction("api") as conn:
+        _serialize_submission(conn, "blessing", author_user_id)
         sw = conn.execute(
-            "SELECT * FROM sealed_wishes WHERE blessing_card_token = %s",
+            "SELECT * FROM sealed_wishes WHERE blessing_card_token = %s FOR NO KEY UPDATE",
             (blessing_card_token.strip(),),
         ).fetchone()
         if sw is None or sw["deleted_by_owner"]:
@@ -1605,6 +1630,19 @@ def submit_free_blessing(
             raise HTTPException(403, "开封日零点已到，已停止收集新的免费祝福")
         if int(sw["owner_user_id"]) == int(author_user_id):
             raise HTTPException(400, "请把祝福卡发给朋友为你写祝福")
+
+        previous = conn.execute("""SELECT id FROM free_blessings
+            WHERE sealed_wish_id=%s AND author_user_id=%s ORDER BY id LIMIT 1""",
+            (sw["id"], author_user_id)).fetchone()
+        if previous:
+            return {"blessing_id": int(previous["id"]), "unlock_date": sw["unlock_date"].isoformat(), "status": "SEALED"}
+        since = now - timedelta(hours=24)
+        recent = conn.execute("""SELECT
+            (SELECT count(*) FROM free_blessings WHERE author_user_id=%s AND created_at>%s) AS by_user,
+            (SELECT count(*) FROM free_blessings WHERE sealed_wish_id=%s AND created_at>%s) AS by_wish""",
+            (author_user_id, since, sw["id"], since)).fetchone()
+        if recent["by_user"] >= 20 or recent["by_wish"] >= 50:
+            raise HTTPException(429, "今天的祝福提交较多，请稍后再试")
 
         enc = cipher.encrypt_text(body, aad=f"free_blessings:{sw['id']}:{author_user_id}:body")
         row = conn.execute(
@@ -1987,6 +2025,7 @@ def open_experience_items(
             """
             SELECT * FROM gifted_wishes
             WHERE experience_id = %s AND (author_user_id = %s OR recipient_user_id = %s)
+              AND body_encrypted <> ''
             ORDER BY sealed_at ASC
             """,
             (experience_id, user_id, user_id),
@@ -2225,23 +2264,30 @@ def submit_content_report(
     target_id: int,
     reason: str,
 ) -> dict[str, Any]:
-    if target_type not in REPORT_TARGET_TYPES:
-        raise HTTPException(400, "举报类型无效")
+    if target_type not in REPORT_TARGETS:
+        raise HTTPException(400, "举报类型无效，请通过客服反馈其他问题")
     reason = reason.strip()[:500]
     if not reason:
         raise HTTPException(400, "请填写举报原因")
     now = clock.now_utc()
+    table, recipient, visible = REPORT_TARGETS[target_type]  # fixed SQL above, never request text
     with pg.transaction("api") as conn:
-        if target_type == "FREE_BLESSING":
-            target = conn.execute("""SELECT b.id FROM free_blessings b JOIN experiences e ON e.id=b.experience_id
-                WHERE b.id=%s AND b.recipient_user_id=%s AND e.unlock_date<=%s""",
-                (target_id,reporter_user_id,now.astimezone(BJ_TZ).date())).fetchone()
-            if target is None:
-                raise HTTPException(404,"找不到可举报的祝福")
-            existing = conn.execute("""SELECT id,status FROM content_reports WHERE reporter_user_id=%s
-                AND target_type=%s AND target_id=%s ORDER BY id LIMIT 1""",(reporter_user_id,target_type,target_id)).fetchone()
-            if existing:
-                return {"report_id":int(existing["id"]),"status":existing["status"]}
+        _serialize_submission(conn, "report", reporter_user_id)
+        target = conn.execute(f"""SELECT r.id FROM {table} r JOIN experiences e ON e.id=r.experience_id
+            WHERE r.id=%s AND {recipient}=%s AND e.unlock_date<=%s AND {visible}""",
+            (target_id, reporter_user_id, now.astimezone(BJ_TZ).date())).fetchone()
+        if target is None:
+            raise HTTPException(404, "找不到可举报的内容")
+        existing = conn.execute("""SELECT id,status FROM content_reports WHERE reporter_user_id=%s
+            AND target_type=%s AND target_id=%s ORDER BY id LIMIT 1""",
+            (reporter_user_id, target_type, target_id)).fetchone()
+        if existing:
+            return {"report_id": int(existing["id"]), "status": existing["status"]}
+        recent = conn.execute("""SELECT count(*) AS n FROM content_reports
+            WHERE reporter_user_id=%s AND created_at>%s""",
+            (reporter_user_id, now - timedelta(hours=24))).fetchone()
+        if recent["n"] >= 10:
+            raise HTTPException(429, "今天的举报提交较多，请稍后再试")
         row = conn.execute(
             """
             INSERT INTO content_reports (reporter_user_id, target_type, target_id, reason, status, created_at, updated_at)
@@ -2278,7 +2324,33 @@ def delete_own_private_content_in_tx(conn: Any, *, now: datetime, user_id: int, 
     """Reuse identical deletion semantics for confirmed receipts on disconnected recovery copies."""
     # Fix C06/C07: advisory user privacy barrier (serializes draft/seal/open/outcome with zero FK deadlock!)
     _acquire_user_privacy_barrier(conn, user_id)
-    conn.execute("SELECT id FROM seats WHERE holder_user_id = %s ORDER BY id ASC FOR UPDATE", (user_id,))
+    # Use the same seat-first order as note/gift claim and sharing. A concurrent
+    # claim either binds before the deletion (recipient keeps that copy) or sees
+    # the withdrawn private material; it cannot bind a half-erased gift or note.
+    conn.execute("""SELECT s.id FROM seats s JOIN experiences e ON e.id=s.experience_id
+        WHERE s.holder_user_id=%s OR e.buyer_user_id=%s ORDER BY s.id FOR UPDATE OF s""", (user_id, user_id))
+    conn.execute("""UPDATE seats s SET buyer_private_memo_encrypted='',updated_at=%s
+        FROM experiences e WHERE e.id=s.experience_id AND e.buyer_user_id=%s
+          AND s.buyer_private_memo_encrypted<>''""", (now, user_id))
+    notes = conn.execute("""UPDATE sealed_notes SET status='UNDELIVERED_VOID',
+        void_reason='OWNER_DELETED', body_encrypted='', sender_display_name='', updated_at=%s
+        WHERE sender_user_id=%s AND status='PENDING_CLAIM'""", (now, user_id))
+    gifts = conn.execute("""UPDATE gifted_wishes SET body_encrypted='', author_display_name='',
+        recipient_label='', active_card_token=NULL, active_card_expires_at=NULL, updated_at=%s
+        WHERE author_user_id=%s AND recipient_user_id IS NULL AND body_encrypted<>'' RETURNING id""",
+        (now, user_id)).fetchall()
+    if gifts:
+        conn.execute("""UPDATE gift_claim_requests SET status='INVALIDATED', card_token='', verify_code='', updated_at=%s
+            WHERE gifted_wish_id=ANY(%s) AND status='PENDING'""", (now, [g["id"] for g in gifts]))
+    shares = conn.execute("""UPDATE shared_sentences SET status='INVALIDATED',
+        invalidated_reason='OWNER_DELETED', sentence_encrypted='', updated_at=%s
+        WHERE author_user_id=%s AND status IN ('ACTIVE','INVALIDATED') AND sentence_encrypted<>''
+        RETURNING id""", (now, user_id)).fetchall()
+    if shares:
+        conn.execute("""UPDATE shared_responses SET status='INVALIDATED', updated_at=%s
+            WHERE shared_sentence_id=ANY(%s) AND status='ACTIVE'""", (now, [s["id"] for s in shares]))
+    conn.execute("""UPDATE shared_responses SET status='INVALIDATED', body_encrypted='',updated_at=%s
+        WHERE responder_user_id=%s AND status IN ('ACTIVE','INVALIDATED') AND body_encrypted<>''""", (now, user_id))
 
     draft_rows = conn.execute(
         "SELECT id, seat_id FROM wish_drafts WHERE owner_user_id = %s FOR UPDATE",
@@ -2333,7 +2405,8 @@ def delete_own_private_content_in_tx(conn: Any, *, now: datetime, user_id: int, 
         """,
         (now, now, now, user_id),
     )
-    summary = {"deleted_sealed_wishes": sw_cur.rowcount, "purged_drafts": len(draft_rows)}
+    summary = {"deleted_sealed_wishes": sw_cur.rowcount, "purged_drafts": len(draft_rows),
+               "withdrawn_notes": notes.rowcount, "withdrawn_gifts": len(gifts), "withdrawn_shares": len(shares)}
     conn.execute(
         """
         INSERT INTO deletion_requests (

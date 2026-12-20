@@ -140,7 +140,7 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
              AND delivered_at IS NOT NULL) AS enabled FROM promo_codes
              WHERE distributor_id=%s ORDER BY id DESC""", (now,dist["id"])).fetchall()
         p = {"asof":now,"vendor":dist["id"],"from":start,"to":end,"limit":limit,"offset":offset}
-        cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND source='DIRECT_SCAN' AND paid_verified AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
+        cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND paid_verified AND vendor_attributable AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
         stats = conn.execute(cte+""" SELECT count(*) AS eligible_orders,
             COALESCE(sum(expected_fen),0) AS expected_fen,
             COALESCE(sum(expected_fen) FILTER (WHERE payout='SETTLED'),0) AS settled_commission_fen,
@@ -349,6 +349,9 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
 
 def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
+    from .reporting import ORDER_CONFIRMED_CASH, ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
+
+    asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
         codes = conn.execute("""SELECT count(*) AS generated,
             count(*) FILTER (WHERE p.delivered_at IS NOT NULL) AS delivered,
@@ -358,31 +361,16 @@ def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, 
             count(*) FILTER (WHERE p.status='BOUND') AS active_bound,
             count(*) FILTER (WHERE p.status='UNBOUND') AS unbound,
             count(*) FILTER (WHERE p.status='DISABLED') AS disabled FROM promo_codes p
-              LEFT JOIN distributors d ON d.id=p.distributor_id""",((clock or Clock()).now_utc(),)).fetchone()
-        converted = conn.execute("""SELECT count(*) AS n FROM promo_entitlements e
-            JOIN orders o ON o.id=e.consumed_order_id WHERE o.pay_status IN ('PAID','REFUNDED')
-            AND o.profit_sharing_enabled""").fetchone()["n"]
-        scans = int(conn.execute("SELECT COUNT(*) AS c FROM promo_entitlements").fetchone()["c"])
-        paid = int(conn.execute("SELECT COUNT(*) AS c FROM orders WHERE pay_status IN ('PAID', 'REFUNDED')").fetchone()["c"])
-        buyer_sealed = int(
-            conn.execute(
-                """
-                SELECT COUNT(*) AS c FROM sealed_wishes sw
-                JOIN seats s ON s.id = sw.seat_id
-                WHERE s.role = 'BUYER'
-                """
-            ).fetchone()["c"]
-        )
-        companion_sealed = int(
-            conn.execute(
-                """
-                SELECT COUNT(*) AS c FROM sealed_wishes sw
-                JOIN seats s ON s.id = sw.seat_id
-                WHERE s.role = 'COMPANION'
-                """
-            ).fetchone()["c"]
-        )
-        opened = int(conn.execute("SELECT COUNT(*) AS c FROM wish_openings").fetchone()["c"])
+              LEFT JOIN distributors d ON d.id=p.distributor_id""",(asof,)).fetchone()
+        converted = conn.execute(f"""SELECT count(*) AS n FROM promo_entitlements e
+            JOIN orders o ON o.id=e.consumed_order_id
+            WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]
+        scans = int(conn.execute("""SELECT COUNT(*) AS c FROM promo_entitlements
+            WHERE buyer_openid<>distributor_openid AND created_at<=%s""", (asof,)).fetchone()["c"])
+        paid = int(conn.execute(f"""SELECT COUNT(*) AS c FROM orders o
+            WHERE {ORDER_CONFIRMED_CASH} AND o.paid_at<=%s
+            AND COALESCE(o.first_confirmed_at,o.paid_at)<=%s""", (asof,asof)).fetchone()["c"])
+        usage = project_usage_for_connection(conn, asof) or {}
         split_backlog = int(
             conn.execute("SELECT COUNT(*) AS c FROM profit_sharing_intents WHERE status IN ('PENDING', 'PROCESSING')").fetchone()["c"]
         )
@@ -400,18 +388,15 @@ def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, 
             """
         ).fetchone()
         assert ai_cost is not None
-        cohort = conn.execute("SELECT count(DISTINCT buyer_user_id) AS n FROM experiences").fetchone()["n"]
-        def disclose(n):
-            return n if cohort >= 10 and n >= 10 else None
         return {
             "funnel": {
                 "promo_scans": scans, "qualified_scan_paid_orders": int(converted),
                 "qualified_conversion_rate": round(converted / scans, 4) if scans else None,
                 "promo_codes": dict(codes),
                 "paid_orders": paid,
-                "buyer_sealed": disclose(buyer_sealed),
-                "companion_sealed": disclose(companion_sealed),
-                "opened_wishes": disclose(opened),
+                "buyer_sealed": usage.get("buyer_sealed"),
+                "companion_sealed": usage.get("invited_sealed"),
+                "opened_wishes": usage.get("opened"),
             },
             "ops": {
                 "split_backlog": split_backlog,
@@ -436,7 +421,7 @@ def get_cash_flow(pg: PgDatabase, *, clock: Clock, day: date | None = None,
                 o.out_trade_no, o.transaction_id AS external_id, o.paid_at AS event_at,
                 o.amount_fen AS amount_fen, o.payer_total_fen AS customer_amount_fen
             FROM orders o
-            WHERE (o.pay_status IN ('PAID','REFUNDED') OR (
+            WHERE (o.channel_payment_verified OR o.pay_status IN ('PAID','REFUNDED') OR (
                 o.pay_status='ANOMALY_REVIEW' AND EXISTS(SELECT 1 FROM experiences e
                 WHERE e.order_id=o.id AND e.paid_at=o.paid_at)))
                 AND NULLIF(o.transaction_id,'') IS NOT NULL

@@ -161,14 +161,19 @@ def test_headers_via_live_shaped_asgi_without_real_clients(shape, monkeypatch):
             response = client.get(url)
             policy = response.headers["Content-Security-Policy"]
             assert response.status_code == code
+            assert response.headers["Strict-Transport-Security"] == "max-age=31536000"
             assert "connect-src 'self'" in policy and "frame-ancestors 'none'" in policy
             assert "unsafe-" not in policy and "*" not in policy
             assert response.headers["Referrer-Policy"] == "no-referrer"
             assert (WECHAT_SDK in policy) == url.startswith("/h5/app?")
             if url.startswith("/h5/app?"):
-                assert f'src="{WECHAT_SDK}"' in response.text
+                assert f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">' in response.text
+                assert f'src="{WECHAT_SDK}"' not in response.text
             else:
                 assert "https://" not in policy
+
+    with TestClient(app, base_url="http://localhost") as client:
+        assert "Strict-Transport-Security" not in client.get("/h5/app").headers
 
 
 def test_image_command_and_default_logging_contract():
@@ -226,3 +231,27 @@ def test_runtime_kimi_destination_and_redirect_are_confined(shape, monkeypatch):
     with pytest.raises(AIProviderError):
         KimiAIGuideProvider(cfg)._call_chat([])
     assert seen == [KIMI_CN_BASE + "/chat/completions"]
+
+
+def test_release_and_staging_import_without_legacy_sqlite_image_modules(tmp_path):
+    """Model the explicit COPY app exclusions without requiring Docker or credentials."""
+    from shutil import copytree
+
+    legacy = {"main.py", "db.py", "split_worker.py", "h5.py", "h5.html", "h5.js", "admin_ui.html"}
+    ignored = {line.strip() for line in (BACKEND / ".dockerignore").read_text().splitlines()}
+    assert {f"app/{name}" for name in legacy} <= ignored
+
+    def omit(directory, names):
+        cache = {"__pycache__"}
+        return cache | (legacy if Path(directory) == BACKEND / "app" else set())
+
+    copytree(BACKEND / "app", tmp_path / "app", ignore=omit)
+    program = """
+from importlib.util import find_spec
+from app import config, qr_gen, wechat_auth, wechat_bill_download, wechat_pay
+from app.hope import release, router, staging, worker
+assert all(find_spec('app.' + name) is None for name in ('main', 'db', 'h5', 'split_worker'))
+assert 'api' in release.COMMANDS and callable(router.create_hope_app)
+"""
+    subprocess.run([sys.executable, "-B", "-c", program], cwd=tmp_path,
+                   env={"HOPE_SKIP_DOTENV": "1"}, capture_output=True, text=True, check=True, timeout=10)

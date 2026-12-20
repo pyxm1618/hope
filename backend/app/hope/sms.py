@@ -23,6 +23,9 @@ CN_PHONE_RE = re.compile(r"^1[3-9][0-9]{9}$", re.ASCII)
 MAX_VERIFY_ATTEMPTS = 5
 MAX_SMS_SEND_ATTEMPTS = 3
 MAX_SMS_QUERY_ATTEMPTS = 5
+SMS_CLAIM_LEASE = timedelta(seconds=15)
+SMS_PROVIDER_LEASE = timedelta(seconds=90)
+SMS_UNCONFIRMED_RETENTION = timedelta(hours=24)
 
 
 @dataclass
@@ -428,20 +431,34 @@ class SmsReminderService:
                     ON CONFLICT (experience_id, user_id, purpose, unlock_date) DO UPDATE
                     SET phone_hash = EXCLUDED.phone_hash,
                         phone_encrypted = EXCLUDED.phone_encrypted,
-                        status = CASE WHEN sms_subscriptions.status = 'SENT' THEN 'SENT' ELSE 'ACTIVE' END,
+                        status = 'ACTIVE',
                         version = sms_subscriptions.version + 1,
                         attempts = 0,
                         query_attempts = 0,
                         provider_msg_id = '',
+                        client_msg_ref = '',
+                        send_started_at = NULL,
+                        lease_until = NULL,
                         next_attempt_at = NULL,
                         consented_at = EXCLUDED.consented_at,
                         cancelled_at = NULL,
                         phone_purged_at = NULL,
                         updated_at = EXCLUDED.updated_at
+                    WHERE sms_subscriptions.status NOT IN ('SENT', 'SENDING', 'UNKNOWN_PENDING_QUERY')
+                      AND NOT (sms_subscriptions.status = 'CANCELLED' AND sms_subscriptions.send_started_at IS NOT NULL)
                     RETURNING id, status, unlock_date
                     """,
                     (experience_id, user_id, exp["unlock_date"], phone_hash, phone_enc, now, now, now),
                 ).fetchone()
+                if sub is None:
+                    # Never replace a reminder that may already have been submitted.
+                    sub = conn.execute(
+                        """
+                        SELECT id, status, unlock_date FROM sms_subscriptions
+                        WHERE experience_id = %s AND user_id = %s AND purpose = 'UNLOCK_REMINDER' AND unlock_date = %s
+                        """,
+                        (experience_id, user_id, exp["unlock_date"]),
+                    ).fetchone()
                 assert sub is not None
                 result_data = {
                     "subscription_id": int(sub["id"]),
@@ -475,193 +492,196 @@ class SmsReminderService:
             )
             return {"cancelled": cur.rowcount > 0, "phone_purged": True}
 
-    def dispatch_due_reminders(self, *, worker_id: str = "sms-worker-1", limit: int = 20) -> list[dict[str, Any]]:
-        """
-        Fix B10 & B12:
-        1) Short TX atomically claims due rows via FOR UPDATE SKIP LOCKED AND sets status='SENDING',
-           lease_owner, lease_until, lease_version BEFORE releasing lock!
-        2) Rows claimed from UNKNOWN_PENDING_QUERY (or expired SENDING with provider_msg_id) ONLY query
-           delivery status — NEVER resend!
-        3) Final writeback checks `WHERE id = %s AND lease_version = %s AND version = %s AND status = 'SENDING'`
-           so concurrent cancel/phone update is NEVER overwritten!
-        """
-        today_bj = self.clock.today_bj()
+    def _claim_due_reminder(self, worker_id: str, seen: list[int]) -> dict[str, Any] | None:
         now = self.clock.now_utc()
-        lease_until = now + timedelta(seconds=60)
-        home_url = f"{self.cfg.public_base_url.rstrip('/')}/h5"
-
-        claimed: list[dict[str, Any]] = []
         with self.pg.transaction("worker") as conn:
-            rows = conn.execute(
+            row = conn.execute(
                 """
                 SELECT * FROM sms_subscriptions
-                WHERE unlock_date <= %s
+                WHERE unlock_date <= %s AND NOT (id = ANY(%s::bigint[]))
                   AND (
                       (status IN ('ACTIVE', 'UNKNOWN_PENDING_QUERY') AND (next_attempt_at IS NULL OR next_attempt_at <= %s))
-                      OR (status = 'SENDING' AND lease_until IS NOT NULL AND lease_until <= %s)
+                      OR (status = 'SENDING' AND lease_until <= %s)
                   )
                 ORDER BY unlock_date ASC, id ASC
                 FOR UPDATE SKIP LOCKED
-                LIMIT %s
+                LIMIT 1
                 """,
-                (today_bj, now, now, limit),
-            ).fetchall()
-
-            for r in rows:
-                if not r["phone_encrypted"] or not _user_has_unlockable_content(conn, int(r["experience_id"]), int(r["user_id"])):
-                    conn.execute(
-                        """
-                        UPDATE sms_subscriptions
-                        SET status = 'PURGED', phone_encrypted = '', lease_until = NULL,
-                            phone_purged_at = %s, last_error = 'NO_UNLOCKABLE_CONTENT', updated_at = %s
-                        WHERE id = %s
-                        """,
-                        (now, now, r["id"]),
-                    )
-                    continue
-
-                # Fix C08: ANY expired SENDING lease MUST be treated as query_only EVEN IF provider_msg_id is empty!
-                # (Never resend after a crash between external send and saving provider_msg_id!)
-                is_query_only = bool(r["status"] in ("UNKNOWN_PENDING_QUERY", "SENDING"))
-                client_ref = str(r["client_msg_ref"] or "").strip()
-                if not is_query_only and not client_ref:
-                    client_ref = f"sms_{r['id']}_{secrets.token_hex(6)}"
-                new_lease_v = int(r["lease_version"]) + 1
+                (now.astimezone(BJ_TZ).date(), seen, now, now),
+            ).fetchone()
+            if row is None:
+                return None
+            sub = dict(row)
+            if not sub["phone_encrypted"] or not _user_has_unlockable_content(conn, sub["experience_id"], sub["user_id"]):
                 conn.execute(
                     """
-                    UPDATE sms_subscriptions
-                    SET status = 'SENDING',
-                        client_msg_ref = %s,
-                        lease_owner = %s,
-                        lease_until = %s,
-                        lease_version = %s,
-                        updated_at = %s
-                    WHERE id = %s AND lease_version = %s
+                    UPDATE sms_subscriptions SET status = 'PURGED', phone_encrypted = '', lease_until = NULL,
+                        phone_purged_at = %s, last_error = 'NO_UNLOCKABLE_CONTENT', updated_at = %s
+                    WHERE id = %s
                     """,
-                    (client_ref, worker_id, lease_until, new_lease_v, now, r["id"], r["lease_version"]),
+                    (now, now, sub["id"]),
                 )
-                snap = dict(r)
-                snap["client_msg_ref"] = client_ref
-                snap["lease_version"] = new_lease_v
-                snap["query_only"] = is_query_only
-                claimed.append(snap)
+                sub["purged"] = True
+                return sub
 
-        results: list[dict[str, Any]] = []
-        for sub in claimed:
-            sub_id = int(sub["id"])
-            lease_v = int(sub["lease_version"])
-            consent_v = int(sub["version"])
-            phone = self.cipher.decrypt_text(
-                sub["phone_encrypted"],
-                aad=f"sms_subscriptions:{sub['experience_id']}:{sub['user_id']}:phone",
+            # Claim one at a time. An expired claim that never crossed the dispatch boundary can be reclaimed.
+            sub["query_only"] = sub["status"] == "UNKNOWN_PENDING_QUERY" or sub["send_started_at"] is not None or bool(sub["provider_msg_id"])
+            sub["lease_version"] += 1
+            sub["client_msg_ref"] = sub["client_msg_ref"] or f"sms_{sub['id']}_{secrets.token_hex(6)}"
+            conn.execute(
+                """
+                UPDATE sms_subscriptions
+                SET status = 'SENDING', lease_owner = %s, lease_until = %s,
+                    lease_version = %s, client_msg_ref = %s, updated_at = %s
+                WHERE id = %s
+                """,
+                (worker_id, now + SMS_CLAIM_LEASE, sub["lease_version"], sub["client_msg_ref"], now, sub["id"]),
             )
+            return sub
 
-            if sub["query_only"]:
-                # STRICTLY QUERY-ONLY: NEVER resend on UNKNOWN or crashed SENDING!
-                now2 = self.clock.now_utc()
-                if not sub["provider_msg_id"]:
-                    # Crashed before provider_msg_id was persisted -> cannot safely resend without risking duplicate!
-                    self._guarded_update(
-                        sub_id, lease_v, consent_v,
-                        status="FAILED_FINAL",
-                        msg_id="",
-                        error="SENDING_CRASH_UNKNOWN_NO_RESEND",
-                        purge_phone=True,
-                        now=now2,
+    def _begin_reminder_io(self, sub: dict[str, Any], worker_id: str, *, sending: bool) -> bool:
+        """Check consent, content and an unexpired lease on the exact row right before external I/O."""
+        with self.pg.transaction("worker") as conn:
+            fresh = conn.execute("SELECT * FROM sms_subscriptions WHERE id = %s FOR UPDATE", (sub["id"],)).fetchone()
+            now = self.clock.now_utc()
+            if (
+                fresh is None or fresh["status"] != "SENDING" or fresh["version"] != sub["version"]
+                or fresh["lease_version"] != sub["lease_version"] or fresh["lease_owner"] != worker_id
+                or fresh["lease_until"] is None or fresh["lease_until"] <= now
+                or not fresh["phone_encrypted"]
+                or (sending and (fresh["send_started_at"] is not None or fresh["provider_msg_id"]))
+                or not _user_has_unlockable_content(conn, sub["experience_id"], sub["user_id"])
+            ):
+                return False
+            conn.execute(
+                """
+                UPDATE sms_subscriptions SET lease_until = %s,
+                    send_started_at = CASE WHEN %s THEN %s ELSE send_started_at END, updated_at = %s
+                WHERE id = %s
+                """,
+                (now + SMS_PROVIDER_LEASE, sending, now, now, sub["id"]),
+            )
+            # The committed marker is the boundary: a later recovery must not send twice.
+            return True
+
+    def dispatch_due_reminders(self, *, worker_id: str = "sms-worker-1", limit: int = 20) -> list[dict[str, Any]]:
+        home_url = f"{self.cfg.public_base_url.rstrip('/')}/h5"
+        seen: list[int] = []
+        results: list[dict[str, Any]] = []
+        for _ in range(max(0, limit)):
+            sub = self._claim_due_reminder(worker_id, seen)
+            if sub is None:
+                break
+            sub_id = sub["id"]
+            seen.append(sub_id)
+            if sub.get("purged"):
+                continue
+            lease_v = sub["lease_version"]
+            consent_v = sub["version"]
+            msg_id = sub["provider_msg_id"]
+            query_only = sub["query_only"]
+
+            def finish(label: str, **changes: Any) -> bool:
+                changed = self._guarded_update(sub_id, lease_v, consent_v, now=self.clock.now_utc(), **changes)
+                results.append({"subscription_id": sub_id, "status": label if changed else "ABORTED_CONSENT_OR_LEASE_CHANGED"})
+                return changed
+
+            if query_only and not msg_id:
+                with self.pg.transaction("worker") as conn:
+                    late = conn.execute(
+                        """
+                        SELECT status, provider_msg_id
+                        FROM sms_delivery_logs
+                        WHERE subscription_id = %s AND client_msg_ref = %s AND client_msg_ref <> ''
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (sub_id, sub["client_msg_ref"]),
+                    ).fetchone()
+                if late is not None and late["status"] == "SENT":
+                    finish("SENT_RECOVERED_FROM_RECEIPT", status="SENT", msg_id=late["provider_msg_id"], error="", purge_phone=True)
+                    continue
+                if late is not None and late["status"] == "FAILED":
+                    # A definite late result may be recorded, but don't restart an uncertain send.
+                    finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=late["provider_msg_id"], error="LATE_PROVIDER_REPORTED_FAIL", purge_phone=True)
+                    continue
+                if late is not None:
+                    msg_id = late["provider_msg_id"]
+            if query_only and not msg_id:
+                # Missing a provider ID is not a failed delivery. Leave time for review, keep the local
+                # correlation ref, and never resend automatically. Purge the number after the review window.
+                now = self.clock.now_utc()
+                review_until = (sub["send_started_at"] or now) + SMS_UNCONFIRMED_RETENTION
+                if now < review_until:
+                    finish(
+                        "UNKNOWN_PENDING_QUERY", status="UNKNOWN_PENDING_QUERY", msg_id="",
+                        error="SUBMISSION_UNCONFIRMED_NO_PROVIDER_ID",
+                        purge_phone=False, next_attempt_at=min(review_until, now + timedelta(minutes=5)),
                     )
+                elif finish(
+                    "FAILED_FINAL_CRASH_UNKNOWN", status="FAILED_FINAL", msg_id="",
+                    error="SUBMISSION_UNCONFIRMED_NO_RESEND", purge_phone=True,
+                ):
                     with self.pg.transaction("worker") as conn:
                         conn.execute(
                             """
                             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
                             VALUES ('WORKER', %s, 'SMS_CRASH_UNKNOWN_NO_RESEND', 'SMS_SUBSCRIPTION', %s, %s, %s)
                             """,
-                            (worker_id, str(sub_id), f"client_msg_ref={sub['client_msg_ref']}", now2),
+                            (worker_id, str(sub_id), f"client_msg_ref={sub['client_msg_ref']}", now),
                         )
-                    results.append({"subscription_id": sub_id, "status": "FAILED_FINAL_CRASH_UNKNOWN"})
-                    continue
-
-                queried = self.provider.query_delivery_status(provider_msg_id=sub["provider_msg_id"], phone=phone)
-                new_q_att = int(sub["query_attempts"]) + 1
-                if queried == "SENT":
-                    self._guarded_update(sub_id, lease_v, consent_v, status="SENT", msg_id=sub["provider_msg_id"], error="", purge_phone=True, now=now2)
-                    results.append({"subscription_id": sub_id, "status": "SENT_CONFIRMED_BY_QUERY"})
-                elif queried == "FAILED" or new_q_att >= MAX_SMS_QUERY_ATTEMPTS:
-                    err_code = "PROVIDER_REPORTED_FAIL" if queried == "FAILED" else "UNKNOWN_QUERY_BUDGET_EXHAUSTED"
-                    self._guarded_update(sub_id, lease_v, consent_v, status="FAILED_FINAL", msg_id=sub["provider_msg_id"], error=err_code, purge_phone=True, now=now2, query_attempts=new_q_att)
-                    results.append({"subscription_id": sub_id, "status": "FAILED_FINAL"})
-                else:
-                    self._guarded_update(
-                        sub_id, lease_v, consent_v,
-                        status="UNKNOWN_PENDING_QUERY",
-                        msg_id=sub["provider_msg_id"],
-                        error="UNKNOWN_QUERY_BACKOFF",
-                        purge_phone=False,
-                        now=now2,
-                        query_attempts=new_q_att,
-                        next_attempt_at=now2 + timedelta(seconds=30 * new_q_att),
-                    )
-                    results.append({"subscription_id": sub_id, "status": "UNKNOWN_PENDING_QUERY"})
                 continue
 
-            # Fix C08: Pre-send consent & lease re-check RIGHT BEFORE calling external SMS gateway!
-            with self.pg.transaction("worker") as conn:
-                fresh = conn.execute(
-                    "SELECT status, version, lease_version FROM sms_subscriptions WHERE id = %s",
-                    (sub_id,),
-                ).fetchone()
-                if (
-                    fresh is None
-                    or fresh["status"] != "SENDING"
-                    or int(fresh["version"]) != consent_v
-                    or int(fresh["lease_version"]) != lease_v
-                ):
-                    results.append({"subscription_id": sub_id, "status": "ABORTED_CONSENT_CHANGED"})
-                    continue
+            phone = self.cipher.decrypt_text(
+                sub["phone_encrypted"], aad=f"sms_subscriptions:{sub['experience_id']}:{sub['user_id']}:phone",
+            )
+            if not self._begin_reminder_io(sub, worker_id, sending=not query_only):
+                results.append({"subscription_id": sub_id, "status": "ABORTED_CONSENT_OR_LEASE_CHANGED"})
+                continue
 
-            # Fresh send path (ACTIVE -> SENDING)
+            if query_only:
+                queried = self.provider.query_delivery_status(provider_msg_id=msg_id, phone=phone)
+                new_q_att = sub["query_attempts"] + 1
+                if queried == "SENT":
+                    finish("SENT_CONFIRMED_BY_QUERY", status="SENT", msg_id=msg_id, error="", purge_phone=True)
+                elif queried == "FAILED" or new_q_att >= MAX_SMS_QUERY_ATTEMPTS:
+                    err_code = "PROVIDER_REPORTED_FAIL" if queried == "FAILED" else "UNKNOWN_QUERY_BUDGET_EXHAUSTED"
+                    finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=msg_id, error=err_code, purge_phone=True, query_attempts=new_q_att)
+                else:
+                    finish(
+                        "UNKNOWN_PENDING_QUERY", status="UNKNOWN_PENDING_QUERY", msg_id=msg_id,
+                        error="UNKNOWN_QUERY_BACKOFF", purge_phone=False, query_attempts=new_q_att,
+                        next_attempt_at=self.clock.now_utc() + timedelta(seconds=30 * new_q_att),
+                    )
+                continue
+
             res = self.provider.send_unlock_reminder(phone, sub["unlock_date"].isoformat(), home_url)
             now2 = self.clock.now_utc()
             with self.pg.transaction("worker") as conn:
                 conn.execute(
                     """
-                    INSERT INTO sms_delivery_logs (subscription_id, purpose, provider, provider_msg_id, status, response_body, created_at)
-                    VALUES (%s, 'UNLOCK_REMINDER', %s, %s, %s, %s, %s)
+                    INSERT INTO sms_delivery_logs (subscription_id, purpose, provider, provider_msg_id, status, response_body, created_at, client_msg_ref)
+                    VALUES (%s, 'UNLOCK_REMINDER', %s, %s, %s, %s, %s, %s)
                     """,
-                    (sub_id, self.provider.name, res.provider_msg_id, res.status, res.sanitized_meta[:500], now2),
+                    (sub_id, self.provider.name, res.provider_msg_id, res.status, res.sanitized_meta[:500], now2, sub["client_msg_ref"]),
                 )
 
-            new_attempts = int(sub["attempts"]) + 1
+            new_attempts = sub["attempts"] + 1
             if res.status == "SENT":
-                self._guarded_update(sub_id, lease_v, consent_v, status="SENT", msg_id=res.provider_msg_id, error="", purge_phone=True, now=now2, attempts=new_attempts)
-                results.append({"subscription_id": sub_id, "status": "SENT"})
-            elif res.status == "UNKNOWN":
-                self._guarded_update(
-                    sub_id, lease_v, consent_v,
-                    status="UNKNOWN_PENDING_QUERY",
-                    msg_id=res.provider_msg_id,
-                    error="UNKNOWN_STATUS_PENDING_QUERY",
-                    purge_phone=False,
-                    now=now2,
-                    attempts=new_attempts,
+                finish("SENT", status="SENT", msg_id=res.provider_msg_id, error="", purge_phone=True, attempts=new_attempts)
+            elif res.status != "FAILED":
+                finish(
+                    "UNKNOWN_PENDING_QUERY", status="UNKNOWN_PENDING_QUERY", msg_id=res.provider_msg_id,
+                    error="UNKNOWN_STATUS_PENDING_QUERY", purge_phone=False, attempts=new_attempts,
                     next_attempt_at=now2 + timedelta(seconds=30),
                 )
-                results.append({"subscription_id": sub_id, "status": "UNKNOWN_PENDING_QUERY"})
+            elif new_attempts >= MAX_SMS_SEND_ATTEMPTS:
+                finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=res.provider_msg_id,
+                       error=res.sanitized_meta[:300], purge_phone=True, attempts=new_attempts, clear_send_marker=True)
             else:
-                if new_attempts >= MAX_SMS_SEND_ATTEMPTS:
-                    self._guarded_update(sub_id, lease_v, consent_v, status="FAILED_FINAL", msg_id=res.provider_msg_id, error=res.sanitized_meta[:300], purge_phone=True, now=now2, attempts=new_attempts)
-                    results.append({"subscription_id": sub_id, "status": "FAILED_FINAL"})
-                else:
-                    self._guarded_update(
-                        sub_id, lease_v, consent_v,
-                        status="ACTIVE",
-                        msg_id="",
-                        error=res.sanitized_meta[:300],
-                        purge_phone=False,
-                        now=now2,
-                        attempts=new_attempts,
-                        next_attempt_at=now2 + timedelta(seconds=60 * new_attempts),
-                    )
-                    results.append({"subscription_id": sub_id, "status": "RETRY"})
+                finish(
+                    "RETRY", status="ACTIVE", msg_id="", error=res.sanitized_meta[:300], purge_phone=False,
+                    attempts=new_attempts, next_attempt_at=now2 + timedelta(seconds=60 * new_attempts), clear_send_marker=True,
+                )
         return results
 
     def _guarded_update(
@@ -678,6 +698,7 @@ class SmsReminderService:
         attempts: int | None = None,
         query_attempts: int | None = None,
         next_attempt_at: datetime | None = None,
+        clear_send_marker: bool = False,
     ) -> bool:
         with self.pg.transaction("worker") as conn:
             cur = conn.execute(
@@ -690,6 +711,8 @@ class SmsReminderService:
                     query_attempts = COALESCE(%s, query_attempts),
                     next_attempt_at = %s,
                     lease_until = NULL,
+                    send_started_at = CASE WHEN %s THEN NULL ELSE send_started_at END,
+                    client_msg_ref = CASE WHEN %s = 'ACTIVE' THEN '' ELSE client_msg_ref END,
                     sent_at = CASE WHEN %s = 'SENT' THEN %s ELSE sent_at END,
                     phone_encrypted = CASE WHEN %s THEN '' ELSE phone_encrypted END,
                     phone_purged_at = CASE WHEN %s THEN %s ELSE phone_purged_at END,
@@ -706,6 +729,8 @@ class SmsReminderService:
                     attempts,
                     query_attempts,
                     next_attempt_at,
+                    clear_send_marker,
+                    status,
                     status,
                     now,
                     purge_phone,

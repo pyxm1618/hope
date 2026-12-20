@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -45,7 +45,7 @@ from .auth import (
     validate_return_path,
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
-from .clock import Clock
+from .clock import Clock, is_unlocked
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
     apply_for_gift_claim,
@@ -249,7 +249,33 @@ class DisablePromoReq(BaseModel):
 
 
 class JssdkReq(BaseModel):
-    page_url: str
+    page_url: str = Field(min_length=1, max_length=2048)
+
+
+def _public_share_page_url(value: str, public_base: str) -> str:
+    """Validate share scope without normalizing the URL sent to WeChat."""
+    try:
+        if "#" in value or "\\" in value or any(ord(ch) <= 32 or ord(ch) == 127 for ch in value):
+            raise ValueError
+        page, configured = urlsplit(value), urlsplit(public_base)
+        def origin(parts):
+            if (parts.scheme not in {"http", "https"} or not parts.hostname
+                    or parts.username is not None or parts.password is not None):
+                raise ValueError
+            port = parts.port
+            if port == 0:
+                raise ValueError
+            return parts.scheme, parts.hostname, port if port is not None else (443 if parts.scheme == "https" else 80)
+
+        if origin(page) != origin(configured) or page.path != "/h5/app":
+            raise ValueError
+        if page.query and parse_qsl(page.query, keep_blank_values=True, strict_parsing=True, max_num_fields=2) not in (
+            [("view", "home")], [("view", "checkout")],
+        ):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "只可为本站公开入口生成微信分享配置") from None
+    return value
 
 
 def _json_no_store(data: Any, status_code: int = 200) -> JSONResponse:
@@ -327,6 +353,12 @@ def create_hope_app(
     def _require_admin(request: Request) -> dict[str, Any]:
         return admin_sessions.require(request)
 
+    def _strict_transport(request: Request) -> dict[str, str]:
+        # release.py only trusts proxy headers from the designated loopback TLS proxy.
+        # Use the ASGI scheme; do not read untrusted forwarded headers here.
+        return ({"Strict-Transport-Security": "max-age=31536000"}
+                if not cfg.mock_mode and request.url.scheme == "https" else {})
+
     @app.middleware("http")
     async def protect_http(request: Request, call_next):
         started = time.monotonic()
@@ -341,6 +373,7 @@ def create_hope_app(
             response.headers["Content-Security-Policy"] = browser_policy(sdk=sdk)
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers.update(_strict_transport(request))
         if not cfg.mock_mode:
             request_finished(path, response.status_code, started)
         return response
@@ -349,7 +382,8 @@ def create_hope_app(
     async def internal_error(_request: Request, _error: Exception):
         # Starlette's outer error handler bypasses response middleware.
         return JSONResponse({"detail": "服务暂时不可用"}, status_code=500,
-                            headers={**SECURITY_HEADERS, "Content-Security-Policy": browser_policy(sdk=False)})
+                            headers={**SECURITY_HEADERS, **_strict_transport(_request),
+                                     "Content-Security-Policy": browser_policy(sdk=False)})
 
     from .bill_router import create_bill_router
 
@@ -417,7 +451,7 @@ def create_hope_app(
 
     @app.get("/h5/activate/login")
     def code_activation_login(mock_openid: str = Query(default="")):
-        return _oauth_entry("ORGANIC", return_to="/h5/activate", mock_openid=mock_openid if cfg.mock_mode else "")
+        return _oauth_entry("ORGANIC", return_to="/h5/activate?resume=1", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5/vendor/activate/{activation_token}")
     def entry_vendor_activate(activation_token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
@@ -518,6 +552,12 @@ def create_hope_app(
             promo_error=promo_err,
         )
         target = validate_return_path(str(flow.get("return_to", "/h5/app")))
+        # Keep the credential in the signed OAuth flow until the callback. The
+        # final browser handoff uses a fragment, not an HTTP query parameter.
+        private_target = re.fullmatch(r"/h5/app\?view=(invite|gift|blessing|vendor_activate)&token=([A-Za-z0-9_-]{8,96})", target)
+        if private_target:
+            view, token = private_target.groups()
+            target = f"/h5/app#view={view}&token={token}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
         set_secure_cookie(resp, H5_SESSION_COOKIE, cookie_val, max_age=1800, cfg=cfg)
@@ -525,7 +565,7 @@ def create_hope_app(
 
     @app.get("/h5/app")
     def h5_app_page() -> HTMLResponse:
-        sdk = "" if cfg.mock_mode else f'<script defer src="{WECHAT_SDK}"></script>'
+        sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
         return HTMLResponse(html, headers=SECURITY_HEADERS)
 
@@ -563,10 +603,11 @@ def create_hope_app(
 
     @app.post("/api/hope/jssdk-config")
     def api_jssdk(req: JssdkReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        page_url = _public_share_page_url(req.page_url, cfg.public_base_url)
         # Fix R01 & I05: sanitized upstream errors ONLY (NEVER expose AppSecret/access_token/URLs to client or logs!)
         try:
             ticket = ticket_cache.get_ticket()
-            sig = build_jssdk_signature(cfg, page_url=req.page_url, jsapi_ticket=ticket)
+            sig = build_jssdk_signature(cfg, page_url=page_url, jsapi_ticket=ticket)
         except JsapiTicketError as exc:
             logger.warning("JS-SDK ticket refresh failed: code=%s", str(exc))
             raise HTTPException(502, "获取微信分享配置失败，请稍后重试") from None
@@ -690,7 +731,9 @@ def create_hope_app(
             if int(row["buyer_user_id"]) != int(user["uid"]):
                 raise HTTPException(403, "无权查看该订单")
         try:
-            data = sync_order_with_wechat(pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no)
+            data = sync_order_with_wechat(
+                pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no, check_quarantined_payment=True,
+            )
         except WeChatPayError:
             raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
         return _json_no_store(_with_cashier_window(data))
@@ -709,7 +752,11 @@ def create_hope_app(
             except WeChatPayError as exc:
                 return exc.status_code, {"code": "FAIL", "message": "Invalid notification"}
             resource = event.get("resource") if isinstance(event, dict) else None
-            if not isinstance(resource, dict):
+            if (
+                not isinstance(resource, dict)
+                or event.get("event_type") != "TRANSACTION.SUCCESS"
+                or resource.get("trade_state") != "SUCCESS"
+            ):
                 return 400, {"code": "FAIL", "message": "Invalid notify payload"}
             confirm_payment_from_wx_payload(pg, cfg, app_clock, resource=resource, source="NOTIFY", pool_name="notify")
             return 200, {"code": "SUCCESS", "message": "成功"}
@@ -731,7 +778,13 @@ def create_hope_app(
             except WeChatPayError as exc:
                 return exc.status_code, {"code": "FAIL", "message": "Invalid notification"}
             resource = event.get("resource") if isinstance(event, dict) else None
-            if not isinstance(resource, dict) or not resource.get("out_refund_no"):
+            refund_status = resource.get("refund_status") if isinstance(resource, dict) else None
+            if (
+                not isinstance(resource, dict)
+                or not resource.get("out_refund_no")
+                or refund_status not in ("SUCCESS", "CLOSED", "ABNORMAL")
+                or event.get("event_type") != f"REFUND.{refund_status}"
+            ):
                 return 400, {"code": "FAIL", "message": "Invalid refund notify"}
             # Fixes C01, C02, C03: use shared transactional refund fact processor!
             handle_refund_notify_resource(pg, cfg, app_clock, resource=resource)
@@ -1103,9 +1156,25 @@ def create_hope_app(
         elif kind in ("gift", "blessing"):
             if not SAFE_TOKEN_RE.fullmatch(token):
                 raise HTTPException(400, "卡片标识格式无效")
-            prefix = {"invite": "c", "gift": "g", "blessing": "b"}[kind]
+            uid, now = int(user["uid"]), app_clock.now_utc()
+            with pg.transaction("api") as conn:
+                if kind == "gift":
+                    allowed = conn.execute("""
+                        SELECT 1 FROM gifted_wishes WHERE active_card_token=%s
+                        AND author_user_id=%s AND recipient_user_id IS NULL
+                        AND active_card_expires_at>%s AND body_encrypted<>''
+                    """, (token, uid, now)).fetchone() is not None
+                else:
+                    own = conn.execute("""
+                        SELECT unlock_date FROM sealed_wishes WHERE blessing_card_token=%s
+                        AND owner_user_id=%s AND NOT deleted_by_owner
+                    """, (token, uid)).fetchone()
+                    allowed = own is not None and not is_unlocked(own["unlock_date"], now)
+            if not allowed:
+                raise HTTPException(404, "这张卡不可导出")
+            prefix = {"gift": "g", "blessing": "b"}[kind]
             url = f"{base}/h5/{prefix}/{token}"
-            header = {"invite": "HOPE Wish Invite", "gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
+            header = {"gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
             sub = "Private card - open in WeChat"
         else:
             raise HTTPException(400, "不支持的卡片类型")

@@ -89,3 +89,55 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
                 assert conn.execute("SELECT status FROM profit_sharing_intents").fetchone()["status"] == "PAUSED"
                 conn.execute("UPDATE distributors SET status='SUSPENDED' WHERE openid='seller_cases'")
             assert seller.get(vendor_url).json()["items"][0]["case_no"] == v["case_no"]
+
+
+def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
+        app = create_hope_app(cfg, clock=clock)
+        origin = cfg.public_base_url
+        with TestClient(app, base_url=origin) as admin, TestClient(app, base_url=origin) as buyer:
+            session = admin.post(
+                "/api/hope/admin/login", headers={"Origin": origin}, json={"password": cfg.admin_password},
+            ).json()
+            ah = {"Origin": origin, "X-CSRF-Token": session["csrf_token"]}
+            bh = _csrf(_enter(buyer, "/h5", "buyer_closed_refund"))
+            paid_order = buyer.post("/api/hope/orders", headers=bh, json={
+                "quote_day": "2026-12-24", "seat_count": 2, "unlock_date": "2027-12-24",
+                "checkout_intent": "case_refund_closed",
+                "terms_version": AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
+            }).json()
+            order = paid_order["out_trade_no"]
+            assert buyer.post(f"/api/hope/mock/pay-success/{order}", headers=bh, json={}).status_code == 200
+            case_url = f"/api/hope/orders/{order}/case"
+            case_payload = {"reason": "REFUND", "message": "希望重新处理全额退款"}
+            initial = buyer.post(case_url, headers=bh, json=case_payload).json()
+            appeal = initial["appeal_no"]
+            review = admin.post(
+                f"/api/hope/admin/appeals/{appeal}/review", headers=ah,
+                json={"decision": "APPROVE_REFUND", "approved_refund_fen": paid_order["amount_fen"]},
+            )
+            assert review.status_code == 200, review.text
+            refund = review.json()["refund"]["out_refund_no"]
+
+            def notify(status):
+                return admin.post("/api/pay/refund-notify", json={
+                    "event_type": f"REFUND.{status}", "resource": {
+                        "mchid": cfg.wxpay_mchid, "out_trade_no": order,
+                        "transaction_id": f"MOCK_TX_{order}", "out_refund_no": refund,
+                        "refund_id": "mock-case-refund-closed", "refund_status": status,
+                        "amount": {"total": paid_order["amount_fen"], "refund": paid_order["amount_fen"]},
+                    },
+                })
+
+            assert buyer.post(case_url, headers=bh, json=case_payload).json()["appeal_no"] == appeal
+            assert notify("CLOSED").status_code == 200
+            reopened = buyer.post(case_url, headers=bh, json=case_payload).json()
+            assert reopened["case_no"] == initial["case_no"]
+            assert reopened["appeal_no"] != appeal and reopened["appeal_status"] == "SUBMITTED"
+            assert buyer.post(case_url, headers=bh, json=case_payload).json()["appeal_no"] == reopened["appeal_no"]
+            with app.state.hope_pg.transaction("api") as conn:
+                assert conn.execute("SELECT count(*) AS n FROM support_cases").fetchone()["n"] == 1
+                assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 2
+                assert conn.execute("SELECT status FROM refunds").fetchall() == [{"status": "CLOSED"}]

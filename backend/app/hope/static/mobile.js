@@ -6,7 +6,7 @@ window.HopeMobile = (() => {
   const titles = {checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
     sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封'};
   const entries = new Map();
-  let next=0, current=null, restoring=null, cancelSheet=null, serial=0;
+  let next=0, current=null, restoring=null, cancelSheet=null, serial=0, forgotten=false;
   const controls=new WeakSet();
   const active=()=>entries.get(current);
   if('scrollRestoration' in history)history.scrollRestoration='manual';
@@ -48,10 +48,12 @@ window.HopeMobile = (() => {
       if(active())active().scroll=window.scrollY;
       const old=current;
       current=++next;
-      const mark={hopePage:current};
-      // Keep the initial deep link for its own entry only.
-      if(old==null)history.replaceState(mark,'',location.href);
-      else history.pushState(mark,'','/h5/app?view='+(['home','orders','vendor','checkout'].includes(name)?name:'home'));
+      const mark={hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'};
+      // The app has already replaced any private startup URL.
+      // Maintain a constant query/path so native SDK and browser agree on the
+      // current signed document URL when the app navigates in place.
+      if(old==null)history.replaceState(mark,'');
+      else history.pushState(mark,'');
       entries.set(current,{key,name,reload,scroll:0,parent:old});
     }
     active().reload=reload;
@@ -62,12 +64,14 @@ window.HopeMobile = (() => {
       const selected=el.dataset.nav===(['studio','sent','unlock'].includes(name)?'home':name);
       if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
     }
+    $('page-retry').onclick=retry;
     $('page-feedback').hidden=true;
     $('page-wait').hidden=true;
     $('screen-title').focus({preventScroll:true});
     window.scrollTo(0,0);
   }
   function restore(id) {
+    if(forgotten)return;
     const entry=entries.get(id);
     if(!entry)return location.reload();
     if(active())active().scroll=window.scrollY;
@@ -123,7 +127,8 @@ window.HopeMobile = (() => {
   }
   $('mobile-back').onclick=back;
   window.addEventListener('popstate',e=>restore(e.state?.hopePage));
-  $('page-retry').onclick=()=>active()?.reload().catch(failure);
+  const retry=()=>active()?.reload().catch(failure);
+  $('page-retry').onclick=retry;
   // Each DOM action receives at most one tap while its promise is pending.
   document.addEventListener('click',e=>{
     const b=e.target.closest?.('button');
@@ -134,5 +139,6 @@ window.HopeMobile = (() => {
     controls.add(b);
     Promise.resolve().then(()=>action.call(b,e)).catch(failure).finally(()=>controls.delete(b));
   },true);
-  return {enter,back,form,openDialog,closeDialog,closeSheet,failure,wait,get generation(){return serial;}};
+  function forgetHistory(){entries.clear();current=null;restoring=null;forgotten=true;++serial;}
+  return {enter,back,forgetHistory,reloadActive:()=>active()?.reload(),form,openDialog,closeDialog,closeSheet,failure,wait,get generation(){return serial;}};
 })();

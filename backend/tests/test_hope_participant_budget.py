@@ -172,7 +172,6 @@ def test_synthetic_context_always_uses_mock_sms():
 
 def test_migration_clears_only_obsolete_verification_ciphertext(tmp_path):
     from app.hope.pg import MIGRATIONS_DIR, PgDatabase
-    from app.wechat_pay import WeChatPayGateway
     from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 
     old_tree = tmp_path / "old_sql"
@@ -187,9 +186,33 @@ def test_migration_clears_only_obsolete_verification_ciphertext(tmp_path):
         pg = PgDatabase(cfg, clock=clock, migrations_dir=old_tree)
         try:
             with pg.transaction("api") as conn:
-                buyer = resolve_or_create_user(conn, cfg, openid="migration_fixture", now=clock.now_utc())
-            exp_id = _buy_paid(pg, WeChatPayGateway(cfg.base), cfg, clock, buyer, intent="migration_fixture")["experience_id"]
-            with pg.transaction("api") as conn:
+                now = clock.now_utc()
+                buyer = resolve_or_create_user(conn, cfg, openid="migration_fixture", now=now)
+                # Seed a historical paid order and its experience directly.
+                # Current checkout code intentionally requires later migrations.
+                exp_id = conn.execute("""
+                    WITH historical_order AS (
+                        INSERT INTO orders (
+                            out_trade_no, transaction_id, buyer_user_id, buyer_openid, checkout_intent,
+                            entry_source, after_sales_terms_version, after_sales_agreed_at,
+                            seat_count, amount_fen, payer_total_fen, payment_appid, payment_mchid,
+                            unlock_date, quote_valid_until, order_expires_at, pay_status,
+                            paid_at, first_confirmed_at, write_deadline_at, created_at, updated_at
+                        ) VALUES (
+                            'migration_order','migration_transaction',%(buyer_id)s,%(openid)s,'migration_fixture',
+                            'ORGANIC','migration_terms',%(now)s,2,1000,1000,%(appid)s,%(mchid)s,
+                            '2027-12-24',%(now)s + interval '15 minutes',%(now)s + interval '15 minutes','PAID',
+                            %(now)s,%(now)s,%(now)s + interval '24 hours',%(now)s,%(now)s
+                        ) RETURNING id,buyer_user_id,seat_count,unlock_date,paid_at,write_deadline_at
+                    )
+                    INSERT INTO experiences (
+                        experience_no,order_id,buyer_user_id,seat_count,unlock_date,
+                        paid_at,write_deadline_at,created_at,updated_at
+                    ) SELECT 'migration_experience',id,buyer_user_id,seat_count,unlock_date,
+                             paid_at,write_deadline_at,%(now)s,%(now)s
+                      FROM historical_order RETURNING id
+                    """, {"buyer_id": buyer["id"], "openid": buyer["openid"], "now": now,
+                          "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid}).fetchone()["id"]
                 conn.execute("""INSERT INTO sms_verifications
                              (user_id, phone_hash, phone_encrypted, code_hash, expires_at, created_at, experience_id)
                              VALUES (%s,'fictional_hash','obsolete_fixture','fictional_code',%s,%s,%s)""",
@@ -200,7 +223,11 @@ def test_migration_clears_only_obsolete_verification_ciphertext(tmp_path):
                              VALUES (%s,%s,'UNLOCK_REMINDER','2027-12-24','different_fixture','subscription_fixture',
                                      'ACTIVE',%s,%s,%s)""",
                              (exp_id, buyer["id"], clock.now_utc(), clock.now_utc(), clock.now_utc()))
-            assert pg.migrate() == ["0023_minimize_verification_phone.sql"]
+            # Prove what this migration itself does, not what happens
+            # to be the newest migration when the suite runs.
+            phone_migration = "0023_minimize_verification_phone.sql"
+            (old_tree / phone_migration).symlink_to(MIGRATIONS_DIR / phone_migration)
+            assert pg.migrate(migrations_dir=old_tree) == [phone_migration]
             with pg.transaction("api") as conn:
                 row = conn.execute("SELECT experience_id, phone_hash, code_hash, phone_encrypted FROM sms_verifications").fetchone()
                 assert dict(row) == {"experience_id":exp_id,"phone_hash":"fictional_hash",

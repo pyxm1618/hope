@@ -50,7 +50,7 @@ def _download_target(value: Any) -> str:
 
 def _verified_csv(blob: bytes, digest: str, bill_kind: str) -> bytes:
     # The authenticated WeChat metadata specifies SHA1 for file consistency.
-    # Its split endpoint explicitly defines the digest over the uncompressed bytes.
+    # Both download formats are checked against the decoded statement bytes.
     # We request no compression for either endpoint; recognize bounded GZIP if supplied.
     if not blob or len(blob) > MAX_WIRE:
         raise OfficialBillError("FILE_LIMIT")
@@ -63,8 +63,7 @@ def _verified_csv(blob: bytes, digest: str, bill_kind: str) -> bytes:
             raise OfficialBillError("FORMAT_REVIEW") from None
     if not result or len(result) > MAX_CSV:
         raise OfficialBillError("FILE_LIMIT")
-    expected_content = result if bill_kind == "SPLIT" else blob
-    if not hmac.compare_digest(hashlib.sha1(expected_content).hexdigest(), digest.lower()):
+    if not hmac.compare_digest(hashlib.sha1(result).hexdigest(), digest.lower()):
         raise OfficialBillError("INTEGRITY_FAILED")
     return result
 

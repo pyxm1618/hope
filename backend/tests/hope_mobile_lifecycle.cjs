@@ -55,6 +55,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
     });
     const u=new URL(path,origin);assert.equal(u.origin,origin);u.searchParams.set('mock_openid','life-'+identity);
     await p.goto(u.href);await p.locator('#mock-mark').waitFor();
+    if(/^\/h5\/[cgb]\//.test(u.pathname))assert.equal(p.url(),origin+'/h5/app');
     return p;
   }
   async function tap(p,name){await button(p,name).first().tap();}
@@ -64,7 +65,16 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
     for(const [i,value] of values.entries())await d.locator('input,textarea').nth(i).fill(value);
     await d.locator(cancel?'#sheet-cancel':'#sheet-submit').tap();
   }
-  async function card(p){await p.locator('#share-card-modal').waitFor();const link=await p.locator('#share-card-url').textContent();await tap(p,'关闭卡片');return link;}
+  async function card(p){
+    const dialog=p.locator('#share-card-modal[open]');
+    await dialog.waitFor();
+    const link=await p.locator('#share-card-url').textContent();
+    const dimensions=await p.locator('#share-card-qr').boundingBox();
+    assert(dimensions&&Math.abs(dimensions.width-dimensions.height)<1,'card reserves a square QR area');
+    await tap(p,'关闭卡片');
+    await dialog.waitFor({state:'hidden'});
+    return link;
+  }
   async function text(p,str){await p.getByText(str,{exact:false}).first().waitFor();}
   try{
     const buyer=await enter('buyer');
@@ -72,6 +82,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       const seller=await enter('seller');
       await seller.goto(origin+'/h5/activate#'+process.env.HOPE_TEST_INVITE);
       await seller.locator('#stall').getByText(/测试花摊/).waitFor();
+      assert.equal(seller.url(),origin+'/h5/activate');
       await seller.locator('#apply').tap();await text(seller,'同意收款登记');
       await seller.locator('#agree').check();await seller.locator('#apply').tap();
       await seller.locator('#status').getByText(/核对码：[A-Z0-9]{10}/).waitFor();

@@ -52,6 +52,12 @@ def local_browser_server(provider=None):
             server.should_exit = True
             worker.join(timeout=10)
 
+def test_browser_session_privacy_fixture():
+    script = Path(__file__).with_name("hope_browser_session_privacy.cjs")
+    run = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=45, check=False)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_h5_browser_smoke():
     with local_browser_server() as (_, run_case):
         run_case("hope_h5_browser_smoke.cjs")
