@@ -5,6 +5,13 @@
 - [`Docs/product-requirements.md`](Docs/product-requirements.md)
 - [`Docs/technical-design.md`](Docs/technical-design.md)
 
+隔离验收入口：
+- [离线联调环境](Docs/offline-staging.md)
+- [真实 Chromium 回归](Docs/local-browser-smoke.md)
+- [混合负载演练](Docs/mixed-load-rehearsal.md)
+- [本机恢复与隐私重放](Docs/local-recovery-rehearsal.md)
+
+
 ## HOPE V1 本地运行（PostgreSQL + 微信 H5 + 独立后台任务）
 
 1. 准备 PostgreSQL 数据库（生产目标 PostgreSQL 18；本地集成测试兼容 14–18）：

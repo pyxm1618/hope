@@ -56,3 +56,21 @@
 出码时分清两种材料：下载的 ZIP 是给顾客扫码的公开二维码；页面单次显示的私密激活链接只发给对应摊主，不放进 ZIP、不公开。发码统计是系统生成量，不能代替线下已发放数量。
 
 退款恢复使用原商户退款单号和原金额。只有微信明确返回原记录不存在、且本地复查仍未确认受理时，首次退款任务才会尝试原号重送；慢查询和人工查单继续只查，不换号补发。升级后应先用模拟网关验证，再按受控实单流程核对。
+
+## 备份后的隐私回放（隔离恢复专用）
+
+1. **先停入站和外发。** 恢复到独立 PostgreSQL 实例，并保持用户流量、API、定时任务、支付、分账、短信和账单 Worker 全部关闭。此命令不是网络隔离机制。候选库只经回环地址访问（如进入隔离恢复机后本地运行），命名为 `hope_restore_*`。不得连接生产主库、只读副本或日常预发库。准备与备份匹配的应用版本和迁移（包括 `0019_privacy_recovery_replay.sql`）；此命令不会自动跑迁移或启动服务。
+2. **单独留存在业务数据库之外。** 运营按变更窗口持续留存已确认撤回邀请、删私密内容和短信退订的最小事实，使用访问受限、另行保留的只追加归档。灾备责任人从可信归档核对完整覆盖范围和备份编号，再签发一个版本 1 清单。现有应用不会自动生成或上传这份生产归档；如果未建立留存、无法确认窗口完整或原始事实缺失，必须保持恢复库隔离。不得把恢复后的数据库自身当成备份后事实来源。
+3. **清单只写确认事实。** UTF‑8 JSON 固定 `version:1`、`scope:"hope-privacy-recovery"`，以及 `backup_id`、`backup_at`（备份事实截止）、`through`（确认事实截止）、`realm`（当前应用保存的 `h5|AppID|商户号|mock/live`）和顺序明确的 `events`。每个事件记录原始唯一 `event_id`（UUID）、`confirmed_at`、`action`、内部 `user_id` 与其创建时间 `user_created_at`；时间采用带偏移的 RFC3339。 `DELETE_OWN` 另外带原始 `deletion_receipt`（完成删除的回执）；`REVOKE_INVITE` 只带被撤回的邀请行 `target_id`、`target_created_at`、邀请的 `seat_version`（填入 `target_version`）；`CANCEL_SMS` 带订阅的 `target_id`、`target_created_at`、确认取消前的同意版本（填入 `target_version`）。不写愿望、便笺、联系方式、OpenID、邀请令牌、签名私钥、密码或数据库连接。不要把未确认的通知当成功。当前不涵盖任意内容删除以外的其他隐私事件（例如后续新功能的撤权），须另有复核流程。
+4. **独立授权、先预览。** 签发人在受控环境使用组织批准的 Ed25519 签名密钥，对 JSON 文件原始字节生成 64 字节的独立二进制签名。公钥采用 PEM，通过独立可信渠道预先固定，不能取自清单或未经核验的同目录材料。操作员用本地受保护的环境变量 `HOPE_RECOVERY_DATABASE_URL` 传入回环地址、明确端口以及隔离库账号，不把连接写进历史、清单或日志。运行（默认只预览并整笔回滚）：
+
+   ```sh
+   python backend/scripts/replay_privacy_recovery.py \
+     --manifest /protected/recovery/receipts.json \
+     --signature /protected/recovery/receipts.sig \
+     --trusted-key /protected/keys/recovery-ed25519-public.pem \
+     --backup-id <已另行核对的备份编号> \
+     --isolated-confirmation ISOLATED_NO_TRAFFIC_OR_WORKERS
+   ```
+
+5. **核准后才执行。** 复核预览计数和已签发回执数量，用完全相同的清单加 `--apply` 回放。清单内任何身份、版本、归属或状态冲突都会整批回滚；重复执行同一签名清单不会重复删除或撤回。若目标确实是在备份后创建、在早期副本中不存在，单列 `absent_after_backup`，不计入 `applied`；已生效的事件也单列 `already_effective`。命令不会解除隔离或补发外部事件。核验已完成删除/不可读取、已撤回邀请码、短信停发和清空号码，核对财务状态无变化；另走付款查证、账单、双机和恢复签收，再决定是否开放服务。真实腾讯云按时点恢复、主备切换和副本权限须独立演练，不由这一工具替代。

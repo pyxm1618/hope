@@ -20,10 +20,16 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from urllib.parse import quote
 
+# Never import credentials or settings from a checkout .env in this isolated tool.
+os.environ["HOPE_SKIP_DOTENV"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import psycopg
 from psycopg import sql
 from fastapi.testclient import TestClient
+
+from uuid import uuid4
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import BJ_TZ, Clock
@@ -293,8 +299,16 @@ def financial_state(pg):
         return orders, splits, refunds
 
 
-def replay_privacy(app, cfg, ids):
-    # This is the synthetic post-backup manifest. If any operation fails, do not lift the restore's read/send fence.
+def confirm_source_privacy(app, cfg, ids, backup_at, clock):
+    # Capture exact IDs/versions before performing the real source actions; emit only their confirmed receipts.
+    with app.state.hope_pg.transaction() as c:
+        sub=c.execute("""SELECT s.id,s.created_at,s.version,s.user_id,u.created_at AS user_at
+                         FROM sms_subscriptions s JOIN users u ON u.id=s.user_id WHERE s.id=%s""",(ids["sms"],)).fetchone()
+        inv=c.execute("""SELECT i.id,i.created_at,i.seat_version AS version,i.sender_user_id AS user_id,u.created_at AS user_at
+                         FROM seat_invites i JOIN users u ON u.id=i.sender_user_id
+                         WHERE i.seat_id=%s AND i.status='ACTIVE'""",(ids["revoked_seat"],)).fetchone()
+        owner=c.execute("""SELECT u.id,u.created_at FROM sealed_wishes w JOIN users u ON u.id=w.owner_user_id
+                           WHERE w.id=%s""",(ids["friend"],)).fetchone()
     buyer, bh = context(app, cfg, OWNER)
     friend, fh = context(app, cfg, FRIEND)
     try:
@@ -303,9 +317,60 @@ def replay_privacy(app, cfg, ids):
         receipt = body(friend.post("/api/hope/privacy/delete-mine", headers=fh, json={"impact_acknowledged": True}))
         require(receipt["status"] == "COMPLETED" and receipt["deleted_sealed_wishes"] == 1,
                 "Post-backup synthetic deletion was not applied")
+        def event(action, row, target=False):
+            e={"event_id":str(uuid4()),"action":action,"confirmed_at":clock.now_utc().isoformat()}
+            if target:
+                e.update(user_id=row["user_id"],user_created_at=row["user_at"].isoformat(),target_id=row["id"],
+                         target_created_at=row["created_at"].isoformat(),target_version=row["version"])
+            else:
+                e.update(user_id=row["id"],user_created_at=row["created_at"].isoformat(),deletion_receipt=receipt["request_no"])
+            return e
+        return {"version":1,"scope":"hope-privacy-recovery","backup_id":"synthetic-rehearsal",
+                "realm":cfg.realm_key,"backup_at":backup_at.isoformat(),"through":clock.now_utc().isoformat(),
+                "events":[event("CANCEL_SMS",sub,True),event("REVOKE_INVITE",inv,True),event("DELETE_OWN",owner)]}
     finally:
         buyer.close()
         friend.close()
+
+
+def replay_signed_manifest(local, folder, doc):
+    manifest=folder / "synthetic-privacy.json"
+    signature=folder / "synthetic-privacy.sig"
+    public_key=folder / "synthetic-privacy.pem"
+    key=Ed25519PrivateKey.generate()
+    raw=json.dumps(doc,separators=(",",":")).encode()
+    manifest.write_bytes(raw)
+    signature.write_bytes(key.sign(raw))
+    public_key.write_bytes(key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
+    command=[sys.executable,str(Path(__file__).with_name("replay_privacy_recovery.py")),"--manifest",str(manifest),
+        "--signature",str(signature),"--trusted-key",str(public_key),"--backup-id",doc["backup_id"],
+        "--isolated-confirmation","ISOLATED_NO_TRAFFIC_OR_WORKERS"]
+    env={**local.env,"HOPE_RECOVERY_DATABASE_URL":local.dsn(local.restore)}
+    def run(*extra):
+        p=subprocess.run([*command,*extra],env=env,capture_output=True,text=True,timeout=60)
+        return p.returncode,p.stdout
+    code,out=run()
+    require(code==0 and json.loads(out).get("preview") is True,"Signed replay preview failed")
+    with psycopg.connect(local.dsn(local.restore)) as c:
+        require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0]==0,
+                "Preview wrote recovery audit rows")
+    signature.write_bytes(key.sign(raw+b" "))
+    require(run("--apply")[0]!=0,"Unverified signature did not stop replay")
+    conflicting=json.loads(raw)
+    conflicting["events"][1]["target_version"]+=1
+    wrong=json.dumps(conflicting,separators=(",",":")).encode()
+    manifest.write_bytes(wrong)
+    signature.write_bytes(key.sign(wrong))
+    require(run("--apply")[0]!=0,"Signed version conflict should stop the whole batch")
+    with psycopg.connect(local.dsn(local.restore)) as c:
+        require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0]==0,
+                "Rejected replay leaked partial mutations or audit rows")
+    manifest.write_bytes(raw)
+    signature.write_bytes(key.sign(raw))
+    code,out=run("--apply")
+    require(code==0 and json.loads(out).get("applied")==3,"Signed recovery replay failed")
+    code,out=run("--apply")
+    require(code==0 and json.loads(out).get("already_applied")==3,"Signed recovery replay was not idempotent")
 
 
 def check_restored(app, cfg, sms, clock, ids):
@@ -378,12 +443,14 @@ def main() -> None:
                 sample = load(source, cfg, options.orders, options.clients)
                 ids = build_seed(source, cfg, sms)
                 finances = financial_state(source.state.hope_pg)
+                backup_at=clock.now_utc()
                 dump_s, restore_s = local.dump_restore()
                 clock.advance(minutes=10)
-                replay_privacy(source, cfg, ids)
+                manifest=confirm_source_privacy(source,cfg,ids,backup_at,clock)
             finally:
                 source.state.hope_pg.close()
             post_restore_start = monotonic()
+            replay_signed_manifest(local,Path(folder),manifest)
             restored, cfg, sms = app_for(local.dsn(local.restore), key, clock, migrations=False)
             try:
                 require(financial_state(restored.state.hope_pg) == finances, "Restored financial snapshot did not match")
@@ -391,9 +458,8 @@ def main() -> None:
                     old = conn.execute(
                         "SELECT deleted_by_owner,final_wish_encrypted FROM sealed_wishes WHERE id=%s", (ids["friend"],)
                     ).fetchone()
-                    require(old is not None and not old["deleted_by_owner"] and bool(old["final_wish_encrypted"]),
-                            "The restore did not exercise an older copy requiring privacy replay")
-                replay_privacy(restored, cfg, ids)
+                    require(old is not None and old["deleted_by_owner"] and not old["final_wish_encrypted"],
+                            "The signed replay did not remove content from the older restored copy")
                 check_restored(restored, cfg, sms, clock, ids)
                 require(financial_state(restored.state.hope_pg) == finances, "Privacy replay changed financial state")
             finally:

@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from ..wechat_auth import AuthError, verify_token
@@ -502,8 +502,17 @@ def create_hope_app(
         return resp
 
     @app.get("/h5/app")
-    def h5_app_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", media_type="text/html", headers=SECURITY_HEADERS)
+    def h5_app_page() -> HTMLResponse:
+        sdk = "" if cfg.mock_mode else '<script defer src="https://res.wx.qq.com/open/js/jweixin-1.6.0.js"></script>'
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
+        headers = dict(SECURITY_HEADERS)
+        if cfg.mock_mode:
+            headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; connect-src 'self'; "
+                "img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            )
+        return HTMLResponse(html, headers=headers)
 
     @app.get("/admin")
     @app.get("/h5/admin")

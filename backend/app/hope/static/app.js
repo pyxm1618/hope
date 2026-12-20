@@ -65,6 +65,8 @@
     studioReady = false;
     $('draft-text').value = '';
     $('ai-input').value = '';
+    $('draft-text').disabled = true;
+    $('ai-input').disabled = true;
     $('ai-log').replaceChildren();
     $('ai-options').replaceChildren();
     $('ai-analysis-box').textContent = '';
@@ -563,6 +565,8 @@
     $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${d.write_deadline_at} · 已追问 ${d.followup_count}/4 次`;
     seenVersion = d.draft_version; seenText = d.current_wish || ''; seenDate = d.unlock_date; seenTargets = d.shared_targets || [];
     $('draft-text').value = seenText;
+    $('draft-text').disabled = false;
+    $('ai-input').disabled = false;
     if (d.pending_question) {
       $('ai-log').textContent = d.pending_question.question;
       $('ai-options').replaceChildren(...d.pending_question.options.map(opt => { const b = document.createElement('button'); b.textContent = opt; b.onclick = () => { $('ai-input').value = opt; }; return b; }));

@@ -9,7 +9,8 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(BACKEND_ROOT / ".env")
+if os.getenv("HOPE_SKIP_DOTENV") != "1":
+    load_dotenv(BACKEND_ROOT / ".env")
 
 WEAK_SECRETS = {
     "",

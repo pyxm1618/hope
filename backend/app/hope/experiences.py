@@ -2222,72 +2222,77 @@ def delete_own_private_content(
     req_no = f"DEL{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 
     with pg.transaction("api") as conn:
-        # Fix C06/C07: advisory user privacy barrier (serializes draft/seal/open/outcome with zero FK deadlock!)
-        _acquire_user_privacy_barrier(conn, user_id)
-        conn.execute("SELECT id FROM seats WHERE holder_user_id = %s ORDER BY id ASC FOR UPDATE", (user_id,))
+        return delete_own_private_content_in_tx(conn, now=now, user_id=user_id, req_no=req_no)
 
-        draft_rows = conn.execute(
-            "SELECT id, seat_id FROM wish_drafts WHERE owner_user_id = %s FOR UPDATE",
-            (user_id,),
-        ).fetchall()
-        for dr in draft_rows:
-            conn.execute("DELETE FROM ai_turns WHERE seat_id = %s", (dr["seat_id"],))
-        conn.execute(
-            """
-            UPDATE wish_drafts
-            SET status = 'EXPIRED_PURGED',
-                original_input_encrypted = '',
-                current_wish_encrypted = '',
-                ai_analysis_encrypted = '',
-                ai_candidate_encrypted = '',
-                slots_encrypted = '',
-                updated_at = %s
-            WHERE owner_user_id = %s
-            """,
-            (now, user_id),
+
+def delete_own_private_content_in_tx(conn: Any, *, now: datetime, user_id: int, req_no: str) -> dict[str, Any]:
+    """Reuse identical deletion semantics for confirmed receipts on disconnected recovery copies."""
+    # Fix C06/C07: advisory user privacy barrier (serializes draft/seal/open/outcome with zero FK deadlock!)
+    _acquire_user_privacy_barrier(conn, user_id)
+    conn.execute("SELECT id FROM seats WHERE holder_user_id = %s ORDER BY id ASC FOR UPDATE", (user_id,))
+
+    draft_rows = conn.execute(
+        "SELECT id, seat_id FROM wish_drafts WHERE owner_user_id = %s FOR UPDATE",
+        (user_id,),
+    ).fetchall()
+    for dr in draft_rows:
+        conn.execute("DELETE FROM ai_turns WHERE seat_id = %s", (dr["seat_id"],))
+    conn.execute(
+        """
+        UPDATE wish_drafts
+        SET status = 'EXPIRED_PURGED',
+            original_input_encrypted = '',
+            current_wish_encrypted = '',
+            ai_analysis_encrypted = '',
+            ai_candidate_encrypted = '',
+            slots_encrypted = '',
+            updated_at = %s
+        WHERE owner_user_id = %s
+        """,
+        (now, user_id),
+    )
+    sw_cur = conn.execute(
+        """
+        UPDATE sealed_wishes
+        SET deleted_by_owner = TRUE,
+            deleted_at = %s,
+            original_input_encrypted = '',
+            qa_history_encrypted = '',
+            ai_analysis_encrypted = '',
+            revisit_question_encrypted = '',
+            revisit_old_answer_encrypted = '',
+            final_wish_encrypted = ''
+        WHERE owner_user_id = %s AND deleted_by_owner = FALSE
+        """,
+        (now, user_id),
+    )
+    conn.execute(
+        "UPDATE wish_openings SET revisit_new_answer_encrypted = '', updated_at = %s WHERE owner_user_id = %s",
+        (now, user_id),
+    )
+    conn.execute("DELETE FROM wish_outcomes WHERE owner_user_id = %s", (user_id,))
+    conn.execute(
+        """
+        UPDATE sms_subscriptions
+        SET status = 'CANCELLED',
+            version = version + 1,
+            phone_encrypted = '',
+            phone_purged_at = %s,
+            cancelled_at = COALESCE(cancelled_at, %s),
+            updated_at = %s
+        WHERE user_id = %s AND status IN ('ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY')
+        """,
+        (now, now, now, user_id),
+    )
+    summary = {"deleted_sealed_wishes": sw_cur.rowcount, "purged_drafts": len(draft_rows)}
+    conn.execute(
+        """
+        INSERT INTO deletion_requests (
+            request_no, user_id, scope, impact_acknowledged, status,
+            deleted_summary_json, executed_at, created_at
         )
-        sw_cur = conn.execute(
-            """
-            UPDATE sealed_wishes
-            SET deleted_by_owner = TRUE,
-                deleted_at = %s,
-                original_input_encrypted = '',
-                qa_history_encrypted = '',
-                ai_analysis_encrypted = '',
-                revisit_question_encrypted = '',
-                revisit_old_answer_encrypted = '',
-                final_wish_encrypted = ''
-            WHERE owner_user_id = %s AND deleted_by_owner = FALSE
-            """,
-            (now, user_id),
-        )
-        conn.execute(
-            "UPDATE wish_openings SET revisit_new_answer_encrypted = '', updated_at = %s WHERE owner_user_id = %s",
-            (now, user_id),
-        )
-        conn.execute("DELETE FROM wish_outcomes WHERE owner_user_id = %s", (user_id,))
-        conn.execute(
-            """
-            UPDATE sms_subscriptions
-            SET status = 'CANCELLED',
-                version = version + 1,
-                phone_encrypted = '',
-                phone_purged_at = %s,
-                cancelled_at = COALESCE(cancelled_at, %s),
-                updated_at = %s
-            WHERE user_id = %s AND status IN ('ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY')
-            """,
-            (now, now, now, user_id),
-        )
-        summary = {"deleted_sealed_wishes": sw_cur.rowcount, "purged_drafts": len(draft_rows)}
-        conn.execute(
-            """
-            INSERT INTO deletion_requests (
-                request_no, user_id, scope, impact_acknowledged, status,
-                deleted_summary_json, executed_at, created_at
-            )
-            VALUES (%s, %s, 'OWN_PRIVATE_CONTENT', TRUE, 'COMPLETED', %s::jsonb, %s, %s)
-            """,
-            (req_no, user_id, json.dumps(summary), now, now),
-        )
-        return {"request_no": req_no, "status": "COMPLETED", **summary}
+        VALUES (%s, %s, 'OWN_PRIVATE_CONTENT', TRUE, 'COMPLETED', %s::jsonb, %s, %s)
+        """,
+        (req_no, user_id, json.dumps(summary), now, now),
+    )
+    return {"request_no": req_no, "status": "COMPLETED", **summary}

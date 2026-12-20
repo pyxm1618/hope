@@ -1,0 +1,11 @@
+.env
+.env.*
+**/.env
+**/.env.*
+certs/
+data/
+.venv/
+**/__pycache__/
+**/*.pyc
+tests/
+scripts/

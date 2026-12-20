@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 import psycopg
 
 from app.config import Settings
-from app.hope.config import HopeSettings, load_hope_settings
+from app.hope.config import HopeSettings
 
 DEFAULT_TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hope_test")
 
@@ -97,10 +97,17 @@ def make_test_hope_settings(database_url: str, **overrides) -> HopeSettings:
     )
     base_kwargs.update(base_overrides)
     base = Settings(**base_kwargs)
-    cfg = load_hope_settings(base, validate=False)
-    data = {f.name: getattr(cfg, f.name) for f in cfg.__dataclass_fields__.values()}
-    data["app_env"] = "test"
-    data["database_url"] = database_url
+    # Explicit test defaults: do not inherit locally configured providers, keys, or timing.
+    data = dict(
+        base=base, app_env="test", database_url=database_url, api_pool_min=2,
+        api_pool_max=12, notify_pool_max=4, worker_pool_max=6, encryption_keys_raw="",
+        fixed_commission_fen=300, merchant_max_split_bps=3000, estimated_fee_bps=90,
+        split_delay_seconds=base.split_delay_seconds, order_expire_minutes=base.order_expire_minutes,
+        kimi_api_key="", kimi_base_url="https://example.invalid", kimi_model="test-model",
+        kimi_timeout_seconds=15.0, ai_max_concurrency=8, sms_provider="mock",
+        sms_secret_id="", sms_secret_key="", sms_app_id="", sms_sign_name="",
+        sms_template_id_verify="", sms_template_id_unlock="",
+    )
     data.update(overrides)
     return HopeSettings(**data)
 
