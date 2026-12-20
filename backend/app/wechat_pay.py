@@ -113,7 +113,7 @@ class WeChatPayGateway:
             "appid": s.wx_appid,
             "apiv3_key": s.wxpay_apiv3_key,
             "notify_url": s.notify_url,
-            "logger": logger,
+            "logger": None,  # SDK debug output includes raw callback bodies and headers; never attach a logger.
             "partner_mode": False,
             "timeout": DEFAULT_HTTP_TIMEOUT,
         }

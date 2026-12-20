@@ -5,6 +5,8 @@
 - [`Docs/product-requirements.md`](Docs/product-requirements.md)
 - [`Docs/technical-design.md`](Docs/technical-design.md)
 
+正式联调从[账号权限、密钥清单与零外发预检](Docs/live-integration-checklist.md)开始，不要把合成测试环境改成收款环境。
+
 隔离验收入口：
 - [离线联调环境](Docs/offline-staging.md)
 - [真实 Chromium 回归](Docs/local-browser-smoke.md)

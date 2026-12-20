@@ -227,6 +227,15 @@ def smoke() -> None:
         started = False
         try:
             command(compose + ["build", "api"], "build shared synthetic app image", env=env, limit=420)
+            uid = command(docker + ["run", "--rm", "--network", "none", "--entrypoint", "id", image, "-u"],
+                          "check release image UID", env=env)
+            need(uid.strip() == "10001", "Release image must run without root")
+            probe = subprocess.run(docker + ["run", "--rm", "--network", "none", image], cwd=ROOT,
+                                   env=env, capture_output=True, text=True, timeout=20)
+            need(probe.returncode == 2 and "LOCAL_STRUCTURE: BLOCKED" in probe.stdout.splitlines()
+                 and not probe.stderr and all(re.fullmatch(r"[A-Z0-9_]+: (OK|MISSING|BLOCKED|NOT_CHECKED)", line)
+                                              for line in probe.stdout.splitlines()),
+                 "Unconfigured release image must fail closed with names and statuses only")
             started = True
             command(compose + ["up", "-d", "--no-build"], "start disposable Compose roles", env=env, limit=180)
             final = wait_for_graph(compose, env)

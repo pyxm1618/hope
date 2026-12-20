@@ -9,18 +9,13 @@ const text = (p, txt) => p.getByRole('button', { name: txt, exact: true });
 const nav = (p, name) => p.locator('nav [data-nav="' + name + '"]');
 const match = (url, suffix) => new URL(url).pathname.endsWith(suffix);
 const posted = (page, suffix) => page.waitForResponse(r => r.request().method() === 'POST' && match(r.url(),suffix));
-const dialog = (page, values, observed=[]) => {
-  const handler = d => {
-    observed.push(d.message());
-    if (values.length) {
-      const answer = values.shift();
-      return d.type() === 'prompt' ? d.accept(answer) : d.accept();
-    }
-    return d.dismiss();
-  };
-  page.on('dialog', handler);
-  return () => page.off('dialog',handler);
-};
+// Exercise the actual bottom-sheet form, including focus, accessible labels and touch.
+async function sheet(page,values,confirm=true){
+  const dlg=page.locator('#input-sheet');await dlg.waitFor();
+  for(const [n,value] of values.entries())await dlg.locator('input,textarea').nth(n).fill(value);
+  const note=await dlg.innerText();await dlg.locator(confirm?'#sheet-submit':'#sheet-cancel').tap();
+  return note;
+}
 const open = async (page, target, identity) => {
   const u = new URL(target, origin);
   assert.equal(u.origin, origin);
@@ -41,22 +36,24 @@ async function main() {
   const failures = [], external = [];
   try {
     const context = async () => {
-      const c = await browser.newContext({viewport:{width:390,height:844}});
+      const c = await browser.newContext({viewport:{width:320,height:693},isMobile:true,hasTouch:true,deviceScaleFactor:2});
       c.on('request', req => {
         if (new URL(req.url()).origin !== origin) external.push(req.url());
       });
       await c.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
-      const page = await c.newPage();
+      const page = await c.newPage();await page.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));
       page.setDefaultTimeout(9000);
       page.on('pageerror', error => failures.push(error.message));
       return page;
     };
     const buyer = await context();
     await buyer.addInitScript(() => {
+      Object.defineProperty(HTMLDialogElement.prototype,'showModal',{value:undefined});
       Object.defineProperty(window, 'sessionStorage', {get(){throw new DOMException('Blocked for smoke test','SecurityError');}});
     });
     await open(buyer,'/h5','browser-buyer');
-    await nav(buyer,'checkout').click();
+    await get(buyer,'view-home').waitFor();
+    await nav(buyer,'checkout').tap();
     await buyer.getByText('共 6 人', {exact:true}).click();
     await get(buyer,'agree-terms').check();
 
@@ -96,11 +93,11 @@ async function main() {
       await text(buyer,'我送出的愿望').click();
       const inviteButton = text(buyer,'请你写（发邀请+夹便笺）').first();
       const prompts = ['测试买家',name,''];
-      const clean = dialog(buyer,prompts);
+
       const invite = posted(buyer,'/invite');
       await inviteButton.click();
+      await sheet(buyer,prompts);
       const issued=await invite;
-      clean();
       assert.ok(issued.ok());
       const {share_url: url} = await issued.json();
       await get(buyer,'share-card-modal').waitFor();
@@ -110,11 +107,11 @@ async function main() {
       guests.push(guest);
       await open(guest,url,'browser-guest-'+index);
       await get(guest,'btn-unbox-skip').click();
-      const stop=dialog(guest,[name]);
+
       const claim=posted(guest,'/claim');
       await text(guest,'确认领取这份愿望名额（免费）').click();
+      await sheet(guest,[name]);
       assert.ok((await claim).ok());
-      stop();
       await get(guest,'btn-save-draft').waitFor();
     }
 
@@ -123,15 +120,14 @@ async function main() {
     await choice.selectOption({label:names[4]});
     const recipient=Number(await choice.inputValue());
     const note='这条便笺只寄给第六席';
-    let promptSeen=[];
-    const unbind=dialog(buyer,['测试买家',note],promptSeen);
+
     const sent=posted(buyer,'/notes');
     await text(buyer,'给同伴寄密封便笺').click();
+    const noteText=await sheet(buyer,['测试买家',note]);
     const noteResponse=await sent;
-    unbind();
     assert.ok(noteResponse.ok());
     assert.equal(noteResponse.request().postDataJSON().recipient_user_id,recipient);
-    assert.ok(promptSeen[1].includes(names[4]));
+    assert.ok(noteText.includes(names[4]));
     const lastGuest = guests[4];
     await nav(lastGuest,'home').click();
     await text(lastGuest,'保存我的回访凭证').click();
@@ -182,17 +178,30 @@ async function main() {
     await buyer.unroute(draftURL,delayReload);
     const own='把时间留给在意的人';
     await get(buyer,'draft-text').fill(own);
-    let confirmation=[];
-    const stop=dialog(buyer,['confirm'],confirmation);
+
     const seal=posted(buyer,'/seal');
     await get(buyer,'btn-confirm-seal').click();
+    const confirmation=await sheet(buyer,[]);
     const sealed=await seal;
-    stop();
     assert.ok(sealed.ok());
-    assert.match(confirmation[0],/开封日：2027-12-24/);
+    assert.match(confirmation,/开封日：2027-12-24/);
     assert.equal(sealed.request().postDataJSON().final_wish_override,own);
     await get(buyer,'studio-sealed-panel').waitFor();
     assert.equal(await get(buyer,'draft-text').inputValue(),'');
+    // Back returns to the previous screen without putting the wish/body/card in history.
+    await get(buyer,'mobile-back').tap();await get(buyer,'view-home').waitFor();
+    assert(!JSON.stringify(await buyer.evaluate(()=>history.state)).includes(own));
+    const dims=await buyer.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,buttons:[...document.querySelectorAll('nav button:not([hidden])')].map(e=>e.getBoundingClientRect().height)}));
+    assert.ok(dims.scroll<=dims.w,'no horizontal page scroll');assert.ok(dims.buttons.every(h=>h>=44));
+    // A failed primary read is visible and recoverable by retrying a GET, never a mutation.
+    await buyer.route('**/api/hope/orders/mine',r=>r.abort('failed'));
+    await nav(buyer,'orders').tap();await get(buyer,'page-feedback').waitFor();
+    await buyer.unroute('**/api/hope/orders/mine');
+    await get(buyer,'page-retry').tap();await get(buyer,'orders-list').getByText(saleData.out_trade_no,{exact:true}).waitFor();
+    // Changing identity in the same cookie jar invalidates the old tab.
+    const other=await buyer.context().newPage();await open(other,'/h5','browser-another-owner');
+    await nav(buyer,'home').tap();await get(buyer,'session-stop').waitFor();
+    assert.equal(await get(buyer,'my-wishes-list').innerText(),'');
     assert.deepEqual(failures,[]);
     assert.deepEqual(external,[],'mock H5 must not attempt external requests');
   } finally {

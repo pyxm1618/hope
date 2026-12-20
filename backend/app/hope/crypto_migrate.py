@@ -105,7 +105,6 @@ def migrate_legacy_ciphertexts_to_field_aad(
         "wish_openings": 0,
         "wish_outcomes": 0,
         "sms_subscriptions": 0,
-        "sms_verifications": 0,
     }
     apply_update = partial(_cas_update_cols, verify_only=verify_only)
 
@@ -116,7 +115,7 @@ def migrate_legacy_ciphertexts_to_field_aad(
         conn.execute("""
             LOCK TABLE ai_turns, distributors, experiences, free_blessings, gifted_wishes,
                 sealed_notes, sealed_wishes, seats, shared_responses, shared_sentences,
-                sms_subscriptions, sms_verifications, wish_drafts, wish_openings, wish_outcomes
+                sms_subscriptions, wish_drafts, wish_openings, wish_outcomes
             IN EXCLUSIVE MODE
         """)
         # Vendor phone/name AADs were already field-specific in the early layout.
@@ -349,16 +348,6 @@ def migrate_legacy_ciphertexts_to_field_aad(
             )
             if changed and apply_update(conn, "sms_subscriptions", int(sub["id"]), sub, {"phone_encrypted": new_ct}, now=now):
                 counts["sms_subscriptions"] += 1
-
-        # 13) sms_verifications: `smsv:{uid}` -> `sms_verifications:{uid}:phone`
-        for sv in conn.execute("SELECT * FROM sms_verifications WHERE phone_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, sv["phone_encrypted"],
-                legacy_aads=[f"smsv:{sv['user_id']}"],
-                new_aad=f"sms_verifications:{sv['user_id']}:phone",
-            )
-            if changed and apply_update(conn, "sms_verifications", int(sv["id"]), sv, {"phone_encrypted": new_ct}, now=now, has_updated_at=False):
-                counts["sms_verifications"] += 1
 
         if any(counts.values()) and not verify_only:
             conn.execute(

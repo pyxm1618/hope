@@ -1,0 +1,104 @@
+/* Stages use decorative layers of the already cached H image. No content,
+   QR canvas, button press, or state change is gated on animation completion. */
+.velvet-terms-summary { padding:.25rem 0 0; }
+.velvet-terms-summary p { margin:.24rem 0; }
+.velvet-terms-summary b { color:var(--v-ink); }
+.sr-velvet {
+  position:absolute; width:1px; height:1px; overflow:hidden;
+  clip-path:inset(50%); white-space:nowrap; margin:0;
+}
+.velvet-box-motion {
+  --gift-image:url("/h5/static/velvet-gift.webp");
+  width:98px; max-width:100%; aspect-ratio:1; margin:3px auto 8px;
+  display:block; position:relative; isolation:isolate; pointer-events:none;
+}
+.velvet-box-motion--invitation { width:145px; }
+.velvet-box-base {
+  position:absolute; inset:0;
+  background:var(--gift-image) center / contain no-repeat;
+}
+.velvet-box-paper,.velvet-box-lid,.velvet-box-tie { display:none; }
+.velvet-invite-fresh {
+  width:fit-content; max-width:100%; padding:6px 10px; margin:0 auto;
+  color:var(--v-wine); background:var(--v-rose); border:1px solid var(--v-rule);
+  border-radius:4px 11px 11px 4px; font-size:.76rem;
+}
+.velvet-invite-fresh span { padding-inline-end:4px; }
+@supports (clip-path:polygon(0 0,100% 0,100% 100%)) {
+  .velvet-box-paper,.velvet-box-lid,.velvet-box-tie { display:block; }
+  .velvet-box-base {
+    clip-path:polygon(0 47%,28% 70%,100% 51%,100% 100%,0 100%);
+    z-index:2;
+  }
+  .velvet-box-lid {
+    position:absolute; inset:0; z-index:3;
+    background:var(--gift-image) center / contain no-repeat;
+    clip-path:polygon(0 0,100% 0,100% 51.4%,28% 70.4%,0 47.4%);
+    transform-origin:22% 39%;
+  }
+  .velvet-box-paper {
+    position:absolute; z-index:1; width:37%; height:43%; top:28%; left:34%;
+    border:1px solid #c7aa9b; border-radius:3px;
+    background:repeating-linear-gradient(to bottom,#fff9f0 0 5px,#e6cec6 6px,#fff9f0 7px);
+    transform:translate(0,23%) rotate(-9deg); opacity:0;
+  }
+  .velvet-box-tie {
+    position:absolute; z-index:4; width:29%; height:8%; left:61%; top:60%; border-radius:1px 70% 45% 40%;
+    background:linear-gradient(175deg,#531226,#9c5360 38%,#701f37);
+    opacity:0; transform-origin:0 50%;
+  }
+  .velvet-box-motion--opened .velvet-box-lid { transform:translateY(-13%) rotate(-8deg); }
+  .velvet-box-motion--opened .velvet-box-paper { transform:translate(8%,-11%) rotate(11deg); opacity:1; }
+  .velvet-box-motion[data-preview] .velvet-box-lid { transform:translateY(-7%) rotate(-6deg); }
+  .velvet-box-motion[data-preview] .velvet-box-tie { opacity:.86; transform:translate(0,6%) rotate(15deg); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .velvet-h5 .view:not(#view-checkout,#view-orders,#view-vendor) :is(.btn,.tab):active {
+    transform:translateY(1px) scale(.987); transition:transform 70ms ease-out;
+  }
+  .velvet-h5 .view:not(#view-checkout,#view-orders,#view-vendor) :is(.btn,.tab) { transition:transform 120ms ease-out; }
+  .velvet-h5 [data-velvet-motion="enter"] > :first-child { animation:velvet-enter 160ms ease-out both; }
+  .velvet-h5 [data-velvet-motion="tag"] { animation:velvet-tag 220ms ease-out both; }
+  .velvet-h5 [data-velvet-motion="papers"] { animation:velvet-papers 420ms ease-out both; }
+  .velvet-box-motion--invitation :is(.velvet-box-lid,.velvet-box-tie) { transition:transform 150ms ease-out,opacity 150ms ease-out; }
+  .velvet-box-motion[data-velvet-motion="seal"] .velvet-box-paper { animation:velvet-paper-close 460ms ease-out both; }
+  .velvet-box-motion[data-velvet-motion="seal"] .velvet-box-lid { animation:velvet-lid-close 460ms ease-out both; }
+  .velvet-box-motion[data-velvet-motion="seal"] .velvet-box-tie { animation:velvet-tie-close 460ms ease-out both; }
+  .velvet-box-motion[data-velvet-motion="open"] .velvet-box-paper { animation:velvet-paper-open 550ms ease-out both; }
+  .velvet-box-motion[data-velvet-motion="open"] .velvet-box-lid { animation:velvet-lid-open 550ms ease-out both; }
+  .velvet-box-motion[data-velvet-motion="open"] .velvet-box-tie { animation:velvet-tie-open 550ms ease-out both; }
+}
+@keyframes velvet-enter { from{transform:translateY(8px);opacity:.87} to{transform:none;opacity:1} }
+@keyframes velvet-tag { from{transform:translateX(-12px);opacity:.7} to{transform:none;opacity:1} }
+@keyframes velvet-papers { from{transform:translateY(9px);opacity:.72} to{transform:none;opacity:1} }
+@keyframes velvet-paper-close {
+  0%{transform:translate(8%,-31%) rotate(10deg);opacity:1}
+  55%{transform:translate(0,31%) rotate(-9deg);opacity:1}
+  70%,100%{transform:translate(0,39%);opacity:0}
+}
+@keyframes velvet-lid-close {
+  0%,32%{transform:translateY(-17%) rotate(-10deg)}
+  74%{transform:translateY(1%) rotate(1deg)}
+  100%{transform:none}
+}
+@keyframes velvet-tie-close {
+  0%,29%{opacity:0;transform:translate(9%,0) rotate(16deg) scaleX(1.2)}
+  53%{opacity:.86;transform:translate(1%,0) rotate(10deg) scaleX(1)}
+  100%{opacity:0;transform:translate(-16%,0) rotate(-9deg) scaleX(.72)}
+}
+@keyframes velvet-lid-open {
+  0%,20%{transform:none}
+  64%{transform:translateY(-17%) rotate(-10deg)}
+  100%{transform:translateY(-13%) rotate(-8deg)}
+}
+@keyframes velvet-paper-open {
+  0%,36%{opacity:0;transform:translate(0,39%) rotate(-9deg)}
+  56%{opacity:1}
+  100%{opacity:1;transform:translate(8%,-11%) rotate(11deg)}
+}
+@keyframes velvet-tie-open {
+  0%{opacity:0;transform:none}
+  26%{opacity:.84;transform:translate(4%,0) rotate(14deg) scaleX(1.15)}
+  65%,100%{opacity:0;transform:translate(28%,3%) rotate(26deg) scaleX(1.25)}
+}
+

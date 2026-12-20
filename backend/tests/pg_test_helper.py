@@ -106,7 +106,7 @@ def make_test_hope_settings(database_url: str, **overrides) -> HopeSettings:
         kimi_api_key="", kimi_base_url="https://example.invalid", kimi_model="test-model",
         kimi_timeout_seconds=15.0, ai_max_concurrency=8, sms_provider="mock",
         sms_secret_id="", sms_secret_key="", sms_app_id="", sms_sign_name="",
-        sms_template_id_verify="", sms_template_id_unlock="",
+        sms_template_id_verify="", sms_template_id_unlock="", sms_verify_day_budget=100,
     )
     data.update(overrides)
     return HopeSettings(**data)

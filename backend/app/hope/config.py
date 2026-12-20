@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from ..config import Settings, load_settings, validate_production_settings
 from .crypto import FieldCipher
 
+KIMI_CN_BASE = "https://api.moonshot.cn/v1"
 FIXED_COMMISSION_FEN = 300
 COMMISSION_RULE_VERSION = "FIXED_300_V1"
 PRICING_VERSION = "HOPE_V1_2026"
@@ -15,7 +16,7 @@ PROMO_ENTITLEMENT_TTL_SECONDS = 1800
 SESSION_TTL_SECONDS = 1800
 
 ALLOWED_APP_ENVS = {"development", "test", "staging", "production"}
-ALLOWED_SMS_PROVIDERS = {"mock", "tencent"}
+LIVE_APP_ENVS = {"staging", "production"}
 
 
 def price_fen_for_seats(seat_count: int) -> int:
@@ -54,6 +55,11 @@ class HopeSettings:
     sms_sign_name: str
     sms_template_id_verify: str
     sms_template_id_unlock: str
+
+    # Live verification sending starts disabled until a daily budget is approved.
+    sms_verify_day_budget: int = 0
+    sms_verify_user_day_limit: int = 3
+    sms_verify_phone_day_limit: int = 3
 
     @property
     def mock_mode(self) -> bool:
@@ -103,10 +109,19 @@ class HopeSettings:
         )
 
 
+def validate_sms_mode(cfg: HopeSettings) -> None:
+    """Prevent all development/test runs from selecting an external SMS provider."""
+    if cfg.mock_mode:
+        if cfg.sms_provider != "mock":
+            raise ValueError("模拟环境只允许 SMS_PROVIDER=mock")
+    elif cfg.app_env not in LIVE_APP_ENVS or cfg.sms_provider != "tencent":
+        raise ValueError("真实短信仅允许 APP_ENV=staging/production 和 SMS_PROVIDER=tencent")
+
+
 def validate_hope_settings(cfg: HopeSettings) -> None:
     if cfg.app_env not in ALLOWED_APP_ENVS:
         raise ValueError(f"APP_ENV 必须为 {sorted(ALLOWED_APP_ENVS)} 之一")
-    if cfg.app_env in {"production", "staging"} and cfg.mock_mode:
+    if cfg.app_env in LIVE_APP_ENVS and cfg.mock_mode:
         raise ValueError("生产/预发环境 (APP_ENV=production/staging) 严禁开启 MOCK_MODE=true")
     if cfg.fixed_commission_fen != FIXED_COMMISSION_FEN:
         raise ValueError(f"HOPE V1 固定分账佣金必须为 {FIXED_COMMISSION_FEN} 分 (¥3.00)")
@@ -126,8 +141,10 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         raise ValueError("HOPE V1 生产模式微信支付窗口固定为 15 分钟 (ORDER_EXPIRE_MINUTES=15)")
     if cfg.order_expire_minutes < 5 or cfg.order_expire_minutes > 30:
         raise ValueError("ORDER_EXPIRE_MINUTES 必须在 5-30 分钟之间")
-    if cfg.sms_provider not in ALLOWED_SMS_PROVIDERS:
-        raise ValueError(f"SMS_PROVIDER 必须为 {sorted(ALLOWED_SMS_PROVIDERS)} 之一，收到: {cfg.sms_provider!r}")
+    if (not 0 <= cfg.sms_verify_day_budget <= 10000 or not 1 <= cfg.sms_verify_user_day_limit <= 10
+            or not 1 <= cfg.sms_verify_phone_day_limit <= 10):
+        raise ValueError("短信验证码预算配置无效：总量须 0–10000，每账号/号码须 1–10")
+    validate_sms_mode(cfg)
 
     if not cfg.mock_mode:
         validate_production_settings(cfg.base)
@@ -145,10 +162,8 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         cfg.build_cipher()
         if not cfg.kimi_api_key:
             raise ValueError("生产模式必须配置 KIMI_API_KEY（禁止静默降级为模拟 AI）")
-        if not cfg.kimi_base_url.startswith("https://"):
-            raise ValueError("生产模式 KIMI_BASE_URL 必须使用 https://，禁止明文传输私密文本与密钥")
-        if cfg.sms_provider != "tencent":
-            raise ValueError("生产模式必须使用真实的 SMS_PROVIDER=tencent（禁止模拟或空短信配置）")
+        if cfg.kimi_base_url != KIMI_CN_BASE:
+            raise ValueError("正式联调只允许 KIMI_BASE_URL 使用已批准的国内官方接口")
         missing = [
             k for k, v in [
                 ("SMS_SECRET_ID", cfg.sms_secret_id),
@@ -183,10 +198,13 @@ def load_hope_settings(base: Settings | None = None, *, validate: bool = True) -
         split_delay_seconds=int(os.getenv("SPLIT_DELAY_SECONDS", str(s.split_delay_seconds))),
         order_expire_minutes=int(os.getenv("ORDER_EXPIRE_MINUTES", str(s.order_expire_minutes))),
         kimi_api_key=os.getenv("KIMI_API_KEY", "").strip(),
-        kimi_base_url=os.getenv("KIMI_BASE_URL", "https://api.moonshot.cn/v1").rstrip("/"),
+        kimi_base_url=os.getenv("KIMI_BASE_URL", KIMI_CN_BASE).rstrip("/"),
         kimi_model=os.getenv("KIMI_MODEL", "kimi-k3.1-pro").strip(),
         kimi_timeout_seconds=float(os.getenv("KIMI_TIMEOUT_SECONDS", "15.0")),
         ai_max_concurrency=max(1, int(os.getenv("AI_MAX_CONCURRENCY", "8"))),
+        sms_verify_day_budget=int(os.getenv("SMS_VERIFY_DAY_BUDGET", "100" if s.mock_mode else "0")),
+        sms_verify_user_day_limit=int(os.getenv("SMS_VERIFY_USER_DAY_LIMIT", "3")),
+        sms_verify_phone_day_limit=int(os.getenv("SMS_VERIFY_PHONE_DAY_LIMIT", "3")),
         sms_provider=os.getenv("SMS_PROVIDER", "mock" if s.mock_mode else "tencent").strip().lower(),
         sms_secret_id=os.getenv("SMS_SECRET_ID", "").strip(),
         sms_secret_key=os.getenv("SMS_SECRET_KEY", "").strip(),

@@ -1,0 +1,135 @@
+'use strict';
+// All transport goes to the loopback mock merchant. Read-only JS bridge spy never opens a real cashier.
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
+const origin=process.env.HOPE_BROWSER_ORIGIN;
+assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+(async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--disable-dev-shm-usage']});
+ const errors=[];let created=0;
+ async function enter(who,bridgeOnly=false,skew=0){
+   const ctx=await browser.newContext({isMobile:true,hasTouch:true,viewport:{width:320,height:693}});
+   await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   const p=await ctx.newPage();p.setDefaultTimeout(7000);p.on('pageerror',e=>errors.push(e.message));
+   p.on('request',r=>{if(r.method()==='POST' && new URL(r.url()).pathname==='/api/hope/orders')created++;});
+   await p.clock.setFixedTime(new Date(Date.parse(process.env.HOPE_BROWSER_NOW)+skew));
+   await p.addInitScript(()=>{Object.defineProperty(window,'sessionStorage',{get(){throw Error('Storage unavailable');}});window.bridgeCalls=0;});
+   if(bridgeOnly)await p.route('**/api/hope/session',async route=>{
+     const resp=await route.fetch();await route.fulfill({json:{...await resp.json(),mock:false}});
+   });
+   await p.goto(origin+'/h5?mock_openid='+who);await p.locator('nav [data-nav=checkout]').tap();
+   await p.locator('#tier-list button').first().waitFor();return p;
+ }
+ const pay=async p=>{await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
+ const action=(p,name)=>p.getByRole('button',{name,exact:true});
+ const finished=p=>p.waitForFunction(()=>!document.querySelector('#checkout-controls').disabled);
+ try{
+   const day=86400000;
+   if(process.env.HOPE_CLOCK_SIGNAL){
+     const base=process.env.HOPE_CLOCK_SIGNAL;
+     const p=await enter('slow-phone-delayed-bridge',true,-365*day);
+     const checks=[];
+     await p.route(/\/api\/hope\/orders(?:\/HP[A-Za-z0-9]+)?$/,async r=>{
+       const res=await r.fetch(),d=await res.json();if(r.request().method()==='GET')checks.push(d.cashier_eligible);
+       await r.fulfill({json:{...d,mock:false}});
+     });
+     await p.evaluate(()=>{
+       const add=document.addEventListener.bind(document);
+       document.addEventListener=(key,...args)=>{if(key==='WeixinJSBridgeReady')window.waitingBridge=true;return add(key,...args);};
+     });
+     await pay(p);await p.waitForFunction(()=>window.waitingBridge);
+     fs.writeFileSync(base+'.ready','ready');
+     for(let i=0;!fs.existsSync(base+'.advanced')&&i<200;i++)await new Promise(r=>setTimeout(r,10));
+     assert(fs.existsSync(base+'.advanced'),'pytest advances only the server clock');
+     await p.evaluate(()=>{window.WeixinJSBridge={invoke(k,args,cb){window.bridgeCalls++;cb({err_msg:'cancel'});}};document.dispatchEvent(new Event('WeixinJSBridgeReady'));});
+     await finished(p);assert.equal(await p.evaluate(()=>window.bridgeCalls),0);assert(checks.includes(false));assert.deepEqual(errors,[]);return;
+   }
+   if(process.env.HOPE_EXPIRY_STAGE){
+     const fresh=await enter('slow-phone-expired',false,-365*day);
+     if(process.env.HOPE_EXPIRY_STAGE==='create'){
+       await fresh.route('**/api/hope/mock/pay-success/*',r=>r.abort('failed'));
+       await pay(fresh);await finished(fresh);assert.equal(created,1);
+     }else{
+       const read=fresh.waitForResponse(r=>/\/api\/hope\/orders\/HP/.test(new URL(r.url()).pathname));
+       await pay(fresh);const order=await (await read).json();await finished(fresh);
+       assert.equal(order.pay_status,'UNPAID');assert.equal(order.cashier_eligible,false);assert.equal(order.cashier_ttl_ms,0);
+       assert.equal(created,0);assert.equal(await action(fresh,'继续这笔原单支付').count(),0);
+     }
+     assert.deepEqual(errors,[]);return;
+   }
+   const p=await enter('test-mobile-consent',false,-365*day);
+   let release,atLookup;const pending=new Promise(r=>release=r),waiting=new Promise(r=>atLookup=r);
+   await p.route('**/api/hope/orders/mine',async r=>{atLookup();await pending;await r.continue();},{times:1});
+   await pay(p);await waiting;
+   for(const l of [p.locator('#tier-list button').last(),p.locator('#unlock-date'),p.locator('#agree-terms'),p.locator('#confirm-dup')])assert(await l.isDisabled());
+   // A mobile date picker may dispatch a queued change after the first tap.
+   await p.evaluate(()=>{document.querySelector('#agree-terms').checked=false;document.querySelector('#unlock-date').value=document.querySelector('#unlock-date').min;});
+   release();await finished(p);
+   await p.locator('#pay-result').getByText(/已停止支付/).waitFor();
+   assert.equal(created,0,'never charge without unchanged consent');
+   // Real mock charge commits, then the mobile client loses the acknowledgement.
+   await p.route('**/api/hope/mock/pay-success/*',async r=>{const paid=await r.fetch();assert(paid.ok());await r.abort('failed');},{times:1});
+   await pay(p);await finished(p);assert.equal(created,1);
+   await p.context().close();
+   const returned=await enter('test-mobile-consent',false,365*day);
+   await pay(returned);await returned.locator('#pay-result').getByText(/刚才已付款的原单/).waitFor();
+   assert.equal(created,1,'fresh WeChat browser with no local marker restores the verified paid order');
+   await action(returned,'另买一份（新订单）').tap();await returned.locator('#sheet-submit').tap();
+   await pay(returned);await returned.locator('#pay-result').getByText(/模拟支付成功/).waitFor();
+   assert.equal(created,2,'explicitly confirmed second purchase is permitted');
+   // A provider-review incident is not an invitation to buy again. This response
+   // fixture represents the already-recorded anomaly; no provider is contacted.
+   const review=await enter('test-manual-review');
+   const held={out_trade_no:'LOCAL-REVIEW-1',pay_status:'ANOMALY_REVIEW',seat_count:2,amount_fen:1000,
+     created_at:process.env.HOPE_BROWSER_NOW,unlock_date:'2027-12-24',entry_source:'ORGANIC'};
+   await review.route('**/api/hope/orders/mine',r=>r.fulfill({json:{items:[held]}}));
+   await review.route('**/api/hope/orders/LOCAL-REVIEW-1',r=>r.fulfill({json:held}));
+   const priorCreated=created;await pay(review);await review.locator('#pay-result').getByText(/付款记录待核实/).waitFor();
+   assert.equal(created,priorCreated);assert.equal(await action(review,'另买一份（新订单）').count(),0);
+   // Terminal states with leftover synthetic pay params must never call the bridge, even in the presence of one.
+   for(const state of ['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW','EXPIRED_UNPAID','INCOMPLETE_UNPAID']){
+     const probe=await enter('test-terminal-'+state,true,-365*day);
+     await probe.evaluate(()=>{window.WeixinJSBridge={invoke(name,args,callback){window.bridgeCalls++;callback({err_msg:'cancel'});}};});
+     await probe.route('**/api/hope/orders',async r=>{
+       const response=await r.fetch(),ord=await response.json();
+       ord.mock=false;
+       if(state==='EXPIRED_UNPAID'){ord.cashier_eligible=false;ord.cashier_ttl_ms=0;}
+       else if(state==='INCOMPLETE_UNPAID')ord.pay_params={};
+       else ord.pay_status=state;
+       await r.fulfill({json:ord});
+     });
+     await pay(probe);await finished(probe);
+     assert.equal(await probe.evaluate(()=>window.bridgeCalls),0,state+' must be read-only');
+     await probe.context().close();
+   }
+   // Positive contract seam: only fresh, payable re-check results open the
+   // stub once. The stub reports OK but the server still says UNPAID.
+   const positive=await enter('test-valid-bridge',true,365*day);
+   await positive.evaluate(()=>{window.WeixinJSBridge={invoke(name,args,callback){window.bridgeCalls++;callback({err_msg:'get_brand_wcpay_request:ok'});}};});
+   await positive.route(/\/api\/hope\/orders(?:\/HP[A-Za-z0-9]+)?$/,async r=>{
+     const res=await r.fetch();await r.fulfill({json:{...await res.json(),mock:false}});
+   });
+   await pay(positive);await finished(positive);
+   assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
+   await positive.locator('#pay-result').getByText(/支付结果正在确认/).waitFor();
+   // Slow response exhausts the server budget even though the handset is a year behind.
+   const spent=await enter('test-spent-budget',true,-365*day);
+   await spent.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};});
+   await spent.route('**/api/hope/orders',async r=>{
+     const res=await r.fetch();await new Promise(resolve=>setTimeout(resolve,120));
+     await r.fulfill({json:{...await res.json(),mock:false,cashier_eligible:true,cashier_ttl_ms:30}});
+   });
+   await pay(spent);await finished(spent);assert.equal(await spent.evaluate(()=>window.bridgeCalls),0);
+   // The WeChat bridge becoming available after the user navigates away cannot open a cashier.
+   const late=await enter('test-late-bridge',true);
+   await late.route('**/api/hope/orders',async r=>{const res=await r.fetch();await r.fulfill({json:{...await res.json(),mock:false}});});
+   await late.evaluate(()=>{
+     const orig=document.addEventListener.bind(document);
+     document.addEventListener=(name,...args)=>{if(name==='WeixinJSBridgeReady')window.waitingBridge=true;return orig(name,...args);};
+   });
+   await pay(late);await late.waitForFunction(()=>window.waitingBridge);
+   await late.locator('nav [data-nav=home]').tap();await late.locator('#view-home').waitFor();
+   await late.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};document.dispatchEvent(new Event('WeixinJSBridgeReady'));});
+   await finished(late);assert.equal(await late.evaluate(()=>window.bridgeCalls),0);
+   assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

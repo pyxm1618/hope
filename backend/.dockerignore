@@ -9,3 +9,8 @@ data/
 **/*.pyc
 tests/
 scripts/
+
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
