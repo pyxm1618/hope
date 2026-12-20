@@ -11,7 +11,7 @@ import httpx
 from fastapi import HTTPException
 
 from .clock import Clock, is_within_write_window
-from .config import HopeSettings
+from .config import KIMI_CN_BASE, HopeSettings
 from .crypto import FieldCipher
 from .experiences import _draft_aad, invalidate_active_shares_in_tx
 from .pg import PgDatabase
@@ -262,11 +262,13 @@ class KimiAIGuideProvider:
         self.cfg = cfg
 
     def _call_chat(self, messages: list[dict[str, str]]) -> AIProviderResult:
+        if self.cfg.mock_mode or self.cfg.kimi_base_url != KIMI_CN_BASE:
+            raise AIProviderError("MODEL_DESTINATION_BLOCKED", "AI 服务连接配置待核实", retryable=False)
         if not self.cfg.kimi_api_key:
             raise AIProviderError("KIMI_NOT_CONFIGURED", "未配置 KIMI_API_KEY", retryable=False)
         t0 = time.monotonic()
         try:
-            with httpx.Client(timeout=self.cfg.kimi_timeout_seconds) as client:
+            with httpx.Client(timeout=self.cfg.kimi_timeout_seconds, follow_redirects=False, trust_env=False) as client:
                 resp = client.post(
                     f"{self.cfg.kimi_base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.cfg.kimi_api_key}"},

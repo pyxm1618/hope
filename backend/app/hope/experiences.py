@@ -1640,6 +1640,29 @@ def submit_free_blessing(
 # ---------------- 8. My Wishes Retrieval, Opening & Outcomes ----------------
 
 
+def require_participant_experience(conn, experience_id: int, user_id: int, *, opening: bool = False):
+    """Select a date only for its owner/participant. A public blessing author is not a member."""
+    other_rights = """OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=e.id
+                    AND t.status='LOCKED' AND (t.author_user_id=%(u)s OR t.target_user_id=%(u)s))
+                  OR EXISTS (SELECT 1 FROM free_blessings f WHERE f.experience_id=e.id AND f.recipient_user_id=%(u)s)
+                  OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=e.id
+                    AND NOT w.deleted_by_owner AND w.owner_user_id=%(u)s)
+                  OR EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id
+                    AND n.status='BOUND' AND n.sender_user_id=%(u)s)
+                  OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.author_user_id=%(u)s)
+                  """ if opening else ""
+    row = conn.execute("""SELECT e.id,e.unlock_date FROM experiences e WHERE e.id=%(e)s
+           AND (e.buyer_user_id=%(u)s
+             OR EXISTS (SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%(u)s)
+             OR EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id
+                   AND n.status='BOUND' AND n.recipient_user_id=%(u)s)
+             OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.recipient_user_id=%(u)s)
+           """ + other_rights + ")", {"e": experience_id, "u": user_id}).fetchone()
+    if row is None:
+        raise HTTPException(404, "没有可访问的体验")
+    return row
+
+
 def can_save_return_card(conn, experience_id: int, user_id: int) -> bool:
     """One ownership rule for the Home capability and the actual PNG route."""
     return bool(conn.execute("""SELECT 1 WHERE
@@ -1819,11 +1842,9 @@ def open_my_wish(
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         _acquire_user_privacy_barrier(conn, user_id)
-        sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s FOR SHARE", (sealed_wish_id,)).fetchone()
+        sw = conn.execute("SELECT * FROM sealed_wishes WHERE id = %s AND owner_user_id = %s FOR SHARE", (sealed_wish_id, user_id)).fetchone()
         if sw is None or sw["deleted_by_owner"]:
             raise HTTPException(404, "愿望记录不存在或已删除")
-        if int(sw["owner_user_id"]) != int(user_id):
-            raise HTTPException(403, "仅愿望本人可打开查看")
         if not is_unlocked(sw["unlock_date"], now):
             raise HTTPException(403, f"尚未到达开封日（{sw['unlock_date'].isoformat()} 00:00 北京时间），不能提前查看")
 
@@ -1919,7 +1940,7 @@ def open_experience_items(
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        exp = _require_experience(conn, experience_id)
+        exp = require_participant_experience(conn, experience_id, user_id, opening=True)
         if not is_unlocked(exp["unlock_date"], now):
             raise HTTPException(403, f"尚未到达开封日（{exp['unlock_date'].isoformat()} 00:00 北京时间），不能提前查看")
 

@@ -13,8 +13,9 @@ from typing import Any, Protocol
 import httpx
 from fastapi import HTTPException
 
-from .clock import Clock, is_unlocked
-from .config import HopeSettings
+from .clock import BJ_TZ, Clock, is_unlocked
+from .experiences import require_participant_experience
+from .config import HopeSettings, validate_sms_mode
 from .crypto import FieldCipher, normalize_cn_phone
 from .pg import PgDatabase
 
@@ -155,6 +156,9 @@ class TencentCloudSmsProvider:
     name = "tencent"
 
     def __init__(self, cfg: HopeSettings) -> None:
+        validate_sms_mode(cfg)
+        if cfg.mock_mode:
+            raise ValueError("模拟环境禁止初始化真实短信客户端")
         self.cfg = cfg
 
     def _tc3_request(self, action: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -268,14 +272,21 @@ class SmsReminderService:
         self.cipher = cipher
         self.cfg = cfg
         self.clock = clock
+        validate_sms_mode(cfg)
         if provider is not None:
+            if cfg.mock_mode and (isinstance(provider, TencentCloudSmsProvider) or getattr(provider, "name", None) == "tencent"):
+                raise ValueError("模拟环境禁止注入真实短信客户端")
             self.provider: SmsProvider = provider
-        elif cfg.sms_provider == "mock":
+        elif cfg.mock_mode:
             self.provider = MockSmsProvider()
         else:
             self.provider = TencentCloudSmsProvider(cfg)
 
-    def request_verification_code(self, *, user_id: int, phone: str) -> dict[str, Any]:
+    def request_verification_code(self, *, user_id: int, phone: str, experience_id: int | None = None) -> dict[str, Any]:
+        if not self.cfg.sms_verify_day_budget:
+            raise HTTPException(503, "验证码服务暂未开放，可以不订阅短信")
+        if experience_id is None and not self.cfg.mock_mode:
+            raise HTTPException(400, "请先选择要订阅的体验")
         try:
             phone = normalize_cn_phone(phone)
         except Exception as exc:
@@ -285,21 +296,30 @@ class SmsReminderService:
         code = f"{secrets.randbelow(900000) + 100000}"
         phone_hash = self.cipher.hash_phone(phone)
         phone_candidates = self.cipher.phone_hash_candidates(phone)
-        phone_enc = self.cipher.encrypt_text(phone, aad=f"sms_verifications:{user_id}:phone")
         code_hash = self.cipher.hash_code(code, salt=f"smsv:{user_id}:{phone_hash}")
 
         with self.pg.transaction("api") as conn:
+            if experience_id is not None:
+                exp = require_participant_experience(conn, experience_id, user_id)
+                if is_unlocked(exp["unlock_date"], now):
+                    raise HTTPException(400, "已到开封日，无须订阅短信")
+            # Reserve a daily slot in the same transaction as the verification, BEFORE provider I/O.
+            # Failed/unknown sends still consume one slot. No DB lock is held across the send.
+            day_start = now.astimezone(BJ_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (_advisory_key("sms_budget", day_start.date().isoformat()),))
+            counts = conn.execute("""SELECT count(*) AS total,
+                  count(*) FILTER (WHERE user_id=%s) AS per_user,
+                  count(*) FILTER (WHERE phone_hash=ANY(%s)) AS per_phone
+                  FROM sms_verifications WHERE created_at >= %s AND created_at < %s""",
+                  (user_id, phone_candidates, day_start, day_start + timedelta(days=1))).fetchone()
+            if (counts["total"] >= self.cfg.sms_verify_day_budget or counts["per_user"] >= self.cfg.sms_verify_user_day_limit
+                    or counts["per_phone"] >= self.cfg.sms_verify_phone_day_limit):
+                raise HTTPException(429, "今日验证码发送额度已用完；无需短信也可使用")
             # Fix I05: atomic per-user AND per-phone advisory locks (sorted to prevent deadlock!)
             lk1, lk2 = sorted((_advisory_key("sms_u", str(user_id)), _advisory_key("sms_p", phone)))
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (lk1,))
             if lk2 != lk1:
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (lk2,))
-
-            # Purge expired unverified phone ciphertexts opportunistically
-            conn.execute(
-                "UPDATE sms_verifications SET phone_encrypted = '' WHERE expires_at <= %s AND phone_encrypted <> ''",
-                (now,),
-            )
 
             recent_user = conn.execute(
                 "SELECT id FROM sms_verifications WHERE user_id = %s AND created_at > %s LIMIT 1",
@@ -318,13 +338,13 @@ class SmsReminderService:
             row = conn.execute(
                 """
                 INSERT INTO sms_verifications (
-                    user_id, phone_hash, phone_encrypted, code_hash,
-                    purpose, attempts, expires_at, created_at
+                    user_id, phone_hash, code_hash,
+                    purpose, attempts, expires_at, created_at, experience_id
                 )
-                VALUES (%s, %s, %s, %s, 'REMINDER_OPT_IN', 0, %s, %s)
+                VALUES (%s, %s, %s, 'REMINDER_OPT_IN', 0, %s, %s, %s)
                 RETURNING id
                 """,
-                (user_id, phone_hash, phone_enc, code_hash, now + timedelta(minutes=5), now),
+                (user_id, phone_hash, code_hash, now + timedelta(minutes=5), now, experience_id),
             ).fetchone()
             assert row is not None
             vid = int(row["id"])
@@ -366,29 +386,19 @@ class SmsReminderService:
         wrong_code_error: str | None = None
         result_data: dict[str, Any] | None = None
         with self.pg.transaction("api") as conn:
-            exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (experience_id,)).fetchone()
-            if exp is None:
-                raise HTTPException(404, "体验不存在")
+            exp = require_participant_experience(conn, experience_id, user_id)
             if is_unlocked(exp["unlock_date"], now):
                 raise HTTPException(400, "已到开封日，可直接打开查看，无须订阅过期短信")
 
-            is_member = (
-                int(exp["buyer_user_id"]) == int(user_id)
-                or conn.execute("SELECT 1 FROM seats WHERE experience_id = %s AND holder_user_id = %s", (experience_id, user_id)).fetchone() is not None
-                or conn.execute("SELECT 1 FROM sealed_notes WHERE experience_id = %s AND recipient_user_id = %s AND status = 'BOUND'", (experience_id, user_id)).fetchone() is not None
-                or conn.execute("SELECT 1 FROM gifted_wishes WHERE experience_id = %s AND recipient_user_id = %s", (experience_id, user_id)).fetchone() is not None
-            )
-            if not is_member:
-                raise HTTPException(403, "仅本单参与人可为本人订阅开封提醒")
-
             ver = conn.execute(
                 """
-                SELECT * FROM sms_verifications
+                SELECT id, phone_hash, code_hash, attempts FROM sms_verifications
                 WHERE user_id = %s AND phone_hash = ANY(%s) AND verified_at IS NULL AND expires_at > %s
+                  AND (experience_id = %s OR (%s AND experience_id IS NULL))
                 ORDER BY created_at DESC LIMIT 1
                 FOR UPDATE
                 """,
-                (user_id, phone_candidates, now),
+                (user_id, phone_candidates, now, experience_id, self.cfg.mock_mode),
             ).fetchone()
             if ver is None:
                 raise HTTPException(400, "验证码错误或已过期")
@@ -399,15 +409,14 @@ class SmsReminderService:
                 conn.execute(
                     """
                     UPDATE sms_verifications
-                    SET attempts = %s,
-                        phone_encrypted = CASE WHEN %s >= %s THEN '' ELSE phone_encrypted END
+                    SET attempts = %s
                     WHERE id = %s
                     """,
-                    (new_att, new_att, MAX_VERIFY_ATTEMPTS, ver["id"]),
+                    (new_att, ver["id"]),
                 )
                 wrong_code_error = "验证码错误" if new_att < MAX_VERIFY_ATTEMPTS else "验证码错误次数过多，请重新获取验证码"
             else:
-                conn.execute("UPDATE sms_verifications SET verified_at = %s, phone_encrypted = '' WHERE id = %s", (now, ver["id"]))
+                conn.execute("UPDATE sms_verifications SET verified_at = %s WHERE id = %s", (now, ver["id"]))
                 phone_enc = self.cipher.encrypt_text(phone, aad=f"sms_subscriptions:{experience_id}:{user_id}:phone")
                 sub = conn.execute(
                     """

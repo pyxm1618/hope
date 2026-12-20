@@ -13,3 +13,10 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 node_modules/
+
+# Integration material is mounted from outside this tree. Ignore common accidental copies.
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx

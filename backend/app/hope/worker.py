@@ -10,6 +10,7 @@ from ..wechat_pay import WeChatPayGateway
 from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import cleanup_expired_experience
+from .http_privacy import SafeHttpFormatter
 from .jobs import claim_due_jobs, complete_job, escalate_exhausted_job, reschedule_job
 from .orders import expire_and_close_order_job
 from .pg import PgDatabase
@@ -72,10 +73,10 @@ def run_worker_cycle(
                 complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             else:
-                logger.warning("Unknown background job type: %s", job.job_type)
+                logger.warning("WORKER_UNKNOWN_JOB")
                 complete_job(pg, job, clock=clock)
         except Exception:
-            logger.warning("Worker failed job id=%s type=%s code=WORKER_JOB_ERROR", job.id, job.job_type)
+            logger.warning("WORKER_JOB_ERROR")
             # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
             ok, exhausted = reschedule_job(
                 pg,
@@ -95,16 +96,20 @@ def run_worker_cycle(
                     payload=job.payload,
                     worker_id=worker_id,
                     clock=clock,
-                    reason=f"UNHANDLED_EXCEPTION_EXHAUSTED:{str(exc)[:300]}",
+                    reason="WORKER_JOB_ERROR",
                 )
-            processed.append({"job_id": job.id, "type": job.job_type, "error": str(exc)})
+            processed.append({"job_id": job.id, "type": job.job_type, "error": "WORKER_JOB_ERROR"})
 
     sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit)
     return {"jobs": processed, "sms": sms_results}
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    handler = logging.StreamHandler()
+    handler.setFormatter(SafeHttpFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     cfg = load_hope_settings()
     validate_hope_settings(cfg)
     clock = Clock()
@@ -133,4 +138,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        logger.error("WORKER_STOPPED_ERROR")
+        raise SystemExit(1) from None

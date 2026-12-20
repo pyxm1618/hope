@@ -126,9 +126,10 @@
         </div>
 
         <div id="studio-ai-panel" class="velvet-letter velvet-letter--guide">
+          <p id="ai-data-notice" class="muted small">点发送后，Kimi 会收到你在这一席的相关问答。别写真实姓名、住址或联系方式；想把原话留在这里，可以直接手写。</p>
           <div id="ai-log" class="chat-log"></div>
           <div id="ai-options" class="chip-row"></div>
-          <textarea id="ai-input" aria-label="你的想法或对问题的回答" rows="3" placeholder="说说你现在模糊的想法，或直接写下你的愿望（如：明年带妈妈去看海，就这么写）"></textarea>
+          <textarea id="ai-input" aria-describedby="ai-data-notice" aria-label="你的想法或对问题的回答" rows="3" placeholder="说说你现在模糊的想法，或直接写下你的愿望（如：明年带妈妈去看海，就这么写）"></textarea>
           <div class="row">
             <button id="btn-ai-send" class="btn primary">发送</button>
             <button id="btn-ai-finish" class="btn">已经想清楚了</button>
@@ -136,7 +137,7 @@
         </div>
 
         <div id="studio-draft-panel" class="velvet-letter velvet-letter--draft">
-          <h3>愿望正文</h3><p class="muted small">没有主动分享时仅本人可见。离开前请保存草稿，未保存的文字不会留在手机上。</p>
+          <h3>愿望正文</h3><p class="muted small">手写保存、封存都不会发给 Kimi；只有点「换一次语气」才会把这段愿望交给它润色。离开前记得保存草稿。</p>
           <div id="ai-analysis-box" class="notice-box" hidden></div>
           <textarea id="draft-text" aria-label="愿望正文" rows="3" maxlength="500" placeholder="亲手写下这一句愿望……"></textarea>
           <div class="row">

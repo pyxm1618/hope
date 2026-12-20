@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 from urllib.parse import quote
@@ -73,6 +74,7 @@ from .experiences import (
     submit_content_report,
     submit_free_blessing,
 )
+from .http_privacy import WECHAT_SDK, browser_policy, request_finished
 from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
@@ -206,6 +208,7 @@ class RecordOutcomeReq(BaseModel):
 
 class SmsCodeReq(BaseModel):
     phone: str
+    experience_id: int | None = Field(default=None, gt=0, le=2**63-1)
 
 
 class SmsSubscribeReq(BaseModel):
@@ -306,7 +309,9 @@ def create_hope_app(
         yield
         pg.close()
 
-    app = FastAPI(title="HOPE 跨年愿望 V1", docs_url=None if not cfg.mock_mode else "/docs", lifespan=_lifespan)
+    app = FastAPI(title="HOPE 跨年愿望 V1", docs_url="/docs" if cfg.mock_mode else None,
+                  redoc_url="/redoc" if cfg.mock_mode else None,
+                  openapi_url="/openapi.json" if cfg.mock_mode else None, lifespan=_lifespan)
     app.state.hope_cfg = cfg
     app.state.hope_pg = pg
     app.state.hope_clock = app_clock
@@ -323,12 +328,28 @@ def create_hope_app(
         return admin_sessions.require(request)
 
     @app.middleware("http")
-    async def no_store_admin(request: Request, call_next):
+    async def protect_http(request: Request, call_next):
+        started = time.monotonic()
         response = await call_next(request)
         path = request.url.path
         if path == ADMIN_API or path.startswith(ADMIN_API + "/") or path in {"/admin", "/h5/admin"}:
             response.headers.update(SECURITY_HEADERS)
+        # Local-only developer documentation uses its own renderer; there is none in live mode.
+        if not cfg.mock_mode or path not in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
+            route = request.scope.get("route")
+            sdk = not cfg.mock_mode and response.status_code == 200 and getattr(route, "name", None) == "h5_app_page"
+            response.headers["Content-Security-Policy"] = browser_policy(sdk=sdk)
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        if not cfg.mock_mode:
+            request_finished(path, response.status_code, started)
         return response
+
+    @app.exception_handler(500)
+    async def internal_error(_request: Request, _error: Exception):
+        # Starlette's outer error handler bypasses response middleware.
+        return JSONResponse({"detail": "服务暂时不可用"}, status_code=500,
+                            headers={**SECURITY_HEADERS, "Content-Security-Policy": browser_policy(sdk=False)})
 
     from .bill_router import create_bill_router
 
@@ -504,16 +525,9 @@ def create_hope_app(
 
     @app.get("/h5/app")
     def h5_app_page() -> HTMLResponse:
-        sdk = "" if cfg.mock_mode else '<script defer src="https://res.wx.qq.com/open/js/jweixin-1.6.0.js"></script>'
+        sdk = "" if cfg.mock_mode else f'<script defer src="{WECHAT_SDK}"></script>'
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
-        headers = dict(SECURITY_HEADERS)
-        if cfg.mock_mode:
-            headers["Content-Security-Policy"] = (
-                "default-src 'self'; script-src 'self'; connect-src 'self'; "
-                "img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-            )
-        return HTMLResponse(html, headers=headers)
+        return HTMLResponse(html, headers=SECURITY_HEADERS)
 
     @app.get("/admin")
     @app.get("/h5/admin")
@@ -1102,7 +1116,7 @@ def create_hope_app(
 
     @app.post("/api/hope/sms/verify-code")
     def api_sms_code(req: SmsCodeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(sms_svc.request_verification_code(user_id=int(user["uid"]), phone=req.phone))
+        return _json_no_store(sms_svc.request_verification_code(user_id=int(user["uid"]), phone=req.phone, experience_id=req.experience_id))
 
     @app.post("/api/hope/experiences/{experience_id}/sms-reminder")
     def api_sms_subscribe(experience_id: int, req: SmsSubscribeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:

@@ -34,7 +34,9 @@
 | 分享句 / 回应 | `share:{seat_id}:{target_id}:{version}` / `sresp:{share_id}:{responder_id}` | `shared_sentences:{seat_id}:{target_id}:{version}:sentence` / `shared_responses:{share_id}:{responder_id}:body` |
 | 免费祝福 | `blessing:{sealed_id}:{author_id}` | `free_blessings:{sealed_id}:{author_id}:body` |
 | 重答 / 结局反思 | `open:{sealed_id}:{owner_id}` / `outcome:{sealed_id}:{owner_id}` | `wish_openings:{sealed_id}:{owner_id}:new_answer` / `wish_outcomes:{sealed_id}:{owner_id}:reflection` |
-| 短信订阅 / 验证手机号 | `smssub:{experience_id}:{user_id}` / `smsv:{user_id}` | `sms_subscriptions:{experience_id}:{user_id}:phone` / `sms_verifications:{user_id}:phone` |
+| 已确认短信订阅 | `smssub:{experience_id}:{user_id}` | `sms_subscriptions:{experience_id}:{user_id}:phone` |
+
+迁移 `0023` 清空并禁止写入验证码表中不再需要的手机号密文。验证码摘要、过期时间、额度计数和现有订阅不变。旧备份或 WAL 中的历史密文仍需按保留策略管理。先停旧版本写入；需要回退时恢复匹配的程序和库，不让旧程序写入新结构。
 
 业务读取严格使用新 AAD，不在线降级尝试旧 AAD。已删除或已清空的密文保持空值；迁移不恢复原文。
 

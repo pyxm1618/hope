@@ -210,7 +210,7 @@ def test_async_two_person_journey_and_isolation():
         assert lin_items["free_blessings"][0]["body"] == "祝你和阿姨玩得开心！"
         with pytest.raises(HTTPException) as e_cross:
             open_my_wish(pg, cipher, clock, user_id=xiaolin["id"], sealed_wish_id=aning_seal["sealed_wish_id"])
-        assert e_cross.value.status_code == 403
+        assert e_cross.value.status_code == 404
 
         # Stranger scanning ticket sees ZERO items!
         assert list_my_wishes(pg, clock, user_id=stranger["id"])["items"] == []
@@ -317,7 +317,9 @@ def test_gifted_wish_delayed_delivery_and_short_code_binding():
         # Eavesdropper holding link CANNOT read gift body before sender confirms!
         prev_e = preview_gift_card(pg, clock, card_token=reissued["card_token"], viewer_user_id=eavesdropper["id"])
         assert "大学" not in str(prev_e)
-        assert open_experience_items(pg, cipher, clock, user_id=eavesdropper["id"], experience_id=exp_id)["gifts"] == []
+        with pytest.raises(HTTPException) as unavailable:
+            open_experience_items(pg, cipher, clock, user_id=eavesdropper["id"], experience_id=exp_id)
+        assert unavailable.value.status_code == 404
 
         # Recipient applies -> gets 6-digit code -> wrong code rejected -> right code binds!
         claim = apply_for_gift_claim(pg, clock, card_token=reissued["card_token"], applicant_user_id=recipient["id"], applicant_display_name="妹妹")
@@ -330,7 +332,9 @@ def test_gifted_wish_delayed_delivery_and_short_code_binding():
         # Now both recipient AND buyer can read gift; eavesdropper still cannot!
         r_items = open_experience_items(pg, cipher, clock, user_id=recipient["id"], experience_id=exp_id)
         assert len(r_items["gifts"]) == 1 and r_items["gifts"][0]["body"] == "我希望你考上理想的大学！"
-        assert open_experience_items(pg, cipher, clock, user_id=eavesdropper["id"], experience_id=exp_id)["gifts"] == []
+        with pytest.raises(HTTPException) as unavailable:
+            open_experience_items(pg, cipher, clock, user_id=eavesdropper["id"], experience_id=exp_id)
+        assert unavailable.value.status_code == 404
 
 
 def test_voluntary_share_invalidation_and_expiry_matrix():
@@ -399,7 +403,9 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         a_open = open_experience_items(pg, cipher, clock, user_id=u_a["id"], experience_id=exp_id)
         assert all(s["sentence"] != "B未封存的草稿" for s in a_open["shared_sentences"])
         assert any(sn["status_label"] == "未领取，便笺未送达" for sn in a_open["sent_notes_status"])
-        assert open_experience_items(pg, cipher, clock, user_id=u_c["id"], experience_id=exp_id)["received_notes"] == []
+        with pytest.raises(HTTPException) as unavailable:
+            open_experience_items(pg, cipher, clock, user_id=u_c["id"], experience_id=exp_id)
+        assert unavailable.value.status_code == 404
 
 
 def test_locked_share_author_keeps_return_right_after_soft_deleting_own_wish():
