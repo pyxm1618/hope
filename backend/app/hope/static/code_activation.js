@@ -24,12 +24,15 @@
   };
   function clearStorage(){try{sessionStorage.removeItem(storageKey);}catch(_){}}
   function clearPrivate(){
-    $('status').textContent='';$('stall').textContent='';$('agree').checked=false;$('apply').disabled=true;
+    $('status').textContent='';$('stall').textContent='';$('stall-name').textContent='核对摊位信息';
+    $('activation-expiry').textContent='';$('activation-expiry').hidden=true;
+    $('agree').checked=false;$('consent').hidden=true;$('apply').disabled=true;$('apply').hidden=true;
   }
   function finish(msg,changed=false){
     ++revision;done=true;clearTimeout(timer);short='';stall='';csrf='';token='';clearStorage();clearPrivate();
     $('apply').hidden=true;$('retry').hidden=true;$('status').textContent=msg;
     if(changed)$('signin').hidden=true;
+    $('activation-back').textContent='前往摊主工作台';
   }
   async function session(id){
     const r=await fetch('/api/hope/session',{cache:'no-store',credentials:'same-origin'});
@@ -67,16 +70,22 @@
       if(state==='BOUND'){finish('已通过核验，可以前往摊主工作台。');return;}
       if(state==='EXPIRED'){finish('邀请已失效，请联系项目方重新发起。');return;}
       if(state==='REVIEW'){
-        short='';$('apply').disabled=true;
+        short='';$('apply').disabled=true;$('apply').hidden=true;$('consent').hidden=true;
         $('status').textContent='正在核对微信收款关系，核验完成前不能推广。';
       }else{
         const preview=await post(id,'preview',false);if(!active(id))return;
         if(preview.status===404){finish('当前邀请已过期或不可使用，请联系项目方。');return;}
         if(!preview.ok)throw Error('暂时无法核对摊位，请重试。');
         const d=await preview.json();if(!active(id))return;
-        stall='核对摊位：'+d.delivery_name+' · '+d.code;
-        $('stall').textContent=stall;$('apply').disabled=false;
-        $('apply').textContent=state==='PENDING'?'再次查看我的核对码':'申请并查看核对码';
+        stall=d.delivery_name;
+        $('stall-name').textContent=stall||'摊位名称未填写';
+        $('stall').textContent='顾客码 · '+d.code;
+        if(d.expires_at){
+          $('activation-expiry').textContent='邀请有效至 '+new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(new Date(d.expires_at))+'（北京时间）';
+          $('activation-expiry').hidden=false;
+        }
+        $('consent').hidden=false;$('apply').hidden=false;$('apply').disabled=false;
+        $('apply').textContent=state==='PENDING'?'再次查看我的核对码':'同意规则，出示核对码';
         $('status').textContent=short?'仅向项目方提供核对码：'+short:state==='PENDING'?'已申请，请查看本人核对码并交给项目方。':reason;
       }
       $('retry').hidden=false;

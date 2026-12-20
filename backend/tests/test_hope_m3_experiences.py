@@ -158,9 +158,11 @@ def test_async_two_person_journey_and_isolation():
         assert set(seat_view.keys()) == {
             "seat_id", "seat_index", "display_label", "buyer_private_memo",
             "mode", "usage_status", "is_used", "write_window_ended",
-            "unlock_date", "active_invite_token", "gift",
+            "unlock_date", "active_invite_token", "gift", "invite_has_note", "sent_own_note",
         }
 
+        assert seat_view["sent_own_note"] is True
+        assert seat_view["invite_has_note"] is False  # no active invitation after binding
         # Aning sends a mutual sealed note back to Xiaolin (even though Xiaolin already sealed!)
         send_sealed_note(
             pg, cipher, clock,

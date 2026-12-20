@@ -93,11 +93,14 @@ def list_sent_seats(
             """
             SELECT id, seat_index, role, mode, status, holder_user_id, holder_display_name,
                    buyer_private_memo_encrypted, version, claimed_at
+                   , EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=seats.experience_id
+                             AND n.sender_user_id=%s AND n.recipient_user_id=seats.holder_user_id
+                             AND n.status='BOUND') AS sent_own_note
             FROM seats
             WHERE experience_id = %s AND role = 'COMPANION'
             ORDER BY seat_index ASC
             """,
-            (experience_id,),
+            (buyer_user_id, experience_id),
         ).fetchall()
 
         items: list[dict[str, Any]] = []
@@ -108,7 +111,9 @@ def list_sent_seats(
 
             active_invite = conn.execute(
                 """
-                SELECT id, token, recipient_label, sender_display_name, status, created_at
+                SELECT id, token, recipient_label, sender_display_name, status, created_at,
+                       EXISTS (SELECT 1 FROM sealed_notes n WHERE n.attached_invite_id=seat_invites.id
+                               AND n.status='PENDING_CLAIM') AS note_attached
                 FROM seat_invites
                 WHERE seat_id = %s AND status = 'ACTIVE'
                 ORDER BY id DESC LIMIT 1
@@ -175,6 +180,9 @@ def list_sent_seats(
                     "is_used": used,
                     "write_window_ended": write_ended,
                     "unlock_date": exp["unlock_date"].isoformat(),
+                    # Only the buyer's own delivery metadata; no note bodies, writing progress or contact data.
+                    "invite_has_note": bool(active_invite and active_invite["note_attached"]),
+                    "sent_own_note": bool(s["sent_own_note"]),
                     "active_invite_token": active_invite["token"] if (active_invite and not write_ended) else None,
                     "gift": (
                         {
@@ -1634,8 +1642,10 @@ def submit_free_blessing(
         previous = conn.execute("""SELECT id FROM free_blessings
             WHERE sealed_wish_id=%s AND author_user_id=%s ORDER BY id LIMIT 1""",
             (sw["id"], author_user_id)).fetchone()
+        receipt = {"unlock_date": sw["unlock_date"].isoformat(),
+                   "remaining_days": remaining_days_to_unlock(sw["unlock_date"], now), "status": "SEALED"}
         if previous:
-            return {"blessing_id": int(previous["id"]), "unlock_date": sw["unlock_date"].isoformat(), "status": "SEALED"}
+            return {"blessing_id": int(previous["id"]), **receipt}
         since = now - timedelta(hours=24)
         recent = conn.execute("""SELECT
             (SELECT count(*) FROM free_blessings WHERE author_user_id=%s AND created_at>%s) AS by_user,
@@ -1668,11 +1678,7 @@ def submit_free_blessing(
             ),
         ).fetchone()
         assert row is not None
-        return {
-            "blessing_id": int(row["id"]),
-            "unlock_date": sw["unlock_date"].isoformat(),
-            "status": "SEALED",
-        }
+        return {"blessing_id": int(row["id"]), **receipt}
 
 
 # ---------------- 8. My Wishes Retrieval, Opening & Outcomes ----------------
@@ -1763,7 +1769,9 @@ def list_my_wishes(
             blessing_count = 0
             if my_seat is not None:
                 my_seal = conn.execute(
-                    "SELECT * FROM sealed_wishes WHERE seat_id = %s AND deleted_by_owner = FALSE",
+                    """SELECT sw.*, EXISTS (SELECT 1 FROM wish_openings wo
+                        WHERE wo.sealed_wish_id=sw.id AND wo.owner_user_id=sw.owner_user_id) AS wish_opened
+                        FROM sealed_wishes sw WHERE sw.seat_id = %s AND NOT sw.deleted_by_owner""",
                     (my_seat["id"],),
                 ).fetchone()
                 if my_seal is not None:
@@ -1822,6 +1830,7 @@ def list_my_wishes(
                 companions_for_notes = [
                     {
                         "user_id": int(c["holder_user_id"]),
+                        "seat_index": int(c["seat_index"]),
                         "display_name": c["holder_display_name"] or ("发起人" if c["role"] == "BUYER" else f"同伴 {c['seat_index']}"),
                     }
                     for c in comp_rows
@@ -1844,6 +1853,7 @@ def list_my_wishes(
                         else ("EDITING" if (my_seat is not None and write_active) else ("EXPIRED" if my_seat is not None else "NONE"))
                     ),
                     "sealed_wish_id": int(my_seal["id"]) if my_seal else None,
+                    "wish_opened": bool(my_seal and my_seal["wish_opened"]),
                     "ticket_no": my_seal["ticket_no"] if my_seal else None,
                     "blessing_card_token": my_seal["blessing_card_token"] if (my_seal and not unlocked) else None,
                     "blessing_count": blessing_count,
@@ -1898,6 +1908,7 @@ def open_my_wish(
                     return {
                         "stage": "REVISIT_QUESTION",
                         "sealed_wish_id": sealed_wish_id,
+                        "sealed_at": sw["sealed_at"].isoformat(),
                         "unlock_date": sw["unlock_date"].isoformat(),
                         "revisit_question": revisit_q,
                     }

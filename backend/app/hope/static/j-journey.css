@@ -1,0 +1,67 @@
+/* Production-only adaptations of the exact J journey visual components. */
+.j-journey-active > .velvet-paper { display: none; }
+.j-screen .j-private-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.j-screen .question .j-other-answer { margin-top: 12px; }
+.j-screen .stub .j-ticket-qr { display: block; position: relative; width: 70px; height: 70px; overflow: hidden; justify-self: end; }
+.j-screen .stub .j-ticket-qr img { display: block; position: absolute; max-width: none; width: 160px; height: 205px; left: -45px; top: -71px; image-rendering: pixelated; }
+.j-screen .j-unlock-extra:empty { display: none; }
+.j-screen .j-unlock-extra { margin-top: 14px; }
+.j-screen .j-unlock-extra .subcard { color: var(--ink); }
+
+
+@media (prefers-reduced-motion: no-preference) {
+  .j-screen[data-velvet-motion="seal"] .gift-stage .package { animation: j-ticket-settle 460ms ease-out; }
+  .j-screen[data-velvet-motion="open"] .memory { animation: j-letter-settle 420ms ease-out; }
+}
+@keyframes j-ticket-settle { from { transform: translateY(-6px) scale(1.03); } to { transform: none; } }
+@keyframes j-letter-settle { from { transform: translateY(5px); } to { transform: none; } }
+.j-screen .j-unsaved { color: #795747; font-size: 12px; }
+
+/* The official handwritten reveal has no invented comparison or staff line. */
+.j-screen .memory.personal{min-height:500px;justify-content:center;padding-block:58px}
+.j-screen .memory.personal h3{margin-top:30px}
+
+/* Do not shrink the QR's crop when a real ticket number wraps on 320px. */
+.j-screen .stub > div:first-child{min-width:0;overflow-wrap:anywhere}
+.j-screen .stub .j-ticket-qr{flex:0 0 70px;min-width:70px}
+
+/* The first authorized note overlaps the sealed letter as in J. Further
+   real notes remain distinct instead of covering the first note's text. */
+.j-screen.revealed .note + .note {margin-top:22px}
+
+/* On a one-line memory insight the original layout reserves one text line,
+   not 44px. Keep a 44px hit target without increasing the letter's height. */
+.hope-j .revealed .memory > .insight {position:relative;min-height:0}
+.hope-j .revealed .memory > .insight::after {
+  content:'';position:absolute;inset-inline:0;top:50%;height:100%;min-height:44px;
+  transform:translateY(-50%);
+}
+
+/* The print number is actually issued by the service. Keep one visual line
+   next to the unmodified scanning square, with the complete value selectable. */
+.hope-j .j-screen.keepsake {min-height:max(824px,calc(100svh - 60px))}
+@media (min-width:486px) {.hope-j .j-screen.keepsake {min-height:844px}}
+.j-screen .j-ticket-number {
+  font:13px/1.4 var(--digits);letter-spacing:1px;margin:6px 0 5px;color:var(--wine);
+}
+.j-screen .j-ticket-number summary {
+  display:inline-flex;position:relative;cursor:pointer;align-items:center;gap:4px;min-height:0;list-style:none;
+}
+.j-screen .j-ticket-number summary::-webkit-details-marker {display:none}
+.j-screen .j-ticket-number summary i {width:6px;height:10px}
+.j-screen .j-ticket-number summary::after {content:'';position:absolute;inset:-12px 0}
+.j-screen .j-ticket-number label {display:block;font:12px/1.5 var(--body);margin-top:8px}
+.j-screen .j-ticket-number input {
+  width:100%;padding:5px;margin:2px 0 0;border:1px solid #c8a67557;border-radius:4px;
+  font:13px/1.4 var(--digits);background:#fff7e9;color:var(--wine);
+}
+
+/* Match the source stub's proportional flow space without resampling or
+   resizing the real 70px scanning square. Narrow IDs keep the same size
+   and characters; slightly closer positive tracking avoids a stray wrap. */
+@container (min-width:320px) {
+  .hope-j .keepsake .stub .j-ticket-qr {margin-block:calc(12.5% - 35px)}
+}
+@container (min-width:320px) and (max-width:365px) {
+  .hope-j .keepsake .stub .j-ticket-number summary {letter-spacing:.35px}
+}

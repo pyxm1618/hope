@@ -3,6 +3,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 import hmac
+import hashlib
+import gzip
 import json
 import logging
 import re
@@ -44,7 +46,7 @@ from .auth import (
     set_secure_cookie,
     validate_return_path,
 )
-from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
+from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_blessing_qr_png, render_share_card_qr_png
 from .clock import Clock, is_unlocked
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
@@ -563,11 +565,57 @@ def create_hope_app(
         set_secure_cookie(resp, H5_SESSION_COOKIE, cookie_val, max_age=1800, cfg=cfg)
         return resp
 
+    # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
+    # return credentials, user-specific QR images and every API response uncached.
+    j_public = {
+            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "checkout.js",
+            "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
+            "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
+            "assets/song.woff2", "assets/letter.woff2",
+        }
+    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}
+    all_ui = static_public | {"j/" + k for k in j_public}
+    media_types = {"svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
+                   "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
+    digest = hashlib.sha256()
+    # Snapshot immutable assets at startup. A file changed on disk cannot be
+    # served under the old digest. Compression is limited to public UI bytes.
+    ui_bytes: dict[str, bytes] = {}
+    ui_gzip: dict[str, bytes] = {}
+    for rel in sorted(all_ui):
+        digest.update(rel.encode("utf-8") + b"\0")
+        payload = (STATIC_DIR / rel).read_bytes()
+        ui_bytes[rel] = payload
+        if rel.endswith((".js", ".css", ".svg", ".txt")):
+            compressed = gzip.compress(payload, compresslevel=6, mtime=0)
+            if len(compressed) < len(payload):
+                ui_gzip[rel] = compressed
+        digest.update(payload)
+    ui_version = digest.hexdigest()[:24]
+
+    @app.get("/h5/static/v/{version}/{asset:path}")
+    def versioned_ui(request: Request, version: str, asset: str) -> Response:
+        if version != ui_version or asset not in all_ui:
+            raise HTTPException(404, "静态资源不存在")
+        headers = {k: v for k, v in SECURITY_HEADERS.items() if k not in {"Cache-Control", "Pragma"}}
+        headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        headers["Vary"] = "Accept-Encoding"
+        payload = ui_bytes[asset]
+        if asset in ui_gzip:
+            # Recognize explicit gzip only; honour q=0 and fall back on malformed values.
+            for coding in request.headers.get("accept-encoding", "").lower().split(","):
+                m = re.fullmatch(r"\s*gzip\s*(?:;\s*q=([01](?:\.\d{0,3})?))?\s*", coding)
+                if m and 0 < float(m.group(1) or 1) <= 1:
+                    payload = ui_gzip[asset]
+                    headers["Content-Encoding"] = "gzip"
+                    break
+        return Response(content=payload, media_type=media_types[asset.rsplit(".", 1)[-1]], headers=headers)
+
     @app.get("/h5/app")
     def h5_app_page() -> HTMLResponse:
         sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
-        return HTMLResponse(html, headers=SECURITY_HEADERS)
+        return HTMLResponse(html.replace("/h5/static/", f"/h5/static/v/{ui_version}/"), headers=SECURITY_HEADERS)
 
     @app.get("/admin")
     @app.get("/h5/admin")
@@ -575,9 +623,18 @@ def create_hope_app(
         admin_sessions.check_transport(request)
         return FileResponse(STATIC_DIR / "admin.html", media_type="text/html", headers=SECURITY_HEADERS)
 
+    # Exact assets only: no arbitrary paths, private files, design fixture or sample QR.
+    @app.get("/h5/static/j/{asset:path}")
+    def j_asset(asset: str) -> FileResponse:
+        if asset not in j_public:
+            raise HTTPException(404, "静态资源不存在")
+        media = {"svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
+                 "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
+        return FileResponse(STATIC_DIR / "j" / asset, media_type=media[asset.rsplit(".", 1)[-1]], headers=SECURITY_HEADERS)
+
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:
-        if filename not in {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}:
+        if filename not in static_public:
             raise HTTPException(404, "静态资源不存在")
         media = {"css": "text/css", "webp": "image/webp", "js": "application/javascript"}[filename.rsplit(".", 1)[-1]]
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
@@ -677,6 +734,7 @@ def create_hope_app(
             rows = conn.execute(
                 """
                 SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
+                       o.payer_total_fen,
                        o.unlock_date, o.paid_at, o.write_deadline_at, o.created_at,
                        e.id AS experience_id
                 FROM orders o
@@ -701,6 +759,9 @@ def create_hope_app(
                         "seat_count": int(r["seat_count"]),
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
+                        "payer_total_fen": (int(r["payer_total_fen"])
+                                            if r["pay_status"] in ("PAID", "REFUNDED")
+                                            and r["payer_total_fen"] is not None else None),
                         # Conservative for an anomalous future timestamp: let the buyer
                         # resolve the original rather than encouraging a second charge.
                         "recent_checkout": (r["paid_at"] or r["created_at"]) >= recent_since,
@@ -1133,6 +1194,7 @@ def create_hope_app(
     def api_card_qr_png(
         kind: str = Query(...),
         token: str = Query(default=""),
+        compact: bool = Query(default=False),
         user: dict[str, Any] = Depends(_current_user),
     ) -> Response:
         base = cfg.public_base_url.rstrip("/")
@@ -1178,7 +1240,8 @@ def create_hope_app(
             sub = "Private card - open in WeChat"
         else:
             raise HTTPException(400, "不支持的卡片类型")
-        png = render_share_card_qr_png(url=url, header=header, subtitle=sub)
+        png = (render_compact_blessing_qr_png(url=url) if kind == "blessing" and compact
+               else render_share_card_qr_png(url=url, header=header, subtitle=sub))
         return Response(content=png, media_type="image/png", headers=SECURITY_HEADERS)
 
     # ---------------- SMS Reminders, Reports & Privacy Deletion ----------------

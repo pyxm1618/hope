@@ -5,22 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <title>HOPE 跨年愿望</title>
-  <link rel="stylesheet" href="/h5/static/styles.css" />
-  <link rel="stylesheet" href="/h5/static/velvet.css" />
-  <link rel="stylesheet" href="/h5/static/velvet-motion.css" />
+  <link rel="stylesheet" href="/h5/static/j/legacy.css">
+  <link rel="stylesheet" href="/h5/static/j/velvet-j.css">
+  <link rel="stylesheet" href="/h5/static/j/suite.css">
+  <link rel="stylesheet" href="/h5/static/j/shell.css">
 </head>
-<body class="mobile-app velvet-h5">
+<body class="mobile-app hope-j">
   <div class="shell">
-    <header class="topbar">
-      <button id="mobile-back" class="back-btn" type="button" hidden aria-label="返回上一页">‹ 返回</button><span class="velvet-mark" aria-hidden="true">✿ <span>HOPE</span></span>
-      <strong id="screen-title" tabindex="-1">HOPE 跨年愿望</strong><span class="mock-mark" id="mock-mark" hidden>模拟体验</span>
-      <nav class="nav" aria-label="主要导航">
-        <button data-nav="checkout" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-1.5 0-5.7-.4-5.7-3a2.2 2.2 0 0 1 2.2-2.1C11 2.9 12 7.8 12 8Zm0 0c1.5 0 5.7-.4 5.7-3a2.2 2.2 0 0 0-2.2-2.1C13 2.9 12 7.8 12 8Z"/></svg><span>许愿选购</span></button>
-        <button data-nav="home" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>我的愿望</span></button>
-        <button data-nav="orders" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6m-6 4h4"/></svg><span>订单售后</span></button>
-        <button data-nav="vendor" id="nav-vendor" class="nav-btn" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h16l-1.5-5h-13L4 9Zm1 4v7h14v-7M10 20v-5h4v5M3 9v2c0 2 3 3 4.5 1 .9 1 3 1 4.5 0 1.4 1 3.6 1 4.5 0 1.4 2 4.5 1 4.5-1V9"/></svg><span>我的摊位</span></button>
-      </nav>
-    </header>
+
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
@@ -30,60 +22,95 @@
 
     <!-- 1. Landing & Checkout -->
     <section id="view-checkout" class="view" hidden>
-      <header class="velvet-intro velvet-intro--gift">
-        <div class="velvet-intro__copy">
-          <p class="velvet-kicker">跨年愿望 · 写给明年</p>
-          <h1>这份礼物，<br>明年再拆。</h1>
-          <span class="velvet-thread" aria-hidden="true"></span>
+      <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
+<article class="j-screen front" data-j-page="01" id="j-front">
+        <header class="bar">
+          <div class="brand"><i data-icon="brand"></i>HOPE</div>
+          <button data-nav="home"><i data-icon="mail"></i>我的愿望</button>
+        </header>
+        <div class="paper lid">
+          <div class="ornament script">Dear <span data-year>…</span></div>
+          <h2 id="j-headline">这份礼物，明年再拆。</h2>
+          <p class="promise">今晚，AI 陪你写下最想实现的愿望。<br><span id="j-when">明年</span>，先答同一道题，再看今晚的答案。</p>
+          <button class="sash" id="j-date" aria-haspopup="dialog" aria-label="更改开封日期">
+            <span>开封日 <b data-date>待核对</b><i data-icon="pen"></i></span>
+          </button>
+          <h3>想和谁一起许愿？</h3>
+          <div class="choices" id="tier-list" role="group" aria-label="参加人数">
+            <button data-party="1" aria-pressed="false">
+              <span class="art"><i data-icon="single"></i></span>
+              <span class="chosen"><i data-icon="check"></i>我自己</span>
+            </button>
+            <button data-party="2" aria-pressed="false">
+              <span class="art"><i data-icon="pair"></i></span>
+              <span class="chosen"><i data-icon="check"></i>两个人</span>
+            </button>
+            <button data-party="group" aria-pressed="false" aria-haspopup="dialog">
+              <span class="art"><i data-icon="group"></i></span>
+              <span class="chosen"><i data-icon="check"></i><span id="j-count">多人</span><i data-icon="down"></i></span>
+            </button>
+          </div>
+          <div id="promo-banner" class="inline-status" hidden></div><div id="midnight-notice" class="inline-status" hidden></div><p class="quiet"><i data-icon="key"></i><span id="j-benefit">各自许愿，彼此保密，还能互留祝福。</span></p>
         </div>
-        <img class="velvet-gift" src="/h5/static/velvet-gift.webp" width="496" height="496" alt="" fetchpriority="high" />
-      </header>
-
-      <div class="velvet-fold" aria-label="愿望如何开封">
-        <p><b>今晚</b><span>AI 陪你想清楚一个愿望，也可直接手写。</span></p>
-        <p><b>来年</b><span>先答同一道题，再看今晚的答案。</span></p>
-        <small>若手写或当晚没答过题，届时直接读原愿望。</small>
-      </div>
-
-      <div id="promo-banner" class="banner" hidden></div>
-
-      <div id="checkout-form" class="card velvet-paper">
-        <fieldset id="checkout-controls"><legend>这一份，想和谁一起写？</legend>
-        <p class="velvet-field-note">一个人也可以。基础版含你和 1 个可赠名额。</p>
-        <div id="tier-list" class="tier-list"></div>
-
-        <label class="field velvet-date">
-          <span>共同开封日（北京时间当日 00:00 各自免费开封）</span>
-          <input type="date" id="unlock-date" />
-          <small id="unlock-hint" class="muted"></small>
-        </label>
-        <div id="midnight-notice" class="banner warn" hidden></div>
-
-        <div class="velvet-field-note velvet-terms-summary">
-          <p><b>填写与售后：</b>付款后 24 小时内写完。封存后不可修改；逾期或未送不自动退款。误扣、重复扣款或未交付可从订单页申诉。</p>
-          <p><b>保存与退出：</b>最长等待三年，开封当天不清空；可从「我的愿望」删除本人私密内容。如需停服，会提前告知取回方式与未到期订单的履约或售后安排。</p>
+        <footer class="actions">
+          <div class="buyrow">
+            <div class="price" aria-live="polite">
+              <div><span data-people>人数</span> <strong><sup>¥</sup><span data-price>—</span></strong></div>
+              <small data-allocation>正在获取报价</small>
+            </div>
+            <button class="primary" type="button" id="j-confirm" disabled>开始许愿<i data-icon="arrow"></i></button>
+          </div>
+          <p class="terms">付款后 24 小时内写完　·　到期免费开封　·　不含实物<br>
+            <small>也可以自己写。没答过题，开封时直接读原文。</small>
+          </p>
+        </footer>
+      </article>
+<article class="j-screen checkout" id="j-order" data-j-page="02" hidden>
+        <header class="bar">
+          <button id="j-back-order" class="back"><i data-icon="back"></i>返回</button>
+          <h2>确认订单</h2><button id="j-edit-order">改一改</button>
+        </header>
+        <div class="paper invoice">
+          <div class="order-head">
+            <div>
+              <span class="kicker">跨年愿望 · <span id="j-edition">…</span></span>
+              <h3>给未来的一份礼物</h3>
+              <p data-allocation>正在获取报价</p>
+            </div>
+            <div class="package" role="img" aria-label="象牙色礼盒"></div>
+          </div>
+          <div class="timeline">
+            <p><i data-icon="pen"></i><b>今晚写下</b><span>付款后 24 小时内写完</span></p>
+            <p><i data-icon="cali"></i><b>到期拆开</b><span><b data-date>待核对</b> 零点</span></p>
+          </div>
+          <div class="seam"><i data-icon="floret"></i></div>
+          <div class="fine">
+            <h4>封存前，请记得</h4>
+            <p id="j-rule">各自写下愿望，同一天免费开封。封存后连自己也不能提前查看或修改。</p>
+            <p>开封当天不会清空。超时未写、未送出不自动退款，误扣或未交付可在订单里申诉。</p>
+            <button id="j-show-terms">查看保存与售后说明<i data-icon="right"></i></button>
+          </div>
+          <div class="perforation"></div>
+          <div class="total">
+            <div>合计 <strong><sup>¥</sup><span data-price>—</span></strong></div>
+            <span>一次付清 · 不自动续费</span>
+          </div>
         </div>
-        <details class="velvet-terms">
-          <summary>查看完整保存与售后说明</summary>
-          <div class="notice-box" id="after-sales-notice"></div>
-        </details>
-
-        <label class="check">
-          <input type="checkbox" id="agree-terms" />
-          <span>我已阅读并确认总价、24 小时填写截止、封存后不可改及上述售后与保存说明</span>
-        </label>
-        <label class="check" id="dup-warn-wrap" hidden>
-          <input type="checkbox" id="confirm-dup" />
-          <span>我已核实 30 分钟内曾在此摊位购买过，确认本次为新购</span>
-        </label>
-
-        <div class="velvet-checkout-cta">
-          <span class="velvet-total"><small>整单合计</small><strong id="checkout-total">待报价</strong></span>
-          <button disabled id="btn-pay" class="btn primary">立即微信支付</button>
-        </div>
-        <p class="velvet-field-note velvet-checkout-note">微信内使用，无须关注 · 到期免费打开 · 不含实物</p></fieldset>
-        <div id="pay-result" role="status" class="post-pay" hidden></div>
-      </div>
+        <footer class="actions">
+          <label class="consent"><input type="checkbox" id="agree-terms">我已确认金额、开封日及以上规则</label>
+          <label class="consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>
+          <button class="primary" id="btn-pay" disabled>微信支付 ¥<span data-price>—</span><i data-icon="arrow"></i></button>
+          <small><span id="j-checkout-source"></span></small>
+        </footer>
+      </article>
+      <dialog id="j-calendar" class="j-modal" aria-labelledby="j-calendar-title"><h2 id="j-calendar-title">更改共同开封日</h2>
+        <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
+      <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择参加人数</h2>
+        <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
+      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">保存与售后说明</h2>
+        <p id="after-sales-notice"></p><button type="button" class="j-close">我知道了</button></dialog>
+      <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>
+      <section id="pay-result" role="status" hidden></section>
     </section>
 
     <!-- 2. My Wishes ("我的愿望") -->
@@ -184,37 +211,41 @@
 
     <!-- 4. Sent Seats ("我送出的愿望") -->
     <section id="view-sent" class="view" hidden>
-      <div class="card velvet-paper">
-        <div class="row between">
-          <h2>我送出的愿望</h2>
-          <button class="btn small" data-nav="home">返回</button>
-        </div>
-        <p id="sent-meta" class="muted small"></p>
-        <div id="sent-seats-list" class="stack"></div>
-      </div>
+      <article class="j-screen additional j-friends free posted" data-j-page="09">
+        <header class="bar"><button class="back" data-nav="home"><i data-icon="back"></i>返回</button><h2>我送出的愿望</h2><span></span></header>
+        <div id="sent-heading"></div>
+        <div id="sent-seats-list"></div>
+        <div class="hint"><i data-icon="clock2" aria-hidden="true"></i><span id="sent-meta"></span></div>
+        <p class="explain">到时未领取的邀请失效，已封好的礼物会保留。</p>
+        <footer class="actions"><button class="primary" data-nav="home">回到我的愿望<i data-icon="arrow"></i></button></footer>
+      </article>
     </section>
 
-    <!-- 5. Invite Claim Page -->
+    <!-- 5. Invite: previewing only ever reads the card; accepting is separate. -->
     <section id="view-invite" class="view" hidden>
-      <div class="card velvet-paper velvet-invite">
-        <header class="velvet-section-head">
-          <p class="velvet-kicker">一份私人的邀请</p><h2>朋友请你一起许下跨年愿望</h2>
-        </header>
-        <div id="invite-unbox" class="unbox velvet-wrap">
-          <span class="velvet-box-motion velvet-box-motion--invitation" id="invite-velvet-gift" aria-hidden="true">
-            <span class="velvet-box-base"></span><span class="velvet-box-paper"></span>
-            <span class="velvet-box-lid"></span><span class="velvet-box-tie"></span>
-          </span>
-          <p>有一份已付好款的愿望名额等待拆开</p>
-          <div class="row">
-            <button id="btn-unbox-skip" class="btn primary">拆开礼物（可跳过动画）</button>
-            <button id="btn-unbox-sound" class="btn small">点按播放轻提示音</button>
-            <button id="velvet-preview-button" class="btn small velvet-preview-button" type="button" aria-pressed="false" aria-describedby="velvet-preview-hint" hidden>轻拉丝带</button>
+      <article id="invite-unbox" class="j-screen additional j-friends arrival">
+        <header class="bar"><button class="back" data-nav="home"><i data-icon="back"></i>返回</button><h2>一份邀请</h2><span></span></header>
+        <div class="paper">
+          <div class="ornament">一份私人的邀请</div>
+          <h3>今晚，许一个愿吧。</h3>
+          <div class="gift-stage"><div class="orbit"></div>
+            <span class="velvet-box-motion velvet-box-motion--invitation" id="invite-velvet-gift" aria-hidden="true">
+              <span class="velvet-box-base"></span><span class="velvet-box-paper"></span><span class="velvet-box-lid"></span><span class="velvet-box-tie"></span>
+            </span><i data-icon="star"></i><i data-icon="star"></i>
           </div>
+          <p class="explain">看看朋友送来的愿望名额。</p>
+          <button id="velvet-preview-button" class="secondary velvet-preview-button" type="button" aria-pressed="false" aria-describedby="velvet-preview-hint" hidden>轻拉丝带</button>
+          <div class="seam"><i data-icon="floret"></i></div>
+          <p id="velvet-preview-hint" class="hint"><i data-icon="key"></i>预览礼盒不会领取名额。</p>
         </div>
-        <p id="velvet-preview-hint" class="sr-velvet">点按或长按只预览礼盒，不领取名额。</p>
-        <div id="invite-detail" hidden></div>
-      </div>
+        <footer class="actions">
+          <button id="btn-unbox-skip" class="primary">拆开礼物（可跳过动画）<i data-icon="arrow"></i></button>
+          <div class="j-invite-extra">
+            <button id="btn-unbox-sound" class="secondary">点按播放轻提示音</button>
+          </div>
+        </footer>
+      </article>
+      <div id="invite-detail" hidden></div>
     </section>
 
     <!-- 6. Gift Claim Page -->
@@ -247,6 +278,11 @@
       </div>
     </section>
 
+    <!-- Opened gift letter: private content is mounted only after server authorization. -->
+    <section id="view-giftletter" class="view" hidden>
+      <div id="gift-letter-content"></div>
+    </section>
+
     <!-- 9. Orders & After-Sales -->
     <section id="view-orders" class="view" hidden>
       <div class="card velvet-paper">
@@ -264,6 +300,19 @@
       </div>
     </section>
         </main>
+        <details id="j-navigation" class="j-navigation" hidden>
+          <summary>更多入口</summary>
+    <header class="topbar">
+      <button id="mobile-back" class="back-btn" type="button" hidden aria-label="返回上一页">‹ 返回</button><span class="velvet-mark" aria-hidden="true">✿ <span>HOPE</span></span>
+      <strong id="screen-title" tabindex="-1">HOPE 跨年愿望</strong><span class="mock-mark" id="mock-mark" hidden>模拟体验</span>
+      <nav class="nav" aria-label="主要导航">
+        <button data-nav="checkout" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-1.5 0-5.7-.4-5.7-3a2.2 2.2 0 0 1 2.2-2.1C11 2.9 12 7.8 12 8Zm0 0c1.5 0 5.7-.4 5.7-3a2.2 2.2 0 0 0-2.2-2.1C13 2.9 12 7.8 12 8Z"/></svg><span>许愿选购</span></button>
+        <button data-nav="home" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>我的愿望</span></button>
+        <button data-nav="orders" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6m-6 4h4"/></svg><span>订单售后</span></button>
+        <button data-nav="vendor" id="nav-vendor" class="nav-btn" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h16l-1.5-5h-13L4 9Zm1 4v7h14v-7M10 20v-5h4v5M3 9v2c0 2 3 3 4.5 1 .9 1 3 1 4.5 0 1.4 1 3.6 1 4.5 0 1.4 2 4.5 1 4.5-1V9"/></svg><span>我的摊位</span></button>
+      </nav>
+    </header>
+        </details>
         <dialog id="input-sheet" aria-labelledby="sheet-title" aria-describedby="sheet-note"><form id="sheet-form">
           <h2 id="sheet-title"></h2><p id="sheet-note"></p><div id="sheet-fields"></div>
           <div class="row"><button id="sheet-cancel" type="button" class="btn">取消</button><button id="sheet-submit" type="submit" class="btn primary">确认</button></div>
@@ -275,15 +324,15 @@
           <img id="share-card-qr" class="qr-img" width="220" height="220" alt="分享卡片二维码" />
           <p id="share-card-url" class="mono small"></p>
           <p class="muted small">长按上方二维码图片即可保存或转发给朋友，也可复制链接私发。</p>
-          <button id="btn-copy-card" class="btn small" type="button">复制链接</button> <button id="btn-close-card" class="btn small">关闭卡片</button>
+          <button id="btn-copy-card" class="btn small" type="button"><span id="share-copy-label">复制链接</span></button> <button id="btn-close-card" class="btn small">关闭卡片</button>
         </dialog>
   </div>
 
   <!-- HOPE_WECHAT_SDK -->
-  <script defer src="/h5/static/reports.js"></script>
-    <script defer src="/h5/static/vendor-live.js"></script>
     <script defer src="/h5/static/mobile.js"></script>
     <script defer src="/h5/static/velvet-motion.js"></script>
+    <script defer src="/h5/static/j/icons.js"></script>
+    <script defer src="/h5/static/j/load.js"></script>
     <script defer src="/h5/static/app.js"></script>
 </body>
 </html>

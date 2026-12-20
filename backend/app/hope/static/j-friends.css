@@ -1,0 +1,313 @@
+/* Adapt the J paper and stationery to real editable, keyboard-accessible controls. */
+.hope-j .view:is(#view-invite,#view-gift,#view-blessing) > .card:has(.j-friends) {
+  display:contents;
+}
+.hope-j .view:is(#view-invite,#view-gift,#view-blessing) > .card:has(.j-friends) > :is(h2,.velvet-section-head) {
+  display:none;
+}
+.hope-j #invite-detail:has(.j-friends):not([hidden]) {
+  padding:0;border:0;animation:none;background:transparent;
+}
+.hope-j .j-friends-overlay:is([open],.fallback-sheet[open]) {
+  position:fixed;inset:0;margin:auto;box-sizing:border-box;
+  width:min(100%,390px);max-width:100%;height:100%;max-height:100%;
+  padding:0;border:0;border-radius:0;background:#6b1529;
+  container-type:inline-size;overflow:auto;
+}
+.hope-j .j-friends-overlay:not([open]) {display:none}
+.hope-j .j-friends .actions .secondary {background:transparent;color:var(--ivory)}
+.hope-j .j-friends .message {display:block}
+.hope-j .j-friends .message > span {
+  display:flex;align-items:center;justify-content:space-between;
+  font:14px/1.6 var(--body);color:#774f38;
+}
+.hope-j .j-friends .message > span i {color:var(--foil);width:19px;height:19px}
+.hope-j .j-friends .message textarea {
+  display:block;margin:18px 0 0;padding:0;border:0;border-radius:0;
+  min-height:70px;
+  color:var(--wine);font:19px/35px var(--hand);
+  background:repeating-linear-gradient(transparent 0 34px,#e0cbb0b8 34px 35px);
+}
+.hope-j .j-friends .fieldline input {
+  width:min(52%,230px);border:0;text-align:right;padding:0;min-height:40px;
+  color:var(--wine);background:transparent;
+}
+.hope-j .j-friends .j-bls-consent {color:#694d42;justify-content:flex-start}
+.hope-j .j-friends #sheet-fields {display:grid;gap:16px;width:100%}
+.hope-j .j-friends #sheet-fields:empty {display:none}
+.hope-j .j-friends .j-friends-submit {display:flex;flex-direction:column-reverse;gap:10px;margin:0;align-items:stretch}
+.hope-j .j-friends .j-friends-submit #sheet-cancel {
+  align-self:center;border:0;color:var(--ivory);background:transparent
+}
+.hope-j .j-friends .j-friends-submit #sheet-submit {
+  background:var(--ivory);color:var(--wine);border:0;font:17px/1.2 var(--body);width:100%;
+}
+.hope-j .j-friends #btn-close-card {border:0}
+.hope-j .j-friends #share-card-url {margin:0;user-select:text}
+.hope-j .j-friends .coded .sample {margin:0;border:0;border-radius:0}
+.hope-j .j-friends .j-letter-body {white-space:pre-wrap;overflow-wrap:anywhere}
+.hope-j .j-friends .j-friends-vhide {
+  position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);
+}
+.hope-j #sent-seats-list {display:grid;gap:17px}
+.hope-j #sent-seats-list .slip + .slip {margin-top:0}
+.hope-j #sent-seats-list .slip > .row {position:relative}
+.hope-j #sent-seats-list .slip > h4 {padding-right:64px;overflow-wrap:anywhere}
+.hope-j #sent-seats-list .slip button {border-color:#c8a67557;color:var(--wine);background:#fff8ed}
+.hope-j #sent-seats-list .slip button.primary {background:var(--wine);color:var(--ivory);font-size:12px}
+.hope-j .j-friends .j-invite-extra {display:flex;justify-content:center;gap:14px;flex-wrap:wrap}
+.hope-j .j-friends .j-invite-extra .secondary {font-size:13px;line-height:1.5}
+.hope-j #invite-unbox .paper #velvet-preview-button {align-self:center;color:var(--wine);background:transparent}
+
+.j-friends .j-share-details{font-size:12px;color:#f6d9c6}
+.j-friends .j-share-details summary{min-height:32px;cursor:pointer}
+.hope-j #sent-seats-list .slip{position:relative}
+.hope-j #sent-seats-list .j-seat-link{position:relative;background:none;color:var(--wine);padding:0;min-height:30px;gap:6px;letter-spacing:inherit;
+  font:500 14px/1.6 var(--body)}
+.hope-j #sent-seats-list .slip:first-child .j-seat-link{background:var(--wine);color:var(--ivory);padding:5px 10px;border-radius:6px}
+/* Keep the open ink actions on later slips transparent, rather than
+   inheriting the filled management button. Extend the hit area, not the row. */
+.hope-j #sent-seats-list .slip:not(:first-child) .j-seat-link{background:transparent}
+.hope-j #sent-seats-list .j-seat-link::after{content:'';position:absolute;inset:-7px 0}
+.hope-j #sent-seats-list .j-seat-more{margin:0;text-align:right}
+.hope-j #sent-seats-list .j-seat-more summary{font-size:12px;line-height:2;min-height:24px;color:var(--sienna);cursor:pointer}
+.hope-j #sent-seats-list .j-seat-more .row{gap:6px;justify-content:flex-end;margin-top:0}
+.hope-j #sent-seats-list .j-seat-more button{min-height:40px}
+
+.hope-j .j-private-memo{text-align:left;font-size:13px;color:var(--sienna)}
+.hope-j .j-private-memo summary{min-height:30px;line-height:30px;cursor:pointer}
+.hope-j .j-private-memo .fieldline{margin:0}
+
+/* The stamp doubles as the labelled, keyboard-operable secondary-actions
+   disclosure; it takes no extra row when closed. All actions stay in the card. */
+.hope-j #sent-seats-list .j-seat-more > summary:has(.postmark){position:absolute;right:19px;top:14px;
+ width:48px;height:48px;min-height:44px;list-style:none;overflow:visible}
+.hope-j #sent-seats-list .j-seat-more > summary::-webkit-details-marker{display:none}
+.hope-j #sent-seats-list .j-seat-more > summary .postmark{top:0;right:0}
+.hope-j #sent-seats-list .j-seat-more > summary .postmark em{font:10px/1.2 var(--body)}
+.hope-j #sent-seats-list .j-seat-more[open] .row{margin-top:12px}
+
+@container (max-width:365px) {
+  .hope-j #sent-seats-list .j-seat-link {font-size:13px}
+}
+
+/* The three editable J sheets lay out the same stationery blocks as the
+   design. Optional private metadata and actual actions remain operable. */
+.hope-j .j-aligned-form #sheet-fields {display:contents}
+.hope-j .j-aligned-form .j-friends-submit {display:block}
+.hope-j .j-aligned-form .j-friends-submit #sheet-submit {
+  background:linear-gradient(105deg,#fff9e8,#f5dfbb);color:#631527;
+  box-shadow:inset 0 1px #fff9eb,0 4px 10px #2605112e;
+  font:500 17px/1.5 var(--body);letter-spacing:1.2px;
+}
+.hope-j .j-aligned-form .j-form-secondary {
+  display:flex;align-items:baseline;justify-content:center;flex-wrap:wrap;gap:6px 14px;
+  margin-top:8px;
+}
+.hope-j .j-aligned-form .j-form-secondary #sheet-cancel {
+  font:14px/1.6 var(--body);margin:0;min-width:44px;
+}
+.hope-j .j-aligned-form .j-private-memo {
+  color:#ffeddc;
+}
+.hope-j .j-aligned-form .j-private-memo summary {display:flex;align-items:center;gap:6px;min-height:44px}
+.hope-j .j-aligned-form .j-private-memo summary::after {
+  content:'';display:block;width:5px;height:5px;
+  border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);
+}
+.hope-j .j-aligned-form .j-private-memo[open] {flex-basis:100%}
+.hope-j .j-aligned-form .j-private-memo[open] > label {
+  background:var(--ivory);padding:3px 10px;border-radius:4px;
+}
+.hope-j .j-aligned-form .message textarea {width:100%;resize:vertical}
+.hope-j .j-aligned-form .message textarea[rows="2"] {height:70px}
+.hope-j .j-aligned-form .message textarea[rows="3"] {height:105px}
+@container (max-width:365px) {
+  .hope-j .j-aligned-form .message textarea {font-size:17px}
+}
+
+/* Match the typography of the original stationery span and signed line,
+   keeping the value a native, editable and keyboard-accessible input. */
+.hope-j .j-aligned-form .fieldline input {font:inherit;font-weight:500;letter-spacing:inherit}
+.hope-j .j-aligned-form .message textarea {letter-spacing:.35px;color:#641e24}
+.hope-j .j-sheet-source {white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Fit the real recipient consent in the letter's existing action strip. */
+.hope-j .j-blessing-form .actions {padding-top:0!important}
+.hope-j .j-blessing-form .j-bls-consent {
+  color:#ffeddc;justify-content:center;min-height:30px;margin:0;
+}
+.hope-j .j-blessing-form .fieldline input {font:inherit;font-weight:500;letter-spacing:inherit}
+.hope-j .j-blessing-form .message textarea {height:70px;color:#641e24;letter-spacing:.35px}
+@container (max-width:365px) {
+  .hope-j .j-blessing-form .message textarea {font-size:17px}
+}
+.hope-j .j-share-actions {
+  display:flex;justify-content:center;align-items:start;flex-wrap:wrap;gap:0 16px;
+  margin-top:8px;
+}
+.hope-j .j-share-actions > #btn-close-card {margin-top:0;min-width:44px}
+.hope-j .j-share-actions .j-share-details > summary {
+  display:flex;gap:5px;align-items:center;justify-content:center;min-height:44px;list-style:none;
+}
+.hope-j .j-share-actions .j-share-details > summary::-webkit-details-marker {display:none}
+.hope-j .j-share-actions .j-share-details > summary i {width:6px}
+.hope-j .j-share-actions .j-share-details[open] {flex-basis:100%;min-width:0;}
+.hope-j .j-share-actions .j-share-details[open] > summary i {transform:rotate(90deg)}
+.hope-j .j-share-actions #share-card-url {overflow-wrap:anywhere;user-select:text}
+
+/* The authorized live sentence is followed by a real, separate response on
+   the design's lined paper. The alternative is not a second submit button. */
+.hope-j .j-response-form :is(.j-friends-submit,.j-form-secondary) {display:contents}
+
+/* Use the original empty 30px strip for the first invite's true receipt.
+   Let it grow in flow when text wraps so it cannot cover the copy action. */
+.hope-j .postcard .actions {position:relative}
+.hope-j [data-j-page="11"] .actions:has(> .velvet-invite-fresh:not([hidden])){padding-top:0!important}
+.hope-j [data-j-page="11"] .actions > .velvet-invite-fresh:not([hidden]) {
+  min-height:30px;padding:2px 8px;line-height:1.5;
+  color:#ffeddc;background:transparent;border:0;
+}
+.hope-j .postcard .j-share-details a.secondary {margin-top:0}
+
+/* The date is from the actual request. It can be opened without pushing
+   the numerical verification strip or the working refresh button down. */
+.hope-j .j-gift-tools > .secondary {margin-top:0}
+.hope-j .j-gift-verify .shortcode strong {white-space:normal}
+.hope-j .j-gift-verify .shortcode strong > span {white-space:nowrap}
+
+/* Buttons retain exactly the same ink as the source action links; the real
+   recipient consent and truthful completion prerequisites stay present. */
+.hope-j .j-friends:is([data-j-page="20"],[data-j-page="31"],[data-j-page="32"]) .actions .secondary {color:#ffeddc}
+
+/* At 320px retain the full 82px native preview and quiet zone needed for
+   real scans. Only its flow footprint follows the narrower design sample. */
+.hope-j [data-j-page="19"] .coded .j-qr-blessing {
+  margin-block:max(-6px,calc((min(24cqi,82px) - 82px) / 2));
+}
+
+/* Keep the true copy action in the design's standard primary treatment. */
+.hope-j .postcard .j-share-actions > #btn-close-card {color:#ffeddc}
+.hope-j .postcard .j-share-deadline {margin:5px 0 0;overflow-wrap:anywhere}
+
+/* The invitation and opened-letter secondary actions use the same ink as
+   the other formal review-card actions, with their actual labels intact. */
+.hope-j .j-friends:is([data-j-page="13"],[data-j-page="16"]) .actions .secondary {color:#ffeddc}
+
+/* Same two ruled lines as the source when short, with readable growth for
+   longer real responses. Leave native resizing on older WebViews. */
+@supports (field-sizing:content) {
+  .hope-j :is(.j-response-form,.j-blessing-form) .message textarea[rows="2"] {
+    field-sizing:content;height:auto;min-height:70px;resize:none;
+  }
+}
+.hope-j .j-response-form .actions .secondary {color:#ffeddc}
+.hope-j [data-j-page="17"] .j-form-secondary #sheet-cancel {color:#ffeddc}
+
+/* An eligible author can return to their own real draft. Keep this action
+   within the note form's original button strip. */
+.hope-j .j-note-form :is(.j-friends-submit,.j-form-secondary) {display:contents}
+.hope-j .j-note-form .actions .secondary {color:#ffeddc}
+@supports (field-sizing:content) {
+  .hope-j .j-note-form .message textarea[rows="2"] {
+    field-sizing:content;height:auto;min-height:70px;resize:none;
+  }
+}
+
+/* A real input group is transparent to layout, but not to selectors.
+   Match the reference's adjacent signature and opening date rows. */
+.hope-j .j-note-form #sheet-fields + .fieldline {margin-top:-14px}
+
+/* The original home action stays centred while the real code expiry remains
+   independently reachable. The verification code and refresh are unchanged. */
+.hope-j .j-gift-verify .actions .secondary {color:#ffeddc}
+.hope-j .j-gift-tools .j-gift-expiry-toggle {
+  display:flex;align-items:center;justify-content:center;min-height:44px;gap:6px;
+  color:#ffeddc;background:transparent;font:14px/1.6 var(--body);letter-spacing:.3px;
+}
+.hope-j .j-gift-expiry-toggle i {width:6px;flex-shrink:0}
+.hope-j .j-gift-expiry-toggle[aria-expanded="true"] i {transform:rotate(90deg)}
+.hope-j .j-gift-tools .j-expiry-value {
+  flex-basis:100%;min-width:0;text-align:right;color:#ffeddc;
+  font:14px/1.6 var(--body);letter-spacing:.3px;overflow-wrap:anywhere;
+}
+@container (min-width:320px) {
+  .hope-j .j-gift-tools {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0;align-items:start;
+  }
+  .hope-j .j-gift-tools > .secondary {grid-column:2;grid-row:1}
+  .hope-j .j-gift-tools > .j-gift-expiry-toggle {grid-column:3;grid-row:1;justify-self:end;max-width:100%}
+  .hope-j .j-gift-tools > .j-expiry-value {grid-column:1/-1;grid-row:2}
+}
+
+/* The editable gift keeps the original three ruled lines at rest. Long
+   letters grow instead of acquiring a native resize grip on new WebViews. */
+@supports (field-sizing:content) {
+  .hope-j .j-gift-compose .message textarea[rows="3"] {
+    field-sizing:content;height:auto;min-height:105px;resize:none;
+  }
+}
+.hope-j .j-gift-compose .j-form-secondary #sheet-cancel {color:#ffeddc}
+@container (min-width:320px) {
+  .hope-j .j-gift-compose .j-form-secondary:has(.j-private-memo:not([open])) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0;align-items:center;
+  }
+  .hope-j .j-gift-compose .j-form-secondary:has(.j-private-memo:not([open])) > #sheet-cancel {grid-column:2}
+  .hope-j .j-gift-compose .j-private-memo:not([open]) {grid-column:3;justify-self:end}
+}
+
+/* An invitation keeps its two ink lines without a platform resize grip.
+   Longer actual notes remain readable; the browser fallback keeps its grip. */
+@supports (field-sizing:content) {
+  .hope-j [data-j-page="10"].j-aligned-form .message textarea[rows="2"] {
+    field-sizing:content;height:auto;min-height:70px;resize:none;
+  }
+}
+
+/* Reproduce the source paper's shadow above the transparent, positioned
+   action strip. Keep the unsent invitation notice's own layout intact. */
+.hope-j :is([data-j-page="11"],[data-j-page="19"]) .paper {z-index:1}
+
+/* Leave the blessing card's original return action in the middle. The real
+   forwarding disclosure has its own space, and flows normally when open. */
+@container (min-width:320px) {
+  .hope-j [data-j-page="19"] .j-share-actions:has(> .j-share-details:not([open])) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0;
+  }
+  .hope-j [data-j-page="19"] .j-share-actions:has(> .j-share-details:not([open])) > #btn-close-card {grid-column:2}
+  .hope-j [data-j-page="19"] .j-share-actions > .j-share-details:not([open]) {grid-column:3;justify-self:end}
+}
+
+/* A confirmation with just one real recipient has no second row. Keep the
+   source pause before the final privacy note, without adding a placeholder
+   person or control. Long text remains in the normal scroll flow. */
+@container (min-width:320px) {
+  .hope-j [data-j-page="17"] .paper:has(> .fieldline):not(:has(> .fieldline ~ .fieldline)) > .explain:last-child {
+    margin-block-start:65.92px;
+  }
+}
+@container (min-width:320px) and (max-width:365px) {
+  .hope-j [data-j-page="17"] .paper:has(> .fieldline):not(:has(> .fieldline ~ .fieldline)) > .explain:last-child {
+    margin-block-start:68.67px;
+  }
+}
+
+/* The invite paper has real header and footer mode switches. Keep the lower
+   one on the original centerline with separate space for the private memo. */
+.hope-j [data-j-page="10"] .j-form-secondary .j-invite-gift {
+  margin:0;color:#ffeddc;min-height:44px;letter-spacing:.3px;gap:8px;
+}
+@container (min-width:320px) {
+  .hope-j [data-j-page="10"] .j-form-secondary:has(.j-private-memo:not([open])) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0;align-items:center
+  }
+  .hope-j [data-j-page="10"] .j-form-secondary:has(.j-private-memo:not([open])) > .j-invite-gift {grid-column:2}
+  .hope-j [data-j-page="10"] .j-private-memo:not([open]) {grid-column:3;justify-self:end}
+}
+
+/* Editable invitation and gift sheets use the same readable 14px type as
+   the other secondary actions; the memo remains an independent disclosure. */
+.hope-j [data-j-page="10"] .j-private-memo summary,
+.hope-j .j-gift-compose .j-private-memo summary {
+  font:14px/1.6 var(--body);letter-spacing:.3px;
+}
