@@ -32,6 +32,19 @@ async function shot(p,id){
    assert(await img.evaluate((e,i)=>i==='11'?e.naturalWidth===640&&e.naturalHeight>=620:e.naturalWidth>=82&&e.naturalHeight===e.naturalWidth,id));
    const [frame,png]=await Promise.all([square.boundingBox(),img.boundingBox()]);
    assert(frame.width>=81 && Math.abs(png.width/frame.width-(id==='11'?2:1))<.01);
+   if(id==='11'){
+     for(const width of [320,390]){
+       await p.setViewportSize({width,height:844});
+       const [crop,picture]=await Promise.all([square.boundingBox(),img.boundingBox()]);
+       const [w,h]=await img.evaluate(e=>[e.naturalWidth,e.naturalHeight]);
+       const scale=picture.width/w;
+       // The PNG's 320 px symbol (including its quiet margin) starts at x=160
+       // and sits 90 px from the bottom regardless of the sender's text height.
+       assert(Math.abs(picture.height-scale*h)<1 && Math.abs(crop.width-scale*320)<1);
+       assert(Math.abs(picture.x+scale*160-crop.x)<1 && Math.abs(picture.y+scale*(h-410)-crop.y)<1);
+       if(env.HOPE_VISUAL_DIR)await square.screenshot({path:path.join(env.HOPE_VISUAL_DIR,'code-11-'+width+'.png')});
+     }
+   }
    // Tap still opens the full card, keeping its exact endpoint and token.
    const href=await square.getAttribute('href');
    const preview=new URL(await img.evaluate(e=>e.src));
@@ -549,6 +562,7 @@ try{
  }
  if(env.PHASE==='opened-gift-scope'){
    const p=await page('/h5','scope-'+env.VIEWER);
+   const publicDocument=new URL(p.url());
    const received=env.VIEWER==='recipient',bound=env.BOUND==='1';
    await tap(p,'打开');await tap(p,'打开这份礼物');
    const read=p.getByRole('button',{name:'读 小林 的礼物',exact:true});
@@ -557,8 +571,13 @@ try{
    await letter.getByText('这是一封合成礼物。',{exact:true}).waitFor();
    assert.equal(await letter.evaluate(el=>Boolean(el.closest('dialog'))),false);
    await p.waitForFunction(()=>document.activeElement===document.querySelector('[data-j-page="16"] .bar h2'));
-   assert.deepEqual(await p.evaluate(()=>[location.pathname,location.search,Object.keys(history.state)]),
-     ['/h5/app','?view=home',['hopePage']]);
+   // PR9 keeps the originally signed public document URL unchanged. Only
+   // the in-memory entry index and its generic restore view enter history.
+   assert.equal(publicDocument.pathname,'/h5/app');
+   assert(!publicDocument.search || publicDocument.search==='?view=home');
+   assert.equal(p.url(),publicDocument.href);
+   assert.deepEqual(await p.evaluate(()=>[Object.keys(history.state).sort(),history.state.hopeView]),
+     [['hopePage','hopeView'],'home']);
    const scope=bound?'仅双方可见':'仅赠送人可见';
    const note=received?'只有你和小林能读到这份礼物。':
      bound?'只有你和已绑定的收件人能读到这份礼物。':'现在只有你能读到；绑定收件人后，对方也可以打开。';

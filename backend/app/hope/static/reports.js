@@ -173,9 +173,8 @@
         if(options.onResult)options.onResult(result);
         if(closeOnSuccess)closeFilter(form);
         const labels={...heading,rows:'记录数',refund_fen:'成功退款（分）',reference_balance_fen:'参考余额（分）',
-          known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',usage:'项目使用情况（小样本不显示）',
-          buyer_sealed:'买家封存',invited_sealed:'受邀封存',gifted_sealed:'代写封存',due:'已到期',opened:'已打开',
-          promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广',open_rate:'开封率'};
+          known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',
+          promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广'};
         for(const [key,value] of Object.entries(result.summary)) {
           if(value==null || !labels[key]) continue;
           if(typeof value==='object') {

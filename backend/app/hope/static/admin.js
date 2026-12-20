@@ -3,9 +3,11 @@
   const $ = id => document.getElementById(id);
   const adminPrefix = '/api/hope/admin/';
   let csrf = '';
-  let epoch = 0;
-  const message = text => { $('admin-message').textContent = text; };
+  let epoch = 0, parked = false;
+  const stale = () => new Error('页面状态已更换，请刷新。');
+  const message = text => { if(!parked)$('admin-message').textContent = text; };
   async function adminFetch(path, method = 'GET', body) {
+    if (parked) throw stale();
     if (!path.startsWith(adminPrefix)) throw new Error('无效管理地址');
     const myEpoch = epoch;
     const writes = !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -16,14 +18,17 @@
                  ...(body !== undefined ? {'Content-Type': 'application/json'} : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    if (resp.status === 401 && csrf && myEpoch === epoch && path !== adminPrefix + 'login') {
+    if (parked || myEpoch !== epoch) throw stale();
+    if ([401,403].includes(resp.status) && csrf && path !== adminPrefix + 'login') {
       clearAdminSession();
     }
     return resp;
   }
   async function api(path, method = 'GET', body) {
+    const myEpoch=epoch;
     const resp = await adminFetch(path, method, body);
     const data = await resp.json().catch(() => ({}));
+    if (parked || myEpoch !== epoch) throw stale();
     if (!resp.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作未完成');
     return data;
   }
@@ -188,95 +193,6 @@
     } catch (err) { message(err.message); }
   };
   $('admin-refresh').onclick = () => refresh().catch(err => message(err.message));
-  function promoForm(id, handler) {
-    $(id).onsubmit = async e => {
-      e.preventDefault();
-      if (!csrf) return;
-      const button = $(id).querySelector('button[type=submit]');
-      if (button.disabled) return;
-      button.disabled = true;
-      const myEpoch = epoch;
-      try { await handler(() => myEpoch === epoch && Boolean(csrf)); }
-      catch (err) { if (myEpoch === epoch) message(err.message); }
-      finally { button.disabled = false; }
-    };
-  }
-  function clearPrivateLinks() {
-    $('promo-private-links').replaceChildren();
-    $('promo-private').hidden = true;
-  }
-  function showPrivateLinks(items) {
-    clearPrivateLinks();
-    for (const item of items) {
-      if (typeof item.private_activation_url !== 'string' || !item.private_activation_url) continue;
-      const row = document.createElement('label');
-      row.className = 'subcard';
-      const identity = document.createElement('span');
-      identity.textContent = `推广码 ${item.code} 的私密激活链接（点击输入框全选）：`;
-      const value = document.createElement('input');
-      value.type = 'text'; value.readOnly = true; value.autocomplete = 'off';
-      value.spellcheck = false; value.value = item.private_activation_url;
-      value.addEventListener('focus', () => value.select());
-      row.append(identity, value);
-      $('promo-private-links').append(row);
-    }
-    $('promo-private').hidden = !$('promo-private-links').childElementCount;
-  }
-  promoForm('promo-create', async active => {
-    const batch = $('promo-batch').value.trim();
-    const prefix = $('promo-prefix').value.trim();
-    const count = Number($('promo-count').value);
-    const days = $('promo-days').valueAsNumber;
-    if (!batch || !prefix) throw new Error('请填写批次名称与编号前缀');
-    if (!confirm(`为「${batch}」生成 ${count} 个推广码？`)) return;
-    const out = await api('/api/hope/admin/promo-batches', 'POST', {
-      batch_name: batch, prefix, count, expires_in_days: Number.isNaN(days) ? null : days,
-    });
-    if (!active()) return;
-    $('promo-download-batch').value = batch;
-    showPrivateLinks(out.items);
-    message(`「${batch}」已生成 ${out.items.length} 个推广码，可下载公开推广码 ZIP。`);
-    await refresh();
-  });
-  promoForm('promo-download', async active => {
-    const batch = $('promo-download-batch').value.trim();
-    if (!batch) throw new Error('请填写批次名称');
-    const response = await adminFetch(adminPrefix+'promo-batches/'+encodeURIComponent(batch)+'/zip');
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(typeof data.detail === 'string' ? data.detail : '下载未完成');
-    }
-    const blob = await response.blob();
-    if (!active()) return;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href=url; link.download='hope_'+batch.replace(/[^\p{L}\p{N}._-]/gu,'_')+'.zip';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  });
-  promoForm('promo-disable', async active => {
-    const code = $('promo-disable-code').value.trim();
-    const reason = $('promo-disable-reason').value.trim();
-    if (!code || !reason) throw new Error('请填写推广码及停用原因');
-    if (!confirm(`停用推广码「${code}」？已有订单不会转移。`)) return;
-    await api('/api/hope/admin/promo/'+encodeURIComponent(code)+'/disable','POST',{reason});
-    if (!active()) return;
-    $('promo-disable').reset(); message('已停用推广码'); await refresh();
-  });
-  $('vendor-attest').onsubmit = async e => {
-    e.preventDefault();
-    const code=$('attest-code').value.trim(), evidence=$('attest-ref').value.trim();
-    if(!code || !evidence || !confirm('确认已完成此摊主的线下身份核验？')) return;
-    try {
-      await api('/api/hope/admin/promo-codes/'+encodeURIComponent(code)+'/attest','POST',{evidence_ref:evidence});
-      $('vendor-attest').reset(); message('已登记核验'); await refresh();
-    } catch(err) { message(err.message); }
-  };
-  $('ledger-day').onchange=()=>{ledgerOffset=0;refresh().catch(e=>message(e.message));};
-  $('previous-exceptions').onclick=()=>{ledgerOffset=Math.max(0,ledgerOffset-50);refresh().catch(e=>message(e.message));};
-  $('next-exceptions').onclick=()=>{if(ledgerNext!==null){ledgerOffset=ledgerNext;refresh().catch(e=>message(e.message));}};
   let flowNext = null, flowGeneration = 0;
   async function loadCashFlow(offset = 0) {
     const myEpoch = epoch, generation = ++flowGeneration;
@@ -297,8 +213,9 @@
   function clearAdminSession() {
     $('cash-flow-form').reset(); $('cash-flow-items').textContent='';
     flowNext=null; $('cash-flow-next').disabled=true;
-    ['vendor-attest','promo-create','promo-download','promo-disable'].forEach(id=>$(id).reset());
-    clearPrivateLinks();
+    $('work-filter')?.reset();
+    $('admin-message').textContent='';
+    ledgerNext=null; ledgerOffset=0;
     csrf = ''; epoch += 1;
     $('admin-password').value = ''; $('admin-refund-no').value = '';
     ['admin-refunds', 'admin-appeals', 'admin-ledger','admin-metrics','admin-work-items'].forEach(id => $(id)?.replaceChildren());
@@ -318,6 +235,8 @@
       message('未确认退出，请重试');
     } finally { control.disabled = false; }
   };
+  window.addEventListener('pagehide',()=>{parked=true;clearAdminSession();});
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
   const bootstrapEpoch = epoch;
   api(adminPrefix + 'session').then(data => {
     if (epoch !== bootstrapEpoch) return;

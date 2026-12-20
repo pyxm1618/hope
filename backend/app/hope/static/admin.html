@@ -85,31 +85,7 @@
               <p class="op-hint">印刷包只含公开顾客码和编号，不含私人激活链接。</p>
               <details class="op-more"><summary>期间活动与公开码清单</summary><div id="ops-report-codes"></div></details>
             </section>
-          </div><div hidden aria-hidden="true"><div class="card">
-                  <h2>旧版模拟发码工具</h2>
-                  <form id="promo-create">
-                    <label>批次名称 <input id="promo-batch" required maxlength="60"></label>
-                    <label>编号前缀 <input id="promo-prefix" required maxlength="8" value="HP"></label>
-                    <label>数量 <input id="promo-count" required type="number" min="1" max="100" value="1"></label>
-                    <label>有效天数（可选） <input id="promo-days" type="number" min="1" max="3650"></label>
-                    <button type="submit">生成批次</button>
-                  </form>
-                  <section id="promo-private" hidden>
-                    <h3>本次生成的私密激活链接</h3>
-                    <p>每条仅发给对应摊主。请勿公开、打印到摊位或混入推广二维码。退出后本页会清除链接。</p>
-                    <div id="promo-private-links" class="stack"></div>
-                  </section>
-                  <form id="promo-download">
-                    <label>批次名称 <input id="promo-download-batch" required maxlength="60"></label>
-                    <button type="submit">下载公开推广二维码 ZIP</button>
-                  </form>
-                  <form id="promo-disable">
-                    <label>要停用的推广码 <input id="promo-disable-code" required></label>
-                    <label>停用原因 <input id="promo-disable-reason" required maxlength="200"></label>
-                    <button type="submit">停用推广码</button>
-                  </form>
-                </div>
-                <div class="card"><h2>摊主身份核验</h2><form id="vendor-attest"><label>已绑定的推广码 <input id="attest-code" required></label><label>线下已核验的凭证编号（不填证件或手机号） <input id="attest-ref" required></label><button type="submit">登记线下核验结果</button></form></div></div>
+          </div>
 
         </section>
         <section data-panel="ops-shops" data-j-page="ops-shops" hidden>

@@ -15,8 +15,10 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    p.on('request',r=>{if(r.method()!=='GET')writes.push(r.method());});
    const list=p.locator('[data-j-page="25"]:visible'),toggle=list.getByRole('button',{name:'申诉',exact:true});
    const panel=list.getByRole('region',{name:'选择售后订单'});
-   await toggle.waitFor();const start=p.url();assert.equal(await list.locator('.j-purchase-detail').count(),3);
+   await toggle.waitFor();assert.equal(await list.locator('.j-purchase-detail').count(),3);
    for(const ref of [E.OLD,E.CURRENT]){
+    // Each full-page return from support has its own signed document URL.
+    const start=p.url();
     await toggle.press('Enter');assert.equal(p.url(),start);
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await panel.getByRole('link').count(),2);
     const names=await panel.innerText();assert(!names.includes(E.PENDING)&&!names.includes(E.OTHER));
@@ -35,6 +37,38 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     await p.getByRole('button',{name:'我的订单',exact:true}).click();await toggle.waitFor();
    }
    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+   // A normal foreground refresh keeps the complete case workspace (including
+   // the separate J footer submit) unavailable until this generation verifies.
+   if(width===390){
+    const main=p.locator('main');
+    for(const [mode,id] of [['progress','28'],['submit','27']]){
+      await p.goto(base+'/h5/cases?'+new URLSearchParams({role:'buyer',mode,ref:E.CURRENT}));
+      const screen=main.locator('[data-j-page="'+id+'"]');
+      await screen.waitFor();
+      const form=p.locator('#message');if(mode==='submit')await form.fill('本地测试草稿');
+      let pending=[],waiting=[];
+      const routeHandler=async r=>{
+        if(waiting.length){const began=waiting.shift();await new Promise(release=>{pending.push(release);began();});}
+        await r.continue();
+      };
+      await p.route('**/api/hope/session',routeHandler);
+      try{
+        for(let i=0;i<2;i++){
+          const start=new Promise(resolve=>waiting.push(resolve));
+          await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+          await start;
+          assert(await main.evaluate(m=>m.inert&&m.hidden));assert(!(await screen.isVisible()));
+          assert(!(await p.locator('#case-send').isVisible()));
+        }
+        const older=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/session');
+        pending.shift()();await older;
+        assert(await main.evaluate(m=>m.inert&&m.hidden));
+        pending.shift()();await screen.waitFor();
+        assert(await main.evaluate(m=>!m.inert&&!m.hidden));
+        if(mode==='submit')assert.equal(await form.inputValue(),'本地测试草稿');
+      }finally{for(const release of pending)release();await p.unroute('**/api/hope/session',routeHandler);}
+    }
+   }
    await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.getByRole('button',{name:'订单',exact:true}).click();
    await p.getByText('暂无订单记录。',{exact:true}).waitFor();assert.equal(await toggle.count(),0);
    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await ctx.close();

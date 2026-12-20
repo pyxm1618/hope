@@ -1,5 +1,6 @@
 """End-to-end synthetic cumulative usage, independent of the financial reports."""
 from datetime import datetime
+import os
 
 import httpx
 
@@ -7,7 +8,7 @@ from app.hope import experiences as experiences
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
 from tests.pg_test_helper import observed_draft_version
-from tests.test_hope_h5_browser_smoke import local_browser_server, pytestmark
+from tests.test_hope_h5_browser_smoke import local_browser_server
 from tests.test_hope_m3_experiences import _buy_experience
 
 
@@ -77,7 +78,8 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells():
             assert consumer.get("/h5?mock_openid=cumulative-usage-0-buyer", follow_redirects=True).status_code == 200
             assert consumer.get(usage_url).status_code == 401
             assert consumer.get("/api/hope/vendor/reports/usage").status_code in (404, 422)
-        run("hope_project_usage.cjs", HOPE_OPS_PASS=cfg.admin_password)
+        if os.getenv("HOPE_BROWSER_SMOKE") == "1":
+            run("hope_project_usage.cjs", HOPE_OPS_PASS=cfg.admin_password)
         uid, wish_id = other[0]
         experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id, revisit_action="SKIP")
         # With 20 due and 11 opened, releasing both counts exposes 9 unopened.
@@ -85,3 +87,4 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells():
             assert operator.post("/api/hope/admin/login", headers=origin, json={"password": cfg.admin_password}).status_code == 200
             usage = operator.get(usage_url).json()["usage"]
             assert usage["due"] == 20 and usage["opened"] is None and "open_rate" not in usage
+            assert operator.get("/api/hope/admin/metrics").json()["funnel"]["opened_wishes"] is None

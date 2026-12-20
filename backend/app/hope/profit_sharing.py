@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ..wechat_pay import WeChatPayError, WeChatPayGateway, translate_wx_split_error
+from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway, translate_wx_split_error
 from .financial_diagnostics import safe_financial_reason, split_log_json
 from .clock import Clock
 from .config import COMMISSION_RULE_VERSION, FIXED_COMMISSION_FEN, HopeSettings
@@ -20,6 +20,7 @@ from .jobs import (
     pause_job_by_dedupe_key,
     reschedule_job_in_tx,
 )
+from .orders import compute_split_cap_check
 from .pg import PgDatabase
 
 RETRYABLE_WX_CODES = {"ORDER_NOT_READY", "PROCESSING", "FREQUENCY_LIMITED", "SYSTEMERROR", "RATELIMIT_EXCEEDED"}
@@ -47,6 +48,15 @@ def _log_split(
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (order_id, intent_id, out_trade_no, out_order_no, action, http_status, split_log_json(response_body), now),
+    )
+
+
+def _is_verified_unsplit_amount(res: PayResult, transaction_id: str) -> bool:
+    return (
+        res.http_status in (200, 201)
+        and res.data.get("transaction_id") == transaction_id
+        and type(res.data.get("unsplit_amount")) is int
+        and res.data["unsplit_amount"] >= 0
     )
 
 
@@ -110,6 +120,10 @@ def _verify_receiver_success(
     if rec_result == "PENDING":
         return "PROCESSING", detail_id, wx_order_id, "RECEIVER_PENDING"
     if rec_result == "CLOSED":
+        if state == "PROCESSING":
+            return "PROCESSING", detail_id, wx_order_id, "RECEIVER_CLOSED_ORDER_PROCESSING"
+        if state != "FINISHED":
+            return "MISMATCH", detail_id, wx_order_id, "UNKNOWN_ORDER_STATE"
         if not detail_id:
             return "MISMATCH", "", wx_order_id, "MISSING_RECEIVER_DETAIL_ID"
         return "FAILED", detail_id, wx_order_id, "RECEIVER_CLOSED"
@@ -134,9 +148,27 @@ def _receiver_event_time(data: dict[str, Any], detail_id: str, account: str) -> 
                  and r.get("result") == "SUCCESS"), None)
 
 
-def _has_open_financial_holds(conn: Any, order_id: int) -> bool:
-    """Fix I07: check BOTH in-flight/unknown refunds AND any open appeals on this order."""
-    has_ref = (
+UNFREEZE_VERIFIED_CLOSED = "UNFREEZE_MERCHANT_RECEIVER_CLOSED"
+
+
+def _unfreeze_pending(intent: Any) -> bool:
+    return bool(
+        intent and intent["unfreeze_out_order_no"] and not intent["unfreeze_executed"]
+        and intent["unfreeze_channel_closed_at"] is None
+    )
+
+
+def _refund_blocked_by_unfreeze(conn: Any, order_id: int) -> bool:
+    # Caller already holds the canonical order row lock used by both workers.
+    return _unfreeze_pending(conn.execute(
+        "SELECT unfreeze_out_order_no, unfreeze_executed, unfreeze_channel_closed_at "
+        "FROM profit_sharing_intents WHERE order_id = %s", (order_id,),
+    ).fetchone())
+
+
+def _has_open_refund(conn: Any, order_id: int) -> bool:
+    """A reserved refund or a channel result whose money status is unknown."""
+    return (
         conn.execute(
             """
             SELECT 1 FROM refunds
@@ -149,16 +181,19 @@ def _has_open_financial_holds(conn: Any, order_id: int) -> bool:
         ).fetchone()
         is not None
     )
-    if has_ref:
+
+
+def _has_open_financial_holds(conn: Any, order_id: int) -> bool:
+    """Initial dispatch requires no refund reservation or open appeal."""
+    if _has_open_refund(conn, order_id):
         return True
-    has_ap = (
+    return (
         conn.execute(
             "SELECT 1 FROM after_sales_appeals WHERE order_id = %s AND status = ANY(%s) LIMIT 1",
             (order_id, list(OPEN_APPEAL_STATUSES)),
         ).fetchone()
         is not None
     )
-    return has_ap
 
 
 def _compute_committed_refund_fen(conn: Any, order_id: int, *, exclude_refund_id: int | None = None) -> int:
@@ -215,6 +250,14 @@ def _reconcile_absorbed_commission_if_refund_completed(
         (FIXED_COMMISSION_FEN, now, done_ref["id"]),
     )
     return FIXED_COMMISSION_FEN
+
+
+def _enqueue_residual_unfreeze(conn: Any, order: dict[str, Any], now: datetime) -> None:
+    enqueue_job(
+        conn, job_type="PROFIT_SHARE_UNFREEZE",
+        dedupe_key=f"split_unfreeze:{order['out_trade_no']}",
+        payload={"order_id": int(order["id"])}, run_after=now, now=now, max_attempts=15,
+    )
 
 
 def apply_profit_share_fact_in_tx(
@@ -280,7 +323,6 @@ def apply_profit_share_fact_in_tx(
                 request_dispatched = TRUE,
                 wx_order_id = COALESCE(NULLIF(%s, ''), wx_order_id),
                 wx_detail_id = COALESCE(NULLIF(%s, ''), wx_detail_id),
-                unfreeze_executed = TRUE,
                 receiver_success_at = COALESCE(receiver_success_at, %s),
                 channel_event_at = COALESCE(channel_event_at, %s),
                 last_error = '',
@@ -359,7 +401,9 @@ def apply_profit_share_fact_in_tx(
         return {"outcome": "PROCESSING", "detail_id": detail_id, "reason": reason}
 
     # 5) Verified external receiver CLOSED (FAILED)
-    if outcome == "FAILED" and source == "APPEAL_REVIEW":
+    if outcome == "FAILED":
+        if job is not None and not complete_job_in_tx(conn, job, now=now):
+            return {"outcome": "STALE_LEASE"}
         conn.execute(
             """
             UPDATE profit_sharing_intents
@@ -372,10 +416,12 @@ def apply_profit_share_fact_in_tx(
             """,
             (wx_order_id, f"VERIFIED_WX_CLOSED:{reason}"[:500], now, intent["id"]),
         )
-        pause_job_by_dedupe_key(conn, dedupe_key=dedupe_key, reason=f"VERIFIED_WX_CLOSED:{reason}"[:200], now=now)
+        if job is None:
+            pause_job_by_dedupe_key(conn, dedupe_key=dedupe_key, reason="VERIFIED_WX_CLOSED", now=now)
+        _enqueue_residual_unfreeze(conn, order, now)
         return {"outcome": "CANCELLED", "detail_id": detail_id, "reason": reason}
 
-    # 6) FAILED (worker) or MISMATCH -> MANUAL_REVIEW (must win lease CAS if worker)
+    # 6) Ambiguous or mismatched data never authorize an independent unfreeze.
     if job is not None:
         if not fail_job_in_tx(conn, job, last_error=reason, now=now):
             return {"outcome": "STALE_LEASE", "detail_id": detail_id, "reason": reason}
@@ -449,14 +495,15 @@ def _commit_gate_before_split_request(
             pause_job_by_dedupe_key(conn, dedupe_key=job.dedupe_key, reason="OPEN_APPEAL_OR_REFUND_HOLD", now=now)
             return False, "PAUSED_FOR_HOLD"
         committed = _compute_committed_refund_fen(conn, order_id)
-        remaining = int(order["amount_fen"]) - committed
-        ratio_cap = (remaining * cfg.merchant_max_split_bps) // 10000
+        can_split, ratio_cap, est_net = compute_split_cap_check(
+            int(order["amount_fen"]), cfg, committed_refund_fen=committed,
+        )
         if (
             intent["rule_version"] != COMMISSION_RULE_VERSION
             or int(intent["amount_fen"]) != FIXED_COMMISSION_FEN
-            or ratio_cap < FIXED_COMMISSION_FEN
+            or not can_split
         ):
-            reason = f"CAP_OR_RULE_VIOLATION:remaining={remaining},ratio_cap={ratio_cap}"
+            reason = f"CAP_OR_RULE_VIOLATION:ratio_cap={ratio_cap},estimated_net={est_net}"
             if fail_job_in_tx(conn, job, last_error=reason, now=now):
                 conn.execute(
                     "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', last_error = %s, updated_at = %s WHERE id = %s",
@@ -540,14 +587,15 @@ def execute_profit_share_job(
                 return {"outcome": "PAUSED_FOR_HOLD"}
 
             completed_refunded = _compute_committed_refund_fen(conn, order_id)
-            effective_remaining_fen = int(order["amount_fen"]) - completed_refunded
-            ratio_cap = (effective_remaining_fen * cfg.merchant_max_split_bps) // 10000
+            can_split, ratio_cap, est_net = compute_split_cap_check(
+                int(order["amount_fen"]), cfg, committed_refund_fen=completed_refunded,
+            )
             if (
                 intent["rule_version"] != COMMISSION_RULE_VERSION
                 or int(intent["amount_fen"]) != FIXED_COMMISSION_FEN
-                or ratio_cap < FIXED_COMMISSION_FEN
+                or not can_split
             ):
-                reason = f"CAP_OR_RULE_VIOLATION:remaining={effective_remaining_fen},ratio_cap={ratio_cap}"
+                reason = f"CAP_OR_RULE_VIOLATION:ratio_cap={ratio_cap},estimated_net={est_net}"
                 if fail_job_in_tx(conn, job, last_error=reason, now=now):
                     conn.execute(
                         "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', last_error = %s, updated_at = %s WHERE id = %s",
@@ -577,7 +625,7 @@ def execute_profit_share_job(
             if res.http_status == 404 and str(res.data.get("code", "")).upper() == "RESOURCE_NOT_EXISTS":
                 amt_res = pay_gw.query_profitsharing_amounts(transaction_id=snap["transaction_id"])
                 action_logs.append(("QUERY_AMOUNTS", amt_res.http_status, amt_res.raw_body))
-                if amt_res.http_status not in (200, 201) or "unsplit_amount" not in amt_res.data:
+                if not _is_verified_unsplit_amount(amt_res, snap["transaction_id"]):
                     return _retry_or_escalate_split(
                         pg, job, snap, action_logs, f"UNSPLIT_AMOUNT_UNKNOWN:HTTP_{amt_res.http_status}", clock
                     )
@@ -604,7 +652,7 @@ def execute_profit_share_job(
             # Phase A read-only balance check while intent is still PENDING (request_dispatched=FALSE)!
             amt_res = pay_gw.query_profitsharing_amounts(transaction_id=snap["transaction_id"])
             action_logs.append(("QUERY_AMOUNTS", amt_res.http_status, amt_res.raw_body))
-            if amt_res.http_status not in (200, 201) or "unsplit_amount" not in amt_res.data:
+            if not _is_verified_unsplit_amount(amt_res, snap["transaction_id"]):
                 return _retry_or_escalate_split(
                     pg, job, snap, action_logs, f"UNSPLIT_AMOUNT_UNKNOWN:HTTP_{amt_res.http_status}", clock
                 )
@@ -661,6 +709,181 @@ def execute_profit_share_job(
             snap=snap,
             channel_event_at=_receiver_event_time(res.data, detail_id, snap["receiver_openid"]) if outcome == "SUCCESS" else None,
         )
+
+
+def execute_residual_unfreeze_job(
+    pg: PgDatabase, pay_gw: WeChatPayGateway, clock: Clock, job: ClaimedJob,
+) -> dict[str, Any]:
+    """Close out residual balance only after a definitive, non-paying split.
+
+    A provider success for this operation requires the matching merchant’s
+    successful detail. An empty balance does not constitute that evidence.
+    """
+    order_id = int(job.payload["order_id"])
+
+    def locked(conn: Any) -> tuple[Any, Any]:
+        order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id,)).fetchone()
+        intent = conn.execute(
+            "SELECT * FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE", (order_id,),
+        ).fetchone()
+        return order, intent
+
+    def eligible(order: Any, intent: Any) -> bool:
+        return bool(
+            order and intent and order["transaction_id"] and order["payment_mchid"]
+            and order["transaction_id"] == intent["transaction_id"]
+            and order["pay_status"] in ("PAID", "REFUNDED")
+            and intent["status"] == "CANCELLED"
+            and not intent["request_dispatched"] and not intent["unfreeze_executed"]
+            and intent["unfreeze_channel_closed_at"] is None
+            and (intent["last_error"].startswith("VERIFIED_WX_CLOSED:")
+                 or (intent["last_error"] == "FULL_REFUND_COMPLETED" and order["pay_status"] == "REFUNDED"))
+        )
+
+    def reconcile(conn: Any, reason: str, *, wait_seconds: int | None = None) -> dict[str, Any]:
+        now = clock.now_utc()
+        ok, exhausted = reschedule_job_in_tx(
+            conn, job, run_after=now + timedelta(seconds=wait_seconds or _backoff_seconds(job.attempts)),
+            last_error=reason, now=now,
+        )
+        if ok and exhausted:
+            conn.execute(
+                """INSERT INTO audit_events
+                    (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                    VALUES ('WORKER', %s, 'SPLIT_RESIDUAL_MANUAL_REVIEW', 'ORDER', %s, %s, %s)""",
+                (job.lease_owner, str(order_id), reason, now),
+            )
+        return {"outcome": "STALE_LEASE" if not ok else ("MANUAL_REVIEW" if exhausted else "RETRY")}
+
+    with pg.transaction("worker") as conn:
+        order, intent = locked(conn)
+        if not eligible(order, intent) and not (order and _unfreeze_pending(intent)):
+            complete_job_in_tx(conn, job, now=clock.now_utc())
+            return {"outcome": "NOT_ELIGIBLE"}
+        dispatch_allowed = eligible(order, intent)
+        tx = intent["transaction_id"]
+        mchid = order["payment_mchid"]
+        out_no = intent["unfreeze_out_order_no"] or f"UF_{order['out_trade_no']}"
+        was_dispatched = bool(intent["unfreeze_out_order_no"])
+
+    logs: list[tuple[str, PayResult]] = []
+    reason = "UNFREEZE_CHANNEL_RESULT_UNKNOWN"
+    merchant_outcome = ""
+    no_balance = False
+    try:
+        res = pay_gw.query_profitsharing(transaction_id=tx, out_order_no=out_no)
+        logs.append(("UNFREEZE_QUERY", res))
+        if res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS":
+            amounts = pay_gw.query_profitsharing_amounts(transaction_id=tx)
+            logs.append(("UNFREEZE_QUERY_AMOUNTS", amounts))
+            balance = amounts.data.get("unsplit_amount")
+            if _is_verified_unsplit_amount(amounts, tx):
+                if balance == 0 and not was_dispatched:
+                    no_balance = True
+                elif balance > 0 and dispatch_allowed:
+                    # Recheck local eligibility and the lease immediately before
+                    # dispatch. Persist the same WeChat idempotency key on retries.
+                    with pg.transaction("worker") as conn:
+                        order, intent = locked(conn)
+                        if not eligible(order, intent):
+                            if order and _unfreeze_pending(intent):
+                                return reconcile(conn, "UNFREEZE_QUERY_ONLY")
+                            complete_job_in_tx(conn, job, now=clock.now_utc())
+                            return {"outcome": "NOT_ELIGIBLE"}
+                        # First dispatch yields to an open appeal. Once this exact
+                        # key reserves the outbound lane, a later unapproved
+                        # appeal cannot strand both workflows: a definitive
+                        # absence allows the same idempotent request again, but
+                        # an actual refund reservation always blocks re-send.
+                        held = (
+                            _has_open_refund(conn, order_id) if intent["unfreeze_out_order_no"]
+                            else _has_open_financial_holds(conn, order_id)
+                        )
+                        if held:
+                            return reconcile(conn, "UNFREEZE_WAITING_FOR_FINANCIAL_HOLD", wait_seconds=1800)
+                        bg = conn.execute(
+                            "SELECT status, lease_version, lease_until FROM background_jobs WHERE id = %s FOR UPDATE",
+                            (job.id,),
+                        ).fetchone()
+                        now = clock.now_utc()
+                        if (
+                            not bg or bg["status"] != "RUNNING" or bg["lease_version"] != job.lease_version
+                            or not bg["lease_until"] or bg["lease_until"] <= now
+                        ):
+                            return {"outcome": "STALE_LEASE"}
+                        conn.execute(
+                            "UPDATE profit_sharing_intents SET unfreeze_out_order_no = %s, updated_at = %s WHERE id = %s",
+                            (out_no, now, intent["id"]),
+                        )
+                    res = pay_gw.unfreeze_order(transaction_id=tx, out_order_no=out_no)
+                    logs.append(("UNFREEZE_REQUEST", res))
+
+        data = res.data
+        if (
+            res.http_status in (200, 201) and data.get("transaction_id") == tx
+            and data.get("out_order_no") == out_no and data.get("state") == "FINISHED"
+            and isinstance(data.get("receivers"), list)
+        ):
+            for detail in data["receivers"]:
+                if (
+                    isinstance(detail, dict) and detail.get("type") == "MERCHANT_ID"
+                    and detail.get("account") == mchid and detail.get("result") in ("SUCCESS", "CLOSED")
+                    and type(detail.get("amount")) is int and detail["amount"] >= 0
+                    and isinstance(detail.get("detail_id"), str) and detail["detail_id"].strip()
+                ):
+                    merchant_outcome = detail["result"]
+                    break
+    except WeChatPayError:
+        pass
+
+    with pg.transaction("worker") as conn:
+        order, intent = locked(conn)
+        if order is None or intent is None:
+            complete_job_in_tx(conn, job, now=clock.now_utc())
+            return {"outcome": "MISSING"}
+        now = clock.now_utc()
+        for action, res in logs:
+            _log_split(conn, order_id=order_id, intent_id=intent["id"], out_trade_no=order["out_trade_no"],
+                       out_order_no=out_no, action=action, http_status=res.http_status,
+                       response_body=res.raw_body, now=now)
+        if merchant_outcome == "SUCCESS" and intent["unfreeze_out_order_no"] == out_no:
+            # Record real channel facts even when the lease has expired, but do
+            # not regress a separately verified seller payout.
+            conn.execute(
+                """UPDATE profit_sharing_intents SET unfreeze_executed = TRUE,
+                       status = CASE WHEN status = 'CANCELLED' THEN 'UNFROZEN' ELSE status END,
+                       updated_at = %s WHERE id = %s""",
+                (now, intent["id"]),
+            )
+            conn.execute(
+                """INSERT INTO audit_events
+                    (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                    VALUES ('WORKER', %s, 'SPLIT_RESIDUAL_UNFROZEN', 'ORDER', %s, %s, %s)""",
+                (job.lease_owner, order["out_trade_no"], "Merchant receiver success detail verified", now),
+            )
+            complete_job_in_tx(conn, job, now=now)
+            return {"outcome": "UNFROZEN"}
+        if merchant_outcome == "CLOSED" and _unfreeze_pending(intent) and intent["unfreeze_out_order_no"] == out_no:
+            conn.execute(
+                """UPDATE profit_sharing_intents SET unfreeze_channel_closed_at = %s,
+                       updated_at = %s WHERE id = %s""",
+                (now, now, intent["id"]),
+            )
+            conn.execute(
+                """INSERT INTO audit_events
+                    (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                    VALUES ('WORKER', %s, 'SPLIT_RESIDUAL_MANUAL_REVIEW', 'ORDER', %s, %s, %s)""",
+                (job.lease_owner, order["out_trade_no"], UNFREEZE_VERIFIED_CLOSED, now),
+            )
+            complete_job_in_tx(conn, job, now=now)
+            return {"outcome": "UNFREEZE_CLOSED"}
+        if no_balance and eligible(order, intent) and not intent["unfreeze_out_order_no"]:
+            complete_job_in_tx(conn, job, now=now)
+            return {"outcome": "NO_RESIDUAL"}
+        if not eligible(order, intent) and not _unfreeze_pending(intent):
+            complete_job_in_tx(conn, job, now=now)
+            return {"outcome": "NOT_ELIGIBLE"}
+        return reconcile(conn, reason)
 
 
 def _retry_or_escalate_split(
@@ -835,7 +1058,7 @@ def submit_after_sales_appeal(
 def _resume_split_after_hold_cleared(
     conn: Any,
     order: dict[str, Any],
-    cfg: HopeSettings,
+    cfg: HopeSettings | None,
     now: datetime,
 ) -> None:
     """Fix I07: Only resume PAUSED split when ZERO open appeals AND ZERO in-flight/unknown refunds remain!"""
@@ -843,20 +1066,32 @@ def _resume_split_after_hold_cleared(
         "SELECT * FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE",
         (order["id"],),
     ).fetchone()
-    if not intent or intent["status"] != "PAUSED":
+    if not intent or intent["request_dispatched"]:
+        return
+    # Existing installations may contain intents prematurely cancelled by the
+    # old approval path. Only its explicitly tagged, never-dispatched rows qualify.
+    if intent["status"] != "PAUSED" and not (
+        (intent["status"], intent["last_error"]) in {
+            ("CANCELLED", "FULL_REFUND_APPROVED"),
+            ("MANUAL_REVIEW", "PARTIAL_REFUND_CAP_INSUFFICIENT"),
+        }
+    ):
         return
     if _has_open_financial_holds(conn, int(order["id"])):
         return
 
     committed = _compute_committed_refund_fen(conn, int(order["id"]))
     remaining = int(order["amount_fen"]) - committed
-    ratio_cap = (remaining * cfg.merchant_max_split_bps) // 10000
+    can_split = cfg is not None and compute_split_cap_check(
+        int(order["amount_fen"]), cfg, committed_refund_fen=committed,
+    )[0]
     if remaining <= 0:
         conn.execute(
             "UPDATE profit_sharing_intents SET status = 'CANCELLED', last_error = 'FULL_REFUND_COMPLETED', updated_at = %s WHERE id = %s",
             (now, intent["id"]),
         )
-    elif ratio_cap >= FIXED_COMMISSION_FEN:
+        _enqueue_residual_unfreeze(conn, order, now)
+    elif can_split and order["pay_status"] == "PAID":
         conn.execute(
             "UPDATE profit_sharing_intents SET status = 'PENDING', last_error = '', updated_at = %s WHERE id = %s",
             (now, intent["id"]),
@@ -1085,12 +1320,15 @@ def apply_refund_fact_in_tx(
             complete_job_in_tx(conn, job, now=now)
         return {"outcome": ref["status"], "out_refund_no": ref["out_refund_no"], "idempotent": True}
 
-    if ref["status"] == "CLOSED" and norm_status != "SUCCESS":
+    if ref["status"] == "CLOSED" and norm_status not in ("SUCCESS", "CLOSED"):
         if job is not None:
             complete_job_in_tx(conn, job, now=now)
         return {"outcome": "CLOSED", "out_refund_no": ref["out_refund_no"], "idempotent": True}
 
-    if ref["status"] in ("SHORT_REFUND_REVIEW", "ABNORMAL") and norm_status != "SUCCESS":
+    if (
+        (ref["status"] == "SHORT_REFUND_REVIEW" and norm_status != "SUCCESS")
+        or (ref["status"] == "ABNORMAL" and norm_status not in ("SUCCESS", "CLOSED"))
+    ):
         if job is not None:
             complete_job_in_tx(conn, job, now=now)
         return {"outcome": ref["status"], "out_refund_no": ref["out_refund_no"], "idempotent": True}
@@ -1109,6 +1347,10 @@ def apply_refund_fact_in_tx(
         wx_total_fen=wx_total_fen, wx_refund_fen=wx_refund_fen,
     )
     if mismatches:
+        if ref["status"] == "CLOSED" and norm_status == "CLOSED":
+            if job is not None:
+                complete_job_in_tx(conn, job, now=now)
+            return {"outcome": "CLOSED", "out_refund_no": ref["out_refund_no"], "idempotent": True}
         reason = ";".join(mismatches)
         if job is not None:
             ok, _ = _reschedule_refund_job_in_tx(
@@ -1244,8 +1486,7 @@ def apply_refund_fact_in_tx(
                 "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
                 (now, ref["appeal_id"]),
             )
-        if cfg is not None:
-            _resume_split_after_hold_cleared(conn, order, cfg, now)
+        _resume_split_after_hold_cleared(conn, order, cfg, now)
         return {"outcome": "SUCCESS", "out_refund_no": ref["out_refund_no"], "actual_refund_fen": actual_int}
 
     if norm_status == "CLOSED":
@@ -1259,6 +1500,15 @@ def apply_refund_fact_in_tx(
             "UPDATE background_jobs SET status = 'SUCCEEDED', needs_escalation = FALSE, lease_until = NULL, updated_at = %s WHERE dedupe_key = ANY(%s)",
             (now, [dedupe_key, slow_dedupe_key]),
         )
+        if ref["appeal_id"]:
+            # The linked refund is conclusively closed, not reimbursed. Preserve
+            # its record, clear this hold, and allow a separate appeal if needed.
+            conn.execute(
+                "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s "
+                "WHERE id = %s AND status = 'APPROVED_REFUND'",
+                (now, ref["appeal_id"]),
+            )
+        _resume_split_after_hold_cleared(conn, order, cfg, now)
         return {"outcome": "CLOSED", "out_refund_no": ref["out_refund_no"]}
 
     if norm_status == "ABNORMAL":
@@ -1433,6 +1683,9 @@ def review_appeal_and_decide(
         if decision != "APPROVE_REFUND":
             raise HTTPException(400, "decision 仅支持 APPROVE_REFUND 或 REJECT")
 
+        if _unfreeze_pending(intent):
+            raise HTTPException(409, "剩余资金解冻已进入渠道核查，结果未确认前不可核准退款")
+
         # Re-check intent AFTER re-acquiring order lock (C04 & R02)
         if intent and intent["status"] not in ("SUCCESS", "CANCELLED", "UNFROZEN") and (
             intent["status"] == "PROCESSING" or intent["request_dispatched"]
@@ -1450,22 +1703,15 @@ def review_appeal_and_decide(
 
         split_succeeded = bool(intent and intent["status"] == "SUCCESS")
         if intent and intent["status"] in ("PENDING", "PAUSED") and not intent["request_dispatched"]:
-            if committed_refund_fen + refund_fen >= int(order["amount_fen"]):
-                conn.execute(
-                    "UPDATE profit_sharing_intents SET status = 'CANCELLED', last_error = 'FULL_REFUND_APPROVED', updated_at = %s WHERE id = %s",
-                    (now2, intent["id"]),
-                )
-                pause_job_by_dedupe_key(
-                    conn, dedupe_key=f"split:{order['out_trade_no']}", reason="FULL_REFUND_APPROVED", now=now2
-                )
-            else:
-                remaining_after = int(order["amount_fen"]) - (committed_refund_fen + refund_fen)
-                ratio_cap = (remaining_after * cfg.merchant_max_split_bps) // 10000
-                if ratio_cap < FIXED_COMMISSION_FEN:
-                    conn.execute(
-                        "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', last_error = 'PARTIAL_REFUND_CAP_INSUFFICIENT', updated_at = %s WHERE id = %s",
-                        (now2, intent["id"]),
-                    )
+            # Approval reserves refund capacity; it is not a channel money fact.
+            # Even a proposed full refund must not cancel an unsent commission.
+            conn.execute(
+                "UPDATE profit_sharing_intents SET status = 'PAUSED', last_error = 'REFUND_PENDING', updated_at = %s WHERE id = %s",
+                (now2, intent["id"]),
+            )
+            pause_job_by_dedupe_key(
+                conn, dedupe_key=f"split:{order['out_trade_no']}", reason="REFUND_PENDING", now=now2,
+            )
 
         paid_ref = order["paid_at"] or order["created_at"]
         exceeds_365 = bool(ap["exceeds_365_days"] or (now2 - paid_ref) > timedelta(days=365))
@@ -1538,6 +1784,22 @@ def execute_refund_job(
     refund_pk = int(job.payload["refund_id"])
     now = clock.now_utc()
 
+    def defer_for_unfreeze(conn: Any, order_id: int) -> dict[str, Any]:
+        checked_at = clock.now_utc()
+        error = "REFUND_WAITING_FOR_UNFREEZE"
+        ok, exhausted = reschedule_job_in_tx(
+            conn, job, run_after=checked_at + timedelta(seconds=_backoff_seconds(job.attempts)),
+            last_error=error, now=checked_at,
+        )
+        if ok and exhausted:
+            conn.execute(
+                """INSERT INTO audit_events
+                    (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                    VALUES ('WORKER', %s, 'REFUND_UNFREEZE_MANUAL_REVIEW', 'ORDER', %s, %s, %s)""",
+                (job.lease_owner, str(order_id), error, checked_at),
+            )
+        return {"outcome": "STALE_LEASE" if not ok else ("MANUAL_REVIEW" if exhausted else "WAITING_FOR_UNFREEZE")}
+
     with pg.transaction("worker") as conn:
         ref_meta = conn.execute("SELECT order_id FROM refunds WHERE id = %s", (refund_pk,)).fetchone()
         if ref_meta is None:
@@ -1575,6 +1837,8 @@ def execute_refund_job(
             "provider_acknowledged": bool(ref["wx_refund_id"] or ref["attribution_verified_at"]),
         }
         if not already_dispatched:
+            if _refund_blocked_by_unfreeze(conn, int(order["id"])):
+                return defer_for_unfreeze(conn, int(order["id"]))
             conn.execute(
                 "UPDATE refunds SET external_dispatched = TRUE, status = 'PROCESSING', updated_at = %s WHERE id = %s",
                 (now, ref["id"]),
@@ -1603,6 +1867,8 @@ def execute_refund_job(
                         if fresh and fresh["status"] in ("SUCCESS","CLOSED","MANUAL_COMPLETED","SHORT_REFUND_REVIEW"):
                             complete_job_in_tx(conn, job, now=clock.now_utc())
                         return {"outcome": "REFUND_CHANGED_DURING_QUERY"}
+                    if _refund_blocked_by_unfreeze(conn, snap["order_id"]):
+                        return defer_for_unfreeze(conn, snap["order_id"])
             res = pay_gw.create_refund(
                 out_refund_no=snap["out_refund_no"],
                 refund_fen=snap["requested_fen"],
@@ -1836,8 +2102,7 @@ def complete_manual_offline_refund(
                 "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
                 (now, ref["appeal_id"]),
             )
-        if cfg is not None:
-            _resume_split_after_hold_cleared(conn, order, cfg, now)
+        _resume_split_after_hold_cleared(conn, order, cfg, now)
         conn.execute(
             """
             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)

@@ -138,7 +138,7 @@
   document.addEventListener('hope:admin-session', e=>{
     if(e.detail.signedIn)refresh();
     else {
-      epoch++; offset=0; selected=null; clear();get('codes-list').replaceChildren();status('');
+      epoch++; offset=0; selected=null; count=0; requestId=null; clear();get('codes-create').reset();get('codes-list').replaceChildren();status('');
       get('codes-selected').textContent='请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }

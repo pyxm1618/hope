@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .profit_sharing import submit_after_sales_appeal
+from .profit_sharing import OPEN_APPEAL_STATUSES, _compute_committed_refund_fen, submit_after_sales_appeal
 
 Status = Literal["SUBMITTED", "IN_REVIEW", "WAITING_EXTERNAL", "CLOSED"]
 
@@ -89,26 +89,46 @@ def _submit(pg, clock, ref, role, user, req):
         if o["pay_status"] not in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
             raise HTTPException(400, "当前订单不支持提交")
         row = conn.execute(
-            "SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s AND reason=%s",
+            "SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s AND reason=%s FOR UPDATE",
             (o["id"], role, req.reason)
         ).fetchone()
         if row and int(row["author_user_id"]) != int(user["uid"]):
             raise HTTPException(404, "找不到该工单")
-        if row and row["status"] != "CLOSED":
-            return _serialize(conn, row)
         appeal_no = row["appeal_no"] if row else None
-        if role == "BUYER" and not appeal_no:
+        previous_appeal = appeal_no
+        retry_after_closed_refund = False
+        if role == "BUYER" and appeal_no and o["pay_status"] != "REFUNDED":
+            # Only an attributed terminal close frees the old attempt for
+            # reconsideration. An unknown/processing or paid refund must never
+            # turn a repeated form submission into a new refund request.
+            closed_refund = conn.execute(
+                """SELECT 1 FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id
+                   WHERE a.appeal_no=%s AND a.order_id=%s AND a.status='COMPLETED'
+                     AND r.channel='WECHAT_API' AND r.status='CLOSED'
+                     AND r.attribution_verified_at IS NOT NULL""",
+                (appeal_no, o["id"]),
+            ).fetchone()
+            retry_after_closed_refund = (
+                closed_refund is not None
+                and _compute_committed_refund_fen(conn, int(o["id"])) < int(o["amount_fen"])
+            )
+        if row and row["status"] != "CLOSED" and not retry_after_closed_refund:
+            return _serialize(conn, row)
+        if role == "BUYER" and (not appeal_no or retry_after_closed_refund):
             active = conn.execute("""SELECT appeal_no FROM after_sales_appeals
-                WHERE order_id=%s AND appellant_user_id=%s AND status IN ('SUBMITTED','UNDER_REVIEW','APPROVED_REFUND','MANUAL_CHANNEL_REQUIRED')
-                ORDER BY id DESC LIMIT 1""", (o["id"], int(user["uid"]))).fetchone()
+                WHERE order_id=%s AND appellant_user_id=%s AND status=ANY(%s)
+                ORDER BY id DESC LIMIT 1""", (o["id"], int(user["uid"]), list(OPEN_APPEAL_STATUSES))).fetchone()
             appeal_no = active["appeal_no"] if active else submit_after_sales_appeal(
                 pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=int(user["uid"]),
                 reason_code=req.reason, reason_detail=message, existing_conn=conn,
             )["appeal_no"]
         if row:
-            row = conn.execute("""UPDATE support_cases SET status='SUBMITTED', closed_at=NULL, updated_at=%s
-                                  WHERE id=%s RETURNING *""", (now,row["id"])).fetchone()
+            row = conn.execute("""UPDATE support_cases SET status='SUBMITTED', appeal_no=%s,
+                                  closed_at=NULL, updated_at=%s WHERE id=%s RETURNING *""",
+                               (appeal_no,now,row["id"])).fetchone()
             _entry(conn,row,role,str(user["uid"]),"STATUS","REOPENED",now)
+            if retry_after_closed_refund:
+                _entry(conn,row,role,str(user["uid"]),"STATUS",f"REFUND_CLOSED: {previous_appeal}",now)
         else:
             row = conn.execute("""INSERT INTO support_cases
                 (case_no,order_id,author_user_id,author_role,reason,appeal_no,status,created_at,updated_at)

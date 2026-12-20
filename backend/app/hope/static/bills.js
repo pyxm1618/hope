@@ -5,7 +5,8 @@ const path = "/api/hope/admin/bills";
 let csrf = "";
 let preview = null;
 let after = 0;
-let alertAfter = 0, alertEpoch = 0;
+let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false;
+const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
 const reasons = {EXTERNAL_ONLY:"微信独有", LOCAL_ONLY:"本地独有", IDENTIFIER_MISMATCH:"单号不符",
                  AMOUNT_MISMATCH:"金额不符", RECEIVER_MISMATCH:"接收方不符",
@@ -27,16 +28,18 @@ function period() {
 }
 
 async function api(url, options = {}) {
+  const epoch=sessionEpoch;
+  if(parked)throw stale();
   const response = await fetch(url, {credentials:"same-origin", cache:"no-store", ...options,
     headers:{...(options.method === "POST" ? {"X-CSRF-Token":csrf} : {}), ...options.headers}});
-  const data = await response.json();
-  if (!response.ok) {
-    if (response.status === 401) {
-      get("desk").hidden = true;
-      get("access").textContent = "会话已结束，请返回运营后台登录。";
-    }
-    throw Error(typeof data.detail === "string" ? data.detail : "操作未完成，复核账单格式或重新登录后再试。");
+  if(parked||epoch!==sessionEpoch)throw stale();
+  if([401,403].includes(response.status)){
+    clearSession("会话已结束，请返回运营后台登录。");
+    throw stale();
   }
+  const data = await response.json();
+  if(parked||epoch!==sessionEpoch)throw stale();
+  if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "操作未完成，复核账单格式或重新登录后再试。");
   return data;
 }
 
@@ -128,12 +131,14 @@ async function localAlerts(cursor = 0) {
 
 function guarded(button, action) {
   return async () => {
+    if(!csrf||parked)return;
+    const epoch=sessionEpoch;
     button.disabled = true;
     try {
       get("message").textContent = "";
       await action();
     } catch (err) {
-      get("message").textContent = err.message;
+      if(epoch===sessionEpoch)get("message").textContent = err.message;
     } finally {
       button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
     }
@@ -146,6 +151,22 @@ function reset() {
   get("bill-state").textContent = "";
   get("next").hidden = true;
 }
+function clearSession(label) {
+  csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;
+  get("desk").hidden=true;
+  get("access-retry").hidden=true;
+  reset();
+  get("file").value="";
+  get("day").value="";
+  get("show-cleared").checked=false;
+  get("local-alert-list").replaceChildren();
+  get("watch-time").textContent="";
+  get("local-next").hidden=true;
+  get("message").textContent="";
+  get("access").textContent=label;
+}
+window.addEventListener("pagehide",()=>{parked=true;clearSession("正在确认运营登录…");});
+window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 for (const id of ["day", "kind"]) get(id).addEventListener("change", reset);
 get("file").addEventListener("change", () => setPreview(null));
 get("confirmed").addEventListener("change", () => { get("send").disabled = !preview || !get("confirmed").checked; });
@@ -177,8 +198,10 @@ const actions = {load: () => Promise.all([render(), localAlerts()]), next: () =>
                  }};
 for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click", guarded(get(id), action));
 
-get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{get("message").textContent=e.message;}));
-(async () => {
+get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{if(e.name!=="StalePage")get("message").textContent=e.message;}));
+async function bootstrap(){
+  const epoch=sessionEpoch;
+  get("access-retry").hidden=true;
   try {
     const session = await api("/api/hope/admin/session");
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw Error("登录失效");
@@ -188,6 +211,11 @@ get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{get
     get("desk").hidden = false;
     await Promise.all([render(), localAlerts()]);
   } catch (err) {
-    get("access").textContent = "暂不能核账。请返回运营后台登录，或稍后重试。";
+    if(epoch===sessionEpoch && err.name!=="StalePage"){
+      get("access").textContent = "暂不能核账。请返回运营后台登录，或稍后重试。";
+      get("access-retry").hidden=false;
+    }
   }
-})();
+}
+get("access-retry").onclick=bootstrap;
+bootstrap();

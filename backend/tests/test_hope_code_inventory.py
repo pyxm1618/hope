@@ -51,6 +51,24 @@ def test_inventory_delivery_and_historical_attribution(monkeypatch):
             assert codes_ops.preview(pg,clock,token=token)["delivery_name"]=="花摊"
             rejected=apply(token,other)
             desired=apply(token,seller)
+            with pg.transaction("api") as conn:
+                conn.execute("UPDATE code_activation_invites SET attempts=5 WHERE retired_at IS NULL")
+            with pytest.raises(HTTPException):
+                apply(token,buyer)
+            with pg.transaction("api") as conn:
+                conn.execute("UPDATE code_activation_invites SET attempts=0 WHERE retired_at IS NULL")
+                now=clock.now_utc()
+                conn.execute("""INSERT INTO distributors(user_id,openid,display_name,status,created_at,updated_at)
+                    VALUES (%s,%s,'本地暂停摊主','SUSPENDED',%s,%s)""",(seller["id"],seller["openid"],now,now))
+            original_provider=gateway.add_profitsharing_receiver
+            monkeypatch.setattr(gateway,"add_profitsharing_receiver",lambda **_: pytest.fail("paused seller reached the provider"))
+            with pytest.raises(HTTPException,match="状态不允许"):
+                bind(code,4,desired["short_code"])
+            monkeypatch.setattr(gateway,"add_profitsharing_receiver",original_provider)
+            with pg.transaction("api") as conn:
+                row=conn.execute("SELECT receiver_added FROM distributors WHERE openid=%s",(seller["openid"],)).fetchone()
+                assert row and not row["receiver_added"]
+                conn.execute("UPDATE distributors SET status='ACTIVE' WHERE openid=%s",(seller["openid"],))
             assert desired==apply(token,seller)
             assert rejected["short_code"]!=desired["short_code"]
             assert issue(code) is None
@@ -77,6 +95,19 @@ def test_inventory_delivery_and_historical_attribution(monkeypatch):
             order=create_order(pg,gateway,cfg,clock,buyer_user_id=buyer["id"],buyer_openid=buyer["openid"],
                 seat_count=2,unlock_date_str="2027-12-24",checkout_intent="fixture-locked",
                 agreed_after_sales=True,entry_source="DIRECT_SCAN",promo_entitlement_token=first)
+            with pytest.raises(HTTPException,match="扫码资格已变化") as mismatch:
+                create_order(pg,gateway,cfg,clock,buyer_user_id=buyer["id"],buyer_openid=buyer["openid"],
+                    seat_count=2,unlock_date_str="2027-12-24",checkout_intent="fixture-locked",
+                    agreed_after_sales=True,entry_source="DIRECT_SCAN",promo_entitlement_token=next_qual)
+            assert mismatch.value.status_code==409
+            with pytest.raises(HTTPException,match="扫码资格已变化") as changed_entry:
+                create_order(pg,gateway,cfg,clock,buyer_user_id=buyer["id"],buyer_openid=buyer["openid"],
+                    seat_count=2,unlock_date_str="2027-12-24",checkout_intent="fixture-locked",
+                    agreed_after_sales=True,entry_source="ORGANIC")
+            assert changed_entry.value.status_code==409
+            with pg.transaction("api") as conn:
+                current=conn.execute("SELECT pay_status FROM orders WHERE out_trade_no=%s",(order["out_trade_no"],)).fetchone()
+                assert current["pay_status"]=="UNPAID"
             change(code,5,"pause",reason="下雨")
             assert issue(code) is None
             with pg.transaction("api") as conn:

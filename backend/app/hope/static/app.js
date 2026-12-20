@@ -5,29 +5,51 @@
   let friends=window.HopeJFriends;
   const bjTime=value=>value ? new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(new Date(value))+'（北京时间）' : '待确认';
   let newPurchaseApproval=null,cancelBridge=null;
-  let session = null, stopped=false, initialEntry=null, viewEpoch=0, routeKey='', giftReturn=null;
+  let session = null, stopped=false, viewEpoch=0, routeKey='', giftReturn=null;
   const stale=()=>Object.assign(new Error(''),{name:'StalePage'});
   const field=(label,extra={})=>({label,...extra});
   const decide=async(title,note,action='确认')=>(await mobile.form(title,[],action,note))!==null;
   const monotonic=()=>globalThis.performance?.now?.() ?? NaN;
   const cashierDeadlines=new WeakMap();
   const sessionOwner=s=>s&&[s.user_id,s.appid,s.csrf].join(':');
+  const privateViews = new Set(['invite','gift','blessing','vendor_activate']);
+  let entryView=null,entryToken=null;
+  const privateLanding=(()=>{
+    const startupUrl=new URL(location.href);
+    const hashParams=new URLSearchParams(startupUrl.hash.slice(1));
+    const oldView=startupUrl.searchParams.get('view'),hashView=hashParams.get('view');
+    const fragment=privateViews.has(hashView);
+    const privateEntry=fragment||privateViews.has(oldView)||startupUrl.searchParams.has('token')||hashParams.has('token');
+    entryView=fragment?hashView:oldView;
+    const savedView=history.state?.hopeView;
+    if(!privateEntry&&['home','orders','vendor','checkout'].includes(savedView))entryView=savedView;
+    const token=(fragment?hashParams:startupUrl.searchParams).get('token');
+    if(privateViews.has(entryView)&&/^[A-Za-z0-9_-]{8,96}$/.test(token||''))entryToken=token;
+    if(privateEntry)history.replaceState(null,'',startupUrl.pathname);
+    return privateEntry;
+  })();
+  const documentUrl = location.href.split('#')[0];
+  let parked=false,pageLifetime=0;
   const views={home:loadHome,checkout:loadCheckout,orders:loadOrders,vendor:loadVendor,
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock,giftletter:loadGiftLetter};
   function stopSession(message){
     if(stopped)return;
     stopped=true;++viewEpoch;velvet?.reset();cancelBridge?.();newPurchaseApproval=null;
     window.HopeJCheckout?.dismiss();if($('j-navigation'))$('j-navigation').hidden=true;
+    mobile.forgetHistory();
     mobile.closeSheet();clearShareCard();clearPrivateStudioDom();clearVendor();wipePanels();
-    inMemoryCheckoutDraft=null;session=null;quote=null;
+    clearCheckoutDisplay();session=null;
     $('page-views').hidden=true;document.querySelector('.nav').hidden=true;
     $('mobile-back').hidden=true;$('toast').hidden=true;$('mock-mark').hidden=true;
     document.body.removeAttribute('data-checking-identity');
     mobile.wait('');$('page-feedback').hidden=true;$('session-stop').hidden=false;
     $('session-message').textContent=message;
-    // A direct-scan session cannot be recreated from a generic OAuth landing.
-    $('session-reenter').href=initialEntry || '/h5';
-    $('session-reenter').textContent=initialEntry ? '重新进入原入口' : '去固定首页找回已有订单';
+    // Ask users to reopen the original private message or scan, rather than
+    // rebuilding a capability URL in a link, history, or browser storage.
+    entryToken=null;
+    $('session-reenter').href=entryView==='vendor' ? '/vendor' : '/h5';
+    $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '去固定首页找回已有订单';
+    if(privateLanding)$('session-message').textContent+=' 请在原消息中重新打开私密卡片。';
   }
   function wipePanels() {
     giftReturn=null;
@@ -39,11 +61,14 @@
     $('studio-sealed-panel').hidden=true;
   }
   async function verifyIdentity(){
+    const owner=sessionOwner(session), lifetime=pageLifetime;
     const resp=await fetch('/api/hope/session',{method:'GET',credentials:'same-origin',cache:'no-store'});
+    if(parked||stopped||lifetime!==pageLifetime||owner!==sessionOwner(session))throw stale();
     if(resp.status===401||resp.status===403){stopSession('当前微信会话已失效。请重新进入；未确认付款先查原单。摊位新购请重扫原码。');throw stale();}
     if(!resp.ok)throw Error('暂时无法确认微信身份，请检查网络后刷新。');
     const fresh=await resp.json();
-    if(sessionOwner(fresh)!==sessionOwner(session)){stopSession('微信账号或购买入口已变化，已清除上一会话内容。请从原入口重新进入。');throw stale();}
+    if(parked||stopped||lifetime!==pageLifetime||owner!==sessionOwner(session))throw stale();
+    if(sessionOwner(fresh)!==owner){stopSession('微信账号或购买入口已变化，已清除上一会话内容。请从原入口重新进入。');throw stale();}
   }
   let vendorLive = null;
   let vendorPage = null;
@@ -89,19 +114,30 @@
     if (inMemoryCheckoutDraft) return { ...inMemoryCheckoutDraft };
     try {
       const parsed = JSON.parse(sessionStorage.getItem(checkoutDraftKey()) || 'null');
-      if (parsed && typeof parsed === 'object') {
-        inMemoryCheckoutDraft = { ...parsed };
-        return { ...parsed };
+      if (parsed && /^ci_[a-f0-9]{24}$/.test(parsed.intent)) {
+        inMemoryCheckoutDraft = {intent:parsed.intent};
+        sessionStorage.setItem(checkoutDraftKey(), JSON.stringify(inMemoryCheckoutDraft));
+        return { ...inMemoryCheckoutDraft };
       }
     } catch (_) {}
     return null;
   }
   function saveCheckoutDraft(d) {
+    if(stopped || parked || !session)return;
     inMemoryCheckoutDraft = d ? { ...d } : null;
     try {
-      if (d) sessionStorage.setItem(checkoutDraftKey(), JSON.stringify(d));
+      if (d) sessionStorage.setItem(checkoutDraftKey(), JSON.stringify({intent:d.intent}));
       else sessionStorage.removeItem(checkoutDraftKey());
     } catch (_) {}
+  }
+
+  function clearCheckoutDisplay(){
+    inMemoryCheckoutDraft=null;quote=null;checkoutBusy=false;
+    $('checkout-controls').disabled=true;
+    $('btn-pay').disabled=true;
+    $('agree-terms').checked=false;
+    $('confirm-dup').checked=false;
+    $('unlock-date').value='';
   }
 
   function clearPrivateStudioDom() {
@@ -126,7 +162,7 @@
   }
 
   async function api(path, method = 'GET', body = undefined, signal = undefined) {
-    if(stopped)throw stale();
+    if(stopped||parked)throw stale();
     const generation=viewEpoch, started=monotonic();
     const headers = {};
     if (body !== undefined) {
@@ -139,6 +175,8 @@
     try {
       resp = await fetch(path, {method, credentials:'same-origin', cache:'no-store', signal, headers,
         body:body!==undefined?JSON.stringify(body):undefined});
+      if(stopped||parked||generation!==viewEpoch)throw stale();
+      if(resp.status===401){stopSession('微信会话已失效。请先核对原单，摊位新购请重扫原码。');throw stale();}
       data = await resp.json();
     } catch(e) {
       if(stopped||generation!==viewEpoch||signal?.aborted)throw stale();
@@ -151,7 +189,7 @@
       await verifyIdentity();
       if(stopped||generation!==viewEpoch)throw stale();
     }
-    if(resp.status===401 || (resp.status===403 && data.detail==='页面状态已过期，请刷新后重试')){
+    if(resp.status===403 && data.detail==='页面状态已过期，请刷新后重试'){
       stopSession('微信会话已失效或已更换。原有订单和已封存的内容不会因此消失；请重新进入，摊位新购请重扫原码。');throw stale();
     }
     if (!resp.ok) {
@@ -182,7 +220,7 @@
   }
 
   function showView(name,...args) {
-    if(stopped)throw stale();
+    if(stopped||parked)throw stale();
     window.HopeJCheckout?.dismiss();
     velvet?.reset();
     ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
@@ -213,7 +251,7 @@
   async function activateScreen(name) {
     const turn=viewEpoch;
     await window.HopeJAssets(name);
-    if(stopped||viewEpoch!==turn)throw stale();
+    if(stopped||parked||viewEpoch!==turn)throw stale();
     friends=window.HopeJFriends;journey=window.HopeJJourney;
   }
   function guardedLoad(fn){
@@ -236,41 +274,50 @@
   Object.assign(views,{home:loadHome,checkout:loadCheckout,orders:loadOrders,vendor:loadVendor,
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock,giftletter:loadGiftLetter});
 
-  let wxShareReady=false, privateInviteShare=null;
-  function publishAppShare() {
-    if(!wxShareReady) return;
-    const common={title:'HOPE 跨年愿望',desc:'今晚写下一句愿望，明年今天免费开封。',
-                  link:new URL('/h5/share',location.origin).href};
-    window.wx?.updateAppMessageShareData?.(privateInviteShare||common);
-    // Never put private invitation capability on public timeline.
-    window.wx?.updateTimelineShareData?.(common);
-  }
-  function resetInviteShare() {
-    if(privateInviteShare){privateInviteShare=null;publishAppShare();}
-  }
-  function prepareInviteShare(url) {
-    const link=new URL(url,location.origin);
-    if(link.origin===location.origin && /^\/h5\/c\/[A-Za-z0-9_-]+$/.test(link.pathname) && !link.search && !link.hash) {
-      privateInviteShare={title:'你收到了一份 HOPE 私人邀请',desc:'和朋友一起留下一段给明年的心意。请只发给受邀好友。',link:link.href};
-      publishAppShare();
-    }
-  }
-
   async function initWechatShareSdk() {
-    // Fix I02: initialize WeChat JS-SDK top-right share menu when running inside WeChat with wx SDK loaded
-    if (!window.wx || typeof window.wx.config !== 'function') return;
+    // WeChat signs the loaded document URL without its fragment. A clean
+    // public landing is the only surface where we enable native SDK sharing;
+    // private cards retain their explicit copy/QR actions instead.
+    const sdkUrl=document.querySelector('meta[name="hope-wechat-sdk"]')?.content;
+    if(privateLanding || !sdkUrl || !session || location.href.split('#')[0]!==documentUrl)return;
+    const page=new URL(documentUrl), query=[...page.searchParams];
+    if(page.pathname!=='/h5/app' || query.length>1 ||
+       (query.length===1 && (query[0][0]!=='view' || !['home','checkout'].includes(query[0][1]))))return;
+    const owner=sessionOwner(session), lifetime=pageLifetime;
+    const current=()=>!stopped&&!parked&&lifetime===pageLifetime&&owner===sessionOwner(session);
     try {
-      const cfg = await api('/api/hope/jssdk-config', 'POST', { page_url: location.href.split('#')[0] });
-      window.wx.config({
-        debug: false,
-        appId: cfg.appId,
-        timestamp: cfg.timestamp,
-        nonceStr: cfg.nonceStr,
-        signature: cfg.signature,
-        jsApiList: cfg.jsApiList || ['updateAppMessageShareData', 'updateTimelineShareData'],
+      if(!window.wx){
+        await new Promise((resolve,reject)=>{
+          const script=document.createElement('script');script.src=sdkUrl;
+          script.onload=resolve;script.onerror=reject;document.head.append(script);
+        });
+      }
+      const wx=window.wx;
+      if(!current() || typeof wx?.config!=='function' || location.href.split('#')[0]!==documentUrl)return;
+      // Do not use the view-epoch-bound generic API: ordinary navigation
+      // must not invalidate a document-level SDK configuration response.
+      const r=await fetch('/api/hope/jssdk-config',{method:'POST',credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Hope-CSRF':session.csrf},body:JSON.stringify({page_url:documentUrl})});
+      if(!current())return;
+      if(r.status===401||r.status===403){await verifyIdentity();return;}
+      if(!r.ok)return;
+      const cfg=await r.json();
+      await verifyIdentity();
+      if(!current())return;
+      wx.config({debug:false,appId:cfg.appId,timestamp:cfg.timestamp,nonceStr:cfg.nonceStr,signature:cfg.signature,
+        jsApiList:['updateAppMessageShareData','updateTimelineShareData']});
+      wx.ready(async()=>{
+        try {
+          if(!current())return;
+          await verifyIdentity();
+          if(!current())return;
+          const common={title:'HOPE 跨年愿望',desc:'今晚写下一句愿望，明年今天免费开封。',
+            link:new URL('/h5/share',location.origin).href};
+          wx.updateAppMessageShareData?.(common);
+          wx.updateTimelineShareData?.(common);
+        } catch(_) { /* Explicit card-sharing UI does not depend on SDK. */ }
       });
-      window.wx.ready(() => { wxShareReady=true; publishAppShare(); });
-    } catch (_) {}
+    } catch(_) { /* Explicit card-sharing UI does not depend on SDK. */ }
   }
 
   function invokeWechatPay(getCurrentParameters) {
@@ -319,9 +366,9 @@
   // ---- 1. Checkout (Fixes C09: never drop checkout_intent on UNPAID or bridge non-ok!) ----
   async function loadCheckout() {
     showView('checkout');
+    quote=null; $('checkout-controls').disabled=true; $('btn-pay').disabled=true; $('checkout-total').textContent='待报价';
     if(window.HopeJAssets)await activateScreen('checkout');
     const j=window.HopeJCheckout; j?.reset();
-    quote=null; $('btn-pay').disabled=true; $('checkout-total').textContent='待报价';
     $('agree-terms').checked=false; $('confirm-dup').checked=false;
     if(!j)$('tier-list').replaceChildren(); $('promo-banner').hidden=true;
     quote = await api('/api/hope/checkout/quote');
@@ -370,6 +417,8 @@
     $('midnight-notice').textContent = quote.midnight_notice || '';
     $('after-sales-notice').textContent = quote.after_sales_notice;
     $('dup-warn-wrap').hidden = !quote.duplicate_purchase_warning;
+    // A fresh, identity-checked quote is the only way to unlock controls after pagehide.
+    $('checkout-controls').disabled=checkoutBusy;
     $('btn-pay').disabled = checkoutBusy || (quote.entry_source === 'DIRECT_SCAN' && ['INVALID', 'EXPIRED', 'CONSUMED'].includes(quote.promo_status));
     j?.quote(quote,selectedSeats,seats=>{selectedSeats=seats;$('agree-terms').checked=false;updateTotal();},session.mock);
     const previous=loadCheckoutDraft();
@@ -538,6 +587,7 @@
           confirm_duplicate_purchase: snap.duplicate,
         });
       } catch (postErr) {
+        if(postErr.name==='StalePage')throw postErr;
         // Some 4xx errors can happen AFTER an order was created (for example
         // upstream prepay). No error code alone may discard the key.
         saveCheckoutDraft(draft);
@@ -569,8 +619,8 @@
       }
     } finally {
       checkoutBusy = false;
-      $('checkout-controls').disabled=false;
-      $('btn-pay').disabled = !quote || (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status));
+      $('checkout-controls').disabled=stopped||parked||!quote;
+      $('btn-pay').disabled = stopped||parked||!quote || (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status));
     }
   };
 
@@ -1348,7 +1398,6 @@
     const link=$('share-card-url'), meta=$('share-card-meta');
     if(link) link.textContent='';
     if(meta) meta.textContent='';
-    resetInviteShare();
   }
   function showShareCard(title, qrUrl, shareUrl, info = "", invitation = false, design = null) {
     ++shareCardGeneration;
@@ -1361,7 +1410,6 @@
     $('share-card-modal').hidden = false;
     if(design)resetJShare=friends.decorateCard(design);
     mobile.openDialog($('share-card-modal'));
-    if(invitation) prepareInviteShare(shareUrl); else resetInviteShare();
   }
   $('btn-close-card').onclick = clearShareCard;
   $('share-card-modal').oncancel=e=>{e.preventDefault();clearShareCard();};
@@ -1997,7 +2045,7 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if(!session||stopped)return;
+    if(!session||stopped||parked)return;
     document.body.setAttribute('data-checking-identity','');
     if(document.hidden){vendorLive?.setVisible(false);return;}
     verifyIdentity().then(()=>{
@@ -2008,10 +2056,32 @@
 
   });
   window.addEventListener('pagehide', () => {
-    ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;mobile.closeSheet();clearShareCard();clearPrivateStudioDom();wipePanels();if(vendorPage) clearVendor();
+    parked=true;++pageLifetime;
+    document.body.setAttribute('data-checking-identity','');
+    ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
+    window.HopeJCheckout?.dismiss();
+    mobile.closeSheet();clearShareCard();clearPrivateStudioDom();wipePanels();if(vendorPage) clearVendor();
+    clearCheckoutDisplay();$('toast').textContent='';$('page-error').textContent='';
   });
 
-  window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+  async function restorePrivatePage(){
+    parked=false;
+    try{
+      if(session)await verifyIdentity();
+      else if(!stopped)return boot();
+      if(stopped||parked)return;
+      await mobile.reloadActive();
+      if(!parked&&!stopped)document.body.removeAttribute('data-checking-identity');
+    }catch(e){
+      if(e.name==='StalePage')return;
+      mobile.failure(e);$('page-retry').onclick=restorePrivatePage;
+    }
+  }
+  window.addEventListener('pageshow', e => {
+    if(!e.persisted)return;
+    if(privateLanding)restorePrivatePage();
+    else location.reload();
+  });
 
   document.querySelectorAll('[data-nav]').forEach(btn => {
     btn.onclick = () => {
@@ -2025,31 +2095,30 @@
 
   async function boot() {
     try {
-      const entrance=new URLSearchParams(location.search);
-      const entryPrefix={invite:'c',gift:'g',blessing:'b'};
-      const entryView=entrance.get('view'), cardToken=entrance.get('token')||'';
-      if(Object.hasOwn(entryPrefix,entryView) && /^[A-Za-z0-9_-]{8,96}$/.test(cardToken))initialEntry='/h5/'+entryPrefix[entryView]+'/'+cardToken;
-      else if(entryView==='vendor')initialEntry='/vendor';
       session = await api('/api/hope/session');
       $('mock-mark').hidden=!session.mock;
       mobile.wait('');
       if (session.is_vendor) $('nav-vendor').hidden = false;
       initWechatShareSdk();
-      const params = new URLSearchParams(location.search);
-      const view = params.get('view') || (session.entry === 'ORGANIC' ? 'home' : 'checkout');
-      const token = params.get('token') || '';
+      const view = entryView || (session.entry === 'ORGANIC' ? 'home' : 'checkout');
+      const token = entryToken;
+      if(privateLanding && !token){
+        stopSession('私密入口不完整。');
+        return;
+      }
+      document.body.removeAttribute('data-checking-identity');
       if (view === 'invite' && token) await loadInviteView(token);
       else if (view === 'gift' && token) await loadGiftView(token);
       else if (view === 'blessing' && token) await loadBlessingView(token);
       else if (view === 'vendor_activate' && token) await loadVendor(token);
       else if (view === 'vendor') await loadVendor();
       else if (view === 'home') await loadHome();
-      else if (view === 'orders') await loadOrders(params.get('order')||'');
+      else if (view === 'orders') await loadOrders(new URLSearchParams(location.search).get('order')||'');
       else await loadCheckout();
     } catch (e) {
-      if(stopped)return;
+      if(stopped||parked||e.name==='StalePage')return;
       mobile.wait('');mobile.failure(e);
-      $('page-retry').onclick=()=>location.reload();
+      $('page-retry').onclick=boot;
     }
   }
   boot();

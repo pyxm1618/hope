@@ -582,6 +582,7 @@
    horizontal centre and a fixed 90px bottom inset, including long senders. */
 .j-screen .j-qr-invite img,.j-screen .j-qr-invite img.sample{
   width:200%;height:auto;top:auto;bottom:-28.125%;left:-50%}
+.j-qr-invite #share-card-qr{aspect-ratio:auto}
 
 /* Native 2px modules in the display PNG avoid resampling a full card onto
    the review-sized tile. The surrounding link still opens the full-size card. */

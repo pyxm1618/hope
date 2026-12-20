@@ -1,6 +1,6 @@
 # 正式 H5 的 HOPE J 视图
 
-设计源为本仓库 [PR #7](https://github.com/sc21618/hope/pull/7) 的 d803e89a 与累计 [PR #8](https://github.com/sc21618/hope/pull/8) 的 7ec7698c。产品基线是含有 PR #6 的 3cced2e9，不以设计分支替换业务。两份设计 PR 的文件、独立演示导航和模拟资料不进入正式应用。J 的纸框、色值、字号、图形、丝带来自上述源文件；礼盒复用本项目原有 WebP，字体延用原有子集，转换为 WOFF2。许可和原作者见 `backend/app/hope/static/j/assets/OFL.txt`。
+设计源为本仓库 [PR #7 固定设计稿](https://github.com/sc21618/hope/blob/d803e89a830f77bb6d4d33a80d6670dd5ed72db4/design/j/README.md) 与 [PR #8 累计固定设计稿](https://github.com/sc21618/hope/blob/7ec7698c3e57c41692c02c6cf37a852b40d9306c/design/j/README.md)。视觉开发最初基于含 PR #6 的 `3cced2e9`；本次合并复核基于已合入 PR #9 的主线 `22e4eff1`，不以设计分支替换业务。两份设计 PR 的文件、独立演示导航和模拟资料不进入正式应用。J 的纸框、色值、字号、图形、丝带来自上述源文件；礼盒复用本项目原有 WebP，字体延用原有子集，转换为 WOFF2。许可和原作者见 `backend/app/hope/static/j/assets/OFL.txt`。
 
 ## 识别视图与可复验路径
 

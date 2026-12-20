@@ -55,6 +55,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
     });
     const u=new URL(path,origin);assert.equal(u.origin,origin);u.searchParams.set('mock_openid','life-'+identity);
     await p.goto(u.href);await p.locator('#mock-mark').waitFor({state:'attached'});
+    if(/^\/h5\/[cgb]\//.test(u.pathname))assert.equal(p.url(),origin+'/h5/app');
     return p;
   }
   const j=(p,n)=>p.locator('article[data-j-page="'+n+'"]:visible');
@@ -90,7 +91,28 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
     }
     await d.locator(cancel?'#sheet-cancel':'#sheet-submit').tap();
   }
-  async function card(p){await p.locator('#share-card-modal').waitFor();const link=await p.locator('#share-card-url').textContent();await tap(p,'关闭卡片');return link;}
+  async function card(p){
+    const dialog=p.locator('#share-card-modal[open]');
+    await dialog.waitFor();
+    const link=await p.locator('#share-card-url').textContent();
+    const img=dialog.locator('#share-card-qr'), invite=dialog.locator('.j-qr-invite');
+    if(await invite.count()){
+      // The user-facing tile reserves a square area. Its contents are the
+      // complete, naturally proportioned invitation PNG, cropped to its QR.
+      await img.evaluate(el=>el.decode());
+      const [tile,png]=await Promise.all([invite.boundingBox(),img.boundingBox()]);
+      const [w,h]=await img.evaluate(el=>[el.naturalWidth,el.naturalHeight]);
+      assert(Math.abs(tile.width-tile.height)<1,'invitation reserves a square QR tile');
+      assert(Math.abs(png.width-2*tile.width)<1 && Math.abs(png.height-png.width*h/w)<1,
+        'invitation keeps the original card proportions');
+    }else{
+      const dimensions=await img.boundingBox();
+      assert(dimensions&&Math.abs(dimensions.width-dimensions.height)<1,'card reserves a square QR area');
+    }
+    await tap(p,'关闭卡片');
+    await dialog.waitFor({state:'hidden'});
+    return link;
+  }
   async function text(p,str){await p.getByText(str,{exact:false}).first().waitFor();}
   try{
     const buyer=await enter('buyer');
@@ -101,6 +123,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await seller.goto(origin+'/h5/activate#'+process.env.HOPE_TEST_INVITE);
       await j(seller,'33').locator('#stall-name').getByText('测试花摊',{exact:true}).waitFor();
       assert.match(await seller.locator('#stall').innerText(),new RegExp(process.env.HOPE_TEST_CODE));
+      assert.equal(seller.url(),origin+'/h5/activate');
       await seller.locator('#apply').tap();await text(seller,'同意收款登记');
       assert.equal(mutations.length,0);
       await seller.locator('#agree').check();await seller.locator('#apply').tap();

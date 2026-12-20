@@ -13,13 +13,21 @@
     document.body.classList.add('j-standalone');main.classList.add('j-standalone-main');
   } else document.body.classList.add('mobile-flow');
   if (!staff && ((!vendor && role !== 'buyer') || !ref)) {
-    $('notice').textContent = '请从自己的订单或工作台进入。';
+    $('case-gate-status').textContent = '请从自己的订单或工作台进入。';
     return;
   }
   const root = staff ? '/api/hope/admin/cases' : vendor ? '/api/hope/vendor/orders/' : '/api/hope/orders/';
   const url = staff ? root : root + encodeURIComponent(ref) + '/case';
   const statusText = {SUBMITTED:'待受理', IN_REVIEW:'核实中', WAITING_EXTERNAL:'等待外部结果', CLOSED:'已关闭', REOPENED:'重新打开'};
-  let csrf = '', offset = 0, epoch = 0, locked=false, busy=false, displayed=[];
+  let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false, displayed=[];
+  const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
+  let ready=false;
+  const canAct=()=>ready&&!locked&&!document.hidden&&!!csrf;
+  const sessionPath=staff?'/api/hope/admin/session':'/api/hope/session';
+  function mask(message='正在核对会话…',retry=false){
+    ready=false;main.inert=true;main.hidden=true;
+    $('case-gate-status').textContent=message;$('case-gate-retry').hidden=!retry;$('case-gate').hidden=false;
+  }
   let mode=args.get('mode')==='submit'?'submit':'progress';
   function buyerTimeline(entries,reason,orderRef){
     const hasReview=entries.some(entry=>entry.actor_role==='ADMIN'&&(entry.kind==='STATUS'||entry.kind==='MESSAGE'));
@@ -76,19 +84,21 @@
     if(!form||!back||!notice||!refresh||!cards)return;
     const submit=$('case-send');
     const reason=$('reason'),input=$('message');
-    const backToList=()=>{ location.href=back.href; };
-    const backToOrder=()=>{ location.href=vendor?back.href:'/h5/app?view=orders&order='+encodeURIComponent(ref); };
+    const generation=sessionEpoch, live=()=>generation===sessionEpoch&&canAct();
+    const backToList=()=>{ if(live())location.href=back.href; };
+    const backToOrder=()=>{ if(live())location.href=vendor?back.href:'/h5/app?view=orders&order='+encodeURIComponent(ref); };
     const progress=()=>{
-      mode='progress';layout(displayed,!!csrf&&!locked);
+      if(live()){mode='progress';layout(displayed,true);}
     };
     const submitNow=()=>{
-      mode='submit';layout(displayed,!!csrf&&!locked);
+      if(live()){mode='submit';layout(displayed,true);}
     };
     const focusRefresh=!!old&&!vendor&&document.activeElement===refresh;
     let screen;
     if(mode==='submit'&&authorized){
       const choices=Object.entries(reasons).map(([value,title])=>{
         const b=j.button(title,()=>{
+          if(!live())return;
           reason.value=value;choices.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.reason===value)));
         });
         b.dataset.reason=value;b.setAttribute('aria-pressed',String(value===reason.value));return b;
@@ -152,28 +162,36 @@
     if(focusRefresh&&!refresh.hidden&&!refresh.disabled)refresh.focus({preventScroll:true});
   }
   function lock(){
-    locked=true;epoch++;csrf='';
+    locked=true;epoch++;sessionEpoch++;csrf='';offset=0;
+    mask('身份已变化或会话失效，请从原微信重新进入。');
+    $('next').hidden=true;$('next').onclick=null;$('filter-box').hidden=true;
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
     $('notice').textContent='身份已变化或会话失效，请从原微信重新进入。';
     displayed=[];if(j)layout([],false);
   }
   async function verify(){
-    if(staff || !csrf)return;
-    const r=await fetch('/api/hope/session',{credentials:'same-origin',cache:'no-store'});
+    if(!csrf)return;
+    const owner=csrf,current=sessionEpoch;
+    const r=await fetch(sessionPath,{credentials:'same-origin',cache:'no-store'});
+    if(current!==sessionEpoch)throw stale();
     if(r.status===401||r.status===403){lock();throw Error('请从原微信重新进入。');}
     if(!r.ok)throw Error('暂时无法核对身份；请稍后重试。');
-    if((await r.json()).csrf!==csrf){lock();throw Error('微信会话已更换，已清除旧工单。');}
+    const identity=await r.json();
+    if(current!==sessionEpoch)throw stale();
+    if((staff?identity.csrf_token:identity.csrf)!==owner){lock();throw Error('微信会话已更换，已清除旧工单。');}
   }
   function text(tag, value) { const x = document.createElement(tag); x.textContent = value; return x; }
   function button(title, action) {
     const b = text('button',title);
     b.type = 'button';
-    b.onclick = action;
+    const generation=sessionEpoch;
+    b.onclick = ()=>{if(generation===sessionEpoch&&canAct())return action();};
     return b;
   }
   async function request(path, body) {
-    if(locked)throw Error('请从原微信重新进入。');
+    if(locked||(body&&!canAct()))throw stale();
+    const generation=sessionEpoch;
     const headers = {};
     if (body) {
       headers['Content-Type'] = 'application/json';
@@ -181,16 +199,16 @@
     }
     const r = await fetch(path,{credentials:'same-origin',cache:'no-store',headers,method:body?'POST':'GET',
       body:body?JSON.stringify(body):undefined});
+    if(generation!==sessionEpoch)throw stale();
     if (!r.ok) {
       if ([401,403].includes(r.status)) {
-        if(!staff)lock();else epoch++;
-        $('cases').replaceChildren();
-        $('submit-case').hidden = true;
+        lock();throw stale();
       }
       throw Error([401,403].includes(r.status) ? '会话失效或无权查看。请回工作台重新进入。' : '操作未完成，请核对订单或说明后重试。');
     }
     const data=await r.json();
-    if(!staff && !body && csrf)await verify();
+    if(!body && csrf)await verify();
+    if(generation!==sessionEpoch)throw stale();
     return data;
   }
   function draw(item) {
@@ -205,7 +223,7 @@
     if (staff) {
       const act = async payload => {
         try { await request(url+'/'+encodeURIComponent(item.case_no),payload); await refresh(); }
-        catch (e) { $('notice').textContent = e.message; }
+        catch (e) { if(e.name!=='StalePage')$('notice').textContent = e.message; }
       };
       const status = document.createElement('select');
       for (const k of Object.keys(statusText).filter(k=>k!=='REOPENED')) {
@@ -218,55 +236,73 @@
     }
     return card;
   }
-  async function refresh() {
+  async function refresh(restoring=false) {
+    if(!restoring&&!canAct())return;
     const id = ++epoch;
     try {
       const filter = new URLSearchParams({offset});
       if (staff && $('filter').value) filter.set('status',$('filter').value);
       const data = await request(url + (staff ? '?' + filter.toString() : ''));
       if (id !== epoch) return;
+      if(document.hidden)return;
       if(j){
-        if(document.hidden)return;
         displayed=data.items;layout(displayed,true);
       }else{
         $('cases').replaceChildren(...data.items.map(draw));
-        if(!staff && !document.hidden){$('cases').hidden=false;$('submit-case').hidden=false;}
+        $('cases').hidden=false;$('submit-case').hidden=staff;
         if (!data.items.length) $('cases').append(text('p','没有符合范围的工单。'));
       }
       $('next').hidden = !staff || data.next_offset == null;
-      $('next').onclick = () => { offset=data.next_offset; refresh(); };
+      $('next').onclick = () => { if(canAct()){offset=data.next_offset;refresh();} };
       $('notice').textContent = '';
-    } catch (e) { $('notice').textContent=e.message; }
+      if(restoring){ready=true;$('case-gate').hidden=true;main.hidden=false;main.inert=false;}
+    } catch (e) {
+      if(e.name==='StalePage'||locked||id!==epoch)return;
+      if(restoring)mask(e.message,true);else $('notice').textContent=e.message;
+    }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
   $('scope').textContent=staff?'项目方处理台':vendor?'我的摊位订单反馈':'我的订单售后';
-  $('refresh').onclick=()=>{if(!staff&&!csrf){location.reload();return;}refresh();};
+  $('refresh').onclick=()=>{if(!csrf){location.reload();return;}refresh();};
   $('filter').onchange=()=>{offset=0; refresh();};
   const reasons=vendor ? {NOT_RECEIVED:'未到账',AMOUNT_MISMATCH:'金额不符',OTHER:'其他'}
                         : {DELIVERY:'未按约交付',DUPLICATE:'疑似重复扣款',REFUND:'退款咨询',OTHER:'其他'};
   for(const [value,label] of Object.entries(reasons)){const o=text('option',label);o.value=value;$('reason').append(o);}
   $('submit-case').onsubmit=async e=>{
     e.preventDefault();
-    if(busy||locked)return;busy=true;
+    if(busy||!canAct())return;busy=true;
     try {
       await request(url,{reason:$('reason').value,message:$('message').value});
       $('message').value='';mode='progress';await refresh();
-    } catch(err) { $('notice').textContent=err.message; } finally {busy=false;}
+    } catch(err) { if(err.name!=='StalePage')$('notice').textContent=err.message; } finally {busy=false;}
   };
-  if(!staff){
-    document.addEventListener('visibilitychange',()=>{
-      if(locked)return;
-      if(document.hidden){++epoch;$('cases').hidden=true;$('submit-case').hidden=true;return;}
-      verify().then(()=>{if(!locked)return refresh();})
-        .catch(e=>{$('notice').textContent=e.message;});
-    });
-    window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+  // Hide the entire dynamic surface, including J footer controls outside the
+  // native form. Old async completions and mode switches belong to one generation.
+  async function restore(){
+    if(locked||document.hidden)return;
+    const generation=++sessionEpoch;++epoch;mask();
+    try{
+      if(csrf)await verify();
+      else {
+        const s=await request(sessionPath);
+        if(generation!==sessionEpoch||document.hidden)throw stale();
+        csrf=staff?s.csrf_token:s.csrf;
+        if(!csrf)throw Error('无法确认会话，请刷新。');
+      }
+      if(generation!==sessionEpoch||document.hidden)throw stale();
+      $('filter-box').hidden=!staff;
+      await refresh(true);
+    }catch(e){
+      if(e.name!=='StalePage'&&!locked&&generation===sessionEpoch)mask(e.message,true);
+    }
   }
-  if(j)layout([],false);
-  request(staff?'/api/hope/admin/session':'/api/hope/session').then(s=>{
-    csrf=staff?s.csrf_token:s.csrf;
-    if(!j)$('submit-case').hidden=staff;
-    $('filter-box').hidden=!staff;
-    return refresh();
-  }).catch(e=>{$('notice').textContent=e.message;});
+  $('case-gate-retry').onclick=restore;
+  document.addEventListener('visibilitychange',()=>{
+    if(locked)return;
+    if(document.hidden){++sessionEpoch;++epoch;mask();return;}
+    restore();
+  });
+  window.addEventListener('pagehide',()=>{lock();mask();});
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+  restore();
 })();

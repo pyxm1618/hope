@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from .clock import Clock
 from .config import load_hope_settings
 from .crypto import CryptoError, FieldCipher
-from .pg import PgDatabase
+from .pg import MIGRATIONS_DIR, PgDatabase
 
 logger = logging.getLogger("hope.crypto_migrate")
 
@@ -109,15 +109,26 @@ def migrate_legacy_ciphertexts_to_field_aad(
     apply_update = partial(_cas_update_cols, verify_only=verify_only)
 
     with pg.transaction("api") as conn:
-        # This is an OFFLINE upgrade. Table locks also make accidental concurrent
-        # writers fail safely instead of restoring content that a deletion just erased.
-        conn.execute("SET LOCAL lock_timeout = '5s'")
-        conn.execute("""
-            LOCK TABLE ai_turns, distributors, experiences, free_blessings, gifted_wishes,
-                sealed_notes, sealed_wishes, seats, shared_responses, shared_sentences,
-                sms_subscriptions, wish_drafts, wish_openings, wish_outcomes
-            IN EXCLUSIVE MODE
-        """)
+        if verify_only:
+            # A verification run must never apply pending DDL or write data.
+            # A consistent snapshot avoids using exclusive writer locks.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            safe = conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL AS present").fetchone()
+            packaged = {path.name for path in MIGRATIONS_DIR.glob("*.sql")}
+            if not safe["present"] or not packaged or {
+                row["version"] for row in conn.execute("SELECT version FROM schema_migrations")
+            } != packaged:
+                raise RuntimeError("请先应用完整的正式 SQL 迁移；仅校验不会执行 SQL 迁移")
+        else:
+            # This is an OFFLINE upgrade. Table locks also make accidental concurrent
+            # writers fail safely instead of restoring content that a deletion just erased.
+            conn.execute("SET LOCAL lock_timeout = '5s'")
+            conn.execute("""
+                LOCK TABLE ai_turns, distributors, experiences, free_blessings, gifted_wishes,
+                    sealed_notes, sealed_wishes, seats, shared_responses, shared_sentences,
+                    sms_subscriptions, wish_drafts, wish_openings, wish_outcomes
+                IN EXCLUSIVE MODE
+            """)
         # Vendor phone/name AADs were already field-specific in the early layout.
         for dist in conn.execute("SELECT * FROM distributors").fetchall():
             for col, field in [("phone_encrypted", "phone"), ("real_name_encrypted", "name")]:
@@ -370,7 +381,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     cfg = load_hope_settings()
     clock = Clock()
-    pg = PgDatabase(cfg, clock=clock, run_migrations=True)
+    pg = PgDatabase(cfg, clock=clock, run_migrations=not args.verify_only)
     try:
         cipher = cfg.build_cipher()
         counts = migrate_legacy_ciphertexts_to_field_aad(pg, cipher, clock, verify_only=args.verify_only)

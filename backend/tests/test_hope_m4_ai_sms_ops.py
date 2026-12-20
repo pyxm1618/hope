@@ -277,9 +277,193 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         assert rec["splits"]["actual_split_fen"] == 300
         assert rec["diff_expected_minus_actual_split_fen"] == 0
 
-        metrics = get_funnel_metrics(pg)
+        metrics = get_funnel_metrics(pg, clock=clock)
         assert metrics["funnel"]["promo_codes"]["generated"] == 2
         assert metrics["funnel"]["qualified_scan_paid_orders"] == 1
         assert metrics["funnel"]["paid_orders"] == 1
         assert metrics["funnel"]["buyer_sealed"] is None
         assert "秘密愿望" not in str(metrics)
+
+
+def test_ai_provider_attempt_budget_is_shared_and_paid_attempts_include_timeouts():
+    from dataclasses import replace
+
+    start = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
+        cfg = replace(cfg, ai_day_attempt_budget=2)
+        with pg.transaction("api") as conn:
+            u1 = resolve_or_create_user(conn, cfg, openid="wx_budget_one", now=clock.now_utc())
+            u2 = resolve_or_create_user(conn, cfg, openid="wx_budget_two", now=clock.now_utc())
+        _buy_paid(pg, pay_gw, cfg, clock, u1, intent="ci_budget_one")
+        _buy_paid(pg, pay_gw, cfg, clock, u2, intent="ci_budget_two")
+        seat1 = list_my_wishes(pg, clock, user_id=u1["id"])["items"][0]["my_seat_id"]
+        seat2 = list_my_wishes(pg, clock, user_id=u2["id"])["items"][0]["my_seat_id"]
+
+        timeout = MockAIGuideProvider(fail_mode="timeout")
+        service1 = AIGuideService(pg, cipher, cfg, clock, provider=timeout)
+        fallback = service1.submit_turn(user_id=u1["id"], seat_id=seat1, request_id="first", user_input="我想坚持运动")
+        assert fallback["error_code"] == "MODEL_TIMEOUT"
+        assert timeout.call_count == 2  # Both timed-out attempts were reserved, not just successful responses.
+
+        normal = MockAIGuideProvider()
+        service2 = AIGuideService(pg, cipher, cfg, clock, provider=normal)
+        blocked = service2.submit_turn(user_id=u2["id"], seat_id=seat2, request_id="second", user_input="我想学会一首歌")
+        assert blocked["type"] == "fallback_handwritten" and blocked["error_code"] == "AI_DAILY_BUDGET"
+        assert blocked["current_wish"] == "我想学会一首歌" and normal.call_count == 0
+        with pg.transaction("api") as conn:
+            assert conn.execute("SELECT attempts FROM ai_daily_budgets").fetchone()["attempts"] == 2
+            assert conn.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat1,)).fetchone()["guide_attempts"] == 2
+
+
+def test_ai_inflight_guide_excludes_concurrent_tone_without_using_its_budget():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    start = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
+        with pg.transaction("api") as conn:
+            user = resolve_or_create_user(conn, cfg, openid="wx_serial_guide", now=clock.now_utc())
+        _buy_paid(pg, pay_gw, cfg, clock, user, intent="ci_serial_guide")
+        seat = list_my_wishes(pg, clock, user_id=user["id"])["items"][0]["my_seat_id"]
+        started, complete = threading.Event(), threading.Event()
+
+        class PausedProvider(MockAIGuideProvider):
+            def next_step(self, **kwargs):
+                started.set()
+                assert complete.wait(10)
+                return super().next_step(**kwargs)
+
+        guide = AIGuideService(pg, cipher, cfg, clock, provider=PausedProvider())
+        tone = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider())
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(guide.submit_turn, user_id=user["id"], seat_id=seat, request_id="guide", user_input="我想学画画")
+            try:
+                assert started.wait(10)
+                with pytest.raises(HTTPException) as busy:
+                    tone.switch_tone_once(user_id=user["id"], seat_id=seat, target_tone="firm", request_id="tone")
+                assert busy.value.status_code == 503
+            finally:
+                complete.set()
+            assert pending.result(timeout=10)["type"] == "ask"
+
+        with pg.transaction("api") as conn:
+            assert conn.execute("SELECT tone_attempts FROM ai_seat_budgets").fetchone()["tone_attempts"] == 0
+
+
+@pytest.mark.parametrize("payload", [
+    None,
+    {"type": "ask", "question": None, "options": ["短", "长"]},
+    {"type": "ask", "question": "下一步？", "options": "短或长"},
+    {"type": "ask", "question": "下一步？", "options": ["短", None]},
+    {"type": "draft", "candidate_wish": None, "cited_turn_ids": []},
+    {"type": "draft", "candidate_wish": "完成画作", "cited_turn_ids": 1},
+    {"type": "draft", "candidate_wish": "完成画作", "cited_turn_ids": [True]},
+    {"type": "draft", "candidate_wish": "完成画作", "cited_turn_ids": [], "revisit_question_turn_id": 4},
+    {"type": "draft", "candidate_wish": "完成画作", "cited_turn_ids": [], "slots": {"wanted": []}},
+])
+def test_ai_malformed_provider_fields_are_rejected(payload):
+    from app.hope.ai_guide import validate_guide_payload
+
+    with pytest.raises(ValueError):
+        validate_guide_payload(payload, {1})
+
+
+def test_ai_malformed_payload_preserves_draft_without_turn_or_fabricated_wish():
+    from app.hope.ai_guide import AIProviderResult
+
+    start = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
+        with pg.transaction("api") as conn:
+            user = resolve_or_create_user(conn, cfg, openid="wx_malformed_provider", now=clock.now_utc())
+        _buy_paid(pg, pay_gw, cfg, clock, user, intent="ci_malformed_provider")
+        seat = list_my_wishes(pg, clock, user_id=user["id"])["items"][0]["my_seat_id"]
+
+        class IncompleteProvider(MockAIGuideProvider):
+            def next_step(self, **kwargs):
+                return AIProviderResult(
+                    {"type": "draft", "candidate_wish": None, "cited_turn_ids": []},
+                    "mock", "mock", 100, 25, 3,
+                )
+
+        service = AIGuideService(pg, cipher, cfg, clock, provider=IncompleteProvider())
+        result = service.submit_turn(user_id=user["id"], seat_id=seat, request_id="malformed", user_input="我想和家人多见面")
+        assert result["type"] == "fallback_handwritten" and result["error_code"] == "MODEL_BAD_OUTPUT"
+        assert result["current_wish"] == "我想和家人多见面"
+        with pg.transaction("api") as conn:
+            assert conn.execute("SELECT role FROM ai_turns").fetchall() == [{"role": "USER_INITIAL"}]
+            ledger = conn.execute("SELECT * FROM ai_usage_ledger").fetchone()
+            assert not ledger["success"] and ledger["completion_tokens"] == 25
+            assert conn.execute("SELECT NOT ai_finished AS editing FROM wish_drafts").fetchone()["editing"]
+
+
+def test_kimi_wire_limits_output_without_real_provider_contact(monkeypatch):
+    import httpx
+    from dataclasses import replace
+    from app.hope.ai_guide import KimiAIGuideProvider, MAX_COMPLETION_TOKENS, MAX_HISTORY_TURN_CHARS
+    from app.hope.config import KIMI_CN_BASE
+
+    cfg = make_test_hope_settings("postgresql://example.invalid/hope_test")
+    cfg = replace(cfg, base=replace(cfg.base, mock_mode=False), kimi_api_key="fixture-key", kimi_base_url=KIMI_CN_BASE, kimi_model="kimi-k3.1-pro")
+    requests = []
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def post(self, url, *, headers, json):
+            requests.append(json)
+            return httpx.Response(200, json={
+                "usage": {"prompt_tokens": 35, "completion_tokens": 12},
+                "choices": [{"finish_reason": "stop", "message": {"content": '{"type":"ask"}'}}],
+            })
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    KimiAIGuideProvider(cfg).next_step(
+        turns=[{"id": 1, "role": "USER_INITIAL", "content": "愿" * 1000 + "只在原稿"}],
+        slots={}, followup_count=0, force_draft=False,
+    )
+    [request] = requests
+    assert request["max_completion_tokens"] == MAX_COMPLETION_TOKENS
+    assert request["messages"][1]["content"] == "[turn_id=1] " + "愿" * MAX_HISTORY_TURN_CHARS
+    assert "temperature" not in request
+
+
+def test_sms_recovers_unsubmitted_claim_and_honors_revoked_consent_before_io():
+    start = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
+    with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
+        p = MockSmsProvider()
+        service = SmsReminderService(pg, cipher, cfg, clock, provider=p)
+        work = []
+        for idx, phone in enumerate(("13800000001", "13800000002")):
+            with pg.transaction("api") as conn:
+                user = resolve_or_create_user(conn, cfg, openid=f"wx_claim_{idx}", now=clock.now_utc())
+            paid = _buy_paid(pg, pay_gw, cfg, clock, user, intent=f"ci_claim_{idx}")
+            seat = list_my_wishes(pg, clock, user_id=user["id"])["items"][0]["my_seat_id"]
+            save_wish_draft(pg, cipher, clock, user_id=user["id"], seat_id=seat, wish_text="我想写日记")
+            confirm_seal_wish(pg, cipher, clock, user_id=user["id"], seat_id=seat, confirmed_explicitly=True,
+                              expected_draft_version=observed_draft_version(pg, seat))
+            service.request_verification_code(user_id=user["id"], phone=phone)
+            sub = service.subscribe_unlock_reminder(user_id=user["id"], experience_id=paid["experience_id"], phone=phone, code=p.sent_codes[phone])
+            work.append((user, paid, sub))
+
+        clock.set(datetime(2027, 12, 24, 0, 5, tzinfo=BJ_TZ))
+        first = service._claim_due_reminder("worker-outgoing", [])
+        assert first["id"] == work[0][2]["subscription_id"] and not first["query_only"]
+        with pg.transaction("worker") as conn:
+            assert conn.execute("SELECT status FROM sms_subscriptions WHERE id = %s", (work[1][2]["subscription_id"],)).fetchone()["status"] == "ACTIVE"
+        clock.advance(seconds=18)
+        assert not service._begin_reminder_io(first, "worker-outgoing", sending=True)
+        new_owner_result = service.dispatch_due_reminders(worker_id="worker-incoming", limit=1)
+        assert new_owner_result == [{"subscription_id": first["id"], "status": "SENT"}]
+
+        second = service._claim_due_reminder("worker-incoming", [])
+        user, paid, _ = work[1]
+        assert service.cancel_unlock_reminder(user_id=user["id"], experience_id=paid["experience_id"])["cancelled"]
+        assert not service._begin_reminder_io(second, "worker-incoming", sending=True)
+        assert len(p.sent_reminders) == 1

@@ -60,6 +60,7 @@ class HopeSettings:
     sms_verify_day_budget: int = 0
     sms_verify_user_day_limit: int = 3
     sms_verify_phone_day_limit: int = 3
+    ai_day_attempt_budget: int = 0
 
     @property
     def mock_mode(self) -> bool:
@@ -135,6 +136,8 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         raise ValueError("KIMI_TIMEOUT_SECONDS 必须为 1.0 至 120.0 之间的有限数值")
     if cfg.ai_max_concurrency < 1 or cfg.ai_max_concurrency > 100:
         raise ValueError("AI_MAX_CONCURRENCY 必须在 1-100 之间")
+    if not 0 <= cfg.ai_day_attempt_budget <= 10000:
+        raise ValueError("AI_DAY_ATTEMPT_BUDGET 必须在 0-10000 之间")
     if not cfg.database_url.startswith(("postgresql://", "postgres://")):
         raise ValueError("HOPE V1 必须配置 PostgreSQL DATABASE_URL")
     if cfg.order_expire_minutes != 15 and not cfg.mock_mode:
@@ -202,6 +205,7 @@ def load_hope_settings(base: Settings | None = None, *, validate: bool = True) -
         kimi_model=os.getenv("KIMI_MODEL", "kimi-k3.1-pro").strip(),
         kimi_timeout_seconds=float(os.getenv("KIMI_TIMEOUT_SECONDS", "15.0")),
         ai_max_concurrency=max(1, int(os.getenv("AI_MAX_CONCURRENCY", "8"))),
+        ai_day_attempt_budget=int(os.getenv("AI_DAY_ATTEMPT_BUDGET", "100" if s.mock_mode else "0")),
         sms_verify_day_budget=int(os.getenv("SMS_VERIFY_DAY_BUDGET", "100" if s.mock_mode else "0")),
         sms_verify_user_day_limit=int(os.getenv("SMS_VERIFY_USER_DAY_LIMIT", "3")),
         sms_verify_phone_day_limit=int(os.getenv("SMS_VERIFY_PHONE_DAY_LIMIT", "3")),

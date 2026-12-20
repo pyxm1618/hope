@@ -62,7 +62,7 @@ def test_j_named_ceremony_uses_real_seal_open_and_authorized_note():
                            "cited_turn_ids":answers,"revisit_question_turn_id":answers[-1],"slots":slots}
             else:
                 payload = {"type":"ask","question":"第一次上台，怎样就算成功？",
-                           "options":["写下我自己的想法"],"slots":slots}
+                           "options":["唱完整首歌","把歌词唱给朋友听"],"slots":slots}
             return AIProviderResult(payload,"mock","local-ceremony-fixture",1,1,1)
 
     with local_browser_server() as (clock, run):
