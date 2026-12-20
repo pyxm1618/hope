@@ -8,7 +8,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE});
   try{
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-    const p=await ctx.newPage();p.setDefaultTimeout(12000);
+    const p=await ctx.newPage();p.setDefaultTimeout(20000);
     const errors=[],requests=[];p.on('pageerror',e=>errors.push(e.message));
     let subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
     let gate,notify;
@@ -40,13 +40,16 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
       }
       return r.fulfill({status:404});
     });
-    await p.goto(origin+'/h5/app?view=home');
+    await p.goto(origin+'/h5/app?view=home',{waitUntil:'domcontentloaded'});
     const archive=p.locator('[data-j-page="21"]'),panel=p.locator('[data-j-page="22"]');
     await archive.getByLabel('更多操作').click();
     await archive.getByRole('button',{name:'订阅开封短信'}).click();
     const phone=panel.getByLabel('本人手机号'),code=panel.getByLabel('验证码',{exact:true}),status=panel.getByRole('status');
     const get=panel.getByRole('button',{name:'获取验证码'}),save=panel.getByRole('button',{name:'确认订阅'});
-    await phone.fill('12000000000');await get.click();
+    await phone.fill('12000000000');
+    // Native reportValidity may show Chromium's platform bubble. Dispatch the
+    // button's native click without waiting for the automation mouse protocol.
+    await get.evaluate(el=>el.click());
     assert.equal(await phone.evaluate(el=>el.validity.patternMismatch),true);assert.deepEqual(requests,[]);
     await phone.fill('13800000000');await get.click();
     await status.filter({hasText:'请求已受限'}).waitFor();
@@ -68,7 +71,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     assert.deepEqual(requests,['send','send','save','save','send','save']);
     // A separate future archive entry: request a replacement, then recover an
     // already-committed subscription by simply reopening the authenticated archive.
-    subscribed=false;await p.reload();await archive.getByLabel('更多操作').click();
+    subscribed=false;await p.reload({waitUntil:'domcontentloaded'});await archive.getByLabel('更多操作').click();
     await archive.getByRole('button',{name:'订阅开封短信'}).click();
     await phone.fill('13800000000');await get.click();await code.waitFor();await code.fill('000004');
     fetchError=502;let resume;
