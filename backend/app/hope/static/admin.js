@@ -1,18 +1,35 @@
 'use strict';
 (() => {
   const $ = id => document.getElementById(id);
-  let token = '';
+  const adminPrefix = '/api/hope/admin/';
+  let csrf = '';
   let epoch = 0;
   const message = text => { $('admin-message').textContent = text; };
-  async function api(path, method = 'GET', body) {
+  async function adminFetch(path, method = 'GET', body) {
+    if (!path.startsWith(adminPrefix)) throw new Error('无效管理地址');
+    const myEpoch = epoch;
+    const writes = !['GET', 'HEAD', 'OPTIONS'].includes(method);
     const resp = await fetch(path, {
-      method, cache: 'no-store', credentials: 'omit',
-      headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      method, cache: 'no-store', credentials: 'same-origin', mode: 'same-origin',
+      referrerPolicy: 'same-origin', redirect: 'error',
+      headers: { ...(writes && csrf && path !== adminPrefix + 'login' ? {'X-CSRF-Token': csrf} : {}),
+                 ...(body !== undefined ? {'Content-Type': 'application/json'} : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
     });
+    if (resp.status === 401 && csrf && myEpoch === epoch && path !== adminPrefix + 'login') {
+      clearAdminSession();
+    }
+    return resp;
+  }
+  async function api(path, method = 'GET', body) {
+    const resp = await adminFetch(path, method, body);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作未完成');
     return data;
+  }
+  window.HopeAdmin = Object.freeze({api, isSignedIn: () => Boolean(csrf)});
+  function announceSession(signedIn) {
+    document.dispatchEvent(new CustomEvent('hope:admin-session', {detail: {signedIn}}));
   }
   function button(label, action) {
     const btn = document.createElement('button');
@@ -34,7 +51,7 @@
     const [queue, ledger, metrics] = await Promise.all([
       api('/api/hope/admin/financial-review-queue'), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')), api('/api/hope/admin/metrics'),
     ]);
-    if (myEpoch !== epoch || !token || generation !== refreshGeneration) return;
+    if (myEpoch !== epoch || !csrf || generation !== refreshGeneration) return;
     $('ledger-day').value=ledger.day;
     ledgerNext=ledger.next_offset;
     $('previous-exceptions').disabled=ledgerOffset===0;
@@ -90,15 +107,26 @@
       return card;
     }));
   }
+  function acceptAdminSession(data) {
+    if (typeof data.csrf_token !== 'string' || !data.csrf_token) throw new Error('无法确认管理会话');
+    csrf = data.csrf_token;
+    epoch += 1;
+    $('admin-password').value = '';
+    $('admin-login').hidden = true; $('admin-actions').hidden = false; $('admin-workspace').hidden = false;
+    announceSession(true);
+  }
   $('admin-login').onsubmit = async event => {
     event.preventDefault();
+    const submit = $('admin-login').querySelector('button[type=submit]');
+    if (submit.disabled) return;
+    submit.disabled = true;
     try {
-      const data = await api('/api/hope/admin/login', 'POST', { password: $('admin-password').value });
-      token = data.token; epoch += 1;
-      $('admin-password').value = '';
-      $('admin-login').hidden = true; $('admin-actions').hidden = false; $('admin-workspace').hidden = false;
-      await refresh(); message('已登录；凭证仅保存在本页内存中');
+      const data = await api(adminPrefix + 'login', 'POST', {password: $('admin-password').value});
+      acceptAdminSession(data);
+      message('已登录；管理会话最多保留 30 分钟');
+      await refresh();
     } catch (err) { message(err.message); }
+    finally { submit.disabled = false; }
   };
   $('admin-query').onsubmit = async event => {
     event.preventDefault();
@@ -111,12 +139,12 @@
   function promoForm(id, handler) {
     $(id).onsubmit = async e => {
       e.preventDefault();
-      if (!token) return;
+      if (!csrf) return;
       const button = $(id).querySelector('button[type=submit]');
       if (button.disabled) return;
       button.disabled = true;
       const myEpoch = epoch;
-      try { await handler(() => myEpoch === epoch && Boolean(token)); }
+      try { await handler(() => myEpoch === epoch && Boolean(csrf)); }
       catch (err) { if (myEpoch === epoch) message(err.message); }
       finally { button.disabled = false; }
     };
@@ -161,9 +189,7 @@
   promoForm('promo-download', async active => {
     const batch = $('promo-download-batch').value.trim();
     if (!batch) throw new Error('请填写批次名称');
-    const response = await fetch('/api/hope/admin/promo-batches/'+encodeURIComponent(batch)+'/zip', {
-      cache: 'no-store', credentials: 'omit', headers: {Authorization: 'Bearer '+token},
-    });
+    const response = await adminFetch(adminPrefix+'promo-batches/'+encodeURIComponent(batch)+'/zip');
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error(typeof data.detail === 'string' ? data.detail : '下载未完成');
@@ -205,7 +231,7 @@
     const params = new URLSearchParams({offset, undated: $('cash-flow-undated').checked});
     if ($('cash-flow-day').value) params.set('day', $('cash-flow-day').value);
     const data = await api('/api/hope/admin/cash-flow?' + params);
-    if (epoch !== myEpoch || !token || generation !== flowGeneration) return;
+    if (epoch !== myEpoch || !csrf || generation !== flowGeneration) return;
     if (data.day) $('cash-flow-day').value = data.day;
     $('cash-flow-items').textContent = JSON.stringify(data, null, 2);
     flowNext = data.next_offset;
@@ -215,15 +241,36 @@
   $('cash-flow-next').onclick = () => {
     if (flowNext !== null) loadCashFlow(flowNext).catch(e=>message(e.message));
   };
-  $('admin-logout').onclick = () => {
+  function clearAdminSession() {
     $('cash-flow-form').reset(); $('cash-flow-items').textContent='';
     flowNext=null; $('cash-flow-next').disabled=true;
     ['vendor-attest','promo-create','promo-download','promo-disable'].forEach(id=>$(id).reset());
     clearPrivateLinks();
-    token = ''; epoch += 1;
+    csrf = ''; epoch += 1;
     $('admin-password').value = ''; $('admin-refund-no').value = '';
     ['admin-refunds', 'admin-appeals', 'admin-ledger','admin-metrics'].forEach(id => $(id).replaceChildren());
     $('admin-login').hidden = false; $('admin-actions').hidden = true; $('admin-workspace').hidden = true;
-    message('已退出并清空待办');
+    announceSession(false);
+  }
+  $('admin-logout').onclick = async () => {
+    const control = $('admin-logout');
+    if (control.disabled) return;
+    control.disabled = true;
+    try {
+      const response = await adminFetch(adminPrefix + 'logout', 'POST');
+      if (!response.ok && response.status !== 401) throw new Error('未确认退出，请重试');
+      if (csrf) clearAdminSession();
+      message('已退出，管理会话已失效');
+    } catch (_) {
+      message('未确认退出，请重试');
+    } finally { control.disabled = false; }
   };
+  const bootstrapEpoch = epoch;
+  api(adminPrefix + 'session').then(data => {
+    if (epoch !== bootstrapEpoch) return;
+    acceptAdminSession(data);
+    return refresh();
+  }).catch(() => {
+    if (epoch === bootstrapEpoch + 1 && csrf) message('管理台数据未加载，请刷新');
+  });
 })();

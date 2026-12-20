@@ -175,11 +175,11 @@ def issue_promo_entitlement_for_scan(
     normalized = promo_code.strip().upper()
     row = conn.execute(
         """
-        SELECT p.id, p.code, p.status, p.expires_at, p.distributor_id, p.distributor_openid,
+        SELECT p.id, p.code, p.status,p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at, p.distributor_id, p.distributor_openid,
                d.status AS dist_status, d.receiver_added, d.identity_verified
         FROM promo_codes p
         LEFT JOIN distributors d ON d.id = p.distributor_id
-        WHERE p.code = %s
+        WHERE p.code = %s FOR UPDATE OF p
         """,
         (normalized,),
     ).fetchone()
@@ -188,7 +188,7 @@ def issue_promo_entitlement_for_scan(
         return None, "PROMO_NOT_FOUND", "推广码不存在或已失效，请重新扫描有效摊位码（本次不会扣款）"
     if row["status"] == "UNBOUND":
         return None, "PROMO_UNBOUND", "该推广码尚未激活，请摊主通过专用激活通道绑定后再投放"
-    if row["status"] != "BOUND":
+    if row["status"] != "BOUND" or row["paused_at"] or (row["inventory_batch_id"] and not row["delivered_at"]):
         return None, "PROMO_DISABLED", "该推广码已停用，请重新扫描有效摊位码（本次不会扣款）"
     if row["expires_at"] is not None and row["expires_at"] <= now:
         return None, "PROMO_EXPIRED", "该推广码已过期，请重新扫描有效摊位码（本次不会扣款）"

@@ -1000,17 +1000,9 @@
       const card = document.createElement('div'); card.className = 'subcard';
       card.innerHTML = `<strong>${esc(o.out_trade_no)}</strong> · ${esc(o.seat_count)}人 · ${esc(fenToYuan(o.amount_fen))} · ${esc(o.pay_status)}
         <div class="small muted">开封日：${esc(o.unlock_date)}</div>`;
-      if (['PAID', 'ANOMALY_REVIEW'].includes(o.pay_status)) {
-        const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '发起售后申诉';
-        b.onclick = async () => {
-          const detail = prompt('请填写申诉原因（如重复扣款、误扣、未按约交付）：');
-          if (!detail) return;
-          const r = await api(`/api/hope/orders/${encodeURIComponent(o.out_trade_no)}/appeals`, 'POST', {
-            reason_code: 'CUSTOMER_APPEAL', reason_detail: detail,
-          });
-          toast('申诉已受理，编号：' + r.appeal_no);
-          loadOrders();
-        };
+      if (['PAID', 'ANOMALY_REVIEW', 'REFUNDED'].includes(o.pay_status)) {
+        const b = document.createElement('a'); b.className = 'btn small'; b.textContent = '售后工单与进度';
+        b.href = '/h5/cases?role=buyer&ref=' + encodeURIComponent(o.out_trade_no);
         card.append(b);
       }
       (o.appeals || []).forEach(a => {
@@ -1046,10 +1038,13 @@
     }
     const d = await api('/api/hope/vendor/dashboard?offset='+offset);
     box.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(d.summary.pending_verify_count)}</p>`
-      + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong></div>`).join('');
+      + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong> · <a href="/h5/cases?role=vendor&amp;ref=${encodeURIComponent(o.case_ref)}">反馈或查看工单</a></div>`).join('');
     const nav = (title, next) => {const b=document.createElement('button');b.textContent=title;b.onclick=()=>loadVendor('',next).catch(e=>toast(e.message));box.append(b);};
     if(offset>0) nav('上一页', Math.max(0,offset-50));
     if(d.next_offset!==null) nav('下一页',d.next_offset);
+    const period = document.createElement('div'); box.append(period);
+    window.HopeReports?.mount(period, true, path => fetch(path,{cache:'no-store',credentials:'same-origin'}));
+
   }
 
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
@@ -1076,6 +1071,7 @@
       else if (view === 'gift' && token) await loadGiftView(token);
       else if (view === 'blessing' && token) await loadBlessingView(token);
       else if (view === 'vendor_activate' && token) await loadVendor(token);
+      else if (view === 'vendor') await loadVendor();
       else if (view === 'home') await loadHome();
       else if (view === 'orders') await loadOrders();
       else await loadCheckout();

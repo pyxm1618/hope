@@ -118,7 +118,7 @@ def disable_promo_code(pg: PgDatabase, clock: Clock, *, code: str, reason: str, 
     return {"code": code.strip().upper(), "status": "DISABLED"}
 
 
-def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0, limit: int = 50) -> dict[str, Any]:
+def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0, limit: int = 50, clock: Clock | None = None) -> dict[str, Any]:
     """
     Vendor sees ONLY own order summary, fixed ¥3 commission, and status (处理中 / 已到账 / 待核实).
     ZERO buyer wish content, ZERO buyer PII!
@@ -129,8 +129,11 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
             raise HTTPException(404, "当前微信尚未绑定摊主身份")
 
         codes = conn.execute(
-            "SELECT code, label, status, bound_at FROM promo_codes WHERE distributor_openid = %s ORDER BY id DESC",
-            (vendor_openid,),
+            """SELECT code,label,status,bound_at,paused_at,
+                (status='BOUND' AND paused_at IS NULL AND (expires_at IS NULL OR expires_at>%s)
+                 AND (inventory_batch_id IS NULL OR delivered_at IS NOT NULL)) AS enabled
+                FROM promo_codes WHERE distributor_openid=%s ORDER BY id DESC""",
+            ((clock or Clock()).now_utc(),vendor_openid),
         ).fetchall()
 
         scope = """FROM orders o LEFT JOIN profit_sharing_intents psi ON psi.order_id = o.id
@@ -141,7 +144,7 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
             COALESCE(sum(o.commission_fen) FILTER (WHERE psi.status IN ('PENDING','PROCESSING','PAUSED')),0) AS processing_commission_fen,
             count(*) FILTER (WHERE COALESCE(psi.status,'') NOT IN ('SUCCESS','PENDING','PROCESSING','PAUSED')) AS pending_verify_count
             """ + scope, (vendor_openid,)).fetchone()
-        rows = conn.execute("""SELECT o.out_trade_no,o.seat_count,o.amount_fen,o.commission_fen,o.paid_at,
+        rows = conn.execute("""SELECT o.out_trade_no,o.vendor_case_ref,o.seat_count,o.amount_fen,o.commission_fen,o.paid_at,
                    psi.status AS split_status, psi.receiver_success_at """ + scope +
                    " ORDER BY o.paid_at DESC NULLS LAST,o.id DESC LIMIT %s OFFSET %s",
                    (vendor_openid, limit, offset)).fetchall()
@@ -156,6 +159,7 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
         items = [
             {
                 "order_ref": f"***{r['out_trade_no'][-6:]}",
+                "case_ref": str(r["vendor_case_ref"]),
                 "seat_count": int(r["seat_count"]),
                 "order_amount_fen": int(r["amount_fen"]),
                 "commission_fen": int(r["commission_fen"]),
@@ -170,7 +174,9 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
             "vendor_name": dist["display_name"],
             "receiver_added": bool(dist["receiver_added"]),
             "promo_codes": [
-                {"code": c["code"], "label": c["label"], "status": c["status"]}
+                {"code": c["code"] if (c["enabled"] and dist["receiver_added"] and
+                  dist["identity_verified"] and dist["status"]=="ACTIVE") else None,
+                 "label":c["label"], "status":"PAUSED" if c["paused_at"] and c["status"]=="BOUND" else c["status"]}
                 for c in codes
             ],
             "commission_rule": "每笔合资格直接新购固定佣金 ¥3.00（与套餐人数无关）",
@@ -202,7 +208,10 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
                 COALESCE(SUM(o.commission_fen) FILTER (
                     WHERE o.pay_status IN ('PAID', 'REFUNDED')
                       AND o.profit_sharing_enabled
-                      AND COALESCE(psi.status, 'PENDING') <> 'CANCELLED'
+                      AND NOT (COALESCE(psi.status,'NONE')='CANCELLED'
+                          AND psi.receiver_success_at IS NULL
+                          AND (SELECT COALESCE(sum(fr.actual_refund_fen),0) FROM refunds fr
+                               WHERE fr.order_id=o.id AND fr.status IN ('SUCCESS','MANUAL_COMPLETED'))>=o.amount_fen)
                 ), 0) AS expected_split_fen
             FROM day_orders o
             LEFT JOIN profit_sharing_intents psi ON psi.order_id = o.id
@@ -234,7 +243,10 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
                 SELECT o.id, o.out_trade_no, o.pay_status,
                     COALESCE(psi.status,'NONE') AS split_status,
                     CASE WHEN o.pay_status IN ('PAID','REFUNDED') AND o.profit_sharing_enabled
-                         AND psi.status IS DISTINCT FROM 'CANCELLED' THEN o.commission_fen ELSE 0 END AS expected_split_fen,
+                         AND NOT (COALESCE(psi.status,'NONE')='CANCELLED'
+                          AND psi.receiver_success_at IS NULL
+                          AND (SELECT COALESCE(sum(fr.actual_refund_fen),0) FROM refunds fr
+                               WHERE fr.order_id=o.id AND fr.status IN ('SUCCESS','MANUAL_COMPLETED'))>=o.amount_fen) THEN o.commission_fen ELSE 0 END AS expected_split_fen,
                     CASE WHEN psi.status='SUCCESS' THEN psi.amount_fen ELSE 0 END AS actual_split_fen,
                     COALESCE(psi.unfreeze_executed, FALSE) AS unfreeze_executed,
                     EXISTS(SELECT 1 FROM experiences e WHERE e.order_id=o.id) AS has_experience,

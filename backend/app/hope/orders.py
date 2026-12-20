@@ -95,7 +95,7 @@ def get_checkout_quote(
                 ent = conn.execute(
                     """
                     SELECT e.id, e.status, e.expires_at, e.promo_code, e.distributor_openid,
-                           p.status AS promo_status, p.expires_at AS promo_expires_at, p.label,
+                           p.status AS promo_status, p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at AS promo_expires_at, p.label,
                            d.status AS dist_status, d.receiver_added, d.identity_verified
                     FROM promo_entitlements e
                     JOIN promo_codes p ON p.id = e.promo_code_id
@@ -107,7 +107,7 @@ def get_checkout_quote(
                 if ent is None:
                     promo_status = "INVALID"
                     promo_message = "推广资格不存在，请重新扫描摊位码"
-                elif ent["promo_status"] != "BOUND" or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
+                elif ent["promo_status"] != "BOUND" or ent["paused_at"] or (ent["inventory_batch_id"] and not ent["delivered_at"]) or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
                     promo_status = "INVALID"
                     promo_message = "该摊位码已停用或过期，请重新扫码（本次不会扣款）"
                 elif ent["dist_status"] != "ACTIVE" or not ent["receiver_added"] or not ent["identity_verified"]:
@@ -194,7 +194,10 @@ def _release_entitlement_if_valid(conn: Any, entitlement_id: int | None, order_i
     conn.execute(
         """
         UPDATE promo_entitlements
-        SET status = CASE WHEN expires_at > %s THEN 'ACTIVE' ELSE 'EXPIRED' END,
+        SET status = CASE
+                WHEN EXISTS (SELECT 1 FROM promo_codes p WHERE p.id=promo_entitlements.promo_code_id
+                    AND (p.status<>'BOUND' OR p.paused_at IS NOT NULL)) THEN 'REVOKED'
+                WHEN expires_at > %s THEN 'ACTIVE' ELSE 'EXPIRED' END,
             locked_order_id = NULL,
             updated_at = %s
         WHERE id = %s AND status = 'LOCKED' AND locked_order_id = %s
@@ -345,9 +348,13 @@ def create_order(
             if entry_source == "DIRECT_SCAN":
                 if not promo_entitlement_token:
                     raise HTTPException(400, "推广码资格无效，请重新扫描有效摊位码（不可自动转为自然单）")
+                # Match pause/revoke lock order: code first, then its qualification.
+                conn.execute("""SELECT p.id FROM promo_codes p JOIN promo_entitlements e ON e.promo_code_id=p.id
+                    WHERE e.token=%s AND e.buyer_user_id=%s FOR UPDATE OF p""",
+                    (promo_entitlement_token,buyer_user_id)).fetchone()
                 ent = conn.execute(
                     """
-                    SELECT e.*, p.status AS promo_status, p.expires_at AS promo_expires_at,
+                    SELECT e.*, p.status AS promo_status, p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at AS promo_expires_at,
                            d.status AS dist_status, d.receiver_added, d.identity_verified, d.display_name
                     FROM promo_entitlements e
                     JOIN promo_codes p ON p.id = e.promo_code_id
@@ -360,7 +367,7 @@ def create_order(
                 now = clock.now_utc()
                 if ent is None:
                     raise HTTPException(400, "推广资格不存在，请重新扫码（不可静默转为自然单）")
-                if ent["promo_status"] != "BOUND" or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
+                if ent["promo_status"] != "BOUND" or ent["paused_at"] or (ent["inventory_batch_id"] and not ent["delivered_at"]) or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
                     raise HTTPException(400, "该推广码已失效或停用，请重新扫描有效摊位码")
                 if ent["dist_status"] != "ACTIVE" or not ent["receiver_added"] or not ent["identity_verified"]:
                     raise HTTPException(400, "该摊主分账接收资格未就绪，已暂停该码收款")

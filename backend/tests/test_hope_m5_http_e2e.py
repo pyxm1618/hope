@@ -57,12 +57,12 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert admin_c.get("/h5/static/app.js").status_code == 200
 
             # 1) Admin logs in & generates promo batch (public QR + separate private activation link)
-            tok = admin_c.post("/api/hope/admin/login", json={"password": cfg.admin_password}).json()["token"]
-            admin_h = {"Authorization": f"Bearer {tok}"}
+            tok = admin_c.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": cfg.admin_password}).json()["csrf_token"]
+            admin_h = {"Origin": cfg.public_base_url, "X-CSRF-Token": tok}
             batch = admin_c.post(
                 "/api/hope/admin/promo-batches",
                 headers=admin_h,
-                json={"batch_name": "NY26", "prefix": "NY", "count": 1},
+                json={"batch_name": "NY26", "prefix": "NY", "count": 2},
             ).json()["items"]
             promo_code = batch[0]["code"]
             act_token = batch[0]["activation_token"]
@@ -281,6 +281,10 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert stranger_c.get("/api/hope/wishes/mine").json()["items"] == []
             assert stranger_c.get(lin_seal["ticket_png_url"]).status_code == 403
 
+            # Admin session elapsed while advancing a year. Sign in again for reporting.
+            assert admin_c.get("/api/hope/admin/session").status_code == 401
+            tok = admin_c.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": cfg.admin_password}).json()["csrf_token"]
+            admin_h = {"Origin": cfg.public_base_url, "X-CSRF-Token": tok}
             # Admin reconciliation & metrics check
             rec = admin_c.get("/api/hope/admin/reconciliation?day=2026-12-24", headers=admin_h).json()
             assert rec["orders"]["paid_orders"] == 1
@@ -298,9 +302,9 @@ def test_full_hope_v1_http_e2e_lifecycle():
                              (datetime(2026,12,25,0,0,30,tzinfo=BJ_TZ),oid))
                 conn.execute("""INSERT INTO refunds(out_refund_no,wx_refund_id,order_id,
                     requested_fen,actual_refund_fen,status,requested_at,succeeded_at,
-                    created_at,updated_at,channel_event_at)
-                    VALUES ('rf-flow','wx-rf-flow',%s,1000,1000,'SUCCESS',%s,%s,%s,%s,%s)""",
-                    (oid, ref_time, ref_time, ref_time, ref_time, ref_time))
+                    created_at,updated_at,channel_event_at,attribution_verified_at)
+                    VALUES ('rf-flow','wx-rf-flow',%s,1000,1000,'SUCCESS',%s,%s,%s,%s,%s,%s)""",
+                    (oid, ref_time, ref_time, ref_time, ref_time, ref_time, ref_time))
             with app.state.hope_pg.transaction("api") as conn:
                 conn.execute("UPDATE orders SET pay_status='ANOMALY_REVIEW', anomaly_reason='REFUND_FACT_OVERCOMMITTED_MANUAL_REVIEW' WHERE id=%s", (oid,))
             day1 = admin_c.get(flow_url+"?day=2026-12-24", headers=admin_h).json()
@@ -312,6 +316,60 @@ def test_full_hope_v1_http_e2e_lifecycle():
             assert day2["net_amount_fen"] == -1300
             assert [e["type"] for e in day2["events"]] == ["refund","split"]
             assert day2["events"] == admin_c.get(flow_url+"?day=2026-12-25",headers=admin_h).json()["events"]
+            report_url="/api/hope/admin/reports/"
+            assert xiaolin_c.get(report_url+"orders").status_code == 401
+            dates="?start=2026-12-24&end=2026-12-25"
+            rep=admin_c.get(report_url+"orders"+dates,headers=admin_h)
+            assert rep.status_code==200,rep.text
+            summary=rep.json()["summary"]
+            assert summary["gross_fen"]==1500 and summary["refund_fen"]==1000
+            assert summary["reference_balance_fen"]==200 and summary["promotion"]["converted_visits"]==1
+            assert summary["expected_fen"] == summary["settled_fen"]+summary["processing_fen"]+summary["verify_fen"]
+            pay_dates="?start=2026-12-25&end=2026-12-25"
+            vendor_events=vendor_c.get("/api/hope/vendor/reports/funds"+pay_dates).json()["items"]
+            assert len(vendor_events)==2
+            assert all(e["case_ref"] and "order_no" not in e and ord_res["out_trade_no"] not in e["row_id"]
+                       for e in vendor_events)
+
+            assert admin_c.get(report_url+"funds"+pay_dates,headers=admin_h).json()["summary"]["split_fen"]==300
+            assert admin_c.get(report_url+"orders"+pay_dates,headers=admin_h).json()["summary"]["gross_fen"]==0
+            codes=admin_c.get(report_url+"codes"+dates,headers=admin_h).json()
+            assert codes["summary"]["rows"] == 2
+            assert set(x["code"] for x in codes["items"]) == set(x["code"] for x in batch)
+            assert sum(x["paid_count"] for x in codes["items"])==1
+            assert sum(x["visits"] for x in codes["items"])==1
+            assert "hope-period-reports" in admin_c.get("/h5/admin").text
+            assert admin_c.get("/h5/static/reports.js").status_code==200
+            assert summary["usage"]["buyer_sealed"] == 1
+            assert summary["usage"]["invited_sealed"] == 1
+            assert summary["usage"]["gifted_sealed"] == 1
+            assert summary["usage"]["due"] == summary["usage"]["opened"] == 2
+            assert summary["usage"]["open_rate"] == 1
+            narrow=admin_c.get(report_url+"funds",params={"from_time":"2026-12-24T23:59:00","to_time":"2026-12-25T00:05:00"},headers=admin_h).json()
+            assert narrow["summary"]["split_fen"] == 300 and narrow["summary"]["refund_fen"] == 0
+            vendor_url="/api/hope/vendor/reports/orders"
+            vrep=vendor_c.get(vendor_url+dates)
+            assert vrep.status_code==200,vrep.text
+            assert "customer_fen" not in vrep.json()["items"][0]
+            assert "reference_balance_fen" not in vrep.json()["summary"]
+            assert vendor_c.get(vendor_url+dates+"&vendor_id=99999999").status_code == 403
+            assert xiaolin_c.get(vendor_url+dates).status_code == 403
+            csv=admin_c.get(report_url+"orders/export"+dates,headers=admin_h)
+            assert csv.status_code==200 and "amount_fen(分)" in csv.text
+            assert rep.json()["items"][0]["order_no"] in csv.text
+            from app.hope import reporting
+            original = reporting.PAGE_SIZE
+            try:
+                reporting.PAGE_SIZE=1
+                first=admin_c.get(report_url+"codes"+dates,headers=admin_h).json()
+                next_args={"start":"2026-12-24","end":"2026-12-25","cursor":first["next_cursor"]}
+                last=admin_c.get(report_url+"codes",params=next_args,headers=admin_h).json()
+                assert len(first["items"])==len(last["items"])==1
+                assert first["items"][0]["row_id"] != last["items"][0]["row_id"]
+                assert admin_c.get(report_url+"codes",params={**next_args,"batch":"different"},headers=admin_h).status_code==422
+                assert reporting._csv_value(" =1+1") == "' =1+1"
+            finally:
+                reporting.PAGE_SIZE=original
             met = admin_c.get("/api/hope/admin/metrics", headers=admin_h).json()
             assert met["funnel"]["buyer_sealed"] == 1
             assert met["funnel"]["companion_sealed"] == 1
@@ -343,8 +401,8 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             TestClient(app, base_url=cfg.public_base_url) as v2_c,
             TestClient(app, base_url=cfg.public_base_url) as buyer_c,
         ):
-            tok = admin_c.post("/api/hope/admin/login", json={"password": cfg.admin_password}).json()["token"]
-            admin_h = {"Authorization": f"Bearer {tok}"}
+            tok = admin_c.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": cfg.admin_password}).json()["csrf_token"]
+            admin_h = {"Origin": cfg.public_base_url, "X-CSRF-Token": tok}
             batch = admin_c.post(
                 "/api/hope/admin/promo-batches",
                 headers=admin_h,
@@ -438,6 +496,19 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
                 assert conn.execute("SELECT COUNT(*) AS c FROM profit_sharing_intents WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()["c"] == 0
 
             # 2) Simulate worker crash mid-split (intent stuck in PROCESSING after lease expires)
+            route="/api/hope/vendor/reports/orders?start=2026-12-24&end=2026-12-25"
+            v1_report=v1_c.get(route).json()
+            v2_report=v2_c.get(route).json()
+            with app.state.hope_pg.transaction("api") as conn:
+                ref1,ref2=[str(conn.execute("SELECT vendor_case_ref FROM orders WHERE out_trade_no=%s",
+                                           (o["out_trade_no"],)).fetchone()["vendor_case_ref"]) for o in (o1,o2)]
+            assert [row["case_ref"] for row in v1_report["items"]]==[ref1]
+            assert [row["case_ref"] for row in v2_report["items"]]==[ref2]
+            assert o1["out_trade_no"] not in str(v1_report) and o2["out_trade_no"] not in str(v2_report)
+            assert not v1_c.get(route+"&search="+ref2).json()["items"]
+            assert v1_report["summary"]["paid_count"]==0 and v1_report["summary"]["anomaly_count"]==1
+            assert v2_report["summary"]["paid_count"]==1
+            assert v2_report["summary"]["promotion"]["converted_visits"]==1
             # Recovery MUST call query_profitsharing on SAME out_order_no and NEVER call request_profitsharing again!
             clock.advance(seconds=70)
             with app.state.hope_pg.transaction("worker") as conn:

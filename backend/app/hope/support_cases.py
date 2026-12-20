@@ -1,0 +1,206 @@
+"""Operational case histories; only existing after-sales code may initiate a financial workflow."""
+from pathlib import Path
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from .profit_sharing import submit_after_sales_appeal
+
+Status = Literal["SUBMITTED", "IN_REVIEW", "WAITING_EXTERNAL", "CLOSED"]
+
+
+class BuyerCase(BaseModel):
+    reason: Literal["DELIVERY", "DUPLICATE", "REFUND", "OTHER"]
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class VendorCase(BaseModel):
+    reason: Literal["NOT_RECEIVED", "AMOUNT_MISMATCH", "OTHER"]
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class CaseAction(BaseModel):
+    action: Literal["STATUS", "ASSIGN", "REPLY", "NOTE"]
+    status: Status | None = None
+    message: str = Field(default="", max_length=1000)
+    assignee: str = Field(default="", max_length=64)
+
+
+def _order(conn, ref, role, user, lock=False):
+    suffix = " FOR UPDATE OF o" if lock else ""
+    if role == "BUYER":
+        sql = "SELECT o.* FROM orders o WHERE o.out_trade_no=%s AND o.buyer_user_id=%s"
+        args = (ref, int(user["uid"]))
+    else:
+        try:
+            vendor_ref = UUID(ref)
+        except ValueError:
+            raise HTTPException(404, "找不到该订单") from None
+        sql = """SELECT o.* FROM orders o JOIN distributors d ON d.id=o.distributor_id
+                 WHERE o.vendor_case_ref=%s AND d.openid=%s AND o.distributor_openid=d.openid
+                   AND o.entry_source='DIRECT_SCAN' AND o.commission_fen=300"""
+        args = (vendor_ref, user["openid"])
+    row = conn.execute(sql + suffix, args).fetchone()
+    if not row:
+        raise HTTPException(404, "找不到该订单")
+    return row
+
+
+def _serialize(conn, row, *, internal=False):
+    statuses = conn.execute(
+        "SELECT status FROM after_sales_appeals WHERE appeal_no=%s", (row["appeal_no"],)
+    ).fetchone() if row["appeal_no"] else None
+    entries = conn.execute(
+        """SELECT actor_role, actor_ref, visibility, kind, body, created_at FROM support_case_entries
+           WHERE case_id=%s AND (%s OR visibility='PUBLIC') ORDER BY id""", (row["id"], internal)
+    ).fetchall()
+    result = {key: row[key] for key in ("case_no", "author_role", "reason", "status", "created_at", "updated_at", "closed_at")}
+    if row["appeal_no"]:
+        result.update(appeal_no=row["appeal_no"], appeal_status=statuses["status"] if statuses else None)
+    result["entries"] = [
+        {key: value for key, value in entry.items() if internal or key not in ("actor_ref", "visibility")}
+        for entry in entries
+    ]
+    if internal:
+        order = conn.execute("SELECT out_trade_no,vendor_case_ref FROM orders WHERE id=%s",
+                             (row["order_id"],)).fetchone()
+        result.update(assigned_to=row["assigned_to"], order_no=order["out_trade_no"],
+                      vendor_case_ref=str(order["vendor_case_ref"]))
+    return jsonable_encoder(result)
+
+
+def _entry(conn, row, role, actor, kind, body, now, *, visibility="PUBLIC"):
+    conn.execute("""INSERT INTO support_case_entries
+         (case_id,actor_role,actor_ref,visibility,kind,body,created_at) VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+         (row["id"], role, actor, visibility, kind, body, now))
+
+
+def _submit(pg, clock, ref, role, user, req):
+    message = req.message.strip()
+    if not message:
+        raise HTTPException(422, "请填写工单说明")
+    with pg.transaction("api") as conn:
+        now = clock.now_utc()
+        o = _order(conn, ref, role, user, lock=True)
+        if o["pay_status"] not in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
+            raise HTTPException(400, "当前订单不支持提交")
+        row = conn.execute(
+            "SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s AND reason=%s",
+            (o["id"], role, req.reason)
+        ).fetchone()
+        if row and int(row["author_user_id"]) != int(user["uid"]):
+            raise HTTPException(404, "找不到该工单")
+        if row and row["status"] != "CLOSED":
+            return _serialize(conn, row)
+        appeal_no = row["appeal_no"] if row else None
+        if role == "BUYER" and not appeal_no:
+            active = conn.execute("""SELECT appeal_no FROM after_sales_appeals
+                WHERE order_id=%s AND appellant_user_id=%s AND status IN ('SUBMITTED','UNDER_REVIEW','APPROVED_REFUND','MANUAL_CHANNEL_REQUIRED')
+                ORDER BY id DESC LIMIT 1""", (o["id"], int(user["uid"]))).fetchone()
+            appeal_no = active["appeal_no"] if active else submit_after_sales_appeal(
+                pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=int(user["uid"]),
+                reason_code=req.reason, reason_detail=message, existing_conn=conn,
+            )["appeal_no"]
+        if row:
+            row = conn.execute("""UPDATE support_cases SET status='SUBMITTED', closed_at=NULL, updated_at=%s
+                                  WHERE id=%s RETURNING *""", (now,row["id"])).fetchone()
+            _entry(conn,row,role,str(user["uid"]),"STATUS","REOPENED",now)
+        else:
+            row = conn.execute("""INSERT INTO support_cases
+                (case_no,order_id,author_user_id,author_role,reason,appeal_no,status,created_at,updated_at)
+                VALUES (%s,%s,%s,%s,%s,%s,'SUBMITTED',%s,%s) RETURNING *""",
+                ("CASE-"+uuid4().hex[:20].upper(),o["id"],int(user["uid"]),role,req.reason,appeal_no,now,now)).fetchone()
+        _entry(conn,row,role,str(user["uid"]),"MESSAGE",message,now)
+        return _serialize(conn,row)
+
+
+def register_support_cases(app, pg, clock, current_user, require_admin, no_store, static, security_headers):
+    router = APIRouter()
+
+    def mine(ref, role, user):
+        with pg.transaction("api") as conn:
+            o = _order(conn, ref, role, user)
+            rows = conn.execute("""SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s
+                 AND author_user_id=%s ORDER BY updated_at DESC,id DESC""", (o["id"],role,int(user["uid"]))).fetchall()
+            return no_store({"items": [_serialize(conn,row) for row in rows]})
+
+    @router.get("/api/hope/orders/{ref}/case")
+    def buyer_cases(ref: str, user=Depends(current_user)):
+        return mine(ref, "BUYER", user)
+
+    @router.post("/api/hope/orders/{ref}/case")
+    def buyer_submit(ref: str, req: BuyerCase, user=Depends(current_user)):
+        return no_store(_submit(pg,clock,ref,"BUYER",user,req))
+
+    @router.get("/api/hope/vendor/orders/{ref}/case")
+    def vendor_cases(ref: str, user=Depends(current_user)):
+        return mine(ref, "VENDOR", user)
+
+    @router.post("/api/hope/vendor/orders/{ref}/case")
+    def vendor_submit(ref: str, req: VendorCase, user=Depends(current_user)):
+        return no_store(_submit(pg,clock,ref,"VENDOR",user,req))
+
+    @router.get("/api/hope/admin/cases")
+    def queue(status: Status | None = None, offset: int = 0, admin=Depends(require_admin)):
+        if offset < 0:
+            raise HTTPException(422,"偏移量不能小于零")
+        with pg.transaction("api") as conn:
+            rows = conn.execute("""SELECT * FROM support_cases
+                 WHERE (%s::text IS NULL AND status != 'CLOSED') OR status=%s
+                 ORDER BY updated_at DESC,id DESC LIMIT 51 OFFSET %s""",(status,status,offset)).fetchall()
+            return no_store({"items":[_serialize(conn,row,internal=True) for row in rows[:50]],
+                             "next_offset":offset+50 if len(rows)>50 else None})
+
+    @router.get("/api/hope/admin/cases/{case_no}")
+    def detail(case_no: str, admin=Depends(require_admin)):
+        with pg.transaction("api") as conn:
+            row = conn.execute("SELECT * FROM support_cases WHERE case_no=%s",(case_no,)).fetchone()
+            if not row:
+                raise HTTPException(404,"找不到该工单")
+            return no_store(_serialize(conn,row,internal=True))
+
+    @router.post("/api/hope/admin/cases/{case_no}")
+    def handle(case_no: str, req: CaseAction, admin=Depends(require_admin)):
+        actor = str(admin["sub"])
+        with pg.transaction("api") as conn:
+            row = conn.execute("SELECT * FROM support_cases WHERE case_no=%s FOR UPDATE",(case_no,)).fetchone()
+            if not row:
+                raise HTTPException(404,"找不到该工单")
+            now = clock.now_utc()
+            if req.action == "STATUS":
+                if not req.status:
+                    raise HTTPException(422,"请选择处理进度")
+                if row["status"] != req.status:
+                    row = conn.execute("""UPDATE support_cases SET status=%s,updated_at=%s,closed_at=%s
+                                         WHERE id=%s RETURNING *""",
+                                       (req.status,now,now if req.status=="CLOSED" else None,row["id"])).fetchone()
+                    _entry(conn,row,"ADMIN",actor,"STATUS",req.status,now)
+            elif req.action == "ASSIGN":
+                who = req.assignee.strip()
+                if not who:
+                    raise HTTPException(422,"请填写经办人")
+                row = conn.execute("""UPDATE support_cases SET assigned_to=%s,updated_at=%s
+                                      WHERE id=%s RETURNING *""",(who,now,row["id"])).fetchone()
+                _entry(conn,row,"ADMIN",actor,"ASSIGNED",who,now,visibility="INTERNAL")
+            else:
+                msg = req.message.strip()
+                if not msg:
+                    raise HTTPException(422,"请填写回复或内部备注")
+                _entry(conn,row,"ADMIN",actor,"MESSAGE",msg,now,
+                       visibility="INTERNAL" if req.action=="NOTE" else "PUBLIC")
+                row = conn.execute("UPDATE support_cases SET updated_at=%s WHERE id=%s RETURNING *",(now,row["id"])).fetchone()
+            return no_store(_serialize(conn,row,internal=True))
+
+    @router.get("/h5/cases")
+    def case_page():
+        return FileResponse(Path(static)/"cases.html", media_type="text/html", headers=security_headers)
+
+    @router.get("/h5/cases.js")
+    def case_script():
+        return FileResponse(Path(static)/"cases.js", media_type="application/javascript", headers=security_headers)
+
+    app.include_router(router)

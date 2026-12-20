@@ -433,12 +433,12 @@ def test_i01_i08_nits_oauth_replay_realm_admin_non_ascii_and_chinese_zip():
 
         with TestClient(app, base_url=cfg.public_base_url) as client:
             # NIT: Non-ASCII admin password returns 401 cleanly (no UnicodeEncodeError 500!)
-            r_uni = client.post("/api/hope/admin/login", json={"password": "密码错误测试"})
+            r_uni = client.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": "密码错误测试"})
             assert r_uni.status_code == 401
 
             # Log in with real password -> create batch with Chinese name -> download ZIP without 500!
-            tok = client.post("/api/hope/admin/login", json={"password": cfg.admin_password}).json()["token"]
-            h = {"Authorization": f"Bearer {tok}"}
+            tok = client.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": cfg.admin_password}).json()["csrf_token"]
+            h = {"Origin": cfg.public_base_url, "X-CSRF-Token": tok}
             batch = client.post("/api/hope/admin/promo-batches", headers=h, json={"batch_name": "跨年批次2026", "prefix": "CN", "count": 1}).json()["items"]
             z = client.get("/api/hope/admin/promo-batches/跨年批次2026/zip", headers=h)
             assert z.status_code == 200 and z.content[:2] == b"PK"
@@ -477,5 +477,5 @@ def test_i01_i08_nits_oauth_replay_realm_admin_non_ascii_and_chinese_zip():
 
             # I08: Brute-force admin login rate limit (10 failures -> 429)
             for _ in range(10):
-                client.post("/api/hope/admin/login", json={"password": "wrong"})
-            assert client.post("/api/hope/admin/login", json={"password": "wrong"}).status_code == 429
+                client.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": "wrong"})
+            assert client.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": "wrong"}).status_code == 429

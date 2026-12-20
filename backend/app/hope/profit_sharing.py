@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import secrets
 from datetime import datetime, timedelta
@@ -765,13 +766,14 @@ def submit_after_sales_appeal(
     reason_code: str,
     reason_detail: str,
     evidence: list[str] | None = None,
+    existing_conn: Any = None,
 ) -> dict[str, Any]:
     now = clock.now_utc()
     reason_detail = reason_detail.strip()
     if not reason_detail:
         raise HTTPException(400, "请填写申诉说明")
 
-    with pg.transaction("api") as conn:
+    with (nullcontext(existing_conn) if existing_conn is not None else pg.transaction("api")) as conn:
         order = conn.execute(
             "SELECT * FROM orders WHERE out_trade_no = %s FOR UPDATE",
             (order_out_trade_no,),

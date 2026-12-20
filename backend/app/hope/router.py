@@ -3,20 +3,19 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 import hmac
+import json
 import logging
 import re
-import threading
-import time
 from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import quote
 
 import anyio
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from ..wechat_auth import AuthError, issue_token, verify_token
+from ..wechat_auth import AuthError, verify_token
 from ..wechat_pay import WeChatPayError, WeChatPayGateway
 from .admin import (
     create_promo_batch,
@@ -28,6 +27,7 @@ from .admin import (
     get_funnel_metrics,
     get_vendor_dashboard,
 )
+from .admin_session import ADMIN_API, AdminSessions
 from .ai_guide import AIGuideProvider, AIGuideService
 from .auth import (
     H5_OAUTH_COOKIE,
@@ -233,10 +233,6 @@ class VendorAttestationReq(BaseModel):
     evidence_ref: str = Field(min_length=3, max_length=120)
 
 
-class AdminLoginReq(BaseModel):
-    password: str
-
-
 class PromoBatchReq(BaseModel):
     batch_name: str = "DEFAULT"
     prefix: str = "HP"
@@ -302,8 +298,7 @@ def create_hope_app(
     ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
     sms_svc = SmsReminderService(pg, cipher, cfg, app_clock, provider=sms_provider)
     ticket_cache = JsapiTicketCache(cfg)
-    admin_login_lock = threading.Lock()
-    admin_login_failures: dict[str, list[float]] = {}
+    admin_sessions = AdminSessions(pg, cfg, app_clock)
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -323,14 +318,20 @@ def create_hope_app(
     def _current_user(request: Request) -> dict[str, Any]:
         return require_h5_user(request, cfg, pg=pg, check_csrf=True)
 
-    def _require_admin(authorization: str = Header(default="")) -> dict[str, Any]:
-        if not authorization.startswith("Bearer "):
-            raise HTTPException(401, "需要管理员登录凭证")
-        token = authorization[7:].strip()
-        try:
-            return verify_token(token, cfg.app_secret, expected_role="hope_admin")
-        except AuthError as exc:
-            raise HTTPException(401, str(exc)) from exc
+    def _require_admin(request: Request) -> dict[str, Any]:
+        return admin_sessions.require(request)
+
+    @app.middleware("http")
+    async def no_store_admin(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path == ADMIN_API or path.startswith(ADMIN_API + "/") or path in {"/admin", "/h5/admin"}:
+            response.headers.update(SECURITY_HEADERS)
+        return response
+
+    from .bill_router import create_bill_router
+
+    app.include_router(create_bill_router(pg, cfg, app_clock, _require_admin))
 
     # ---------------- Health ----------------
 
@@ -358,6 +359,10 @@ def create_hope_app(
     def entry_home(mock_openid: str = Query(default="")) -> RedirectResponse:
         return _oauth_entry("ORGANIC", return_to="/h5/app?view=home", mock_openid=mock_openid if cfg.mock_mode else "")
 
+    @app.get("/vendor")
+    def entry_vendor(mock_openid: str = Query(default="")) -> RedirectResponse:
+        return _oauth_entry("ORGANIC", return_to="/h5/app?view=vendor", mock_openid=mock_openid if cfg.mock_mode else "")
+
     @app.get("/h5/share")
     def entry_share(mock_openid: str = Query(default="")) -> RedirectResponse:
         return _oauth_entry("SHARE", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
@@ -384,8 +389,18 @@ def create_hope_app(
             raise HTTPException(400, "祝福卡参数无效")
         return _oauth_entry("BLESSING", return_to=f"/h5/app?view=blessing&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
 
+    @app.get("/h5/activate")
+    def code_activation_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "code_activation.html", media_type="text/html", headers=SECURITY_HEADERS)
+
+    @app.get("/h5/activate/login")
+    def code_activation_login(mock_openid: str = Query(default="")):
+        return _oauth_entry("ORGANIC", return_to="/h5/activate", mock_openid=mock_openid if cfg.mock_mode else "")
+
     @app.get("/h5/vendor/activate/{activation_token}")
     def entry_vendor_activate(activation_token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+        if not cfg.mock_mode:
+            raise HTTPException(404, "请使用新版私密邀请")
         if not SAFE_TOKEN_RE.fullmatch(activation_token):
             raise HTTPException(400, "摊主激活参数无效")
         return _oauth_entry(
@@ -490,13 +505,15 @@ def create_hope_app(
     def h5_app_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", media_type="text/html", headers=SECURITY_HEADERS)
 
+    @app.get("/admin")
     @app.get("/h5/admin")
-    def h5_admin() -> FileResponse:
+    def h5_admin(request: Request) -> FileResponse:
+        admin_sessions.check_transport(request)
         return FileResponse(STATIC_DIR / "admin.html", media_type="text/html", headers=SECURITY_HEADERS)
 
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:
-        if filename not in {"styles.css", "app.js", "admin.js"}:
+        if filename not in {"styles.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js"}:
             raise HTTPException(404, "静态资源不存在")
         media = "text/css" if filename.endswith(".css") else "application/javascript"
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
@@ -1070,6 +1087,8 @@ def create_hope_app(
 
     @app.post("/api/hope/vendor/activate")
     def api_vendor_activate(req: VendorActivateReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if not cfg.mock_mode:
+            raise HTTPException(404, "请使用新版私密邀请")
         return _json_no_store(
             activate_vendor_code(
                 pg,
@@ -1087,6 +1106,8 @@ def create_hope_app(
 
     @app.post("/api/hope/admin/promo-codes/{code}/attest")
     def api_admin_attest_vendor(code: str, req: VendorAttestationReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        if not cfg.mock_mode:
+            raise HTTPException(404, "请使用运营后台的推广码交付流程")
         ref = req.evidence_ref.strip()
         if len(ref) < 3:
             raise HTTPException(400, "请填写线下核验凭证编号，不填个人证件信息")
@@ -1103,32 +1124,36 @@ def create_hope_app(
 
     @app.get("/api/hope/vendor/dashboard")
     def api_vendor_dashboard(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(get_vendor_dashboard(pg, vendor_openid=str(user["openid"]), offset=offset, limit=limit))
+        return _json_no_store(get_vendor_dashboard(pg, vendor_openid=str(user["openid"]), offset=offset, limit=limit, clock=app_clock))
 
-    @app.post("/api/hope/admin/login")
-    def api_admin_login(req: AdminLoginReq, request: Request) -> JSONResponse:
-        # Fix I08 & NIT: per-IP brute-force rate limit + UTF-8 bytes compare_digest (no non-ASCII 500!)
-        client_ip = request.client.host if request.client else "unknown"
-        now_m = time.monotonic()
-        with admin_login_lock:
-            hist = [t for t in admin_login_failures.get(client_ip, []) if now_m - t < 300]
-            admin_login_failures[client_ip] = hist
-            if len(hist) >= 10:
-                raise HTTPException(429, "管理员登录失败次数过多，请 5 分钟后再试")
+    @app.post(ADMIN_API + "/login")
+    async def api_admin_login(request: Request) -> JSONResponse:
+        admin_sessions.check_mutation_source(request)
+        if request.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            raise HTTPException(415, "请提交 JSON 登录请求")
+        try:
+            payload = json.loads(await _read_limited_body(request, 4096))
+        except _BodyTooLargeError as exc:
+            raise HTTPException(413, "登录请求太长") from exc
+        except ValueError as exc:
+            raise HTTPException(400, "登录请求无效") from exc
+        password = payload.get("password") if isinstance(payload, dict) else None
+        if not isinstance(password, str) or not 1 <= len(password) <= 256:
+            raise HTTPException(400, "登录请求无效")
+        return await anyio.to_thread.run_sync(admin_sessions.login, request, password)
 
-        ok = hmac.compare_digest(req.password.encode("utf-8"), cfg.admin_password.encode("utf-8"))
-        if not ok:
-            with admin_login_lock:
-                admin_login_failures.setdefault(client_ip, []).append(now_m)
-            raise HTTPException(401, "管理员密码错误")
+    @app.get(ADMIN_API + "/session")
+    def api_admin_session(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(admin_sessions.public(admin))
 
-        with admin_login_lock:
-            admin_login_failures.pop(client_ip, None)
-        token = issue_token({"role": "hope_admin", "sub": "admin"}, cfg.app_secret, ttl_seconds=86400)
-        return _json_no_store({"token": token})
+    @app.post(ADMIN_API + "/logout")
+    def api_admin_logout(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return admin_sessions.logout(admin)
 
     @app.post("/api/hope/admin/promo-batches")
     def api_admin_create_batch(req: PromoBatchReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        if not cfg.mock_mode:
+            raise HTTPException(404, "请使用新版推广码清单")
         items = create_promo_batch(
             pg,
             cfg,
@@ -1143,6 +1168,8 @@ def create_hope_app(
 
     @app.get("/api/hope/admin/promo-batches/{batch_name}/zip")
     def api_admin_batch_zip(batch_name: str, _admin: dict[str, Any] = Depends(_require_admin)) -> Response:
+        if not cfg.mock_mode:
+            raise HTTPException(404, "请使用运营后台的推广码交付流程")
         raw = export_promo_batch_zip(pg, cfg, batch_name=batch_name)
         # Fix NIT: safe ASCII fallback + RFC 5987 UTF-8 filename* (supports Chinese batch names without 500!)
         ascii_safe = re.sub(r"[^A-Za-z0-9._-]", "_", batch_name).strip("_") or "batch"
@@ -1156,6 +1183,8 @@ def create_hope_app(
 
     @app.post("/api/hope/admin/promo/{code}/disable")
     def api_admin_disable_promo(code: str, req: DisablePromoReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        if not cfg.mock_mode:
+            raise HTTPException(404, "请使用运营后台的推广码交付流程")
         return _json_no_store(
             disable_promo_code(pg, app_clock, code=code, reason=req.reason, operator_id=str(admin.get("sub", "admin")))
         )
@@ -1221,5 +1250,14 @@ def create_hope_app(
     @app.get("/api/hope/admin/metrics")
     def api_admin_metrics(_admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
         return _json_no_store(get_funnel_metrics(pg))
+
+    from .support_cases import register_support_cases
+
+    register_support_cases(app, pg, app_clock, _current_user, _require_admin, _json_no_store, STATIC_DIR, SECURITY_HEADERS)
+    from .codes_router import register_codes
+    register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
+                   admin_dep=_require_admin, user_dep=_current_user)
+    from .reporting import install_reports
+    install_reports(app, pg, app_clock, _require_admin, _current_user)
 
     return app

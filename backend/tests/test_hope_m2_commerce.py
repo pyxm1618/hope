@@ -312,6 +312,14 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         assert dec1["refund"]["requested_fen"] == 1000
         assert dec1["refund"]["company_absorbed_commission_fen"] == 0
 
+        from app.hope.admin import get_daily_reconciliation
+        from app.hope.reporting import ReportQuery, read_report
+
+        assert get_daily_reconciliation(pg,operator_id="test",clock=clock)["orders"]["expected_split_fen"] == 300
+        report = read_report(pg,clock,ReportQuery(start=start.date()),"orders")
+        assert report["summary"]["expected_fen"] == report["summary"]["verify_fen"] == 300
+        assert report["items"][0]["payout"] == "VERIFY"
+
         # Refund job step 1: create_refund returns PROCESSING -> NOT terminal yet!
         rj1 = claim_due_jobs(pg, job_types=["REFUND_EXECUTE"], worker_id="w_rf", clock=clock)
         assert len(rj1) == 1
@@ -335,6 +343,11 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
             row_i1 = conn.execute("SELECT status FROM profit_sharing_intents WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()
             assert row_o1["pay_status"] == "REFUNDED"
             assert row_i1["status"] == "CANCELLED"
+
+        assert get_daily_reconciliation(pg,operator_id="test",clock=clock)["orders"]["expected_split_fen"] == 0
+        report = read_report(pg,clock,ReportQuery(start=start.date()),"orders")
+        assert report["summary"]["expected_fen"] == report["summary"]["verify_fen"] == 0
+        assert report["items"][0]["payout"] == "CANCELLED"
 
         # Order 2: Split SUCCEEDS first, then appeal & refund -> customer STILL receives full ¥10 (1000 fen),
         # company_absorbed_commission_fen = 300!

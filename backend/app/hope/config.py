@@ -131,6 +131,11 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
 
     if not cfg.mock_mode:
         validate_production_settings(cfg.base)
+        password = cfg.admin_password
+        if not 16 <= len(password) <= 256 or len(set(password)) < 8 or password != password.strip() or password in {
+            cfg.base.app_secret, cfg.base.wx_appsecret, cfg.base.wxpay_apiv3_key, cfg.kimi_api_key, cfg.sms_secret_key,
+        }:
+            raise ValueError("HOPE 管理端必须独立配置随机 ADMIN_PASSWORD（16 至 256 位且至少 8 种字符）")
         if cfg.base.wx_channel != "h5":
             raise ValueError("HOPE V1 生产模式要求 WX_CHANNEL=h5")
         if cfg.split_delay_seconds < 60:
