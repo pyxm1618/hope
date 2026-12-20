@@ -1,0 +1,193 @@
+"use strict";
+
+const get = id => document.getElementById(id);
+const path = "/api/hope/admin/bills";
+let csrf = "";
+let preview = null;
+let after = 0;
+let alertAfter = 0, alertEpoch = 0;
+const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
+const reasons = {EXTERNAL_ONLY:"微信独有", LOCAL_ONLY:"本地独有", IDENTIFIER_MISMATCH:"单号不符",
+                 AMOUNT_MISMATCH:"金额不符", RECEIVER_MISMATCH:"接收方不符",
+                 CROSS_DAY_PENDING:"跨日待匹配", INSUFFICIENT_EVIDENCE:"证据不足"};
+const dispositions = {OPEN:"待受理", IN_REVIEW:"正在核实", WAITING_EXTERNAL:"等待外部结果", RESOLVED:"已处置"};
+
+function setPreview(value) {
+  preview = value;
+  get("confirmed").checked = false;
+  get("confirmed").disabled = !preview;
+  get("send").disabled = true;
+  get("preview-data").textContent = value ?
+    `${value.bill_day} · 有效明细 ${value.rows} 笔 · 其他应用跳过 ${value.ignored_app_rows} 笔\n金额（分）：${JSON.stringify(value.totals_fen)}\n文件摘要：${value.file_digest}` : "";
+}
+
+function period() {
+  if (!get("day").value) throw Error("请选择账日");
+  return new URLSearchParams({day: get("day").value, kind: get("kind").value});
+}
+
+async function api(url, options = {}) {
+  const response = await fetch(url, {credentials:"same-origin", cache:"no-store", ...options,
+    headers:{...(options.method === "POST" ? {"X-CSRF-Token":csrf} : {}), ...options.headers}});
+  const data = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) {
+      get("desk").hidden = true;
+      get("access").textContent = "会话已结束，请返回运营后台登录。";
+    }
+    throw Error(typeof data.detail === "string" ? data.detail : "操作未完成，复核账单格式或重新登录后再试。");
+  }
+  return data;
+}
+
+async function render(cursor = 0) {
+  const query = period();
+  query.set("after", cursor);
+  const data = await api(path + "?" + query);
+  if (query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
+  get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${data.bill.checked_at} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
+  if (data.official_fetch) {
+    const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
+                    FETCH_ERROR:"请求失败，检查配置", INTEGRITY_FAILED:"签名或文件摘要不一致",
+                    FORMAT_REVIEW:"文件格式待核", SOURCE_CONFLICT:"已有不同证据"};
+    get("bill-state").textContent += " · 官方取账：" + (phases[data.official_fetch.status] || "等待核实");
+  }
+  const list = get("differences");
+  list.replaceChildren();
+  for (const row of data.differences) {
+    const li = document.createElement("li");
+    const title = document.createElement("p");
+    const ev = row.evidence;
+    title.textContent = `#${row.id} ${types[row.event_kind]} / ${reasons[row.reason]} · ${row.present ? dispositions[row.status] : "已无此差异"}` +
+      (ev.order_ref ? ` · 原单 ${ev.order_ref}` : "") + ` · 事件 ${row.event_key} · 检查 ${row.occurrences} 次` +
+      (ev.bill_amount_fen !== undefined ? ` · 账单 ${ev.bill_amount_fen} 分` : "") +
+      (ev.local_verified_fen != null ? ` · 本地已核 ${ev.local_verified_fen} 分` : "");
+    li.append(title);
+    if (row.present) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "处理状态");
+      for (const [value, label] of Object.entries(dispositions)) {
+        select.add(new Option(label, value, false, row.status === value));
+      }
+      const note = document.createElement("input");
+      note.maxLength = 300;
+      note.placeholder = "处理依据或下一步（不要填写私密信息）";
+      note.setAttribute("aria-label", "处理依据或下一步");
+      note.value = row.next_step;
+      const save = document.createElement("button");
+      save.textContent = "保存处置";
+      save.addEventListener("click", guarded(save, async () => {
+        await api(path + `/differences/${row.id}/disposition`, {method:"POST",
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value, next_step:note.value})});
+        await render(cursor);
+      }));
+      li.append(select, note, save);
+    }
+    list.append(li);
+  }
+  after = data.next_after ?? 0;
+  get("next").hidden = !after;
+}
+
+async function localAlerts(cursor = 0) {
+  const current = ++alertEpoch;
+  const data = await api(path + "/alerts?after=" + cursor + "&include_cleared=" + get("show-cleared").checked);
+  if(current !== alertEpoch) return;
+  const list = get("local-alert-list");
+  if (cursor === 0) list.replaceChildren();
+  get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + data.last_scan_at : "没有本地扫描记录";
+  const labels = {PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
+    SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
+    DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
+  for (const item of data.alerts) {
+    const row = document.createElement("li");
+    row.textContent = (labels[item.signal] || "待核") + " · 原单 " + item.order_ref +
+      " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + item.local_state +
+      " · 首见 " + item.first_seen_at + " · 最近观察 " + item.last_seen_at + " · 检出 " + item.occurrences + " 次" +
+      (item.assigned_to ? " · 负责人 " + item.assigned_to : "") + (item.next_step ? " · 下一步 " + item.next_step : "");
+    if(item.present){
+      const review=document.createElement("button");
+      review.type="button"; review.textContent="登记核查";
+      review.onclick=guarded(review, async()=>{
+        const assigned=prompt("负责人", item.assigned_to || "");
+        if(!assigned)return;
+        const next=prompt("下一步（勿填写姓名、手机号、密钥或原始回执）",item.next_step || "");
+        if(!next)return;
+        await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({assigned_to:assigned,next_step:next})});
+        await localAlerts();
+      });
+      row.append(review);
+    }
+    list.append(row);
+  }
+  if (!cursor && !data.alerts.length) list.textContent = data.last_scan_at ? "最近扫描未发现本地预警。" : "待本地扫描。";
+  alertAfter = data.next_after ?? 0;
+  get("local-next").hidden = !alertAfter;
+}
+
+function guarded(button, action) {
+  return async () => {
+    button.disabled = true;
+    try {
+      get("message").textContent = "";
+      await action();
+    } catch (err) {
+      get("message").textContent = err.message;
+    } finally {
+      button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
+    }
+  };
+}
+
+function reset() {
+  setPreview(null);
+  get("differences").replaceChildren();
+  get("bill-state").textContent = "";
+  get("next").hidden = true;
+}
+for (const id of ["day", "kind"]) get(id).addEventListener("change", reset);
+get("file").addEventListener("change", () => setPreview(null));
+get("confirmed").addEventListener("change", () => { get("send").disabled = !preview || !get("confirmed").checked; });
+
+async function sendFile(which) {
+  const file = get("file").files[0];
+  const query = period().toString();
+  if (!file || file.size < 1 || file.size > 2 * 1024 * 1024) throw Error("请选择至多 2 MiB 的 CSV 文件");
+  if (which === "import" && (!preview || !get("confirmed").checked || preview.query !== query || preview.file !== file)) {
+    throw Error("请先预览并确认核对");
+  }
+  const headers = {"Content-Type":"text/csv"};
+  if (which === "import") headers["X-Reviewed-File-Digest"] = preview.file_digest;
+  const data = await api(path + "/" + which + "?" + query, {method:"POST", headers, body:file});
+  if (period().toString() !== query || get("file").files[0] !== file) return;
+  if (which === "preview") {
+    setPreview({...data, query, file});
+  } else {
+    setPreview(null);
+    get("message").textContent = data.status === "ALREADY_IMPORTED" ? "相同账单已经导入。" : "账单已导入并核对。";
+    await render();
+  }
+}
+
+const actions = {load: () => Promise.all([render(), localAlerts()]), next: () => render(after),
+                 "local-next": () => localAlerts(alertAfter), preview: () => sendFile("preview"),
+                 send: () => sendFile("import"), check: async () => {
+                   await api(path + "/recheck?" + period(), {method:"POST"}); await render();
+                 }};
+for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click", guarded(get(id), action));
+
+get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{get("message").textContent=e.message;}));
+(async () => {
+  try {
+    const session = await api("/api/hope/admin/session");
+    if (typeof session.csrf_token !== "string" || !session.csrf_token) throw Error("登录失效");
+    csrf = session.csrf_token;
+    get("day").value = new Date(Date.now() + 8 * 3600 * 1000 - 24 * 3600 * 1000).toISOString().slice(0, 10);
+    get("access").textContent = "运营会话已登录";
+    get("desk").hidden = false;
+    await Promise.all([render(), localAlerts()]);
+  } catch (err) {
+    get("access").textContent = "暂不能核账。请返回运营后台登录，或稍后重试。";
+  }
+})();

@@ -1,0 +1,9 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>愿望｜微信扫码</title><style>
+body{margin:auto;padding:32px 20px;max-width:38rem;font:16px/1.65 system-ui;color:#21362b;background:#f5f6ed}section{background:white;padding:18px;border-radius:12px;margin:1rem 0}button,select{font:inherit;padding:.55rem;margin:.4rem 0}label{display:block}button{color:white;background:#276340;border:0;border-radius:8px}button:disabled{opacity:.55}#status{white-space:pre-line}#shareurl{overflow-wrap:anywhere} [hidden]{display:none!important}</style></head><body>
+<h1>愿望</h1><p id="status" role="status">正在核对入口…</p>
+<section id="activate" hidden><h2>摊主激活推广码</h2><p>此码将永久绑定当前微信账号。本人授权平台添加本账号为微信分账接收方。合资格直扫购买按实付金额的 30% 计算，付款后约一分钟安排发起，到账以微信结果为准。</p><label><input id="terms" type="checkbox">我阅读并同意分销合作与收款授权说明</label><button id="bind">确认激活</button></section>
+<section id="checkout" hidden><h2>选择套餐</h2><label>套餐 <select id="products"></select></label><label><input id="agree" type="checkbox">我已了解本套餐的价格、权益和交付后不支持无理由退款的说明。</label><button id="pay">确认并支付</button></section>
+<section id="vendor" hidden><h2>我的摊位</h2><p id="earnings"></p></section>
+<section><h2>我的订单</h2><button id="orders">查看最近订单</button><div id="history"></div></section>
+<section><button id="share">分享给朋友</button><p id="shareurl"></p></section>
+<script defer src="/h5/app.js"></script></body></html>

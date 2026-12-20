@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import logging
+import signal
+import time
+from datetime import timedelta
+from typing import Any
+
+from ..wechat_pay import WeChatPayGateway
+from .clock import Clock
+from .config import HopeSettings, load_hope_settings, validate_hope_settings
+from .experiences import cleanup_expired_experience
+from .jobs import claim_due_jobs, complete_job, escalate_exhausted_job, reschedule_job
+from .orders import expire_and_close_order_job
+from .pg import PgDatabase
+from .profit_sharing import execute_profit_share_job, execute_refund_job
+from .sms import SmsReminderService
+
+logger = logging.getLogger("hope.worker")
+
+
+def _worker_backoff_seconds(attempts: int) -> int:
+    schedule = [15, 30, 60, 120, 300, 600]
+    return schedule[min(max(0, attempts - 1), len(schedule) - 1)]
+
+
+def run_worker_cycle(
+    pg: PgDatabase,
+    pay_gw: WeChatPayGateway,
+    sms_svc: SmsReminderService,
+    cfg: HopeSettings,
+    clock: Clock,
+    *,
+    worker_id: str = "hope-worker-1",
+    limit: int = 5,
+) -> dict[str, Any]:
+    """
+    Fix I04:
+    - Claims limit=1 job immediately before executing it (up to `limit` iterations per cycle)
+      so EVERY single job receives a full fresh 60s lease!
+    - When reschedule_job reports exhausted=True on an unhandled exception, escalates the
+      financial record via escalate_exhausted_job so nothing is stranded in PROCESSING!
+    """
+    processed: list[dict[str, Any]] = []
+    for _ in range(max(1, limit)):
+        claimed = claim_due_jobs(pg, worker_id=worker_id, clock=clock, lease_seconds=60, limit=1)
+        if not claimed:
+            break
+        job = claimed[0]
+        try:
+            if job.job_type == "PROFIT_SHARE":
+                out = execute_profit_share_job(pg, pay_gw, cfg, clock, job)
+                processed.append({"job_id": job.id, "type": job.job_type, "result": out})
+            elif job.job_type == "ORDER_EXPIRE_SYNC":
+                st = expire_and_close_order_job(pg, pay_gw, cfg, clock, out_trade_no=str(job.payload["out_trade_no"]))
+                if st in ("NOT_YET_EXPIRED", "CLOSE_RETRY"):
+                    reschedule_job(
+                        pg,
+                        job,
+                        run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
+                        last_error=st,
+                        clock=clock,
+                    )
+                else:
+                    complete_job(pg, job, clock=clock)
+                processed.append({"job_id": job.id, "type": job.job_type, "result": st})
+            elif job.job_type in ("REFUND_EXECUTE", "REFUND_RECONCILE_SLOW"):
+                out = execute_refund_job(pg, pay_gw, clock, job, cfg=cfg)
+                processed.append({"job_id": job.id, "type": job.job_type, "result": out})
+            elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
+                out = cleanup_expired_experience(pg, clock, experience_id=int(job.payload["experience_id"]))
+                complete_job(pg, job, clock=clock)
+                processed.append({"job_id": job.id, "type": job.job_type, "result": out})
+            else:
+                logger.warning("Unknown background job type: %s", job.job_type)
+                complete_job(pg, job, clock=clock)
+        except Exception:
+            logger.warning("Worker failed job id=%s type=%s code=WORKER_JOB_ERROR", job.id, job.job_type)
+            # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
+            ok, exhausted = reschedule_job(
+                pg,
+                job,
+                run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
+                last_error="WORKER_JOB_ERROR",
+                clock=clock,
+                mark_needs_escalation_on_exhaust=True,
+            )
+            if ok and exhausted:
+                escalate_exhausted_job(
+                    pg,
+                    job_id=job.id,
+                    lease_version=job.lease_version,
+                    job_type=job.job_type,
+                    dedupe_key=job.dedupe_key,
+                    payload=job.payload,
+                    worker_id=worker_id,
+                    clock=clock,
+                    reason=f"UNHANDLED_EXCEPTION_EXHAUSTED:{str(exc)[:300]}",
+                )
+            processed.append({"job_id": job.id, "type": job.job_type, "error": str(exc)})
+
+    sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit)
+    return {"jobs": processed, "sms": sms_results}
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    cfg = load_hope_settings()
+    validate_hope_settings(cfg)
+    clock = Clock()
+    pg = PgDatabase(cfg, clock=clock)
+    cipher = cfg.build_cipher()
+    pay_gw = WeChatPayGateway(cfg.base)
+    sms_svc = SmsReminderService(pg, cipher, cfg, clock)
+
+    stop = False
+
+    def _handle_signal(_sig: int, _frame: Any) -> None:
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+    logger.info("HOPE background worker started")
+    try:
+        while not stop:
+            res = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock)
+            if not res["jobs"] and not res["sms"]:
+                time.sleep(2.0)
+    finally:
+        pg.close()
+        logger.info("HOPE background worker stopped")
+
+
+if __name__ == "__main__":
+    main()

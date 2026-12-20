@@ -1,0 +1,18 @@
+{
+  "pages": [
+    "pages/landing/index",
+    "pages/orders/index",
+    "pages/bind/index",
+    "pages/dashboard/index"
+  ],
+  "window": {
+    "backgroundTextStyle": "dark",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTitleText": "好物体验",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f5f7fb"
+  },
+  "__usePrivacyCheck__": true,
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,28 @@
+name: Offline staging Compose smoke
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-compose:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Prepare isolated browser tools
+        run: |
+          browser="$(command -v google-chrome || command -v chromium)"
+          test -x "$browser"
+          mkdir -p "$RUNNER_TEMP/hope-browser"
+          npm install --prefix "$RUNNER_TEMP/hope-browser" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          echo "NODE_PATH=$RUNNER_TEMP/hope-browser/node_modules" >> "$GITHUB_ENV"
+          echo "HOPE_CHROMIUM_EXECUTABLE=$browser" >> "$GITHUB_ENV"
+      - name: Run synthetic Compose and Chromium
+        run: deploy/staging-smoke

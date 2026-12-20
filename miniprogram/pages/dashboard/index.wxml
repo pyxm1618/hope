@@ -1,0 +1,153 @@
+<view class="container">
+  <!-- 核心收益大卡 -->
+  <view class="card hero">
+    <view class="row-between">
+      <view class="hero-label">已自动到账微信零钱（元）</view>
+      <view class="hero-pill">每单抽成 {{commissionRate}}%</view>
+    </view>
+    <view class="hero-amount">¥{{summary.settledYuan}}</view>
+    <view class="stats-row">
+      <view class="stat-item">
+        <view class="stat-num">¥{{summary.pendingYuan}}</view>
+        <view class="stat-label">微信打款中</view>
+      </view>
+      <view class="stat-item">
+        <view class="stat-num">{{summary.todayOrders}}单</view>
+        <view class="stat-label">今日成交</view>
+      </view>
+      <view class="stat-item">
+        <view class="stat-num">{{summary.yesterdayOrders}}单</view>
+        <view class="stat-label">昨日成交</view>
+      </view>
+      <view class="stat-item">
+        <view class="stat-num">{{summary.totalOrders}}单</view>
+        <view class="stat-label">累计成交</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 专属推广码 + 电子码兜底 + F24 真实成交通知开关 -->
+  <view class="card">
+    <view class="row-between" style="margin-bottom: 18rpx;">
+      <view class="section-title" style="margin:0;">我的专属推广码</view>
+      <text class="tag tag-green" wx:if="{{codeState === 'ACTIVE'}}">推广生效中</text>
+      <text class="tag tag-amber" wx:elif="{{codeState === 'EXPIRED'}}">已过有效期</text>
+      <text class="tag tag-red" wx:elif="{{codeState === 'DISABLED'}}">已停用</text>
+      <text class="tag tag-gray" wx:else>未绑定</text>
+    </view>
+
+    <block wx:if="{{myCode}}">
+      <view class="code-box">
+        <view>
+          <view class="code-text">{{myCode.label || myCode.code}}</view>
+          <view class="muted" wx:if="{{codeState === 'ACTIVE'}}">已永久绑定到您的微信零钱账户</view>
+          <view class="muted" style="color:#b45309;" wx:elif="{{codeState === 'EXPIRED'}}">该推广码已过有效期，扫码将不再计算分账</view>
+          <view class="muted" style="color:#dc2626;" wx:elif="{{codeState === 'DISABLED'}}">该推广码已被老板停用，请联系老板核实</view>
+        </view>
+        <button class="btn-primary mini-btn" wx:if="{{codeState === 'ACTIVE'}}" bindtap="showElectronicQr">出示电子码</button>
+      </view>
+
+      <!-- F24 修复：真实可开启/关闭、持久化的成交通知开关 -->
+      <view class="notify-row" wx:if="{{codeState === 'ACTIVE'}}">
+        <view style="flex:1;padding-right:16rpx;">
+          <view style="font-weight:600;font-size:27rpx;">成交通知提醒（{{notifyEnabled ? '已开启' : '已关闭'}}）</view>
+          <view class="muted" style="font-size:22rpx;">微信一次性订阅消息每授权一次可推送 1 条，可随时关闭或再次补充次数</view>
+        </view>
+        <switch checked="{{notifyEnabled}}" color="#07c160" bindchange="onToggleNotify" />
+      </view>
+
+      <view class="action-row" wx:if="{{codeState === 'ACTIVE'}}">
+        <button class="btn-outline flex-btn" wx:if="{{notifyEnabled}}" bindtap="renewSubscribeQuota">补充通知次数</button>
+        <button class="btn-outline flex-btn" bindtap="previewMyLanding">预览顾客下单页</button>
+      </view>
+    </block>
+
+    <block wx:else>
+      <view class="muted" style="margin-bottom: 20rpx;">
+        您尚未绑定推广码。请使用微信扫一扫扫描老板发放给您的专属空白二维码完成永久绑定。
+      </view>
+      <button class="btn-primary" bindtap="scanNewCode">扫一扫激活我的空码</button>
+    </block>
+  </view>
+
+  <!-- 收益明细（今日 / 昨日 / 全部筛选 + F35 加载更多分页） -->
+  <view class="card">
+    <view class="row-between" style="margin-bottom: 18rpx;">
+      <view class="section-title" style="margin:0;">成交与分账明细（{{ordersTotal}}）</view>
+      <view class="filter-tabs">
+        <text class="ftab {{rangeFilter === 'ALL' ? 'ftab-on' : ''}}" data-range="ALL" bindtap="switchRange">全部</text>
+        <text class="ftab {{rangeFilter === 'TODAY' ? 'ftab-on' : ''}}" data-range="TODAY" bindtap="switchRange">今日</text>
+        <text class="ftab {{rangeFilter === 'YESTERDAY' ? 'ftab-on' : ''}}" data-range="YESTERDAY" bindtap="switchRange">昨日</text>
+      </view>
+    </view>
+
+    <view wx:if="{{orders.length === 0}}" class="empty">当前时间段暂无成交记录</view>
+
+    <view class="order-item" wx:for="{{orders}}" wx:key="out_trade_no">
+      <view class="row-between">
+        <view style="font-weight: 600;">{{item.product_title}}</view>
+        <view class="commission">+¥{{item.commissionYuan}}</view>
+      </view>
+      <view class="row-between muted" style="margin-top: 8rpx;">
+        <text>顾客实付 ¥{{item.amountYuan}}</text>
+        <text class="{{item.split_status === 'SUCCESS' ? 'status-ok' : 'status-wait'}}">{{item.splitStatusText}}</text>
+      </view>
+      <view class="muted" style="margin-top: 4rpx;font-size: 22rpx;">{{item.paidAtCn}}</view>
+    </view>
+
+    <view style="margin-top: 20rpx; text-align: center;" wx:if="{{orders.length > 0}}">
+      <button
+        class="btn-outline"
+        wx:if="{{hasMore}}"
+        loading="{{loadingMore}}"
+        disabled="{{loadingMore}}"
+        bindtap="loadMoreOrders"
+      >
+        加载更多（已显示 {{orders.length}} / {{ordersTotal}} 笔）
+      </button>
+      <view class="muted" wx:else>已显示当前筛选全部 {{ordersTotal}} 笔明细</view>
+    </view>
+  </view>
+
+  <!-- 到账说明与联系老板 -->
+  <view class="card help-card">
+    <view class="section-title">到账说明与联系老板</view>
+    <view class="help-line">1. 顾客扫您的码付款成功后，<text style="font-weight:700;">{{splitDelayLabel}}</text>后系统安排发起 {{commissionRate}}% 分账；实际入账以微信处理结果与零钱账单为准。</view>
+    <view class="help-line">2. 请确保当前微信已完成实名认证，否则微信无法向您的零钱分账。</view>
+    <view class="help-line">3. 若纸质码淋湿或遗忘，点击上方「出示电子码」即可直接让顾客扫码下单。</view>
+    <view class="action-row" style="margin-top: 20rpx;">
+      <button class="btn-outline flex-btn" wx:if="{{support.wechat}}" bindtap="copyWechat">复制老板微信</button>
+      <button class="btn-outline flex-btn" wx:if="{{support.phone}}" bindtap="callBoss">致电老板</button>
+    </view>
+  </view>
+
+  <!-- 电子推广码弹窗 -->
+  <view class="qr-mask" wx:if="{{showQrModal}}" bindtap="closeQrModal">
+    <view class="qr-dialog" catchtap="noop">
+      <view class="qr-title">我的电子推广码</view>
+      <view class="muted">让顾客直接微信扫一扫此码下单</view>
+      <image class="qr-img" src="{{qrTempFilePath}}" mode="widthFix" wx:if="{{qrTempFilePath}}" />
+      <view wx:else class="muted" style="padding: 80rpx 0;">正在生成高清电子码...</view>
+      <button class="btn-primary" bindtap="closeQrModal">关闭</button>
+    </view>
+  </view>
+
+  <!-- 剪贴板隐私保护指引弹窗 -->
+  <view class="qr-mask" wx:if="{{showPrivacyModal}}">
+    <view class="qr-dialog" catchtap="noop">
+      <view class="qr-title">隐私保护提示</view>
+      <view class="muted" style="text-align:left;line-height:1.65;margin:18rpx 0 28rpx;">
+        复制老板微信号需使用剪贴板能力，请先阅读并同意
+        <text style="color:#07c160;font-weight:600;" bindtap="openPrivacyContract">{{privacyContractName}}</text>。
+      </view>
+      <view class="action-row">
+        <button class="btn-outline flex-btn" bindtap="handleDisagreePrivacy">暂不同意</button>
+        <button
+          class="btn-primary flex-btn"
+          open-type="agreePrivacyAuthorization"
+          bindagreeprivacyauthorization="handleAgreePrivacy"
+        >同意并复制</button>
+      </view>
+    </view>
+  </view>
+</view>

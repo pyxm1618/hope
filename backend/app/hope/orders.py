@@ -1,0 +1,993 @@
+from __future__ import annotations
+
+import json
+import math
+import secrets
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+import psycopg
+from fastapi import HTTPException
+
+from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway
+from .clock import (
+    BJ_TZ,
+    Clock,
+    checkout_unlock_date_window,
+    end_of_bj_day_utc,
+    is_unlock_date_valid_for_paid_at,
+    is_within_write_window,
+)
+from .config import (
+    AFTER_SALES_TERMS_VERSION,
+    COMMISSION_RULE_VERSION,
+    FIXED_COMMISSION_FEN,
+    PRICING_VERSION,
+    HopeSettings,
+    price_fen_for_seats,
+)
+from .financial_diagnostics import split_log_json
+from .jobs import enqueue_job
+from .pg import PgDatabase
+
+
+def _format_wx_rfc3339_bj(dt_utc: datetime) -> str:
+    return dt_utc.astimezone(BJ_TZ).replace(microsecond=0).isoformat()
+
+
+def _parse_wx_rfc3339(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return None
+    return dt.astimezone(timezone.utc)
+
+
+def _is_wx_close_confirmed(res: PayResult) -> bool:
+    """Only treat WeChat close_order as confirmed closed on HTTP 200/204 or explicit ORDER_CLOSED."""
+    if res.http_status in (200, 204):
+        return True
+    code = str(res.data.get("code", "")).upper() if isinstance(res.data, dict) else ""
+    return res.http_status == 400 and code == "ORDER_CLOSED"
+
+
+def compute_split_cap_check(amount_fen: int, cfg: HopeSettings) -> tuple[bool, int, int]:
+    ratio_limit = (amount_fen * cfg.merchant_max_split_bps) // 10000
+    est_fee = math.ceil(amount_fen * cfg.estimated_fee_bps / 10000)
+    est_net = amount_fen - est_fee
+    effective_cap = min(ratio_limit, est_net)
+    return effective_cap >= cfg.fixed_commission_fen, ratio_limit, est_net
+
+
+def get_checkout_quote(
+    pg: PgDatabase,
+    cfg: HopeSettings,
+    clock: Clock,
+    *,
+    buyer_user_id: int,
+    buyer_openid: str,
+    entry_source: str,
+    promo_entitlement_token: str = "",
+) -> dict[str, Any]:
+    now = clock.now_utc()
+    min_d, max_d, default_d, spans_midnight = checkout_unlock_date_window(
+        now, pay_window_minutes=cfg.order_expire_minutes
+    )
+    quote_valid_until = end_of_bj_day_utc(now.astimezone(BJ_TZ).date())
+
+    promo_status = "NONE"
+    promo_message = ""
+    duplicate_warning = False
+    vendor_label = ""
+
+    if entry_source == "DIRECT_SCAN":
+        if not promo_entitlement_token:
+            promo_status = "INVALID"
+            promo_message = "推广码已失效或未通过扫码进入，请重新扫描有效摊位码"
+        else:
+            with pg.transaction("api") as conn:
+                ent = conn.execute(
+                    """
+                    SELECT e.id, e.status, e.expires_at, e.promo_code, e.distributor_openid,
+                           p.status AS promo_status, p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at AS promo_expires_at, p.label,
+                           d.status AS dist_status, d.receiver_added, d.identity_verified
+                    FROM promo_entitlements e
+                    JOIN promo_codes p ON p.id = e.promo_code_id
+                    JOIN distributors d ON d.id = e.distributor_id
+                    WHERE e.token = %s AND e.buyer_user_id = %s
+                    """,
+                    (promo_entitlement_token, buyer_user_id),
+                ).fetchone()
+                if ent is None:
+                    promo_status = "INVALID"
+                    promo_message = "推广资格不存在，请重新扫描摊位码"
+                elif ent["promo_status"] != "BOUND" or ent["paused_at"] or (ent["inventory_batch_id"] and not ent["delivered_at"]) or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
+                    promo_status = "INVALID"
+                    promo_message = "该摊位码已停用或过期，请重新扫码（本次不会扣款）"
+                elif ent["dist_status"] != "ACTIVE" or not ent["receiver_added"] or not ent["identity_verified"]:
+                    promo_status = "INVALID"
+                    promo_message = "该摊主收款授权暂未就绪，请暂停购买"
+                elif ent["status"] == "CONSUMED":
+                    promo_status = "CONSUMED"
+                    promo_message = "本次扫码资格已用于上一笔购买；如需再次购买请重新扫码或从首页直接购买"
+                elif ent["expires_at"] <= now or ent["status"] in ("EXPIRED", "REVOKED"):
+                    promo_status = "EXPIRED"
+                    promo_message = "本次扫码已超过 30 分钟，请重新扫描摊位码"
+                elif ent["distributor_openid"] == buyer_openid:
+                    promo_status = "SELF_PURCHASE"
+                    promo_message = "检测到摊主本人自购：可正常购买体验，但不计佣金"
+                    vendor_label = ent["label"]
+                else:
+                    promo_status = "VALID"
+                    vendor_label = ent["label"]
+                    recent = conn.execute(
+                        """
+                        SELECT out_trade_no, paid_at
+                        FROM orders
+                        WHERE buyer_user_id = %s
+                          AND distributor_openid = %s
+                          AND entry_source = 'DIRECT_SCAN'
+                          AND pay_status = 'PAID'
+                          AND paid_at >= %s
+                        ORDER BY paid_at DESC
+                        LIMIT 1
+                        """,
+                        (buyer_user_id, ent["distributor_openid"], now - timedelta(minutes=30)),
+                    ).fetchone()
+                    if recent is not None:
+                        duplicate_warning = True
+
+    tiers = [
+        {
+            "seat_count": n,
+            "giftable_count": n - 1,
+            "amount_fen": price_fen_for_seats(n),
+            "label": "基础版（自己用或请一人）" if n == 2 else f"共 {n} 人",
+        }
+        for n in range(2, 7)
+    ]
+
+    return {
+        "pricing_version": PRICING_VERSION,
+        "after_sales_terms_version": AFTER_SALES_TERMS_VERSION,
+        "tiers": tiers,
+        "unlock_date_min": min_d.isoformat(),
+        "unlock_date_max": max_d.isoformat(),
+        "unlock_date_default": default_d.isoformat(),
+        "spans_midnight": spans_midnight,
+        "midnight_notice": (
+            f"当前接近零点，为确保跨日支付后开封日仍有效，可选开封日区间已调整为 {min_d.isoformat()} 至 {max_d.isoformat()}"
+            if spans_midnight
+            else ""
+        ),
+        "quote_day": now.astimezone(BJ_TZ).date().isoformat(),
+        "quote_valid_until": quote_valid_until.isoformat(),
+        "write_window_hours": 24,
+        "order_expire_minutes": cfg.order_expire_minutes,
+        "entry_source": entry_source,
+        "promo_status": promo_status,
+        "promo_message": promo_message,
+        "vendor_label": vendor_label,
+        "duplicate_purchase_warning": duplicate_warning,
+        "after_sales_notice": (
+            "本服务为定制化数字封存体验，付款成功后即开通 24 小时填写与封存权益，不支持自助无理由退款；"
+            "逾期未填写或未送出名额不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
+            "可随时在订单页发起申诉，我们将逐单核实处理。"
+            "保存、退出与停止服务：等待开封最长三年，开封后不会在当天清空；服务存续期间可保留历史记录，"
+            "也可从「我的愿望」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
+            "如需要停止服务，将提前通知取回方式，并为未到期订单安排履约或售后。"
+        ),
+    }
+
+
+def _gen_out_trade_no(now: datetime) -> str:
+    ts = now.astimezone(BJ_TZ).strftime("%Y%m%d%H%M%S")
+    return f"HP{ts}{secrets.token_hex(6).upper()}"
+
+
+def _release_entitlement_if_valid(conn: Any, entitlement_id: int | None, order_id: int, now: datetime) -> None:
+    if entitlement_id is None:
+        return
+    conn.execute(
+        """
+        UPDATE promo_entitlements
+        SET status = CASE
+                WHEN EXISTS (SELECT 1 FROM promo_codes p WHERE p.id=promo_entitlements.promo_code_id
+                    AND (p.status<>'BOUND' OR p.paused_at IS NOT NULL)) THEN 'REVOKED'
+                WHEN expires_at > %s THEN 'ACTIVE' ELSE 'EXPIRED' END,
+            locked_order_id = NULL,
+            updated_at = %s
+        WHERE id = %s AND status = 'LOCKED' AND locked_order_id = %s
+        """,
+        (now, now, entitlement_id, order_id),
+    )
+
+
+def create_order(
+    pg: PgDatabase,
+    pay_gw: WeChatPayGateway,
+    cfg: HopeSettings,
+    clock: Clock,
+    *,
+    buyer_user_id: int,
+    buyer_openid: str,
+    seat_count: int,
+    unlock_date_str: str,
+    checkout_intent: str,
+    agreed_after_sales: bool,
+    entry_source: str,
+    promo_entitlement_token: str = "",
+    confirm_duplicate_purchase: bool = False,
+    quote_day: str | None = None,
+    terms_version: str | None = None,
+) -> dict[str, Any]:
+    if not agreed_after_sales:
+        raise HTTPException(400, "请先阅读并确认售后与封存规则")
+    if entry_source not in {"DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL"}:
+        raise HTTPException(400, "无效的下单来源")
+    checkout_intent = checkout_intent.strip()
+    if not checkout_intent or len(checkout_intent) > 64:
+        raise HTTPException(400, "缺少有效的结账幂等标识 checkout_intent")
+
+    try:
+        amount_fen = price_fen_for_seats(int(seat_count))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, "人数选择仅支持 2 至 6 人") from exc
+
+    try:
+        unlock_date = date.fromisoformat(unlock_date_str.strip())
+    except ValueError as exc:
+        raise HTTPException(400, "开封日期格式无效，应为 YYYY-MM-DD") from exc
+
+    now = clock.now_utc()
+    # Check if checkout_intent already exists for this buyer
+    need_close_prior: dict[str, Any] | None = None
+    with pg.transaction("api") as conn:
+        existing = conn.execute(
+            """
+            SELECT * FROM orders
+            WHERE buyer_user_id = %s AND checkout_intent = %s
+            FOR UPDATE
+            """,
+            (buyer_user_id, checkout_intent),
+        ).fetchone()
+
+        if existing is not None:
+            same_params = (
+                int(existing["seat_count"]) == int(seat_count)
+                and existing["unlock_date"] == unlock_date
+                and existing["entry_source"] == entry_source
+            )
+            if same_params:
+                if existing["pay_status"] == "UNPAID" and existing["order_expires_at"] > now and existing["pay_params_json"]:
+                    return _serialize_order_checkout(existing, cfg)
+                if existing["pay_status"] != "UNPAID":
+                    return _serialize_order_checkout(existing, cfg)
+            if existing["pay_status"] == "UNPAID":
+                need_close_prior = dict(existing)
+            else:
+                raise HTTPException(
+                    409,
+                    f"该结账请求已关联订单 {existing['out_trade_no']}（状态：{existing['pay_status']}），请发起新的结账",
+                )
+
+    def check_quote(at: datetime) -> None:
+        # Existing settled/prepay recovery returns above. Every HTTP creation,
+        # including commits after lock contention, requires current disclosure.
+        if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "保存及退出说明已更新，请重新确认")
+        if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
+            raise HTTPException(409, "报价日期已变更，请重新确认日期及售价")
+        min_d, max_d, _, spans_midnight = checkout_unlock_date_window(at, pay_window_minutes=cfg.order_expire_minutes)
+        if unlock_date < min_d or unlock_date > max_d:
+            if spans_midnight:
+                raise HTTPException(
+                    409,
+                    f"当前处于跨午夜支付窗口，为避免跨日后日期失效，最早可选开封日为 {min_d.isoformat()}，最晚为 {max_d.isoformat()}，请重新确认日期",
+                )
+            raise HTTPException(
+                400,
+                f"开封日期必须在 {min_d.isoformat()} 至 {max_d.isoformat()} 之间（满六个自然月至满三个自然年）",
+            )
+
+    if need_close_prior is not None:
+        check_quote(clock.now_utc())
+        try:
+            synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=need_close_prior["out_trade_no"])
+        except WeChatPayError:
+            raise HTTPException(502, "原订单结果未明，请稍后查询，勿重复付款") from None
+        if synced["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
+            raise HTTPException(409, f"原订单 {synced['out_trade_no']} 已付款，无需重复支付")
+        if synced["pay_status"] == "UNPAID":
+            # Fix B01: ONLY close local order & release entitlement when WeChat confirms close!
+            try:
+                close_res = pay_gw.close_order(out_trade_no=synced["out_trade_no"])
+            except WeChatPayError:
+                raise HTTPException(502, "关闭原未付订单失败，原单结果未明，请勿重复支付") from None
+            if not _is_wx_close_confirmed(close_res):
+                raise HTTPException(
+                    502,
+                    "微信关单未确认，原单保留待确认，请勿重复付款",
+                )
+            now_close = clock.now_utc()
+            with pg.transaction("api") as conn:
+                row = conn.execute(
+                    "SELECT id, pay_status, promo_entitlement_id FROM orders WHERE out_trade_no = %s FOR UPDATE",
+                    (synced["out_trade_no"],),
+                ).fetchone()
+                if row and row["pay_status"] == "UNPAID":
+                    conn.execute(
+                        "UPDATE orders SET pay_status = 'CLOSED', updated_at = %s WHERE id = %s",
+                        (now_close, row["id"]),
+                    )
+                    _release_entitlement_if_valid(conn, row["promo_entitlement_id"], int(row["id"]), now_close)
+        raise HTTPException(409, "原未支付订单参数不同已关闭，请刷新结账键后重新提交")
+
+    # Transaction 1: validate attribution, lock entitlement, create UNPAID order BEFORE external prepay
+    entitlement_id: int | None = None
+    promo_code_snap = ""
+    distributor_id_snap: int | None = None
+    distributor_openid_snap = ""
+    receiver_snapshot: dict[str, Any] = {}
+    commission_rule = "NONE"
+    commission_fen = 0
+    profit_sharing_enabled = False
+
+    try:
+        with pg.transaction("api") as conn:
+            # Re-check checkout_intent inside insert transaction (handles concurrent same-intent race cleanly!)
+            race_existing = conn.execute(
+                "SELECT * FROM orders WHERE buyer_user_id = %s AND checkout_intent = %s FOR UPDATE",
+                (buyer_user_id, checkout_intent),
+            ).fetchone()
+            if race_existing is not None:
+                same_params = (
+                    int(race_existing["seat_count"]) == int(seat_count)
+                    and race_existing["unlock_date"] == unlock_date
+                    and race_existing["entry_source"] == entry_source
+                )
+                if same_params:
+                    return _serialize_order_checkout(race_existing, cfg)
+                raise HTTPException(409, f"该结账请求已关联订单 {race_existing['out_trade_no']}")
+
+            if entry_source == "DIRECT_SCAN":
+                if not promo_entitlement_token:
+                    raise HTTPException(400, "推广码资格无效，请重新扫描有效摊位码（不可自动转为自然单）")
+                # Match pause/revoke lock order: code first, then its qualification.
+                conn.execute("""SELECT p.id FROM promo_codes p JOIN promo_entitlements e ON e.promo_code_id=p.id
+                    WHERE e.token=%s AND e.buyer_user_id=%s FOR UPDATE OF p""",
+                    (promo_entitlement_token,buyer_user_id)).fetchone()
+                ent = conn.execute(
+                    """
+                    SELECT e.*, p.status AS promo_status, p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at AS promo_expires_at,
+                           d.status AS dist_status, d.receiver_added, d.identity_verified, d.display_name
+                    FROM promo_entitlements e
+                    JOIN promo_codes p ON p.id = e.promo_code_id
+                    JOIN distributors d ON d.id = e.distributor_id
+                    WHERE e.token = %s AND e.buyer_user_id = %s
+                    FOR UPDATE OF e
+                    """,
+                    (promo_entitlement_token, buyer_user_id),
+                ).fetchone()
+                now = clock.now_utc()
+                if ent is None:
+                    raise HTTPException(400, "推广资格不存在，请重新扫码（不可静默转为自然单）")
+                if ent["promo_status"] != "BOUND" or ent["paused_at"] or (ent["inventory_batch_id"] and not ent["delivered_at"]) or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
+                    raise HTTPException(400, "该推广码已失效或停用，请重新扫描有效摊位码")
+                if ent["dist_status"] != "ACTIVE" or not ent["receiver_added"] or not ent["identity_verified"]:
+                    raise HTTPException(400, "该摊主分账接收资格未就绪，已暂停该码收款")
+                if ent["status"] == "CONSUMED":
+                    raise HTTPException(409, "本次扫码推广资格已使用（一码一次扫码仅计一笔新购），如需再次购买请重新扫码或从首页购买")
+                if ent["status"] == "LOCKED":
+                    # Fix I06: Verify FULL params (seat_count, unlock_date, entry_source) before returning locked order!
+                    if ent["locked_order_id"]:
+                        locked_ord = conn.execute("SELECT * FROM orders WHERE id = %s", (ent["locked_order_id"],)).fetchone()
+                        if locked_ord and locked_ord["checkout_intent"] == checkout_intent:
+                            same_params = (
+                                int(locked_ord["seat_count"]) == int(seat_count)
+                                and locked_ord["unlock_date"] == unlock_date
+                                and locked_ord["entry_source"] == entry_source
+                            )
+                            if same_params:
+                                return _serialize_order_checkout(locked_ord, cfg)
+                            raise HTTPException(
+                                409,
+                                f"原订单 {locked_ord['out_trade_no']} 参数与当前选择不同，请先确认或关闭原订单",
+                            )
+                    raise HTTPException(409, "本次扫码资格已被另一笔待支付订单占用，请先完成或取消原订单")
+                if ent["status"] != "ACTIVE" or ent["expires_at"] <= now:
+                    conn.execute(
+                        "UPDATE promo_entitlements SET status = 'EXPIRED', updated_at = %s WHERE id = %s AND status = 'ACTIVE'",
+                        (now, ent["id"]),
+                    )
+                    raise HTTPException(400, "本次扫码资格已超过 30 分钟，请重新扫描摊位码")
+
+                promo_code_snap = str(ent["promo_code"])
+                distributor_id_snap = int(ent["distributor_id"])
+                distributor_openid_snap = str(ent["distributor_openid"])
+
+                if distributor_openid_snap == buyer_openid:
+                    commission_rule = "NONE"
+                    commission_fen = 0
+                    profit_sharing_enabled = False
+                    conn.execute(
+                        "UPDATE promo_entitlements SET status = 'REVOKED', updated_at = %s WHERE id = %s",
+                        (now, ent["id"]),
+                    )
+                else:
+                    if not confirm_duplicate_purchase:
+                        recent = conn.execute(
+                            """
+                            SELECT out_trade_no FROM orders
+                            WHERE buyer_user_id = %s
+                              AND distributor_openid = %s
+                              AND entry_source = 'DIRECT_SCAN'
+                              AND pay_status = 'PAID'
+                              AND paid_at >= %s
+                            LIMIT 1
+                            """,
+                            (buyer_user_id, distributor_openid_snap, now - timedelta(minutes=30)),
+                        ).fetchone()
+                        if recent is not None:
+                            raise HTTPException(
+                                409,
+                                "您 30 分钟内已在此摊位成功购买过一单，请核实是否重复购买；确认再次购买请勾选确认",
+                            )
+
+                    can_split, ratio_limit, est_net = compute_split_cap_check(amount_fen, cfg)
+                    if not can_split:
+                        raise HTTPException(
+                            503,
+                            f"商户当前分账比例限额({ratio_limit}分)或预计可分净额({est_net}分)不足以足额分出 {cfg.fixed_commission_fen} 分，已暂停推广收款",
+                        )
+
+                    entitlement_id = int(ent["id"])
+                    commission_rule = COMMISSION_RULE_VERSION
+                    commission_fen = cfg.fixed_commission_fen
+                    profit_sharing_enabled = True
+                    receiver_snapshot = {
+                        "type": "PERSONAL_OPENID",
+                        "account": distributor_openid_snap,
+                        "distributor_id": distributor_id_snap,
+                        "display_name": ent["display_name"],
+                        "appid": cfg.wx_appid,
+                        "mchid": cfg.wxpay_mchid,
+                        "rule_version": COMMISSION_RULE_VERSION,
+                    }
+
+            # All relevant row locks have been obtained. Validate the same instant
+            # used in the newly persisted quote, independent of an earlier lock wait.
+            now = clock.now_utc()
+            check_quote(now)
+            quote_valid_until = end_of_bj_day_utc(now.astimezone(BJ_TZ).date())
+            order_expires_at = now + timedelta(minutes=cfg.order_expire_minutes)
+            out_trade_no = _gen_out_trade_no(now)
+            order_row = conn.execute(
+                """
+                INSERT INTO orders (
+                    out_trade_no, buyer_user_id, buyer_openid, checkout_intent,
+                    entry_source, promo_entitlement_id, promo_code, distributor_id, distributor_openid,
+                    receiver_snapshot_json, pricing_version, commission_rule_version,
+                    after_sales_terms_version, after_sales_agreed_at,
+                    seat_count, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
+                    payment_channel, payment_appid, payment_mchid,
+                    unlock_date, quote_valid_until, order_expires_at, pay_status,
+                    created_at, updated_at
+                )
+                VALUES (
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s::jsonb, %s, %s,
+                    %s, %s,
+                    %s, 1, %s, 'CNY', %s, %s,
+                    'h5', %s, %s,
+                    %s, %s, %s, 'UNPAID',
+                    %s, %s
+                )
+                RETURNING *
+                """,
+                (
+                    out_trade_no,
+                    buyer_user_id,
+                    buyer_openid,
+                    checkout_intent,
+                    entry_source,
+                    entitlement_id,
+                    promo_code_snap,
+                    distributor_id_snap,
+                    distributor_openid_snap,
+                    json.dumps(receiver_snapshot, ensure_ascii=False),
+                    PRICING_VERSION,
+                    commission_rule,
+                    AFTER_SALES_TERMS_VERSION,
+                    now,
+                    int(seat_count),
+                    amount_fen,
+                    commission_fen,
+                    profit_sharing_enabled,
+                    cfg.wx_appid,
+                    cfg.wxpay_mchid,
+                    unlock_date,
+                    quote_valid_until,
+                    order_expires_at,
+                    now,
+                    now,
+                ),
+            ).fetchone()
+            assert order_row is not None
+            order_id = int(order_row["id"])
+
+            if entitlement_id is not None:
+                conn.execute(
+                    """
+                    UPDATE promo_entitlements
+                    SET status = 'LOCKED', locked_order_id = %s, updated_at = %s
+                    WHERE id = %s AND status = 'ACTIVE'
+                    """,
+                    (order_id, now, entitlement_id),
+                )
+
+            enqueue_job(
+                conn,
+                job_type="ORDER_EXPIRE_SYNC",
+                dedupe_key=f"order_expire:{out_trade_no}",
+                payload={"out_trade_no": out_trade_no},
+                run_after=order_expires_at + timedelta(seconds=5),
+                now=now,
+                max_attempts=6,
+            )
+    except psycopg.errors.UniqueViolation:
+        # Fix B13: concurrent duplicate checkout_intent returns the winning order cleanly!
+        with pg.transaction("api") as conn:
+            winner = conn.execute(
+                "SELECT * FROM orders WHERE buyer_user_id = %s AND checkout_intent = %s",
+                (buyer_user_id, checkout_intent),
+            ).fetchone()
+            if winner is not None:
+                same_params = (
+                    int(winner["seat_count"]) == int(seat_count)
+                    and winner["unlock_date"] == unlock_date
+                    and winner["entry_source"] == entry_source
+                )
+                if same_params:
+                    return _serialize_order_checkout(winner, cfg)
+                raise HTTPException(409, f"该结账请求已关联订单 {winner['out_trade_no']}")
+        raise HTTPException(409, "结账请求并发冲突，请查看我的订单后重试")
+
+    # External WeChat JSAPI prepay call OUTSIDE DB transaction / lock!
+    description = f"HOPE跨年愿望（{seat_count}人份）"
+    try:
+        prepay_res = pay_gw.create_miniprogram_payment(
+            out_trade_no=out_trade_no,
+            description=description,
+            amount_fen=amount_fen,
+            payer_openid=buyer_openid,
+            profit_sharing=profit_sharing_enabled,
+            time_expire=_format_wx_rfc3339_bj(order_expires_at),
+        )
+    except WeChatPayError as exc:
+        safe_code = json.loads(split_log_json(exc.raw_body)).get("code", "PROVIDER_ERROR")
+        now_err = clock.now_utc()
+        with pg.transaction("api") as conn:
+            conn.execute(
+                "UPDATE orders SET prepay_error = %s, updated_at = %s WHERE out_trade_no = %s",
+                (safe_code, now_err, out_trade_no),
+            )
+        raise HTTPException(502, "暂未能发起微信支付，请先查看我的订单，勿重复支付") from None
+
+    now_save = clock.now_utc()
+    with pg.transaction("api") as conn:
+        updated = conn.execute(
+            """
+            UPDATE orders
+            SET pay_params_json = %s::jsonb, prepay_error = '', updated_at = %s
+            WHERE out_trade_no = %s
+            RETURNING *
+            """,
+            (json.dumps(prepay_res.get("pay_params", {}), ensure_ascii=False), now_save, out_trade_no),
+        ).fetchone()
+        assert updated is not None
+
+    return _serialize_order_checkout(updated, cfg)
+
+
+def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[str, Any]:
+    pay_params = row.get("pay_params_json")
+    if isinstance(pay_params, str):
+        pay_params = json.loads(pay_params)
+    return {
+        "order_id": int(row["id"]),
+        "out_trade_no": row["out_trade_no"],
+        "pay_status": row["pay_status"],
+        "seat_count": int(row["seat_count"]),
+        "amount_fen": int(row["amount_fen"]),
+        "commission_fen": int(row["commission_fen"]),
+        "profit_sharing_enabled": bool(row["profit_sharing_enabled"]),
+        "entry_source": row["entry_source"],
+        "unlock_date": row["unlock_date"].isoformat() if isinstance(row["unlock_date"], date) else str(row["unlock_date"]),
+        "order_expires_at": row["order_expires_at"].isoformat() if row.get("order_expires_at") else None,
+        "paid_at": row["paid_at"].isoformat() if row.get("paid_at") else None,
+        "write_deadline_at": row["write_deadline_at"].isoformat() if row.get("write_deadline_at") else None,
+        "pay_params": pay_params,
+        "mock": cfg.mock_mode,
+        "anomaly_reason": row.get("anomaly_reason", ""),
+    }
+
+
+def recover_checkout_intent(
+    pg: PgDatabase, cfg: HopeSettings, *, buyer_user_id: int, checkout_intent: str,
+) -> dict[str, Any]:
+    """Look up the exact buyer-bound idempotency key; absence NEVER authorizes a fresh key."""
+    if not 4 <= len(checkout_intent) <= 64:
+        raise HTTPException(400, "结账幂等标识格式无效")
+    with pg.transaction("api") as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE buyer_user_id = %s AND checkout_intent = %s",
+            (buyer_user_id, checkout_intent),
+        ).fetchone()
+        return {"order": _serialize_order_checkout(row, cfg) if row else None}
+
+
+def _gen_experience_no(now: datetime) -> str:
+    return f"EXP{now.astimezone(BJ_TZ).strftime('%Y%m%d')}{secrets.token_hex(4).upper()}"
+
+
+def confirm_payment_from_wx_payload(
+    pg: PgDatabase,
+    cfg: HopeSettings,
+    clock: Clock,
+    *,
+    resource: dict[str, Any],
+    source: str = "NOTIFY",
+    pool_name: str = "notify",
+) -> dict[str, Any]:
+    """
+    Shared payment confirmation logic for both WeChat async notify and active order query.
+    Fixes B04 & B05:
+    - Strictly requires non-empty appid, mchid, currency='CNY', transaction_id, payer.openid, amount.total, success_time!
+    - Checks whether first-time confirmation arrives AFTER write window (paid_at + 24h):
+      quarantines as ANOMALY_REVIEW (preserves payment evidence, blocks auto-split, no silent extension)!
+    """
+    trade_state = str(resource.get("trade_state", "")).upper()
+    out_trade_no = str(resource.get("out_trade_no", "")).strip()
+    transaction_id = str(resource.get("transaction_id", "")).strip()
+    if not out_trade_no:
+        raise HTTPException(400, "支付回调缺少 out_trade_no")
+
+    now = clock.now_utc()
+    with pg.transaction(pool_name) as conn:
+        order = conn.execute(
+            "SELECT * FROM orders WHERE out_trade_no = %s FOR UPDATE",
+            (out_trade_no,),
+        ).fetchone()
+        if order is None:
+            raise HTTPException(404, f"订单不存在: {out_trade_no}")
+
+        if order["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
+            exp = conn.execute("SELECT id, experience_no FROM experiences WHERE order_id = %s", (order["id"],)).fetchone()
+            return {
+                "out_trade_no": out_trade_no,
+                "pay_status": order["pay_status"],
+                "experience_id": int(exp["id"]) if exp else None,
+                "experience_no": exp["experience_no"] if exp else None,
+                "idempotent": True,
+            }
+
+        if trade_state != "SUCCESS":
+            if trade_state in ("CLOSED", "REVOKED") and order["pay_status"] == "UNPAID":
+                conn.execute(
+                    "UPDATE orders SET pay_status = 'CLOSED', updated_at = %s WHERE id = %s",
+                    (now, order["id"]),
+                )
+                _release_entitlement_if_valid(conn, order["promo_entitlement_id"], int(order["id"]), now)
+            return {"out_trade_no": out_trade_no, "pay_status": order["pay_status"], "trade_state": trade_state}
+
+        # Fix B04: strict mandatory field presence & exact match against frozen order snapshot
+        anomalies: list[str] = []
+        wx_appid = str(resource.get("appid") or "").strip()
+        wx_mchid = str(resource.get("mchid") or "").strip()
+        payer = resource.get("payer") if isinstance(resource.get("payer"), dict) else {}
+        payer_openid = str(payer.get("openid") or "").strip()
+        amount_obj = resource.get("amount") if isinstance(resource.get("amount"), dict) else {}
+        wx_total = amount_obj.get("total")
+        wx_payer_total = amount_obj.get("payer_total")
+        wx_currency = str(amount_obj.get("currency") or "").strip().upper()
+        paid_at = _parse_wx_rfc3339(resource.get("success_time"))
+
+        if not transaction_id:
+            anomalies.append("MISSING_TRANSACTION_ID")
+        if not wx_appid or wx_appid != str(order["payment_appid"]):
+            anomalies.append(f"APPID_MISMATCH:{wx_appid or 'MISSING'}")
+        if not wx_mchid or wx_mchid != str(order["payment_mchid"]):
+            anomalies.append(f"MCHID_MISMATCH:{wx_mchid or 'MISSING'}")
+        if not payer_openid or payer_openid != order["buyer_openid"]:
+            anomalies.append("PAYER_OPENID_MISMATCH")
+        if wx_currency != "CNY":
+            anomalies.append(f"CURRENCY_MISMATCH:{wx_currency or 'MISSING'}")
+        if wx_total is None or isinstance(wx_total, bool) or int(wx_total) != int(order["amount_fen"]):
+            anomalies.append(f"AMOUNT_MISMATCH:{wx_total}!={order['amount_fen']}")
+        if paid_at is None:
+            anomalies.append("INVALID_SUCCESS_TIME")
+        else:
+            if not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
+                anomalies.append(
+                    f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
+                )
+            # Fix B05: First confirmation arriving AFTER 24h fulfillment window cannot deliver the promised experience!
+            if not is_within_write_window(paid_at, now):
+                anomalies.append("FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM")
+
+        if anomalies:
+            reason = ";".join(anomalies)
+            conn.execute(
+                """
+                UPDATE orders
+                SET pay_status = 'ANOMALY_REVIEW',
+                    transaction_id = COALESCE(NULLIF(%s, ''), transaction_id),
+                    payer_total_fen = %s,
+                    paid_at = COALESCE(%s, paid_at),
+                    first_confirmed_at = COALESCE(first_confirmed_at, %s),
+                    anomaly_reason = %s,
+                    updated_at = %s
+                WHERE id = %s
+                """,
+                (
+                    transaction_id,
+                    int(wx_payer_total) if (wx_payer_total is not None and not isinstance(wx_payer_total, bool)) else None,
+                    paid_at,
+                    now,
+                    reason[:500],
+                    now,
+                    order["id"],
+                ),
+            )
+            if order["promo_entitlement_id"] is not None:
+                conn.execute(
+                    """
+                    UPDATE promo_entitlements
+                    SET status = 'CONSUMED', consumed_order_id = %s, consumed_at = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (order["id"], now, now, order["promo_entitlement_id"]),
+                )
+            conn.execute(
+                """
+                INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, metadata_json, created_at)
+                VALUES ('SYSTEM', %s, 'ORDER_ANOMALY_QUARANTINED', 'ORDER', %s, %s, %s::jsonb, %s)
+                """,
+                (
+                    source,
+                    out_trade_no,
+                    reason[:500],
+                    json.dumps({"transaction_id": transaction_id, "wx_total": wx_total, "wx_payer_total": wx_payer_total}),
+                    now,
+                ),
+            )
+            return {
+                "out_trade_no": out_trade_no,
+                "pay_status": "ANOMALY_REVIEW",
+                "anomaly_reason": reason,
+                "experience_id": None,
+            }
+
+        assert paid_at is not None
+        write_deadline_at = paid_at + timedelta(hours=24)
+        payer_total_int = wx_payer_total if (
+            type(wx_payer_total) is int and 0 <= wx_payer_total <= int(wx_total)
+        ) else None
+
+        conn.execute(
+            """
+            UPDATE orders
+            SET pay_status = 'PAID',
+                transaction_id = %s,
+                payer_total_fen = %s,
+                paid_at = %s,
+                first_confirmed_at = COALESCE(first_confirmed_at, %s),
+                write_deadline_at = %s,
+                updated_at = %s
+            WHERE id = %s
+            """,
+            (transaction_id, payer_total_int, paid_at, now, write_deadline_at, now, order["id"]),
+        )
+
+        if order["promo_entitlement_id"] is not None:
+            conn.execute(
+                """
+                UPDATE promo_entitlements
+                SET status = 'CONSUMED',
+                    locked_order_id = %s,
+                    consumed_order_id = %s,
+                    consumed_at = %s,
+                    updated_at = %s
+                WHERE id = %s
+                """,
+                (order["id"], order["id"], now, now, order["promo_entitlement_id"]),
+            )
+
+        exp_no = _gen_experience_no(now)
+        exp = conn.execute(
+            """
+            INSERT INTO experiences (
+                experience_no, order_id, buyer_user_id, seat_count,
+                unlock_date, paid_at, write_deadline_at, created_at, updated_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
+            RETURNING id, experience_no
+            """,
+            (
+                exp_no,
+                order["id"],
+                order["buyer_user_id"],
+                order["seat_count"],
+                order["unlock_date"],
+                paid_at,
+                write_deadline_at,
+                now,
+                now,
+            ),
+        ).fetchone()
+        assert exp is not None
+        exp_id = int(exp["id"])
+
+        conn.execute(
+            """
+            INSERT INTO seats (
+                experience_id, seat_index, role, mode, status,
+                holder_user_id, claimed_at, created_at, updated_at
+            )
+            VALUES (%s, 1, 'BUYER', 'SELF_WRITE', 'CLAIMED', %s, %s, %s, %s)
+            ON CONFLICT (experience_id, seat_index) DO NOTHING
+            """,
+            (exp_id, order["buyer_user_id"], paid_at, now, now),
+        )
+        for idx in range(2, int(order["seat_count"]) + 1):
+            conn.execute(
+                """
+                INSERT INTO seats (
+                    experience_id, seat_index, role, mode, status, created_at, updated_at
+                )
+                VALUES (%s, %s, 'COMPANION', 'UNASSIGNED', 'AVAILABLE', %s, %s)
+                ON CONFLICT (experience_id, seat_index) DO NOTHING
+                """,
+                (exp_id, idx, now, now),
+            )
+
+        if order["profit_sharing_enabled"] and int(order["commission_fen"]) == FIXED_COMMISSION_FEN:
+            eligible_at = paid_at + timedelta(seconds=cfg.split_delay_seconds)
+            out_order_no = f"PS_{out_trade_no}"
+            conn.execute(
+                """
+                INSERT INTO profit_sharing_intents (
+                    order_id, out_trade_no, transaction_id, out_order_no,
+                    rule_version, receiver_type, receiver_openid, amount_fen,
+                    status, eligible_at, created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, 'PERSONAL_OPENID', %s, %s, 'PENDING', %s, %s, %s)
+                ON CONFLICT (order_id) DO NOTHING
+                """,
+                (
+                    order["id"],
+                    out_trade_no,
+                    transaction_id,
+                    out_order_no,
+                    COMMISSION_RULE_VERSION,
+                    order["distributor_openid"],
+                    FIXED_COMMISSION_FEN,
+                    eligible_at,
+                    now,
+                    now,
+                ),
+            )
+            enqueue_job(
+                conn,
+                job_type="PROFIT_SHARE",
+                dedupe_key=f"split:{out_trade_no}",
+                payload={"order_id": int(order["id"]), "out_trade_no": out_trade_no},
+                run_after=eligible_at,
+                now=now,
+                max_attempts=15,
+            )
+
+        enqueue_job(
+            conn,
+            job_type="EXPERIENCE_DEADLINE_CLEANUP",
+            dedupe_key=f"deadline_cleanup:{exp_id}",
+            payload={"experience_id": exp_id},
+            run_after=write_deadline_at,
+            now=now,
+            max_attempts=5,
+        )
+
+        return {
+            "out_trade_no": out_trade_no,
+            "pay_status": "PAID",
+            "experience_id": exp_id,
+            "experience_no": exp["experience_no"],
+            "paid_at": paid_at.isoformat(),
+            "write_deadline_at": write_deadline_at.isoformat(),
+            "unlock_date": order["unlock_date"].isoformat(),
+            "idempotent": False,
+        }
+
+
+def sync_order_with_wechat(
+    pg: PgDatabase,
+    pay_gw: WeChatPayGateway,
+    cfg: HopeSettings,
+    clock: Clock,
+    *,
+    out_trade_no: str,
+) -> dict[str, Any]:
+    with pg.transaction("api") as conn:
+        order = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+        if order is None:
+            raise HTTPException(404, "订单不存在")
+        if order["pay_status"] != "UNPAID":
+            return _serialize_order_checkout(order, cfg)
+
+    res = pay_gw.query_order(out_trade_no=out_trade_no)
+    if res.http_status in (200, 201) and isinstance(res.data, dict):
+        state = str(res.data.get("trade_state", "")).upper()
+        if state in ("SUCCESS", "CLOSED", "REVOKED"):
+            confirm_payment_from_wx_payload(
+                pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name="api"
+            )
+
+    with pg.transaction("api") as conn:
+        refreshed = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+        assert refreshed is not None
+        return _serialize_order_checkout(refreshed, cfg)
+
+
+def expire_and_close_order_job(
+    pg: PgDatabase,
+    pay_gw: WeChatPayGateway,
+    cfg: HopeSettings,
+    clock: Clock,
+    *,
+    out_trade_no: str,
+) -> str:
+    """
+    Fix B01: Query WeChat first; only close local order & release entitlement if
+    WeChat explicitly confirms close (HTTP 200/204 or ORDER_CLOSED).
+    If query/close fails or returns 5xx -> return CLOSE_RETRY so job retries and order stays UNPAID!
+    """
+    synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no)
+    if synced["pay_status"] != "UNPAID":
+        return synced["pay_status"]
+
+    now = clock.now_utc()
+    with pg.transaction("worker") as conn:
+        row = conn.execute("SELECT id, order_expires_at, pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+        if not row or row["pay_status"] != "UNPAID":
+            return row["pay_status"] if row else "MISSING"
+        if row["order_expires_at"] > now:
+            return "NOT_YET_EXPIRED"
+
+    try:
+        close_res = pay_gw.close_order(out_trade_no=out_trade_no)
+    except WeChatPayError:
+        return "CLOSE_RETRY"
+    if not _is_wx_close_confirmed(close_res):
+        return "CLOSE_RETRY"
+
+    now2 = clock.now_utc()
+    with pg.transaction("worker") as conn:
+        row = conn.execute(
+            "SELECT id, pay_status, promo_entitlement_id FROM orders WHERE out_trade_no = %s FOR UPDATE",
+            (out_trade_no,),
+        ).fetchone()
+        if row and row["pay_status"] == "UNPAID":
+            conn.execute("UPDATE orders SET pay_status = 'CLOSED', updated_at = %s WHERE id = %s", (now2, row["id"]))
+            _release_entitlement_if_valid(conn, row["promo_entitlement_id"], int(row["id"]), now2)
+            return "CLOSED"
+        return row["pay_status"] if row else "MISSING"

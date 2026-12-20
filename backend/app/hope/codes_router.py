@@ -1,0 +1,106 @@
+"""HTTP adapter for inventory and two-party seller activation."""
+from datetime import datetime
+
+from fastapi import Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from ..qr_gen import build_qr_zip
+from . import codes_ops
+from .cards import render_share_card_qr_png
+
+
+class Batch(BaseModel):
+    request_id: str = Field(min_length=8,max_length=100)
+    name: str = Field(min_length=1,max_length=60)
+    location: str = Field(default="",max_length=100)
+    prefix: str = Field(pattern=r"^[A-Z0-9]{1,8}$")
+    count: int = Field(ge=1,le=100)
+
+
+class Change(BaseModel):
+    version: int = Field(ge=1)
+    reason: str = Field(default="",max_length=150)
+    name: str = Field(default="",max_length=60)
+    note: str = Field(default="",max_length=240)
+    delivered_at: datetime | None = None
+
+
+class Apply(BaseModel):
+    token: str = Field(min_length=32,max_length=100)
+    agreed: bool
+
+
+class Confirm(BaseModel):
+    version: int = Field(ge=1)
+    short_code: str = Field(pattern=r"^[A-F0-9]{10}$")
+    evidence: str = Field(min_length=3,max_length=120)
+
+
+def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
+    def result(data):
+        return JSONResponse(jsonable_encoder(data),headers={"Cache-Control":"no-store"})
+
+    @app.get("/api/hope/admin/codes")
+    def listing(batch_id: int | None = None, offset: int = Query(0,ge=0), limit: int = Query(50,ge=1,le=200),
+                admin=Depends(admin_dep)):
+        return result({"items":codes_ops.inventory(pg,clock,batch_id=batch_id,offset=offset,limit=limit)})
+
+    @app.post("/api/hope/admin/codes")
+    def batching(req: Batch, admin=Depends(admin_dep)):
+        return result(codes_ops.make_batch(pg,clock,actor=str(admin["sub"]),**req.model_dump()))
+
+    @app.get("/api/hope/admin/codes/{code}/print.png")
+    def print_one(code: str, admin=Depends(admin_dep)):
+        with pg.transaction("api") as conn:
+            row=conn.execute("SELECT code,label FROM promo_codes WHERE code=%s",(code,)).fetchone()
+            if not row:
+                raise HTTPException(404,"推广码不存在")
+        png=render_share_card_qr_png(url=f"{cfg.public_base_url.rstrip('/')}/q/{row['code']}",
+                                     header="HOPE Promotion",subtitle=row["label"])
+        return Response(png,media_type="image/png",headers={"Cache-Control":"no-store"})
+
+    @app.get("/api/hope/admin/codes/batch/{batch_id}/print")
+    def printing(batch_id: int, admin=Depends(admin_dep)):
+        rows = codes_ops.inventory(pg,clock,batch_id=batch_id,offset=0,limit=200)
+        if not rows:
+            raise HTTPException(404,"批次不存在")
+        items = [(r["label"],r["code"],f"{cfg.public_base_url.rstrip('/')}/q/{r['code']}") for r in rows]
+        return Response(build_qr_zip(items),media_type="application/zip",
+                        headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="codes-{batch_id}.zip"'})
+
+    @app.post("/api/hope/admin/codes/{code}/confirm")
+    def confirmation(code: str, req: Confirm, admin=Depends(admin_dep)):
+        if len(req.evidence.strip())<3:
+            raise HTTPException(400,"请输入现场核验凭证编号")
+        return result(codes_ops.confirm(pg,clock,gateway,code=code,version=req.version,short=req.short_code,
+                                       evidence=req.evidence.strip(),actor=str(admin["sub"]),secret=cfg.app_secret))
+
+    @app.post("/api/hope/admin/codes/{code}/{action}")
+    def mutate(code: str, action: str, req: Change, admin=Depends(admin_dep)):
+        if action not in {"deliver","invite","pause","resume","revoke"}:
+            raise HTTPException(404,"操作不存在")
+        d = req.model_dump()
+        for key in ("name","note","reason"):
+            d[key] = d[key].strip()
+        out = codes_ops.change_code(pg,clock,code=code,action=action,actor=str(admin["sub"]),**d)
+        token = out.pop("activation_token")
+        if token:
+            out["private_activation_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/activate#{token}"
+        return result(out)
+
+    @app.post("/api/hope/vendor/activation/apply")
+    def application(req: Apply, user=Depends(user_dep)):
+        if not req.agreed:
+            raise HTTPException(400,"请先确认推广与收款规则")
+        return result(codes_ops.apply(pg,clock,token=req.token,user_id=int(user["uid"]),secret=cfg.app_secret))
+
+    @app.post("/api/hope/vendor/activation/status")
+    def application_status(req: Apply, user=Depends(user_dep)):
+        return result(codes_ops.applicant_status(pg,clock,token=req.token,user_id=int(user["uid"])))
+
+
+    @app.post("/api/hope/vendor/activation/preview")
+    def application_preview(req: Apply, user=Depends(user_dep)):
+        return result(codes_ops.preview(pg,clock,token=req.token))

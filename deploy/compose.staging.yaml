@@ -1,0 +1,147 @@
+# Offline integration only. Explicitly activate: docker compose -f deploy/compose.staging.yaml --profile staging …
+name: hope-offline-staging
+
+x-stage: &stage
+  profiles: [staging]
+  build:
+    context: ../backend
+  image: hope-offline-staging:local
+  networks: [sandbox]
+  environment:
+    HOPE_STAGING_OFFLINE: "1"
+    HOPE_SKIP_DOTENV: "1"
+    HOPE_STAGING_DB_HOST: db
+    HOPE_STAGING_HTTP_PORT: "${HOPE_STAGING_HTTP_PORT:-8765}"
+    APP_ENV: test
+    MOCK_MODE: "1"
+    WX_CHANNEL: h5
+    SMS_PROVIDER: mock
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+  secrets: [db_password, admin_password, app_secret, field_encryption_keys]
+  init: true
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+x-after-migration: &after-migration
+  db:
+    condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
+
+services:
+  db:
+    profiles: [staging]
+    image: postgres:18
+    networks: [sandbox]
+    environment:
+      POSTGRES_DB: hope_stage_test
+      POSTGRES_USER: hope_stage
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [db_password]
+    volumes:
+      - pg-sandbox:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, hope_stage, -d, hope_stage_test]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    <<: *stage
+    command: [python, -m, app.hope.staging, migrate]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+  api:
+    <<: *stage
+    command: [python, -m, app.hope.staging, api, --container]
+    depends_on: *after-migration
+    healthcheck:
+      test: [CMD, python, -m, app.hope.staging, check, api]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+  relay:
+    profiles: [staging]
+    image: nginx:stable-alpine
+    networks: [sandbox, ingress]
+    ports:
+      - "127.0.0.1:${HOPE_STAGING_HTTP_PORT:-8765}:8080"
+    configs:
+      - source: relay_config
+        target: /etc/nginx/staging.conf
+    entrypoint: [nginx]
+    command: [-c, /etc/nginx/staging.conf, -g, "daemon off;"]
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    user: "101:101"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+  worker:
+    <<: *stage
+    command: [python, -m, app.hope.staging, worker]
+    depends_on: *after-migration
+    healthcheck:
+      test: [CMD, python, -m, app.hope.staging, check, worker]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+  bills-local:
+    <<: *stage
+    command: [python, -m, app.hope.staging, bills-local]
+    depends_on: *after-migration
+    healthcheck:
+      test: [CMD, python, -m, app.hope.staging, check, bills-local]
+      interval: 20s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+  alerts-local:
+    <<: *stage
+    command: [python, -m, app.hope.staging, alerts-local]
+    depends_on: *after-migration
+    healthcheck:
+      test: [CMD, python, -m, app.hope.staging, check, alerts-local]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+
+networks:
+  sandbox:
+    internal: true
+  ingress:
+    driver: bridge
+configs:
+  relay_config:
+    file: ./staging-proxy.conf
+volumes:
+  pg-sandbox:
+secrets:
+  db_password:
+    file: "${HOPE_STAGING_DB_PASSWORD_FILE:?set external absolute path}"
+  admin_password:
+    file: "${HOPE_STAGING_ADMIN_PASSWORD_FILE:?set external absolute path}"
+  app_secret:
+    file: "${HOPE_STAGING_APP_SECRET_FILE:?set external absolute path}"
+  field_encryption_keys:
+    file: "${HOPE_STAGING_FIELD_KEYS_FILE:?set external absolute path}"

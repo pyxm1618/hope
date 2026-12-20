@@ -1,0 +1,19 @@
+{
+  "description": "空码分销 + 微信支付自动分账底座小程序",
+  "packOptions": {
+    "ignore": [],
+    "include": []
+  },
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.5.0",
+  "appid": "wxbb9c2efd65d38402",
+  "projectname": "wx-dist-kit-miniprogram",
+  "condition": {}
+}
