@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#68152a">
+  <meta name="robots" content="noindex">
+  <title>HOPE · 丝绒腰封 | 核心八页</title>
+  <link rel="stylesheet" href="velvet-j.css">
+  <link rel="stylesheet" href="review.css">
+  <script src="review.js" defer></script>
+</head>
+<body>
+  <div class="reviewbar">
+    <div class="brand"><i data-icon="brand"></i>HOPE</div>
+    <h1>J <span>·</span> 丝绒腰封</h1>
+    <small>设计预览 <span> / </span> 模拟数据</small>
+    <nav aria-label="设计稿视图">
+      <a href="#all" id="all"><i data-icon="stack"></i>八页总览</a>
+      <a href="#start" id="solo"><i data-icon="page"></i>逐页看</a>
+    </nav>
+  </div>
+  <main class="gallery">
+    <section id="start" class="tile" aria-label="01 首页选购">
+      <article class="j-screen front">
+        <header class="bar">
+          <div class="brand"><i data-icon="brand"></i>HOPE</div>
+          <button data-modal="mine"><i data-icon="mail"></i>我的愿望</button>
+        </header>
+        <div class="paper lid">
+          <div class="ornament script">Dear <span data-year>2027</span></div>
+          <h2 id="headline">这份礼物，明年再拆。</h2>
+          <p class="promise">今晚，AI 陪你写下最想实现的愿望。<br><span id="when">明年</span>，先答同一道题，再看今晚的答案。</p>
+          <button class="sash" data-modal="calendar" aria-label="更改开封日期">
+            <span>开封日 <b data-date>2027.12.31</b><i data-icon="pen"></i></span>
+          </button>
+          <h3>想和谁一起许愿？</h3>
+          <div class="choices" role="group" aria-label="参加人数">
+            <button data-party="1" aria-pressed="false">
+              <span class="art"><i data-icon="single"></i></span>
+              <span class="chosen"><i data-icon="check"></i>我自己</span>
+            </button>
+            <button data-party="2" aria-pressed="false">
+              <span class="art"><i data-icon="pair"></i></span>
+              <span class="chosen"><i data-icon="check"></i>两个人</span>
+            </button>
+            <button data-party="group" aria-pressed="true" aria-haspopup="dialog">
+              <span class="art"><i data-icon="group"></i></span>
+              <span class="chosen"><i data-icon="check"></i><span id="count">4 人</span><i data-icon="down"></i></span>
+            </button>
+          </div>
+          <p class="quiet"><i data-icon="key"></i><span id="benefit">各自许愿，彼此保密，还能互留祝福。</span></p>
+        </div>
+        <footer class="actions">
+          <div class="buyrow">
+            <div class="price" aria-live="polite">
+              <div><span data-people>4 人共</span> <strong><sup>¥</sup><span data-price>20</span></strong></div>
+              <small data-allocation>含你和 3 位朋友</small>
+            </div>
+            <a class="primary" href="#order">开始许愿<i data-icon="arrow"></i></a>
+          </div>
+          <p class="terms">付款后 24 小时内写完　·　到期免费开封　·　不含实物<br>
+            <small>也可以自己写。没答过题，开封时直接读原文。</small>
+          </p>
+        </footer>
+      </article>
+    </section>
+
+    <section id="order" class="tile" aria-label="02 付款确认">
+      <article class="j-screen checkout">
+        <header class="bar">
+          <a class="back" href="#start"><i data-icon="back"></i>返回</a>
+          <h2>确认订单</h2><a href="#start">改一改</a>
+        </header>
+        <div class="paper invoice">
+          <div class="order-head">
+            <div>
+              <span class="kicker">跨年愿望 · <span id="edition">四人同行</span></span>
+              <h3>给未来的一份礼物</h3>
+              <p data-allocation>含你和 3 位朋友</p>
+            </div>
+            <div class="package" role="img" aria-label="象牙色礼盒"></div>
+          </div>
+          <div class="timeline">
+            <p><i data-icon="pen"></i><b>今晚写下</b><span>付款后 24 小时内写完</span></p>
+            <p><i data-icon="cali"></i><b>到期拆开</b><span><b data-date>2027.12.31</b> 零点</span></p>
+          </div>
+          <div class="seam"><i data-icon="floret"></i></div>
+          <div class="fine">
+            <h4>封存前，请记得</h4>
+            <p id="rule">各自写下愿望，同一天免费开封。封存后连自己也不能提前查看或修改。</p>
+            <p>开封当天不会清空。超时未写、未送出不自动退款，误扣或未交付可在订单里申诉。</p>
+            <button data-modal="terms">查看保存与售后说明<i data-icon="right"></i></button>
+          </div>
+          <div class="perforation"></div>
+          <div class="total">
+            <div>合计 <strong><sup>¥</sup><span data-price>20</span></strong></div>
+            <span>一次付清 · 不自动续费</span>
+          </div>
+        </div>
+        <footer class="actions">
+          <label class="consent"><input type="checkbox" id="ack">我已确认金额、开封日及以上规则</label>
+          <button class="primary" data-modal="paid">微信支付 ¥<span data-price>20</span><i data-icon="arrow"></i></button>
+          <small>设计预览，不会实际扣款</small>
+        </footer>
+      </article>
+    </section>
+
+    <section id="begin" class="tile" aria-label="03 AI 引导">
+      <article class="j-screen opening">
+        <header class="bar">
+          <a href="#order" class="back"><i data-icon="back"></i>返回</a>
+          <h2>写下心愿</h2><button data-action="hand">自己写</button>
+        </header>
+        <div class="paper letter">
+          <div class="ornament script">Dear <span data-year>2027</span></div>
+          <h3><span data-next>明年</span>，有什么事<br>你想为自己做一次？</h3>
+          <p>不必想好怎么说，先写下一点念头。</p>
+          <div class="lines">
+            <label for="idea">我的想法<i data-icon="quill"></i></label>
+            <textarea id="idea" rows="3" maxlength="500" placeholder="这一刻，你想到了什么？">想在毕业前上台唱自己写的歌，又怕紧张到忘词。</textarea>
+          </div>
+          <button class="help" data-modal="prompts"><i data-icon="star"></i>还没想好，给我一点灵感</button>
+          <div class="seam"><i data-icon="floret"></i></div>
+          <p class="privacy"><i data-icon="key"></i>发送后，Kimi 会根据你写下的内容提问。<br>请别写入真实姓名、地址等个人信息。</p>
+        </div>
+        <footer class="actions">
+          <button class="primary" data-action="ask">陪我想一想<i data-icon="arrow"></i></button>
+          <button class="secondary" data-action="keep">就用这句话<i data-icon="right"></i></button>
+        </footer>
+      </article>
+    </section>
+
+    <section id="ask" class="tile" aria-label="04 AI 追问">
+      <article class="j-screen questioning">
+        <header class="bar">
+          <a href="#begin" class="back"><i data-icon="back"></i>返回</a>
+          <h2>写下心愿</h2><button data-action="hand">自己写</button>
+        </header>
+        <div class="paper question">
+          <div class="ornament">AI · 第 1 问</div>
+          <div class="previous">
+            <small>你刚才说</small>
+            <p id="echo">“想在毕业前上台唱自己写的歌，<br>又怕紧张到忘词。”</p>
+          </div>
+          <i data-icon="music"></i>
+          <h3 data-question>第一次上台，<br>怎样就算成功？</h3>
+          <fieldset class="answers">
+            <legend class="sr">选择你的回答</legend>
+            <label><input type="radio" name="answer" checked><span>紧张也能唱完整首歌</span></label>
+            <label><input type="radio" name="answer"><span>台下有人跟着我唱</span></label>
+            <label><input type="radio" name="answer"><span>唱完还想再上一次台</span></label>
+            <button data-modal="alternative"><i data-icon="pen"></i>写下其他答案</button>
+          </fieldset>
+        </div>
+        <footer class="actions">
+          <button class="primary" data-action="draft">继续<i data-icon="arrow"></i></button>
+          <button class="secondary" data-action="keep">我已经想清楚了<i data-icon="right"></i></button>
+        </footer>
+      </article>
+    </section>
+
+    <section id="confirm" class="tile" aria-label="05 愿望确认">
+      <article class="j-screen ready">
+        <header class="bar">
+          <a href="#ask" class="back" id="back-to-text"><i data-icon="back"></i>返回</a>
+          <h2>最后读一遍</h2><span class="locked"><i data-icon="key"></i>仅自己可见</span>
+        </header>
+        <div class="paper manuscript">
+          <div class="ornament" id="draft-label">AI 帮你整理的愿望</div>
+          <h3 data-wish>毕业前，我想在台上<br>唱完自己写的那首歌。</h3>
+          <div class="tools">
+            <button data-modal="edit"><i data-icon="pen"></i>亲手改</button>
+            <button data-action="tone"><i data-icon="turn"></i>换一次语气</button>
+          </div>
+          <div class="seam"><i data-icon="floret"></i></div>
+          <p class="thought" data-thought>你说，即使紧张，也想把这首歌唱到最后。原来，你想给自己的是一次站上去的机会。</p>
+          <div class="closing">
+            <p><i data-icon="cali"></i><span>开封日</span><b data-date>2027.12.31</b></p>
+            <button data-modal="audience"><i data-icon="people"></i><span>提前分享这一句</span><span id="audience">未分享</span><i data-icon="right"></i></button>
+          </div>
+          <p class="warning"><i data-icon="key"></i>一旦封存，连自己也不能提前查看、<br>修改或追加内容。</p>
+        </div>
+        <footer class="actions">
+          <button class="primary" data-action="seal"><i data-icon="key"></i>确认并封存</button>
+          <button class="secondary" data-modal="history">回看刚才的问答<i data-icon="right"></i></button>
+        </footer>
+      </article>
+    </section>
+
+    <section id="sealed" class="tile" aria-label="06 封存纪念票">
+      <article class="j-screen keepsake">
+        <header class="bar">
+          <div class="brand"><i data-icon="brand"></i>HOPE</div>
+          <button data-modal="mine"><i data-icon="mail"></i>我的愿望</button>
+        </header>
+        <div class="paper ticket" id="ticket">
+          <div class="ornament">愿望已封存</div>
+          <h2>把今晚，留给未来。</h2>
+          <div class="gift-stage">
+            <div class="orbit"></div><i data-icon="star"></i><i data-icon="star"></i><i data-icon="floret"></i>
+            <div class="package" role="img" aria-label="一只系好酒红丝绒缎带的象牙白礼盒"></div>
+          </div>
+          <p class="countdown">还有 <strong data-days>365</strong> 天开封</p>
+          <div class="dates"><span>2026.12.31</span><i data-icon="floret"></i><span data-date>2027.12.31</span></div>
+          <div class="perforation"></div>
+          <div class="stub">
+            <div>
+              <h3>HOPE <span>封存纪念票</span></h3>
+              <p>NO. 261231 · 0008</p>
+              <small>用原微信扫码，找回这份心愿</small>
+            </div>
+            <img src="assets/sample-code.svg" width="70" height="70" alt="首页码版式示例，仅含预览文字">
+          </div>
+        </div>
+        <div class="extras">
+          <button data-modal="reminder"><i data-icon="bell"></i>开封短信提醒</button>
+          <button data-modal="invite"><i data-icon="gift"></i>送给朋友</button>
+        </div>
+        <footer class="actions">
+          <button class="primary" data-modal="save"><i data-icon="download"></i>保存纪念票</button>
+          <button class="secondary" data-modal="bless">请朋友留句祝福<i data-icon="right"></i></button>
+        </footer>
+      </article>
+    </section>
+
+    <section id="return" class="tile" aria-label="07 到期重答">
+      <article class="j-screen revisiting">
+        <header class="bar">
+          <button data-modal="mine" class="back"><i data-icon="back"></i>返回</button>
+          <h2>今天，开封</h2><span class="locked"><i data-icon="key"></i>仅自己可见</span>
+        </header>
+        <div class="paper revisit">
+          <div class="ornament script">Dear <span data-year>2027</span></div>
+          <div class="flight">
+            <span>2026</span><i data-icon="plane"></i><span data-year>2027</span>
+          </div>
+          <p><span data-ago>一年前</span>，你回答过这样一个问题。</p>
+          <h3 data-question>第一次上台，<br>怎样就算成功？</h3>
+          <div class="lines">
+            <label for="today">今天，你会怎么回答？<i data-icon="quill"></i></label>
+            <textarea id="today" rows="2" maxlength="500" placeholder="写下今天的答案">有人跟着我唱，哪怕只有一句。</textarea>
+          </div>
+          <p class="quiet"><i data-icon="key"></i>打开以后，再看那时的答案。</p>
+        </div>
+        <footer class="actions">
+          <button class="primary" data-action="open"><i data-icon="openletter"></i>拆开我的愿望</button>
+          <button class="secondary" data-action="skip">跳过，直接开封<i data-icon="right"></i></button>
+        </footer>
+      </article>
+    </section>
+
+    <section id="reveal" class="tile" aria-label="08 开封揭晓">
+      <article class="j-screen revealed">
+        <header class="bar">
+          <button class="back" data-modal="mine"><i data-icon="back"></i>返回</button>
+          <h2>愿望已开封</h2><span class="locked"><i data-icon="key"></i>仅自己可见</span>
+        </header>
+        <div class="paper memory">
+          <div class="cap"><span data-ago>一年前</span>，我许下的愿望</div>
+          <h3 data-wish>毕业前，我想在台上<br>唱完自己写的那首歌。</h3>
+          <i data-icon="music"></i>
+          <button class="insight" data-modal="history" aria-label="查看当年的想法和简析"><span data-thought>哪怕会紧张，你也想把这首歌唱到最后。</span><i data-icon="right"></i></button>
+          <div class="seam"><i data-icon="floret"></i></div>
+          <section class="contrast">
+            <h4 id="old-question">第一次上台，怎样就算成功？</h4>
+            <div class="then-now">
+              <div>
+                <b>2026</b> 那时
+                <p id="old-answer">紧张也能唱完<br>整首歌。</p>
+              </div>
+              <div>
+                <b data-year>2027</b> 现在
+                <p id="new-answer">有人跟着我唱，<br>哪怕只有一句。</p>
+              </div>
+            </div>
+          </section>
+        </div>
+        <aside class="note">
+          <div><i data-icon="openletter"></i>阿宁的便笺<time>2026.12.31</time></div>
+          <p>万一忘词了，就看第一排。<br>我会对口型。</p>
+          <i data-icon="heart"></i>
+        </aside>
+        <footer class="actions">
+          <p id="later">后来，这个愿望实现了吗？</p>
+          <button class="primary" data-modal="result"><i data-icon="pen"></i>记录结果</button>
+          <button class="secondary" data-action="restart">再许一个愿<i data-icon="right"></i></button>
+        </footer>
+      </article>
+    </section>
+  </main>
+  <nav class="pager" aria-label="切换样稿">
+    <button data-step="-1"><i data-icon="back"></i>上一页</button>
+    <button id="position" data-action="all"></button>
+    <button data-step="1">下一页<i data-icon="right"></i></button>
+  </nav>
+  <dialog aria-labelledby="dialog-title">
+    <form method="dialog">
+      <button class="dismiss" formnovalidate value="cancel" aria-label="关闭"><i data-icon="close"></i></button>
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-content"></div>
+      <button id="accept" value="ok"></button>
+    </form>
+  </dialog>
+  <div id="feedback" role="status" hidden></div>
+  <svg class="marks" aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+<symbol id="mark-mail" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="2.2" y="4" width="19.6" height="16" rx="3.2"/><path d="m3 6.3 7.6 5.9a2.3 2.3 0 0 0 2.8 0l7.7-6"/></symbol>
+<symbol id="mark-cali" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="3" y="4.7" width="18" height="16" rx="3.2"/><path d="M7.5 2.5v4.2m9-4.2v4.2M3 10h18M7.8 14h.5m3.5 0h.5m3.5 0h.5m-8.5 3h.5m3.5 0h.5"/></symbol>
+<symbol id="mark-key" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="4.7" y="10.2" width="14.6" height="11.3" rx="2.2"/><path d="M7.8 10V6.8a4.2 4.2 0 0 1 8.4 0V10M12 14.3V17"/></symbol>
+<symbol id="mark-pen" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="m4.5 15.8-1.2 5.1 5.1-1.2L20.5 7.6c2-2-2-6-4-4ZM14.5 5.6l4 4"/></symbol>
+<symbol id="mark-people" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><circle cx="8.8" cy="8" r="3.4"/><path d="M2 19.2c0-3.5 3.2-5.4 6.8-5.4s6.8 1.9 6.8 5.4M15.4 4.8a3.3 3.3 0 0 1 0 6.3m1.9 3c2.9.6 4.6 2.6 4.6 5.1"/></symbol>
+<symbol id="mark-right" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 10 16"><path d="m2 2 6 6-6 6"/></symbol>
+<symbol id="mark-check" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 14 14"><path d="M2 7.5 5.2 11 12 3"/></symbol>
+<symbol id="mark-arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 26 18"><path d="M1 9h23m-7-7 7 7-7 7"/></symbol>
+<symbol id="mark-star" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M12 0C10.4 8.8 9.7 10.6 0 12c9.2 1.6 10.3 2.5 12 12 1.6-9.3 2.7-10.3 12-12-9.8-1.4-10.2-2.8-12-12" stroke="none" fill="currentColor"/></symbol>
+<symbol id="mark-floret" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(0 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(45 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(90 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(135 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(180 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(225 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(270 12 12)"/><ellipse cx="12" cy="6.2" rx="2.9" ry="5.9" transform="rotate(315 12 12)"/></g></symbol>
+<symbol id="mark-clock2" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="mark-down" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" viewBox="0 0 14 9"><path d="m1 1.2 6 6 6-6"/></symbol>
+<symbol id="mark-gift" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="2.5" y="8.5" width="19" height="4.4" rx="1"/><path d="M4 13v8h16v-8m-8-4.5v12M12 8.5C4.3 9.5 3 3.1 6.1 2.9c3.3-.3 5 3.7 5.9 5.6Zm0 0C19.7 9.5 21 3.1 17.9 2.9c-3.3-.3-5 3.7-5.9 5.6Z"/></symbol>
+<symbol id="mark-openletter" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="m2 10 10-8 10 8v10H2V10Z M2 10l10 7 10-7"/></symbol>
+<symbol id="mark-quill" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M3 21 15 9M6.3 17.9C6 13 7.5 8 13 5l8-2-2 8-3 1 1.2 1.5a11.5 11.5 0 0 1-10.9 4.4Z"/></symbol>
+<symbol id="mark-heart" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M4 5.8C6 3 10 3.2 12 6c2-2.8 6-3 8-.2 3 4-.2 8.4-8 14C4.2 14.2 1 9.8 4 5.8Z"/></symbol>
+<symbol id="mark-back" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 12 20"><path d="M10 2 2 10l8 8"/></symbol>
+<symbol id="mark-brand" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 32 32"><g fill="currentColor" stroke="none"><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(0 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(45 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(90 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(135 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(180 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(225 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(270 16 16)"/><ellipse cx="16" cy="8.35" rx="3.85" ry="7.5" transform="rotate(315 16 16)"/></g><circle cx="16" cy="16" r="3.6" stroke="none" class="seed"/></symbol>
+<symbol id="mark-single" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.45" viewBox="0 0 49 46"><g transform="translate(5 2)"><path d="M6 19v19l14 4 15-5V19L20 23Z"/><path d="m5 13 15-3 17 3.5V19L20 24 5 19Z" fill="#fffbef"/><path d="m6 13 14 4.8L36 14M20 18v22M12 35l5 1.6M11 37l5 1.6M12 21V15l15-4m0 28V16l-16-4"/><path d="M20 13C9 13 5 7 9 4.6s11 3.6 11 8.4Zm0 0c8 .4 17-5.3 12.5-9s-12 5.5-12.5 9Z"/><path d="M9 7.6q3-1.5 9 4M23 11q4-5 8-4" stroke-width=".85"/></g></symbol>
+<symbol id="mark-pair" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 56 47"><g transform="rotate(-9 10 25)"><path d="M8 20H2v5h25v-5H8ZM4 25v17h20V25M13 21v20m4 0V21M14 20C-1 19 5 6 11 14l3 6c1-6 7-10 9-7 3 5-6 7-9 7Z"/></g>
+<g transform="translate(22 -7) rotate(11 10 25)" fill="#fffaf0"><path d="M4 25v17h20V25ZM8 20H2v5h25v-5H8ZM13 21v20m4 0V21M14 20C-1 19 5 6 11 14l3 6c1-6 7-10 9-7 3 5-6 7-9 7Z"/></g></symbol>
+<symbol id="mark-group" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.45" viewBox="0 0 49 46"><g transform="translate(9 0) scale(0.7)" stroke-width="2.15" fill="#fffbef"><path d="M6 19v19l14 4 15-5V19L20 23Z"/><path d="m5 13 15-3 17 3.5V19L20 24 5 19Z" fill="#fffbef"/><path d="m6 13 14 4.8L36 14M20 18v22M12 35l5 1.6M11 37l5 1.6M12 21V15l15-4m0 28V16l-16-4"/><path d="M20 13C9 13 5 7 9 4.6s11 3.6 11 8.4Zm0 0c8 .4 17-5.3 12.5-9s-12 5.5-12.5 9Z"/><path d="M9 7.6q3-1.5 9 4M23 11q4-5 8-4" stroke-width=".85"/></g><g transform="translate(-0.5 14) scale(0.65)" stroke-width="2.15" fill="#fffbef"><path d="M6 19v19l14 4 15-5V19L20 23Z"/><path d="m5 13 15-3 17 3.5V19L20 24 5 19Z" fill="#fffbef"/><path d="m6 13 14 4.8L36 14M20 18v22M12 35l5 1.6M11 37l5 1.6M12 21V15l15-4m0 28V16l-16-4"/><path d="M20 13C9 13 5 7 9 4.6s11 3.6 11 8.4Zm0 0c8 .4 17-5.3 12.5-9s-12 5.5-12.5 9Z"/><path d="M9 7.6q3-1.5 9 4M23 11q4-5 8-4" stroke-width=".85"/></g><g transform="translate(20 16) scale(0.66)" stroke-width="2.15" fill="#fffbef"><path d="M6 19v19l14 4 15-5V19L20 23Z"/><path d="m5 13 15-3 17 3.5V19L20 24 5 19Z" fill="#fffbef"/><path d="m6 13 14 4.8L36 14M20 18v22M12 35l5 1.6M11 37l5 1.6M12 21V15l15-4m0 28V16l-16-4"/><path d="M20 13C9 13 5 7 9 4.6s11 3.6 11 8.4Zm0 0c8 .4 17-5.3 12.5-9s-12 5.5-12.5 9Z"/><path d="M9 7.6q3-1.5 9 4M23 11q4-5 8-4" stroke-width=".85"/></g></symbol>
+<symbol id="mark-music" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 285 69"><path d="M5 33C49 0 85 64 145 28S222 44 280 22" stroke-width=".72" opacity=".5"/><path d="M5 37C49 4 85 68 145 32S222 48 280 26" stroke-width=".72" opacity=".5"/><path d="M5 41C49 8 85 72 145 36S222 52 280 30" stroke-width=".72" opacity=".5"/><path d="M5 45C49 12 85 76 145 40S222 56 280 34" stroke-width=".72" opacity=".5"/><path d="M5 49C49 16 85 80 145 44S222 60 280 38" stroke-width=".72" opacity=".5"/><g transform="translate(49 34) scale(0.87) rotate(6)"><path d="M0 0v-15l14-5v16M0-12l14-5" stroke-width="1.3"/><g fill="currentColor" stroke="none"><ellipse cx="-3" cy="1" rx="3.6" ry="2.3" transform="rotate(-18 -3 1)"/><ellipse cx="11" cy="-3" rx="3.6" ry="2.3" transform="rotate(-15 11 -3)"/></g></g><g transform="translate(144 37) scale(1.1) rotate(-10)"><path d="M0 0v-15l14-5v16M0-12l14-5" stroke-width="1.3"/><g fill="currentColor" stroke="none"><ellipse cx="-3" cy="1" rx="3.6" ry="2.3" transform="rotate(-18 -3 1)"/><ellipse cx="11" cy="-3" rx="3.6" ry="2.3" transform="rotate(-15 11 -3)"/></g></g><g transform="translate(233 39) scale(0.92) rotate(13)"><path d="M0 0v-15l14-5v16M0-12l14-5" stroke-width="1.3"/><g fill="currentColor" stroke="none"><ellipse cx="-3" cy="1" rx="3.6" ry="2.3" transform="rotate(-18 -3 1)"/><ellipse cx="11" cy="-3" rx="3.6" ry="2.3" transform="rotate(-15 11 -3)"/></g></g><g stroke-width="1.25"><path d="M95 50V28q5 6 6 8m92-10V6q5 6 7 7"/><ellipse fill="currentColor" cx="92" cy="51" rx="3" ry="2" transform="rotate(-18 92 51)"/><ellipse fill="currentColor" cx="190" cy="27" rx="3" ry="2" transform="rotate(-18 190 27)"/></g></symbol>
+<symbol id="mark-branch" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 66 17"><path d="M3 10C19 11 25 .5 38 7s19 .5 17-2-7 1-5 4c4 6 13 0 14-4" stroke-width="1.1"/><path d="M31 6q-8 0-12-3 8 .1 12 3m3 0q-9 1-15 8 9-3 15-8Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="mark-leaf" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1" viewBox="0 0 48 48"><path d="M4 38V17Q16 17 17 4h21M8 25C25 24 24 8 24 8M9 33q2-11 14-10" stroke-width=".8"/><path d="M8 34Q5 24 15 22q-.5 7-7 12M9 32q4-6 10-4-4 5-10 4M21 14q1-7 12-6-6 4-12 6M21 15Q24 4 17 12" stroke="none" fill="currentColor"/><circle cx="6.5" cy="6.5" r="1.7" stroke="none" fill="currentColor"/></symbol>
+<symbol id="mark-turn" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16.8-2.2l1.3 2.5m0-5.8v5.8h-5.7M21 14a9 9 0 0 1-16.9 2.2L3 13.7m0 5.8v-5.8h5.7"/></symbol>
+<symbol id="mark-phone" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.7h2"/></symbol>
+<symbol id="mark-download" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+<symbol id="mark-plane" class="" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 260 78"><g stroke-width="1.15" stroke-dasharray="3.3 4.4"><path d="M8 56Q50 76 80 35C99 9 66 5 66 28s49 42 78 11L155 28"/><path d="M199 31q22 12 51-5"/></g><g stroke-width="1.45" transform="translate(150 3) rotate(7 26 28)"><path d="M2 25 50 3 33 48l-14-16-1 9L13 30Z" fill="#fff6de"/><path d="M13 30 50 3 19 32l-1 9 6-4"/><path d="m18 41 1-9 5 5Z" fill="currentColor"/></g><path d="M29 23l2 6 6 2-6 2-2 6-2-6-6-2 6-2 2-6m193 23 1.2 4.8 4.7 1.2-4.7 1.3-1.2 4.7-1.2-4.7-4.7-1.3 4.7-1.2z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="mark-bell" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M5 17v-6a7 7 0 0 1 14 0v6l2 1H3l2-1m5 4h4M12 2v2"/></symbol>
+<symbol id="mark-expand" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+<symbol id="mark-bookmark" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5Z"/></symbol>
+<symbol id="mark-close" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+<symbol id="mark-stack" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/></symbol>
+<symbol id="mark-page" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M10 18h4"/></symbol>
+</svg>
+
+</body>
+</html>

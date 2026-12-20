@@ -1,0 +1,383 @@
+/* 仅设计评审页。与正式 H5 的样式、导航分开。 */
+body {
+  background: #eee9e4;
+  color: #583337;
+  font: 14px/1.5 var(--body);
+  min-height: 100vh;
+}
+.reviewbar,
+.gallery,
+.pager {
+  width: min(100%, 1712px);
+  margin-inline: auto;
+}
+.reviewbar,
+.reviewbar nav,
+.pager,
+.caption {
+  display: flex;
+  align-items: center;
+}
+.reviewbar {
+  gap: 16px;
+  padding: 23px 32px 20px;
+}
+.reviewbar .brand {
+  color: var(--wine);
+}
+.reviewbar .seed {
+  fill: #eee9e4;
+}
+.reviewbar h1 {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0.6px;
+  border-left: 1px solid #c5afa6;
+  padding-left: 16px;
+}
+.reviewbar small {
+  color: #88665d;
+  margin-left: 4px;
+  font-size: 13px;
+}
+.reviewbar small span {
+  margin-inline: 3px;
+  color: #b29b8a;
+}
+.reviewbar nav {
+  margin-left: auto;
+  border: 1px solid #d8c7b9;
+  padding: 3px;
+  border-radius: 9px;
+  background: #e7dfd8;
+  gap: 3px;
+}
+.reviewbar nav a {
+  padding: 7px 12px;
+  font-size: 13px;
+  letter-spacing: 0.23px;
+  border-radius: 6px;
+}
+.reviewbar nav i {
+  width: 15px;
+  height: 15px;
+}
+body:not(.focus) #all,
+.focus #solo {
+  background: #fffaf2;
+  color: var(--wine);
+  box-shadow: 0 1px 5px #512d2012;
+  font-weight: 600;
+}
+.gallery {
+  display: grid;
+  gap: 36px 28px;
+  justify-content: center;
+  grid-template-columns: repeat(4, 390px);
+  padding: 6px 0 40px;
+}
+.tile {
+  container-type: inline-size;
+  position: relative;
+  width: 390px;
+}
+.caption {
+  width: 100%;
+  padding: 0 4px 14px;
+  font-size: 16px;
+  letter-spacing: 0.7px;
+  text-align: left;
+  gap: 11px;
+  color: #603334;
+}
+.caption b {
+  font: 600 15px var(--body);
+  letter-spacing: 0.8px;
+}
+.caption span {
+  border-left: 1px solid #ab8977;
+  padding-left: 10px;
+  line-height: 1.1;
+}
+.caption time {
+  margin-left: auto;
+  font: 13px var(--digits);
+  color: #8c5e52;
+  letter-spacing: 0.6px;
+}
+.caption i {
+  width: 14px;
+  height: 14px;
+  color: #8c5e52;
+}
+.caption:hover span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.j-screen {
+  border-radius: 24px;
+  box-shadow:
+    0 5px 16px #5229231a,
+    0 1px 2px #54252112;
+}
+.focus .gallery {
+  display: block;
+  width: min(100%, 390px);
+  padding: 0;
+}
+.focus .tile {
+  width: 100%;
+}
+.focus .tile:not(.active),
+.focus .caption,
+.pager {
+  display: none;
+}
+.focus .pager {
+  display: flex;
+  justify-content: space-between;
+  max-width: 390px;
+  padding: 8px 8px 13px;
+}
+.pager button {
+  min-height: 42px;
+  padding: 0 5px;
+  font-size: 13px;
+}
+.pager i {
+  width: 6px;
+  height: 12px;
+}
+#position {
+  font-weight: 500;
+  color: #85594e;
+}
+@media (min-width: 1080px) {
+  body:not(.focus) .gallery {
+    zoom: min(1, tan(atan2(100vw, 1712px)));
+  }
+}
+@media (min-width: 760px) and (max-width: 1079px) {
+  .gallery {
+    grid-template-columns: repeat(2, 390px);
+  }
+  body:not(.focus) .gallery {
+    zoom: min(1, tan(atan2(100vw, 856px)));
+  }
+}
+@media (max-width: 759px) {
+  .reviewbar {
+    padding: 12px 16px;
+    gap: 9px;
+  }
+  .reviewbar h1 {
+    font-size: 14px;
+    padding-left: 9px;
+  }
+  .reviewbar small {
+    display: none;
+  }
+  .reviewbar nav a {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .reviewbar .brand {
+    font-size: 20px;
+    gap: 5px;
+  }
+  .reviewbar .brand i {
+    width: 20px;
+    height: 20px;
+  }
+  .gallery {
+    grid-template-columns: minmax(0, 390px);
+    gap: 23px;
+  }
+  .tile {
+    width: 100%;
+  }
+  .caption {
+    padding: 6px 15px 10px;
+  }
+}
+@media (max-width: 485px) {
+  .reviewbar h1 {
+    display: none;
+  }
+  .reviewbar {
+    padding-inline: 12px;
+  }
+  .reviewbar nav a {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .j-screen {
+    border-radius: 0;
+    min-height: max(820px, 100svh - 60px);
+  }
+  .focus .gallery {
+    width: 100%;
+    max-width: 438px;
+  }
+  .gallery {
+    grid-template-columns: minmax(0, 438px);
+  }
+}
+dialog {
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(120deg, #fffdf7, #fcf2e2);
+  width: min(350px, 92vw);
+  max-height: 88dvh;
+  color: var(--ink);
+  padding: 29px 24px 23px;
+  box-shadow: 0 12px 38px #26090940;
+  font: 14px/1.8 var(--body);
+}
+dialog::backdrop {
+  background: #2d0a18a6;
+}
+.dismiss {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 40px;
+  height: 40px;
+}
+dialog h2 {
+  margin: 0 12px 16px;
+  text-align: center;
+  color: var(--wine);
+  font: 20px/1.5 var(--display);
+}
+dialog p + p {
+  margin-top: 12px;
+}
+dialog input:not([type='checkbox']),
+dialog textarea,
+dialog select {
+  display: block;
+  min-height: 45px;
+  border: 1px solid #d9bfa0;
+  border-radius: 7px;
+  background: #fffbf5;
+  padding: 8px 12px;
+  width: 100%;
+  margin-top: 8px;
+  font-size: 16px;
+}
+dialog label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 38px;
+}
+dialog input[type='checkbox'] {
+  accent-color: var(--wine);
+  width: 16px;
+  height: 16px;
+}
+dialog .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin: 10px 0;
+}
+dialog .option {
+  font-size: 14px;
+  min-height: 41px;
+  border: 1px solid #d2b794;
+  border-radius: 7px;
+  padding: 4px 11px;
+  background: #fffaf1;
+}
+dialog .option[aria-pressed='true'] {
+  border-color: var(--wine);
+  background: #f8e6e0;
+  color: var(--wine);
+}
+#accept {
+  margin-top: 19px;
+  border-radius: 9px;
+  min-height: 46px;
+  width: 100%;
+  color: var(--ivory);
+  background: var(--wine);
+  font-weight: 500;
+}
+#feedback {
+  position: fixed;
+  inset: auto 12px 58px;
+  margin: auto;
+  width: fit-content;
+  padding: 11px 18px;
+  border-radius: 8px;
+  background: #401622f5;
+  color: var(--ivory);
+  font-size: 14px;
+  box-shadow: 0 4px 15px #2b041035;
+  z-index: 10;
+}
+@media print {
+  @page {
+    size: 390px 844px;
+    margin: 0;
+  }
+  .reviewbar,
+  .caption,
+  .pager,
+  .focus .pager,
+  dialog,
+  #feedback {
+    display: none !important;
+  }
+  .gallery {
+    display: block;
+    zoom: 1 !important;
+    padding: 0;
+  }
+  .tile {
+    break-after: page;
+    width: 390px;
+  }
+  .j-screen {
+    border-radius: 0;
+    box-shadow: none;
+    print-color-adjust: exact;
+  }
+}
+
+.memory.personal {
+  min-height: 500px;
+  justify-content: center;
+  padding-block: 58px;
+}
+.memory.personal h3 {
+  margin-top: 30px;
+}
+@media print {
+  .printing-ticket .tile:not(#sealed),
+  .printing-ticket .keepsake > *:not(#ticket) {
+    display: none !important;
+  }
+  .printing-ticket #sealed {
+    display: block !important;
+  }
+  .printing-ticket .keepsake {
+    justify-content: center;
+  }
+  .printing-ticket .keepsake::before {
+    content: 'HOPE    /    纪念票设计预览';
+    margin-bottom: 26px;
+    letter-spacing: 2px;
+  }
+  .printing-ticket .keepsake::after {
+    content: '示例码仅供预览';
+    position: static;
+    opacity: 1;
+    margin-top: 22px;
+    background: none;
+    mix-blend-mode: normal;
+  }
+}
