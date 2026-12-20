@@ -349,7 +349,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
 
 def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
-    from .reporting import ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
+    from .reporting import ORDER_CONFIRMED_CASH, ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
 
     asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
@@ -367,7 +367,9 @@ def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, 
             WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]
         scans = int(conn.execute("""SELECT COUNT(*) AS c FROM promo_entitlements
             WHERE buyer_openid<>distributor_openid AND created_at<=%s""", (asof,)).fetchone()["c"])
-        paid = int(conn.execute("SELECT COUNT(*) AS c FROM orders WHERE pay_status IN ('PAID', 'REFUNDED')").fetchone()["c"])
+        paid = int(conn.execute(f"""SELECT COUNT(*) AS c FROM orders o
+            WHERE {ORDER_CONFIRMED_CASH} AND o.paid_at<=%s
+            AND COALESCE(o.first_confirmed_at,o.paid_at)<=%s""", (asof,asof)).fetchone()["c"])
         usage = project_usage_for_connection(conn, asof) or {}
         split_backlog = int(
             conn.execute("SELECT COUNT(*) AS c FROM profit_sharing_intents WHERE status IN ('PENDING', 'PROCESSING')").fetchone()["c"]

@@ -91,7 +91,8 @@ def _order_base(paid_verified_sql: str) -> str:
     WHERE o.created_at <= %(asof)s
 """
 
-ORDER_BASE = _order_base(f"(o.channel_payment_verified OR {ORDER_FULFILLMENT_VERIFIED})")
+ORDER_CONFIRMED_CASH = f"(o.channel_payment_verified OR {ORDER_FULFILLMENT_VERIFIED})"
+ORDER_BASE = _order_base(ORDER_CONFIRMED_CASH)
 ORDER_VENDOR_BASE = _order_base(f"({ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY})")
 
 

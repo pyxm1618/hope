@@ -109,7 +109,9 @@ def test_closed_payment_fact_is_independent_of_successor_entitlement():
         with pg.transaction("api") as conn:
             conn.execute("""UPDATE orders SET pay_status='ANOMALY_REVIEW',
                 anomaly_reason='REFUND_STATE_CONFLICT' WHERE out_trade_no=%s""", (next_order["out_trade_no"],))
-        assert get_funnel_metrics(pg,clock)["funnel"]["qualified_scan_paid_orders"] == 1
+        after_review = get_funnel_metrics(pg,clock)["funnel"]
+        assert after_review["qualified_scan_paid_orders"] == 1
+        assert after_review["paid_orders"] == 3  # fulfilled, self-purchase, and verified quarantined cash
         assert read_report(pg,clock,q,"codes")["items"][0]["paid_count"] == 1
 
 
