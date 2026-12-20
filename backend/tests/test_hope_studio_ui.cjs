@@ -12,7 +12,7 @@ test('wish studio isolates late operations across navigation by seat', async () 
     replaceChildren(...items){this.children = items}});
   const get = id => { if (!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); };
   const nav = {...node(), getAttribute: () => 'home'};
-  const document = {getElementById:get, createElement:node, querySelectorAll:s => s === '[data-nav]' ? [nav] : []};
+  const document = {getElementById:get, createElement:node, addEventListener(){}, querySelectorAll:s => s === '[data-nav]' ? [nav] : []};
   const reply = (data, status=200) => ({ok:status===200,status,json:async()=>data});
   const items = [11,22].map(id => ({my_seat_id:id,experience_id:id,my_wish_status:'EDITING',unlock_date:'2027-12-24'}));
   const draft = (id) => ({status:'EDITING',draft_version:id,current_wish:'wish-'+id,unlock_date:'2027-12-24',shared_targets:[]});

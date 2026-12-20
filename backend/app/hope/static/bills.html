@@ -13,11 +13,11 @@
   <section id="desk" hidden>
     <p>仅核对和记录差异。不会修改支付、退款或分账事实，也不会请求资金操作。</p>
     <label>北京时间账日 <input id="day" type="date"></label>
-    <label>账单类型 <select id="kind"><option value="TRANSACTION">微信交易账单（ALL）</option><option value="SPLIT">已人工复核分账表 v1</option></select></label>
+    <label>账单类型 <select id="kind"><option value="TRANSACTION">微信交易账单（ALL）</option><option value="SPLIT">分账账单（官方／人工复核版）</option></select></label>
     <button id="load" type="button">查看账单状态</button>
     <button id="check" type="button">重新核对原单</button>
     <h2>人工导入</h2>
-    <p>交易仅支持官方普通商户 ALL 未压缩 UTF-8 CSV（含原表头和汇总）。分账仅支持人工复核的标准表 v1，不能直接上传微信原始分账文件。缺账显示“待取账”。</p>
+    <p>交易仅支持官方普通商户 ALL 未压缩 UTF-8 CSV（含原表头和汇总）。分账支持核验过的普通商户官方 CSV 或人工标准表 v1。分账文件不能单独证明收款。缺账显示“待取账”。</p>
     <label>选择文件（至多 2 MiB） <input id="file" type="file" accept=".csv,text/csv,text/plain"></label>
     <button id="preview" type="button">预览</button>
     <pre id="preview-data"></pre>
@@ -25,7 +25,9 @@
     <button id="send" type="button" disabled>确认导入</button>
     <p id="message" role="status"></p>
     <h2>本地预警</h2>
-    <p>按已执行的本地每日扫描展示，不代表微信账单或实款结果。</p>
+    <p>仅显示本地观察，不对微信发款或查单。「信号消失」不代表已对账。</p>
+    <label><input id="show-cleared" type="checkbox">显示已消失信号</label>
+    <p id="watch-time" role="status"></p>
     <ul id="local-alert-list"></ul>
     <button id="local-next" type="button" hidden>更多预警</button>
     <h2>差异清单</h2>

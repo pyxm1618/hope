@@ -26,8 +26,8 @@
     if (!el) return;
     dispose(el);
     const prefix='/api/hope/'+(vendor?'vendor':'admin')+'/reports/';
-    let generation=0, stopped=false, running=false, cursor=null, lastOk=null, retry=10000, timer;
-    states.set(el,()=>{stopped=true;generation++;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);});
+    let generation=0, stopped=false, cursor=null, lastOk=null, snapshot=null, frozenView=null;
+    states.set(el,()=>{stopped=true;generation++;});
     const details=node('details');details.append(node('summary','期间经营与资金流水'));
     const form=node('form'); details.append(form);
     function field(label,name,type='text',choices) {
@@ -49,7 +49,7 @@
     field('仅待核日期（流水）','undated','checkbox').value='true';
     field(vendor?'工单关联编号':'完整原单号或外部编号','search');
     const refresh=node('button','查询');refresh.type='submit';form.append(refresh);
-    const exportBtn=node('button','下载本筛选的 CSV');exportBtn.type='button';form.append(exportBtn);
+    const exportBtn=node('button','下载本筛选的 CSV');exportBtn.type='button';exportBtn.disabled=true;form.append(exportBtn);
     const next=node('button','下一页');next.type='button';next.disabled=true;form.append(next);
     const status=node('p');status.setAttribute('role','status');details.append(status);
     const summary=node('pre');details.append(summary);
@@ -60,26 +60,23 @@
       if(view.value!=='funds'){p.delete('event');p.delete('undated');}
       return p;
     }
-    function schedule() {
-      clearTimeout(timer);
-      if(!stopped && details.open && !document.hidden) timer=setTimeout(()=>load(false,true),retry);
-    }
-    async function load(page=false, auto=false) {
+    async function load(page=false) {
       if (!el.isConnected) {dispose(el);return;}
-      if (stopped || (running && auto)) {schedule();return;}
-      running=true;
+      if (stopped || (page && !cursor)) return;
       const token=++generation;
-      if(!page && !auto) snapshotQuery=params();
-      const p=new URLSearchParams(snapshotQuery);
-      if(page && cursor) p.set('cursor',cursor);
+      const requestedView=page?frozenView:view.value;
+      const requestedQuery=page?snapshotQuery:params();
+      const p=new URLSearchParams(requestedQuery);
+      if(page) p.set('cursor',cursor);
       try {
-        const response=await request(prefix+view.value+'?'+p);
+        const response=await request(prefix+requestedView+'?'+p);
         const result=await response.json();
         if(!response.ok) throw new Error(typeof result.detail==='string'?result.detail:'暂时无法查询');
         if(stopped || generation!==token) return;
         cursor=result.next_cursor;next.disabled=!cursor;
+        snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;exportBtn.disabled=!snapshot;
         lastOk=times.format(new Date(result.as_of));
-        status.textContent='上次更新：'+lastOk+'（北京时间）'+(result.items.length?'':'，无匹配数据');
+        status.textContent='快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
         summary.textContent=JSON.stringify(result.summary,null,2);
         const thead=node('thead'), head=node('tr'), tbody=node('tbody');
         const cols=Object.keys(result.items[0]||{}).filter(k=>heading[k]);
@@ -95,29 +92,27 @@
           }
           tbody.append(r);
         }
-        dataTable.replaceChildren(thead,tbody); retry=10000;
+        dataTable.replaceChildren(thead,tbody);
       } catch(err) {
-        if(!stopped && generation===token){status.textContent=(lastOk?'查询失败，保留上次数据 '+lastOk+'：':'查询失败：')+err.message; retry=Math.min(retry*2,120000);}
-      } finally {
-        if(generation===token){running=false;schedule();}
+        if(!stopped && generation===token) status.textContent=(lastOk?'查询失败，保留上次快照 '+lastOk+'：':'查询失败：')+err.message;
       }
     }
-    function visibility(){ clearTimeout(timer);if(!document.hidden && details.open && el.isConnected) load(false,true); }
-    document.addEventListener('visibilitychange',visibility);
-    details.ontoggle=()=>{if(details.open) load();else clearTimeout(timer);};
+    details.ontoggle=()=>{if(details.open && !snapshot) load();};
     form.onsubmit=e=>{e.preventDefault();load();};
     next.onclick=()=>load(true);
     exportBtn.onclick=async()=>{
+      if(!snapshot || !frozenView) return;
+      const dataQuery=new URLSearchParams(snapshotQuery);dataQuery.set('snapshot',snapshot);
       const epoch=generation;exportBtn.disabled=true;
       try {
-        const response=await request(prefix+view.value+'/export?'+params());
+        const response=await request(prefix+frozenView+'/export?'+dataQuery);
         if(!response.ok) throw new Error((await response.json()).detail||'导出失败');
         const blob=await response.blob();
         if(stopped || epoch!==generation || !el.isConnected) return;
         const url=URL.createObjectURL(blob), a=node('a');a.href=url;a.download='hope_report.csv';
         document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
       } catch(err) {if(!stopped) status.textContent=err.message;}
-      finally {exportBtn.disabled=false;}
+      finally {if(epoch===generation) exportBtn.disabled=!snapshot;}
     };
   }
   function adminSession(signedIn) {

@@ -44,6 +44,7 @@ def test_full_hope_v1_http_e2e_lifecycle():
 
         with (
             TestClient(app, base_url=cfg.public_base_url) as admin_c,
+            TestClient(app, base_url=cfg.public_base_url) as other_admin,
             TestClient(app, base_url=cfg.public_base_url) as vendor_c,
             TestClient(app, base_url=cfg.public_base_url) as xiaolin_c,
             TestClient(app, base_url=cfg.public_base_url) as aning_c,
@@ -363,13 +364,38 @@ def test_full_hope_v1_http_e2e_lifecycle():
                 reporting.PAGE_SIZE=1
                 first=admin_c.get(report_url+"codes"+dates,headers=admin_h).json()
                 next_args={"start":"2026-12-24","end":"2026-12-25","cursor":first["next_cursor"]}
+                # Freeze status rows and money facts before mutation, then use the same snapshots for pagination/export.
+                old_orders=rep.json()
+                old_funds=admin_c.get(report_url+"funds"+pay_dates,headers=admin_h).json()
+                with app.state.hope_pg.transaction("api") as conn:
+                    conn.execute("UPDATE promo_codes SET label='REPAINTED_AFTER_SNAPSHOT'")
+                    conn.execute("""INSERT INTO refunds(out_refund_no,wx_refund_id,order_id,
+                       requested_fen,actual_refund_fen,status,requested_at,succeeded_at,
+                       created_at,updated_at,channel_event_at,attribution_verified_at)
+                       VALUES ('rf-later','wx-rf-later',%s,100,100,'SUCCESS',%s,%s,%s,%s,%s,%s)""",
+                       (oid,ref_time,ref_time,ref_time,ref_time,ref_time,ref_time))
+                funds_csv=admin_c.get(report_url+"funds/export"+pay_dates+"&snapshot="+old_funds["snapshot"],headers=admin_h)
+                assert funds_csv.status_code == 200 and ",1000," in funds_csv.text and "rf-later" not in funds_csv.text
+                old_again=admin_c.get(report_url+"orders"+dates+"&snapshot="+old_orders["snapshot"],headers=admin_h).json()
+                new_orders=admin_c.get(report_url+"orders"+dates,headers=admin_h).json()
+                assert old_again["summary"]["refund_fen"]==1000 and new_orders["summary"]["refund_fen"]==1100
+                assert vendor_c.get(vendor_url+dates+"&snapshot="+old_orders["snapshot"]).status_code==404
+                assert other_admin.post("/api/hope/admin/login",json={"password":cfg.admin_password},headers={"Origin":cfg.public_base_url}).status_code==200
+                assert other_admin.get(report_url+"orders"+dates+"&snapshot="+old_orders["snapshot"]).status_code==404
                 last=admin_c.get(report_url+"codes",params=next_args,headers=admin_h).json()
                 assert len(first["items"])==len(last["items"])==1
                 assert first["items"][0]["row_id"] != last["items"][0]["row_id"]
+                assert last["items"][0]["label"] != "REPAINTED_AFTER_SNAPSHOT"
+                assert last["summary"] == first["summary"]
+                old_codes_csv=admin_c.get(report_url+"codes/export"+dates+"&snapshot="+first["snapshot"],headers=admin_h)
+                assert old_codes_csv.status_code==200 and "REPAINTED_AFTER_SNAPSHOT" not in old_codes_csv.text
+
                 assert admin_c.get(report_url+"codes",params={**next_args,"batch":"different"},headers=admin_h).status_code==422
                 assert reporting._csv_value(" =1+1") == "' =1+1"
             finally:
                 reporting.PAGE_SIZE=original
+            clock.advance(minutes=4)
+            assert admin_c.get(report_url+"orders"+dates+"&snapshot="+old_orders["snapshot"],headers=admin_h).status_code==404
             met = admin_c.get("/api/hope/admin/metrics", headers=admin_h).json()
             assert met["funnel"]["buyer_sealed"] == 1
             assert met["funnel"]["companion_sealed"] == 1

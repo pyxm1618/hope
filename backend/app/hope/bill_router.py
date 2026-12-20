@@ -11,12 +11,17 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .auth import SECURITY_HEADERS
-from .bill_jobs import list_local_alerts
+from .bill_jobs import list_local_alerts, save_alert_review
 from .bill_reconcile import MAX_BYTES, apply_bill, bill_status, disposition, recheck_bill
 
 STATIC = Path(__file__).resolve().parent / "static"
 BILL_PREFIX = "/api/hope/admin/bills"
 Kind = Literal["TRANSACTION", "SPLIT"]
+
+
+class AlertReview(BaseModel):
+    assigned_to: str = Field(min_length=1,max_length=64)
+    next_step: str = Field(min_length=1,max_length=300)
 
 
 class DifferenceAction(BaseModel):
@@ -44,9 +49,17 @@ def create_bill_router(pg: Any, cfg: Any, clock: Any, require_admin: Callable[..
         return response(bill_status(pg, cfg, clock, kind, day, after=after))
 
     @router.get(BILL_PREFIX + "/alerts")
-    def alerts(after: int = Query(0, ge=0, le=2**63-1),
+    def alerts(after: int = Query(0, ge=0, le=2**63-1), include_cleared: bool = False,
                _: Any = Depends(require_admin)) -> JSONResponse:
-        return response(list_local_alerts(pg, cfg, after=after))
+        return response(list_local_alerts(pg, cfg, after=after, include_cleared=include_cleared))
+
+    @router.post(BILL_PREFIX + "/alerts/{alert_id}/review")
+    def review_alert(alert_id: int, req: AlertReview, admin: Any = Depends(require_admin)) -> JSONResponse:
+        if not 0 < alert_id < 2**63 or not req.assigned_to.strip() or not req.next_step.strip():
+            raise HTTPException(422,"请填写负责人和处理步骤")
+        return response(save_alert_review(pg,cfg,clock,alert_id,operator=str(admin.get("sub","admin")),
+                                        assigned_to=req.assigned_to.strip(),next_step=req.next_step.strip()))
+
 
     @router.post(BILL_PREFIX + "/preview")
     @router.post(BILL_PREFIX + "/import")

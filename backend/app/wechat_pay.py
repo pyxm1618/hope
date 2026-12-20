@@ -135,6 +135,13 @@ class WeChatPayGateway:
         except Exception as exc:
             raise WeChatPayError(f"初始化微信支付客户端失败: {exc}", status_code=500) from exc
 
+    def official_bill_reader(self):
+        from .wechat_bill_download import OfficialBillError, WeChatOfficialBills
+
+        if self.settings.mock_mode or self._client is None:
+            raise OfficialBillError("LIVE_BILLS_DISABLED_IN_MOCK")
+        return WeChatOfficialBills(self._client._core, self.settings.wxpay_public_key_id)
+
     @staticmethod
     def _parse_response(code: int, message: str | bytes | None) -> PayResult:
         if isinstance(message, bytes):

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.hope.auth import resolve_or_create_user
-from app.hope.bill_jobs import FixtureTransactionBills, list_local_alerts, run_local_daily_check, run_mock_transaction_pull
+from app.hope.bill_jobs import FixtureTransactionBills, list_local_alerts, run_local_daily_check, run_mock_transaction_pull, run_operational_alert_scan
 from app.hope.bill_reconcile import apply_bill, bill_status
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.orders import create_order
@@ -90,3 +90,61 @@ def test_daily_check_refreshes_import_and_local_financial_alerts_without_editing
             assert list_local_alerts(pg, cfg)["alerts"] == []
             with pg.transaction() as conn:
                 assert conn.execute("SELECT present FROM hope_financial_watch").fetchone() == {"present": False}
+
+
+def test_operational_alerts_scan_deadline_reopen_and_permission():
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        clock = Clock(PAID)
+        app = create_hope_app(cfg,clock=clock)
+        pg = app.state.hope_pg
+        with TestClient(app,base_url=cfg.public_base_url) as client:
+            with pg.transaction() as conn:
+                buyer=resolve_or_create_user(conn,cfg,openid="watch-review-buyer",now=PAID)
+            o=create_order(pg,app.state.hope_pay_gw,cfg,clock,buyer_user_id=buyer["id"],
+                           buyer_openid=buyer["openid"],seat_count=2,unlock_date_str="2027-12-24",
+                           checkout_intent="watch-review-intent",agreed_after_sales=True,entry_source="ORGANIC")
+            ref=o["out_trade_no"]
+            with pg.transaction() as conn:
+                row=conn.execute("SELECT id FROM orders WHERE out_trade_no=%s",(ref,)).fetchone()
+                conn.execute("""INSERT INTO profit_sharing_intents(order_id,out_trade_no,transaction_id,out_order_no,
+                    receiver_openid,amount_fen,eligible_at,created_at,updated_at)
+                    VALUES(%s,%s,'tx-alert','split-alert','mock-receiver',300,%s,%s,%s)""",(row["id"],ref,PAID,PAID,PAID))
+            assert run_operational_alert_scan(pg,cfg,clock)["observed"]==0
+            clock.advance(seconds=169)
+            assert run_operational_alert_scan(pg,cfg,clock)["observed"]==0
+            clock.advance(seconds=11)
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                runs=list(executor.map(lambda _:run_operational_alert_scan(pg,cfg,clock),[0,1]))
+            assert {r["status"] for r in runs}=={"CHECKED","NOT_DUE"}
+            observed=list_local_alerts(pg,cfg)["alerts"][0]
+            assert observed["first_seen_at"]==PAID+timedelta(minutes=3)
+            assert observed["signal"]=="SPLIT_STALE" and observed["occurrences"]==1
+            action=PREFIX+"/alerts/"+str(observed["id"])+"/review"
+            form={"assigned_to":"ops-1","next_step":"核对微信原分账单"}
+            assert client.post(action,json=form).status_code==401
+            sec=_operator(client,cfg)
+            assert client.post(action,headers=sec,json=form).status_code==200
+            assert list_local_alerts(pg,cfg)["alerts"][0]["assigned_to"]=="ops-1"
+            with pg.transaction() as conn:
+                assert conn.execute("SELECT status FROM profit_sharing_intents").fetchone()=={"status":"PENDING"}
+                assert conn.execute("SELECT pay_status FROM orders").fetchone()=={"pay_status":"UNPAID"}
+                conn.execute("UPDATE profit_sharing_intents SET status='SUCCESS',receiver_success_at=%s,wx_detail_id='detail-late'",(clock.now_utc(),))
+            clock.advance(seconds=11)
+            assert run_operational_alert_scan(pg,cfg,clock)["observed"]==0
+            assert list_local_alerts(pg,cfg)["alerts"]==[]
+            old=list_local_alerts(pg,cfg,include_cleared=True)["alerts"][0]
+            assert old["id"]==observed["id"] and old["resolved_at"] is not None
+            with pg.transaction() as conn:
+                # A separately observed late anomaly, then a recurrence of the time-based condition.
+                conn.execute("UPDATE profit_sharing_intents SET status='MANUAL_REVIEW'")
+            clock.advance(seconds=11)
+            assert run_operational_alert_scan(pg,cfg,clock)["observed"]==1
+            assert [r["signal"] for r in list_local_alerts(pg,cfg)["alerts"]]==["SPLIT_REVIEW"]
+            with pg.transaction() as conn:
+                conn.execute("UPDATE profit_sharing_intents SET status='PROCESSING'")
+            clock.advance(seconds=11)
+            assert run_operational_alert_scan(pg,cfg,clock)["observed"]==1
+            reopened=list_local_alerts(pg,cfg)["alerts"][0]
+            assert reopened["id"]==observed["id"] and reopened["occurrences"]==2
+            assert reopened["assigned_to"]=="ops-1" and reopened["reviewed_at"] is None and reopened["resolved_at"] is None

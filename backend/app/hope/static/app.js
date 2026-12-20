@@ -2,6 +2,8 @@
 (() => {
   const $ = id => document.getElementById(id);
   let session = null;
+  let vendorLive = null;
+  let vendorPage = null;
   let quote = null;
   let selectedSeats = 2;
   let activeSeatId = null;
@@ -74,7 +76,7 @@
       .forEach(id => { $(id).disabled = true; });
   }
 
-  async function api(path, method = 'GET', body = undefined) {
+  async function api(path, method = 'GET', body = undefined, signal = undefined) {
     const headers = {};
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -86,6 +88,7 @@
       method,
       credentials: 'same-origin',
       cache: 'no-store',
+      signal,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -98,7 +101,16 @@
     return data;
   }
 
+  function clearVendor() {
+    vendorLive?.stop();
+    vendorLive = null;
+    if (vendorPage) window.HopeReports?.clear();
+    vendorPage = null;
+    $('vendor-body')?.replaceChildren();
+  }
+
   function showView(name) {
+    if (name !== 'vendor' && vendorPage) clearVendor();
     if (name !== 'studio') clearPrivateStudioDom();
     document.querySelectorAll('.view').forEach(v => { v.hidden = true; });
     const target = $('view-' + name);
@@ -1018,11 +1030,13 @@
     showView('vendor');
     const box = $('vendor-body');
     if (activateToken) {
+      clearVendor();
       box.innerHTML = `<input id="v-name" placeholder="摊主称呼" />
         <input id="v-real" placeholder="实名姓名（用于分账核验）" />
         <input id="v-phone" placeholder="联系手机号" />
         <button id="v-act" class="btn primary full">绑定摊主码，提交运营核验</button>`;
-      $('v-act').onclick = async () => {
+      const activationButton=$('v-act');
+      activationButton.onclick = async () => {
         try {
           await api('/api/hope/vendor/activate', 'POST', {
             activation_token: activateToken,
@@ -1030,22 +1044,65 @@
             real_name: $('v-real').value,
             phone: $('v-phone').value,
           });
+          if ($('view-vendor').hidden || $('v-act')!==activationButton) return;
           toast('摊主码已绑定；运营完成身份核验后可推广收款。');
           loadVendor();
         } catch (e) { toast(e.message); }
       };
       return;
     }
-    const d = await api('/api/hope/vendor/dashboard?offset='+offset);
-    box.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(d.summary.pending_verify_count)}</p>`
-      + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong> · <a href="/h5/cases?role=vendor&amp;ref=${encodeURIComponent(o.case_ref)}">反馈或查看工单</a></div>`).join('');
-    const nav = (title, next) => {const b=document.createElement('button');b.textContent=title;b.onclick=()=>loadVendor('',next).catch(e=>toast(e.message));box.append(b);};
-    if(offset>0) nav('上一页', Math.max(0,offset-50));
-    if(d.next_offset!==null) nav('下一页',d.next_offset);
-    const period = document.createElement('div'); box.append(period);
-    window.HopeReports?.mount(period, true, path => fetch(path,{cache:'no-store',credentials:'same-origin'}));
-
+    const owner=session?.user_id;
+    if (!vendorPage || vendorPage.owner!==owner) {
+      clearVendor();
+      const status=document.createElement('p'), live=document.createElement('div'), period=document.createElement('div');
+      status.setAttribute('role','status');
+      status.textContent='正在获取佣金状态';
+      box.replaceChildren(status,live,period);
+      vendorPage={owner,status,live,period,lastOk:null};
+    }
+    vendorLive?.stop();
+    const page=vendorPage;
+    vendorLive=window.HopeVendorLive.create({
+      read: signal=>api('/api/hope/vendor/dashboard?offset='+offset,'GET',undefined,signal),
+      result: d=>{
+        if (vendorPage!==page) return;
+        if (d.viewer_user_id!==owner || session?.user_id!==owner) {
+          clearVendor();
+          box.textContent='账号已更换，已清除旧数据；请从微信重新进入。';
+          return;
+        }
+        const when=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'});
+        page.lastOk=when.format(new Date(d.observed_at));
+        page.status.textContent='状态更新：'+page.lastOk+'（北京时间）';
+        page.live.innerHTML = `<p>摊主：<strong>${esc(d.vendor_name)}</strong> · 已到账：${esc(fenToYuan(d.summary.settled_commission_fen))} · 处理中：${esc(fenToYuan(d.summary.processing_commission_fen))} · 待核实：${esc(d.summary.pending_verify_count)}</p>`
+          + d.orders.map(o => `<div class="subcard small">${esc(o.order_ref)} · ${esc(o.seat_count)}人单 · 佣金 ${esc(fenToYuan(o.commission_fen))} · <strong>${esc(o.payout_status)}</strong> · <a href="/h5/cases?role=vendor&amp;ref=${encodeURIComponent(o.case_ref)}">反馈或查看工单</a></div>`).join('');
+        const nav = (title, next) => {const b=document.createElement('button');b.textContent=title;b.onclick=()=>loadVendor('',next).catch(e=>toast(e.message));page.live.append(b);};
+        if(offset>0) nav('上一页', Math.max(0,offset-50));
+        if(d.next_offset!==null) nav('下一页',d.next_offset);
+        if (!page.period.childElementCount) window.HopeReports?.mount(page.period,true,
+          path => fetch(path,{cache:'no-store',credentials:'same-origin'}));
+      },
+      error: err=>{
+        if (vendorPage!==page) return;
+        if ([401,403,404].includes(err.status)) {
+          clearVendor();
+          box.textContent='摊主身份已失效，已清除旧数据；请从微信重新进入。';
+          return;
+        }
+        page.status.textContent=page.lastOk
+          ? '刷新失败；保留上次成功数据 '+page.lastOk+'（北京时间，可能已过期）。'
+          : '暂时无法获取佣金状态，稍后重试。';
+      },
+    });
+    vendorLive.start(!document.hidden);
   }
+
+  document.addEventListener('visibilitychange', () => {
+    vendorLive?.setVisible(!document.hidden && !$('view-vendor').hidden);
+  });
+  window.addEventListener('pagehide', () => {
+    if(vendorPage) clearVendor();
+  });
 
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 

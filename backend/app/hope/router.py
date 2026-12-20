@@ -513,7 +513,7 @@ def create_hope_app(
 
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:
-        if filename not in {"styles.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js"}:
+        if filename not in {"styles.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js"}:
             raise HTTPException(404, "静态资源不存在")
         media = "text/css" if filename.endswith(".css") else "application/javascript"
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
@@ -1124,7 +1124,8 @@ def create_hope_app(
 
     @app.get("/api/hope/vendor/dashboard")
     def api_vendor_dashboard(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(get_vendor_dashboard(pg, vendor_openid=str(user["openid"]), offset=offset, limit=limit, clock=app_clock))
+        data = get_vendor_dashboard(pg, vendor_openid=str(user["openid"]), offset=offset, limit=limit, clock=app_clock)
+        return _json_no_store({**data, "viewer_user_id": int(user["uid"]), "observed_at": app_clock.now_utc().isoformat()})
 
     @app.post(ADMIN_API + "/login")
     async def api_admin_login(request: Request) -> JSONResponse:

@@ -30,7 +30,14 @@ APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.
 APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.1:8000 \
   DATABASE_URL=postgresql://localhost/hope_dev \
   python -m app.hope.worker
+
+# 另外运行本地告警扫描器（不构建微信支付客户端，也不查单或发款）
+APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.1:8000 \
+  DATABASE_URL=postgresql://localhost/hope_dev \
+  python -m app.hope.alerts_worker
 ```
+
+独立扫描器每 10 秒读取本地事实。启用前先应用数据库迁移；运营在 /h5/admin/bills 查看发现时间和处理记录。如果扫描器未运行或停摆，页面保留最后成功扫描时间，不宣称账务正常。正式部署时可由服务管理器单独监督扫描器，不应放到付款请求或分账任务里同步运行。
 
 已有 HOPE PostgreSQL 库须先按 [`Docs/upgrade-runbook.md`](Docs/upgrade-runbook.md) 停写、备份并执行 SQL 与全字段密文升级，再恢复服务。退款待核后台入口 `/h5/admin`，使用本实例管理员密码；凭证只保存在页面内存中，查单不会重复发款。
 

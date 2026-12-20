@@ -79,7 +79,7 @@ def _when(value: str, day: date) -> str:
     return stamp.replace(tzinfo=BJ_TZ).isoformat()
 
 
-def _read(raw: bytes, header: list[str], summary: list[str]) -> tuple[list[list[str]], list[str]]:
+def _read(raw: bytes, header: list[str], summary: list[str], *, workbook_integer: bool = False) -> tuple[list[list[str]], list[str]]:
     if not raw or len(raw) > MAX_BYTES:
         raise BillError("账单为空或超过大小上限")
     try:
@@ -99,7 +99,10 @@ def _read(raw: bytes, header: list[str], summary: list[str]) -> tuple[list[list[
         raise BillError("账单缺少完整汇总")
     rows = [[_field(cell) for cell in row] for row in lines[1:-2]]
     ending = [_field(cell) for cell in lines[-1]]
-    if not re.fullmatch(r"[0-9]{1,8}", ending[0]) or int(ending[0]) != len(rows):
+    count = ending[0]
+    if workbook_integer and re.fullmatch(r"[0-9]{1,8}\.0{1,2}", count):
+        count = count.split(".",1)[0]
+    if not re.fullmatch(r"[0-9]{1,8}", count) or int(count) != len(rows):
         raise BillError("账单详单数量与汇总不一致")
     return rows, ending[1:]
 
@@ -151,6 +154,13 @@ def parse_bill(raw: bytes, bill_kind: str, day: date, mchid: str, appid: str) ->
         }
         fmt = "wechat_transaction_all"
     elif bill_kind == "SPLIT":
+        from .bill_official_split import HEADER, parse_official_split
+        try:
+            header = next(csv.reader(io.StringIO(raw[:4096].decode("utf-8-sig", errors="replace"))), [])
+        except csv.Error:
+            header = []
+        if header == HEADER:
+            return parse_official_split(raw, day, mchid, appid)
         details, supplied = _read(raw, SPLIT_HEADER, SPLIT_SUMMARY)
         totals = {"split": 0, "split_return": 0}
         for record in details:
@@ -290,7 +300,7 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
     else:
         splits = conn.execute("""
             SELECT s.out_order_no, s.transaction_id, s.wx_order_id, s.wx_detail_id, s.receiver_type,
-                   s.receiver_openid, s.amount_fen, s.status, s.channel_event_at, o.out_trade_no, o.pay_status
+                   s.receiver_openid, s.amount_fen, s.status, s.channel_event_at, o.out_trade_no, o.pay_status, o.amount_fen AS order_amount_fen
             FROM profit_sharing_intents s JOIN orders o ON o.id=s.order_id
             WHERE o.payment_mchid=%s AND o.payment_appid=%s AND
                 (s.out_order_no=ANY(%s) OR s.wx_detail_id=ANY(%s) OR s.transaction_id=ANY(%s) OR
@@ -305,11 +315,16 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
             event, key = r["kind"], r["key"]
             local = by_out.get(r["out_order_no"]) or by_detail.get(key) or by_tx.get(r["transaction_id"])
             evidence = {"bill_amount_fen": r["amount_fen"]}
-            if event == "SPLIT_RETURN":
+            official = bool(r.get("official_billing"))
+            if event in {"SPLIT_RETURN", "SPLIT_UNFREEZE", "SPLIT_UNCONFIRMED"}:
+                # These rows are not receiver payouts. Recover separate facts from original channel queries.
+                if official:
+                    evidence["bill_event"] = r["bill_event"]
                 add(event, key, "INSUFFICIENT_EVIDENCE", **evidence, order_ref=local["out_trade_no"] if local else None)
                 continue
             if not local:
-                add(event, key, "EXTERNAL_ONLY", **evidence)
+                # The raw official sheet has no AppID; this could belong to another product.
+                add(event, key, "INSUFFICIENT_EVIDENCE" if official else "EXTERNAL_ONLY", **evidence)
                 continue
             seen.add(local["out_order_no"])
             evidence["order_ref"] = local["out_trade_no"]
@@ -317,8 +332,12 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
                 (local["wx_detail_id"] and local["wx_detail_id"] != key) or
                 (local["wx_order_id"] and local["wx_order_id"] != r["wx_order_id"])):
                 add(event, key, "IDENTIFIER_MISMATCH", **evidence)
-            if local["receiver_type"] != r["receiver_type"] or _receiver(local["receiver_openid"]) != r["receiver_digest"]:
+            if ((not official and local["receiver_type"] != r["receiver_type"])
+                or not local["receiver_openid"] or _receiver(local["receiver_openid"]) != r["receiver_digest"]):
                 add(event, key, "RECEIVER_MISMATCH", **evidence)
+            if official and local["order_amount_fen"] != r["bill_order_amount_fen"]:
+                add(event, key, "AMOUNT_MISMATCH", **evidence,
+                    bill_order_amount_fen=r["bill_order_amount_fen"], local_order_amount_fen=local["order_amount_fen"])
             if local["amount_fen"] != r["amount_fen"]:
                 field = "local_verified_fen" if local["status"] == "SUCCESS" else "local_expected_fen"
                 add(event, key, "AMOUNT_MISMATCH", **evidence, **{field: local["amount_fen"]})
@@ -397,7 +416,7 @@ def _persist_parsed_bill(conn: Any, kind: str, day: date, mchid: str, appid: str
     _checked(conn, new, appid, now)
     _audit(conn, now, actor, "BILL_IMPORTED", "BILL", new["id"],
            {"format": parsed.format, "rows": len(parsed.rows), "source": import_source},
-           actor_type="WORKER" if import_source == "MOCK_FIXTURE" else "ADMIN")
+           actor_type="ADMIN" if import_source == "OPERATOR_REVIEW" else "WORKER")
     return new, True
 
 
@@ -417,7 +436,7 @@ def apply_bill(pg: PgDatabase, cfg: Any, clock: Clock, kind: str, day: date, raw
         raise HTTPException(409, "账单文件内容已变化，请重新预览核对后确认")
     with pg.transaction("api") as conn:
         bill, created = _persist_parsed_bill(conn, kind, day, mchid, appid, parsed, clock.now_utc(), operator)
-        if not created and (bill["content_digest"] != parsed.content_digest or bill["import_source"] != "OPERATOR_REVIEW"):
+        if not created and (bill["content_digest"] != parsed.content_digest or bill["import_source"] == "MOCK_FIXTURE"):
             raise HTTPException(409, "该商户、账日及类型已有不同账单来源或内容；不会覆盖审核证据")
         return dict(summary, status="IMPORTED" if created else "ALREADY_IMPORTED", id=bill["id"])
 
@@ -438,14 +457,19 @@ def recheck_bill(pg: PgDatabase, cfg: Any, clock: Clock, kind: str, day: date, *
 
 def bill_status(pg: PgDatabase, cfg: Any, clock: Clock, kind: str, day: date, *,
                 after: int = 0) -> dict[str, Any]:
-    mchid, _ = _scope(cfg, clock, day)
+    mchid, appid = _scope(cfg, clock, day)
     with pg.transaction("api") as conn:
         bill = conn.execute("""
             SELECT id,format,row_count,imported_at,checked_at,file_digest,import_source FROM hope_bill_imports
             WHERE mchid=%s AND bill_day=%s AND bill_kind=%s FOR SHARE
             """, (mchid, day, kind)).fetchone()
         if not bill:
-            return {"status": "WAITING_BILL", "label": "待取账", "differences": [], "next_after": None}
+            fetch = conn.execute("""
+                SELECT status,attempts,last_attempt_at FROM hope_wechat_bill_fetch
+                WHERE mchid=%s AND appid=%s AND bill_day=%s AND bill_kind=%s
+                """, (mchid, appid, day, kind)).fetchone()
+            return {"status": "WAITING_BILL", "label": "待取账", "differences": [], "next_after": None,
+                    "official_fetch": fetch}
         counts = conn.execute("""
             SELECT count(*) FILTER (WHERE present) AS present,
                    count(*) FILTER (WHERE present AND status<>'RESOLVED') AS unresolved

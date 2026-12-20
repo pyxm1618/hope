@@ -5,7 +5,7 @@ const path = "/api/hope/admin/bills";
 let csrf = "";
 let preview = null;
 let after = 0;
-let alertAfter = 0;
+let alertAfter = 0, alertEpoch = 0;
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
 const reasons = {EXTERNAL_ONLY:"微信独有", LOCAL_ONLY:"本地独有", IDENTIFIER_MISMATCH:"单号不符",
                  AMOUNT_MISMATCH:"金额不符", RECEIVER_MISMATCH:"接收方不符",
@@ -45,7 +45,13 @@ async function render(cursor = 0) {
   query.set("after", cursor);
   const data = await api(path + "?" + query);
   if (query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
-  get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${data.bill.checked_at} · ${data.bill.row_count} 笔 · ${data.bill.import_source === "MOCK_FIXTURE" ? "模拟样本，不是实际账单" : "运营复核导入"}` : "");
+  get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${data.bill.checked_at} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
+  if (data.official_fetch) {
+    const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
+                    FETCH_ERROR:"请求失败，检查配置", INTEGRITY_FAILED:"签名或文件摘要不一致",
+                    FORMAT_REVIEW:"文件格式待核", SOURCE_CONFLICT:"已有不同证据"};
+    get("bill-state").textContent += " · 官方取账：" + (phases[data.official_fetch.status] || "等待核实");
+  }
   const list = get("differences");
   list.replaceChildren();
   for (const row of data.differences) {
@@ -84,14 +90,35 @@ async function render(cursor = 0) {
 }
 
 async function localAlerts(cursor = 0) {
-  const data = await api(path + "/alerts?after=" + cursor);
+  const current = ++alertEpoch;
+  const data = await api(path + "/alerts?after=" + cursor + "&include_cleared=" + get("show-cleared").checked);
+  if(current !== alertEpoch) return;
   const list = get("local-alert-list");
   if (cursor === 0) list.replaceChildren();
-  const labels = {PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时或异常", REFUND_REVIEW:"退款待核"};
+  get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + data.last_scan_at : "没有本地扫描记录";
+  const labels = {PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
+    SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
+    DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
   for (const item of data.alerts) {
     const row = document.createElement("li");
     row.textContent = (labels[item.signal] || "待核") + " · 原单 " + item.order_ref +
-      " · 本地 " + item.local_state + " · 最近观测 " + item.last_seen_at;
+      " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + item.local_state +
+      " · 首见 " + item.first_seen_at + " · 最近观察 " + item.last_seen_at + " · 检出 " + item.occurrences + " 次" +
+      (item.assigned_to ? " · 负责人 " + item.assigned_to : "") + (item.next_step ? " · 下一步 " + item.next_step : "");
+    if(item.present){
+      const review=document.createElement("button");
+      review.type="button"; review.textContent="登记核查";
+      review.onclick=guarded(review, async()=>{
+        const assigned=prompt("负责人", item.assigned_to || "");
+        if(!assigned)return;
+        const next=prompt("下一步（勿填写姓名、手机号、密钥或原始回执）",item.next_step || "");
+        if(!next)return;
+        await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({assigned_to:assigned,next_step:next})});
+        await localAlerts();
+      });
+      row.append(review);
+    }
     list.append(row);
   }
   if (!cursor && !data.alerts.length) list.textContent = data.last_scan_at ? "最近扫描未发现本地预警。" : "待本地扫描。";
@@ -150,6 +177,7 @@ const actions = {load: () => Promise.all([render(), localAlerts()]), next: () =>
                  }};
 for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click", guarded(get(id), action));
 
+get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{get("message").textContent=e.message;}));
 (async () => {
   try {
     const session = await api("/api/hope/admin/session");

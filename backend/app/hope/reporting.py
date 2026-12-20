@@ -4,8 +4,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+from uuid import UUID, uuid4
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
+
+from fastapi.encoders import jsonable_encoder
+from psycopg import DatabaseError
+from psycopg.types.json import Jsonb
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -208,25 +213,79 @@ def _csv_value(v):
     return v
 
 
-def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=None):
+SNAPSHOT_TTL = timedelta(minutes=3)
+SNAPSHOT_CAP = 96
+SNAPSHOT_MAX_BYTES = 1_900_000
+
+
+def _principal(user, actor):
+    if user:
+        return f"vendor:{user['uid']}"
+    return "admin:"+str((actor or {}).get("cookie_digest",(actor or {}).get("sub","admin")))
+
+
+def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
+    rows, fields = blob["items"], blob["fields"]
+    if not export:
+        if offset >= len(rows) and offset != 0:
+            raise HTTPException(422,"游标无效")
+        end_i = offset+PAGE_SIZE
+        next_cursor = f"{token}:{end_i}" if len(rows)>end_i else None
+        return {**{k:v for k,v in blob.items() if k not in ("fields","items")},
+                "snapshot": str(token), "items":rows[offset:end_i],"next_cursor":next_cursor}
+
+    c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,metadata_json,created_at)
+        VALUES (%s,%s,'REPORT_EXPORTED','REPORT',%s,%s::jsonb,%s)""",
+        ("VENDOR" if user else "ADMIN",str(user["uid"] if user else (actor or {}).get("sub","admin")),view,
+         json.dumps({"snapshot":str(token),"from":blob["from"],"to":blob["to"],"rows":len(rows)},ensure_ascii=False),now))
+    io_buf=io.StringIO(newline="")
+    w=csv.writer(io_buf)
+    def when(ts):
+        return _csv_value(datetime.fromisoformat(ts)) if ts else ""
+    w.writerow(["统计截至(北京时间)", "开始（含，北京时间）", "结束（不含，北京时间）", "筛选条件", "导出行数"])
+    w.writerow([when(blob["as_of"]),when(blob["from"]),when(blob["to"]),_csv_value(q.model_dump_json()),len(rows)])
+    w.writerow(["事件或归集时间(北京时间)",*(f+"(分)" if f.endswith("_fen") else f for f in fields)])
+    time_fields={"paid_at","bound_at","delivered_at"}
+    for row in rows:
+        w.writerow([when(row["moment"]),*(when(row[f]) if f in time_fields else _csv_value(row[f]) for f in fields)])
+    return Response(io_buf.getvalue(),media_type="text/csv; charset=utf-8",
+                    headers={**NO_STORE,"Content-Disposition":f'attachment; filename="hope_{view}.csv"'})
+
+
+def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=None, snapshot=None):
     p = _bound(q,clock)
-    filter_key=json.dumps([q.model_dump(mode="json"),p["from"].isoformat(),p["until"].isoformat(),view,str(user["uid"]) if user else None],sort_keys=True)
+    filter_key=json.dumps([q.model_dump(mode="json"),view],sort_keys=True)
+    principal=_principal(user,actor)
+    offset=0
     if cursor:
         try:
-            cur=json.loads(cursor)
-            if cur["filters"] != filter_key:
+            raw_token, raw_offset = cursor.split(":",1)
+            if snapshot and snapshot != raw_token:
                 raise ValueError()
-            p["asof"]=datetime.fromisoformat(cur["asof"])
-            p["cursor_time"]=datetime.fromisoformat(cur["moment"])
-            p["cursor_id"]=str(cur["id"])
-            if p["asof"].tzinfo is None or p["asof"]>clock.now_utc() or p["cursor_time"].tzinfo is None:
+            snapshot=raw_token
+            offset=int(raw_offset)
+            if offset<1 or offset>=MAX_EXPORT or export:
                 raise ValueError()
-        except (ValueError,TypeError,KeyError):
-            raise HTTPException(422,"游标与筛选条件不匹配") from None
+        except (ValueError,TypeError):
+            raise HTTPException(422,"游标无效") from None
+    try:
+        token=UUID(snapshot) if snapshot else None
+    except (TypeError,ValueError,AttributeError):
+        raise HTTPException(422,"快照编号无效") from None
     start,end=p["from"],p["until"]
     with pg.transaction("api") as c:
-        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"+("" if export else ", READ ONLY"))
+        if token is None:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         filt=_scope(q,p,c,user)
+        if token is not None:
+            existing=c.execute("""SELECT filters,payload FROM operational_report_snapshots
+                WHERE token=%s AND requester=%s AND expires_at>%s""",
+                (token,principal,p["asof"])).fetchone()
+            if existing is None:
+                raise HTTPException(404,"快照已到期或不可见，请重新查询")
+            if existing["filters"]!=filter_key:
+                raise HTTPException(422,"快照与筛选条件不匹配")
+            return _snapshot_reply(c,q,view,user,actor,token,existing["payload"],offset,export,p["asof"])
         base="WITH b AS ("+ORDER_BASE+"), scoped AS (SELECT * FROM b WHERE "+filt+")"
         if view=="orders":
             identifier="case_ref" if user else "order_no"
@@ -293,53 +352,47 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             fields=tuple(f for f in fields if f not in ("transaction_id","split_no","vendor_id"))
             agg.pop("known_customer_fen",None)
             agg.pop("unknown_customer_count",None)
-        if export and agg["rows"]>MAX_EXPORT:
-            raise HTTPException(422,"匹配超过 20000 行，请缩小日期或筛选后导出；不会截断")
-        pagination=(" WHERE (COALESCE(moment,'0001-01-01T00:00:00+00'),row_id)<(%(cursor_time)s,%(cursor_id)s)"
-                    if cursor else "")
-        p["limit"]=MAX_EXPORT if export else PAGE_SIZE+1
+        if agg["rows"]>MAX_EXPORT:
+            raise HTTPException(422,"匹配超过 20000 行，请缩小日期或筛选后生成快照；不会截断")
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields)))+
-            " FROM filtered"+pagination+" ORDER BY moment DESC NULLS LAST,row_id DESC LIMIT %(limit)s",p).fetchall()
-        if export:
-            c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,metadata_json,created_at)
-                VALUES (%s,%s,'REPORT_EXPORTED','REPORT',%s,%s::jsonb,%s)""",
-                ("VENDOR" if user else "ADMIN",str((actor or {}).get("uid",(actor or {}).get("sub","admin"))),
-                 view,json.dumps({"start":start.date().isoformat(),"end":(end-timedelta(days=1)).date().isoformat(),
-                                  "rows":len(rows)},ensure_ascii=False),p["asof"]))
-    if export:
-        io_buf=io.StringIO(newline="")
-        w=csv.writer(io_buf)
-        w.writerow(["统计截至(北京时间)", "开始（含，北京时间）", "结束（不含，北京时间）", "筛选条件", "导出行数"])
-        w.writerow([_csv_value(p["asof"]),_csv_value(start),_csv_value(end),_csv_value(q.model_dump_json()),len(rows)])
-        w.writerow(["事件或归集时间(北京时间)",*(f+"(分)" if f.endswith("_fen") else f for f in fields)])
-        for row in rows:
-            w.writerow([_csv_value(row["moment"]),*(_csv_value(row[f]) for f in fields)])
-        return Response(io_buf.getvalue(),media_type="text/csv; charset=utf-8",
-                        headers={**NO_STORE,"Content-Disposition":f'attachment; filename="hope_{view}.csv"'})
-    next_cursor=None
-    if len(rows)>PAGE_SIZE:
-        last=rows[PAGE_SIZE-1]
-        next_cursor=json.dumps({"filters":filter_key,"asof":p["asof"].isoformat(),
-                    "moment":(last["moment"] or datetime.fromisoformat("0001-01-01T00:00:00+00:00")).isoformat(),"id":last["row_id"]})
-    return {"basis":"北京时间；状态按已有本地凭证，不是历史时点重建","as_of":p["asof"],
-            "from":start,"to":end,"timezone":"Asia/Shanghai","filters":q.model_dump(mode="json"),
-
-            "summary":agg,"items":rows[:PAGE_SIZE],"next_cursor":next_cursor}
+            " FROM filtered ORDER BY moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
+        blob=jsonable_encoder({"basis":"北京时间；同一快照中的汇总、分页与导出一致",
+            "as_of":p["asof"],"from":start,"to":end,"timezone":"Asia/Shanghai","filters":q.model_dump(mode="json"),
+            "summary":agg,"items":rows,"fields":fields,"expires_at":p["asof"]+SNAPSHOT_TTL})
+        if len(json.dumps(blob,ensure_ascii=False,separators=(",",":")).encode("utf-8"))>SNAPSHOT_MAX_BYTES:
+            raise HTTPException(422,"报表内容过大，请缩小日期或筛选")
+        token=uuid4()
+        # Bounded slots: concurrent submissions can race for a slot, but cannot exceed the row cap.
+        try:
+            c.execute("DELETE FROM operational_report_snapshots WHERE expires_at<=%s",(p["asof"],))
+            row=c.execute("""INSERT INTO operational_report_snapshots(slot,token,requester,filters,created_at,expires_at,payload)
+                SELECT n,%s,%s,%s,%s,%s,%s FROM generate_series(1,%s) n
+                WHERE NOT EXISTS(SELECT 1 FROM operational_report_snapshots s WHERE s.slot=n)
+                ORDER BY n LIMIT 1 ON CONFLICT (slot) DO NOTHING RETURNING slot""",
+                (token,principal,filter_key,p["asof"],p["asof"]+SNAPSHOT_TTL,Jsonb(blob),SNAPSHOT_CAP)).fetchone()
+        except DatabaseError as exc:
+            if exc.sqlstate != "40001":
+                raise
+            raise HTTPException(503,"报表正在生成，请稍后重试") from None
+        if row is None:
+            raise HTTPException(503,"临时报表快照已满，请稍后重试")
+        return _snapshot_reply(c,q,view,user,actor,token,blob,0,export,p["asof"])
 
 
 def install_reports(app, pg: PgDatabase, clock: Clock, require_admin, current_user):
     def register(prefix, dependency, vendor: bool):
         @app.get(prefix+"/{view}")
-        def get_report(view: VIEWS, q: ReportQuery = Depends(), cursor: str | None = Query(None,max_length=2048),
+        def get_report(view: VIEWS, q: ReportQuery = Depends(), cursor: str | None = Query(None,max_length=80), snapshot: str | None = Query(None,max_length=36),
                        identity=Depends(dependency)):
-            data=read_report(pg,clock,q,view,user=identity if vendor else None,cursor=cursor)
+            data=read_report(pg,clock,q,view,user=identity if vendor else None,cursor=cursor,snapshot=snapshot,actor=identity)
             # Explicit no-store for permitted commercial information, including errors from dependencies.
             from fastapi.encoders import jsonable_encoder
             from fastapi.responses import JSONResponse
             return JSONResponse(jsonable_encoder(data), headers=NO_STORE)
 
         @app.get(prefix+"/{view}/export")
-        def export_report(view: VIEWS, q: ReportQuery = Depends(), identity=Depends(dependency)):
-            return read_report(pg,clock,q,view,user=identity if vendor else None,export=True,actor=identity)
+        def export_report(view: VIEWS, q: ReportQuery = Depends(), snapshot: str | None = Query(None,max_length=36),
+                          identity=Depends(dependency)):
+            return read_report(pg,clock,q,view,user=identity if vendor else None,export=True,actor=identity,snapshot=snapshot)
     register("/api/hope/admin/reports",require_admin,False)
     register("/api/hope/vendor/reports",current_user,True)

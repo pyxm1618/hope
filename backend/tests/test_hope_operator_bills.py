@@ -112,7 +112,8 @@ def _upload(client, headers, query, raw):
     return committed
 
 
-def test_operator_bills_lifecycle_original_cash_facts_unchanged():
+@pytest.mark.parametrize("format_name", ["normalized", "official"])
+def test_operator_bills_lifecycle_original_cash_facts_unchanged(format_name):
     with isolated_test_schema() as dsn:
         cfg = make_test_hope_settings(dsn)
         clock = Clock(PAID)
@@ -177,8 +178,16 @@ def test_operator_bills_lifecycle_original_cash_facts_unchanged():
             assert view(sq)["status"] == "WAITING_BILL"
             split = [cfg.wxpay_mchid, cfg.wx_appid, DAY.isoformat(), "2026-12-24 20:01:13", "SPLIT", "tx-test",
                      "split-test", "wxsplit-test", "detail-test", "PERSONAL_OPENID", "wrong-receiver", "2.99"]
-            normalized = _csv(SPLIT_HEADER, [split], SPLIT_SUMMARY, [1, "2.99", "0.00"])
-            assert _upload(client, headers, sq, normalized).json()["status"] == "IMPORTED"
+            if format_name == "official":
+                from app.hope.bill_official_split import HEADER, SUMMARY
+
+                official = ["2026-12-24 20:01:13",cfg.wxpay_mchid,cfg.wxpay_mchid,"tx-test",
+                            "wxsplit-test","detail-test","split-test","10.00","wrong-receiver",
+                            "2.99","分出","成功","private note",""]
+                raw = _csv(HEADER,[official],SUMMARY,[1,"2.99","0.00","0.00","0.00"])
+            else:
+                raw = _csv(SPLIT_HEADER, [split], SPLIT_SUMMARY, [1, "2.99", "0.00"])
+            assert _upload(client, headers, sq, raw).json()["status"] == "IMPORTED"
             result = view(sq)
             assert {r["reason"] for r in result["differences"]} == {"RECEIVER_MISMATCH", "AMOUNT_MISMATCH"}
             assert "wrong-receiver" not in str(result) and "expected-receiver" not in str(result)
