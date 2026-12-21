@@ -12,10 +12,11 @@ EVENTS = {
 }
 
 
-def browser_policy(*, sdk: bool) -> str:
+def browser_policy(*, sdk: bool, media: bool = False) -> str:
     scripts = "'self' " + WECHAT_SDK if sdk else "'self'"
+    playback = "media-src 'self'; " if media else ""
     return (f"default-src 'none'; script-src {scripts}; script-src-attr 'none'; "
-            "connect-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; "
+            f"connect-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; {playback}"
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
             "object-src 'none'; frame-src 'none'; worker-src 'none'")
 

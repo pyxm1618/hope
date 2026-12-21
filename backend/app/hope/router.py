@@ -381,8 +381,8 @@ def create_hope_app(
         # Local-only developer documentation uses its own renderer; there is none in live mode.
         if not cfg.mock_mode or path not in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
             route = request.scope.get("route")
-            sdk = not cfg.mock_mode and response.status_code == 200 and getattr(route, "name", None) == "h5_app_page"
-            response.headers["Content-Security-Policy"] = browser_policy(sdk=sdk)
+            customer = response.status_code == 200 and getattr(route, "name", None) == "h5_app_page"
+            response.headers["Content-Security-Policy"] = browser_policy(sdk=customer and not cfg.mock_mode, media=customer)
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers.update(_strict_transport(request))
@@ -570,14 +570,25 @@ def create_hope_app(
         if private_target:
             view, token = private_target.groups()
             target = f"/h5/app#view={view}&token={token}"
+        elif entry == "DIRECT_SCAN" and ent_token and target == "/h5/app?view=checkout":
+            # Public, single-navigation presentation hint. No credential or attribution in the fragment.
+            target += "#daylight"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
         set_secure_cookie(resp, H5_SESSION_COOKIE, cookie_val, max_age=1800, cfg=cfg)
         return resp
 
-    # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
+    # Keep the movie out of the per-worker in-memory UI bundle. FileResponse
+    # serves the handset's byte-range probes and subsequent streaming requests.
+    @app.api_route("/h5/media/daylight.mp4", methods=["GET", "HEAD"])
+    def daylight_movie() -> FileResponse:
+        return FileResponse(STATIC_DIR / "j/assets/daylight.mp4", media_type="video/mp4",
+                            headers={"Cache-Control": "public, max-age=3600"})
+
+    # Content-address the *public UI bundle only*. Keep unversioned UI resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
+            "daylight.js", "assets/daylight.jpg",
             "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
@@ -585,7 +596,7 @@ def create_hope_app(
         }
     static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}
     all_ui = static_public | {"j/" + k for k in j_public}
-    media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
+    media_types = {"mp3": "audio/mpeg", "jpg": "image/jpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
                    "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
     digest = hashlib.sha256()
     # Snapshot immutable assets at startup. A file changed on disk cannot be

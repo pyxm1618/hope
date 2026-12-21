@@ -140,3 +140,12 @@ def test_h5_handset_slow_cannot_reopen_expired_order(tmp_path):
             run_case("hope_mobile_checkout.cjs", HOPE_CLOCK_SIGNAL=str(tmp_path / "clock"))
         finally:
             advance.join(timeout=15)
+
+
+def test_daylight_direct_scan():
+    from tests.test_hope_m2_commerce import _seed_bound_vendor
+
+    with local_browser_server() as (clock, run):
+        app = run.app.state
+        _seed_bound_vendor(app.hope_pg, app.hope_pay_gw, app.hope_cfg, clock, "film-vendor", "FILM01")
+        run("hope_daylight.cjs")
