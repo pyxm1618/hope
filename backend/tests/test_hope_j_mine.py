@@ -1,5 +1,7 @@
 """Browser smoke coverage for the J archive, support and vendor views."""
 from datetime import datetime
+from pathlib import Path
+import subprocess
 import httpx
 from tests.test_hope_h5_browser_smoke import local_browser_server, pytestmark
 from app.hope import codes_ops, experiences as ex
@@ -92,3 +94,7 @@ def test_j_archive_four_actual_states_keep_compact_actions():
         seal_for(2027,"archive_sealed")
         original=next(row for row in ex.list_my_wishes(pg,clock,user_id=owner["id"])["items"] if row["is_buyer"])
         run("hope_j_mine.cjs",PHASE="archive-four",SENT_EXP=str(original["experience_id"]))
+
+
+def test_j_reminder_error_feedback_without_providers():
+    subprocess.run(["node", str(Path(__file__).with_name("hope_sms_feedback.cjs"))], check=True, timeout=120)

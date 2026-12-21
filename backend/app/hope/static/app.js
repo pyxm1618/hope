@@ -166,7 +166,7 @@
       .forEach(id => { $(id).disabled = true; });
   }
 
-  async function api(path, method = 'GET', body = undefined, signal = undefined) {
+  async function api(path, method = 'GET', body = undefined, signal = undefined, feedback = 'page') {
     if(stopped||parked)throw stale();
     const generation=viewEpoch, started=monotonic();
     const headers = {};
@@ -186,7 +186,7 @@
     } catch(e) {
       if(stopped||generation!==viewEpoch||signal?.aborted)throw stale();
       const err=Error('未收到完整结果。请检查网络，先刷新状态；付款请只核对原单。');
-      if(!signal)mobile.failure(err);
+      if(!signal && feedback==='page')mobile.failure(err);
       throw err;
     }
     if(stopped||generation!==viewEpoch)throw stale();
@@ -200,7 +200,7 @@
     if (!resp.ok) {
       const err = new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请核对后重试');
       err.status = resp.status;
-      if(!signal && [409,410,429,502,503].includes(err.status))mobile.failure(err);
+      if(!signal && feedback==='page' && [409,410,429,502,503].includes(err.status))mobile.failure(err);
       throw err;
     }
     if(Number.isSafeInteger(data?.cashier_ttl_ms) && data.cashier_ttl_ms>0 && data.cashier_eligible===true)
@@ -773,9 +773,9 @@
     if(current&&panel==='reminder'&&!current.is_unlocked&&current.has_unlockable_content&&
       !['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY'].includes(current.sms_reminder_status)){
       list.replaceChildren(j.reminder(current,{mock:session.mock,back:homeBack,
-        request:phone=>api('/api/hope/sms/verify-code','POST',{phone,experience_id:expId}),
+        request:phone=>api('/api/hope/sms/verify-code','POST',{phone,experience_id:expId},undefined,'inline'),
         save:async(phone,code)=>{
-          await api('/api/hope/experiences/'+expId+'/sms-reminder','POST',{phone,code});
+          await api('/api/hope/experiences/'+expId+'/sms-reminder','POST',{phone,code},undefined,'inline');
           toast('已订阅开封日短信提醒');return loadHome();
         },
         ticket:current.can_save_return_card?()=>share(current,false):null}));return;
