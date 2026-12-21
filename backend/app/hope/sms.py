@@ -200,7 +200,8 @@ class TencentCloudSmsProvider:
                 "SmsSdkAppId": self.cfg.sms_app_id,
                 "SignName": self.cfg.sms_sign_name,
                 "TemplateId": self.cfg.sms_template_id_unlock,
-                "TemplateParamSet": [unlock_date_str],
+                # New domestic notification templates use fixed text; keep dates internal.
+                "TemplateParamSet": [],
             },
         )
         st, serial, meta = _sanitize_tencent_send_meta(status, data)
