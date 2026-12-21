@@ -106,3 +106,43 @@ body:not([data-j-customer]) .j-sound {display:none}
 .hope-j .j-sound[data-sound=loading] svg {opacity:.45}
 .hope-j .j-sound[data-sound=error] svg {stroke-dasharray:2 2}
 .hope-j .j-sound:focus-visible {outline:2px solid currentColor;outline-offset:-4px}
+
+/* 《天还亮着》 • opaque first frame, uncropped titles, safe-area controls */
+body.in-daylight{overflow:hidden;background:#0c1016}
+.in-daylight .shell{visibility:hidden;pointer-events:none}
+#daylight{
+  position:fixed;inset:0;z-index:1200;margin:auto;max-width:560px;
+  outline:none;color:#fff5de;background:linear-gradient(#0d131d,#101119 60%,#180f13);
+  font:14px/1.4 var(--body);isolation:isolate;
+}
+#daylight video,#daylight-toggle{position:absolute;inset:0;width:100%;height:100%}
+#daylight video{object-fit:contain;pointer-events:none}
+#daylight button{color:inherit;cursor:pointer;border:0;padding:0;background:none;letter-spacing:.08em}
+#daylight button:focus-visible{outline:2px solid #e5bc77;outline-offset:-3px}
+#daylight-toggle{z-index:1}
+#daylight-toggle span,#daylight-skip::before{
+  border:1px solid #fce7bfa6;background:#22120f80;border-radius:40px;
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+}
+#daylight-toggle span{
+  position:absolute;left:50%;transform:translateX(-50%);bottom:max(13%,calc(50% - 70vw));
+  width:max-content;padding:14px 28px;box-shadow:0 2px 36px #120e144d;
+  font-size:16px;letter-spacing:.12em;
+}
+#daylight-toggle span::before{
+  content:'';display:inline-block;margin-right:12px;border:7px solid transparent;
+  border-left:11px solid currentColor;border-right:none;vertical-align:-1px;
+}
+#daylight-skip{
+  position:absolute;top:calc(10px + env(safe-area-inset-top));right:12px;
+  z-index:2;min-width:66px;min-height:46px;font-size:12px;isolation:isolate;
+}
+#daylight-skip::before{content:'';position:absolute;inset:6px 4px;z-index:-1;border-color:#fff3da59}
+#daylight progress{
+  appearance:none;-webkit-appearance:none;position:absolute;pointer-events:none;
+  left:5%;width:90%;height:2px;bottom:calc(15px + env(safe-area-inset-bottom));
+  border:0;background:#fff1c71f;color:#f8daa6bd;
+}
+#daylight progress::-webkit-progress-bar{background:transparent}
+#daylight progress::-webkit-progress-value{background:#f8daa6bd}
+#daylight progress::-moz-progress-bar{background:#f8daa6bd}

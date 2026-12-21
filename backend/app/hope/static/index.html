@@ -344,6 +344,16 @@
         </dialog>
   </div>
 
+  <template id="daylight-template">
+    <section id="daylight" role="dialog" aria-modal="true" aria-label="有声短片《天还亮着》">
+      <video playsinline webkit-playsinline="true" x5-playsinline="true" disablepictureinpicture preload="none"
+             data-cover="/h5/static/j/assets/daylight.jpg" data-film="/h5/media/daylight.mp4"></video>
+      <button type="button" id="daylight-toggle" aria-label="暂停短片"><span hidden>有声播放</span></button>
+      <button type="button" id="daylight-skip">跳过</button>
+      <progress max="1" value="0" aria-label="短片播放进度"></progress>
+    </section>
+  </template>
+
   <!-- HOPE_WECHAT_SDK -->
     <script defer src="/h5/static/mobile.js"></script>
     <script defer src="/h5/static/j/sound.js"></script>
@@ -351,6 +361,7 @@
     <script defer src="/h5/static/velvet-motion.js"></script>
     <script defer src="/h5/static/j/icons.js"></script>
     <script defer src="/h5/static/j/load.js"></script>
+    <script defer src="/h5/static/j/daylight.js"></script>
     <script defer src="/h5/static/app.js"></script>
 </body>
 </html>

@@ -13,7 +13,7 @@
   const cashierDeadlines=new WeakMap();
   const sessionOwner=s=>s&&[s.user_id,s.appid,s.csrf].join(':');
   const privateViews = new Set(['invite','gift','blessing','vendor_activate']);
-  let entryView=null,entryToken=null;
+  let entryView=null,entryToken=null,scanOpening=false;
   const privateLanding=(()=>{
     const startupUrl=new URL(location.href);
     const hashParams=new URLSearchParams(startupUrl.hash.slice(1));
@@ -26,6 +26,12 @@
     const token=(fragment?hashParams:startupUrl.searchParams).get('token');
     if(privateViews.has(entryView)&&/^[A-Za-z0-9_-]{8,96}$/.test(token||''))entryToken=token;
     if(privateEntry)history.replaceState(null,'',startupUrl.pathname);
+    else if(startupUrl.hash==='#daylight' && oldView==='checkout'){
+      // Consume before SDK setup/history restoration. A reload, callback or
+      // later visit to checkout in this session must not replay the film.
+      scanOpening=!history.state?.hopePage;
+      history.replaceState(history.state,'',startupUrl.pathname+startupUrl.search);
+    }
     return privateEntry;
   })();
   const documentUrl = location.href.split('#')[0];
@@ -34,6 +40,7 @@
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock,giftletter:loadGiftLetter};
   function stopSession(message){
     if(stopped)return;
+    window.HopeDaylight?.close();
     stopped=true;++viewEpoch;velvet?.reset();window.HopeJSound?.off();cancelBridge?.();newPurchaseApproval=null;
     window.HopeJCheckout?.dismiss();if($('j-navigation'))$('j-navigation').hidden=true;
     mobile.forgetHistory();
@@ -226,6 +233,7 @@
 
   function showView(name,...args) {
     if(stopped||parked)throw stale();
+    window.HopeDaylight?.close();
     window.HopeJCheckout?.dismiss();
     velvet?.reset();
     window.HopeJMotion?.route(name);
@@ -354,7 +362,7 @@
   }
 
   // ---- 1. Checkout (Fixes C09: never drop checkout_intent on UNPAID or bridge non-ok!) ----
-  async function loadCheckout() {
+  async function loadCheckout(opening=false) {
     showView('checkout');
     quote=null; $('checkout-controls').disabled=true; $('btn-pay').disabled=true; $('checkout-total').textContent='待报价';
     if(window.HopeJAssets)await activateScreen('checkout');
@@ -425,6 +433,10 @@
         renderPayment(box,resolved);
       };
       box.append(b);
+    }else if(opening===true && session.entry==='DIRECT_SCAN' && session.has_promo_entitlement &&
+             quote.entry_source==='DIRECT_SCAN' && quote.promo_status==='VALID' && !quote.duplicate_purchase_warning){
+      // Finish loading the real J01 underneath. The film never submits the order.
+      window.HopeDaylight?.start();
     }
   }
 
@@ -2222,11 +2234,12 @@
       if(stopped||document.hidden)return;
       document.body.removeAttribute('data-checking-identity');
       vendorLive?.setVisible(!$('view-vendor').hidden);
-    }).catch(e=>{if(e.name!=='StalePage'){mobile.failure(e);$('page-retry').onclick=()=>location.reload();}});
+    }).catch(e=>{if(e.name!=='StalePage'){window.HopeDaylight?.close();mobile.failure(e);$('page-retry').onclick=()=>location.reload();}});
 
   });
   window.addEventListener('pagehide', () => {
     parked=true;++pageLifetime;
+    window.HopeDaylight?.close();
     document.body.setAttribute('data-checking-identity','');
     ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
     window.HopeJCheckout?.dismiss();
@@ -2284,7 +2297,11 @@
       else if (view === 'vendor') await loadVendor();
       else if (view === 'home') await loadHome();
       else if (view === 'orders') await loadOrders(new URLSearchParams(location.search).get('order')||'');
-      else await loadCheckout();
+      else {
+        const opening=scanOpening && view==='checkout' && !privateLanding;
+        scanOpening=false;
+        await loadCheckout(opening);
+      }
     } catch (e) {
       if(stopped||parked||e.name==='StalePage')return;
       mobile.wait('');mobile.failure(e);

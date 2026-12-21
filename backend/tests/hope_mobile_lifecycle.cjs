@@ -136,6 +136,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       assert.equal(await ordinary.locator('body[data-j-customer]').count(),0);
       assert.equal(await ordinary.locator('img[alt="公开推广码"]').count(),0);
       const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE);
+      await scan.locator('#daylight-skip').tap();
       await j(scan,'01').locator('#j-confirm:enabled').tap();
       await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
       await button(scan,'送给朋友').waitFor();
