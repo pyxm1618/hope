@@ -43,8 +43,9 @@ def test_j_sent_seat_shortcut_uses_authorized_seat_not_display_name():
         assert [r["sent_own_note"] for r in rows]==[False,True]
 
 
-@pytest.mark.parametrize("eligible",[1,2],ids=["one-claimed","two-claimed"])
-def test_j_share_confirmation_only_lists_real_eligible_recipients(eligible):
+@pytest.mark.parametrize("eligible,duplicate", [(1, False), (2, False), (2, True)],
+                         ids=["one-claimed", "two-claimed", "same-name"])
+def test_j_share_confirmation_only_lists_real_eligible_recipients(eligible, duplicate):
     with local_browser_server() as (clock,run):
         state=run.app.state;cfg=state.hope_cfg;pg=state.hope_pg;c=cfg.build_cipher()
         clock.set(datetime(2026,12,31,21,30,tzinfo=BJ_TZ))
@@ -54,12 +55,13 @@ def test_j_share_confirmation_only_lists_real_eligible_recipients(eligible):
         exp=_buy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=eligible+2)["experience_id"]
         seats=ex.list_sent_seats(pg,clock,buyer_user_id=buyer["id"],experience_id=exp)["seats"]
         claimed=(first,None) if eligible==1 else (first,second,None)
-        for seat,name,recipient in zip(seats,("阿宁","小满","不应展示的未领人"),claimed):
+        for seat,name,recipient in zip(seats,("阿宁","阿宁" if duplicate else "小满","不应展示的未领人"),claimed):
             inv=ex.create_self_write_invite(pg,c,clock,buyer_user_id=buyer["id"],seat_id=seat["seat_id"],
                                           sender_display_name="小林",recipient_label=name)
             if recipient:
                 ex.confirm_claim_invite(pg,c,clock,token=inv["token"],claimer_user_id=recipient["id"],claimer_display_name=name)
-        run("hope_j_friends.cjs",PHASE="share-list",TARGET=str(first["id"]),ELIGIBLE=str(eligible))
+        run("hope_j_friends.cjs", PHASE="duplicate-name" if duplicate else "share-list",
+            TARGET=str(second["id"] if duplicate else first["id"]), ELIGIBLE=str(eligible))
 
 
 def test_j_live_reply_and_sealed_note_choose_real_same_name_seat():

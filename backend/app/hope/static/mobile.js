@@ -17,6 +17,7 @@ window.HopeMobile = (() => {
   const fallbackState=new WeakMap();
   function openDialog(d){
     priorFocus=document.activeElement;overlay=d;
+    if(d.id==='j-group'||d.querySelector('.j-choice-list'))window.HopeJSound?.cue('sheet');
     if(typeof d.showModal==='function'){if(!d.open)d.showModal();return;}
     const regions=[...document.querySelectorAll(fallbackRegions)];
     const containingRegion=regions.find(region=>region.contains(d));
@@ -112,7 +113,19 @@ window.HopeMobile = (() => {
     submitEl.textContent=submit;
     if(commit)noteEl.setAttribute('role','status');
     box.replaceChildren();
-    const nodes=fields.map(f=>{
+    dlg.classList.toggle('j-guide-sheet',active()?.name==='studio');
+    const nodes=fields.map((f,index)=>{
+      if(f.choices){
+        const group=document.createElement('fieldset'),legend=document.createElement('legend');
+        group.className='j-choice-list';legend.textContent=f.label;group.append(legend);
+        for(const item of f.choices){
+          const label=document.createElement('label'),radio=document.createElement('input'),text=document.createElement('span');
+          radio.type='radio';radio.name='sheet-choice-'+index;radio.value=item.value;
+          radio.required=!!f.required;radio.autocomplete='off';text.textContent=item.label;
+          label.append(radio,text);group.append(label);
+        }
+        box.append(group);return group;
+      }
       const label=document.createElement('label'); label.className='field'; label.textContent=f.label;
       const el=document.createElement(f.options?'select':f.long?'textarea':'input');
       if(f.options){
@@ -136,7 +149,7 @@ window.HopeMobile = (() => {
         cancelEl.onclick=null;
         submitEl.disabled=cancelEl.disabled=false;
         form.removeAttribute('aria-busy');noteEl.removeAttribute('role');
-        closeDialog(dlg);
+        closeDialog(dlg);dlg.classList.remove('j-guide-sheet');
         box.replaceChildren();$('sheet-note').textContent='';$('sheet-title').textContent='';
         resolve(generation===serial?result:null);
       }
@@ -146,7 +159,8 @@ window.HopeMobile = (() => {
       form.onsubmit=async e=>{
         e.preventDefault();
         if(pending||!form.reportValidity())return;
-        const values=nodes.map(n=>n.value.trim());
+        const values=nodes.map(n=>n.tagName==='FIELDSET'
+          ? (n.querySelector('input:checked')?.value||'') : n.value.trim());
         if(!commit){finish(values);return;}
         pending=true;
         // Keep the privacy confirmation visible while the selected-recipient
@@ -161,7 +175,7 @@ window.HopeMobile = (() => {
         }
       };
       openDialog(dlg);
-      (nodes[0]||$('sheet-cancel')).focus();
+      (nodes[0]?.querySelector('input')||nodes[0]||cancelEl).focus();
     });
   }
   $('mobile-back').onclick=back;

@@ -1,0 +1,224 @@
+/* J · motion. Resting layout belongs to velvet-j, suite and the view modules.
+   The customer router opts in. The operator and vendor surfaces never do. */
+@media (prefers-reduced-motion:no-preference) {
+  body[data-j-customer] {
+    --j-touch:110ms; --j-turn:270ms; --j-ink:460ms;
+    --j-ease:cubic-bezier(.22,.82,.29,1);
+  }
+
+  /* No animation on the amount, time, code, contact data or submitted text.
+     The small hit surface under the finger stays where it was. */
+  :where([data-j-customer]) :is(.j-screen,dialog[open]) button:not(:disabled) {
+    transition:background-color var(--j-touch),color var(--j-touch),box-shadow var(--j-touch);
+  }
+  :where([data-j-customer]) :is(.j-screen,dialog[open]) button:not(:disabled):active {
+    box-shadow:inset 0 2px 7px #4f102028;
+  }
+  :where([data-j-customer]) .j-screen :is(button,summary,a) i:is([data-icon=arrow],[data-icon=right],[data-icon=back]) {
+    transition:translate var(--j-touch) var(--j-ease);
+  }
+  :where([data-j-customer]) .j-screen :is(button:enabled,summary,a):active i:is([data-icon=arrow],[data-icon=right]) {translate:3px}
+  :where([data-j-customer]) .j-screen button.back:active i {translate:-3px}
+  :where([data-j-customer]) .j-screen :is(.answers label,.outcomes button),
+  :where([data-j-customer]) .j-choice-list span {
+    transition:background-color 160ms,border-color 160ms,box-shadow 180ms;
+  }
+  :where([data-j-customer]) :is(.answers input,.consent input):checked::after,
+  :where([data-j-customer]) .choices [aria-pressed=true] .chosen i[data-icon=check] {
+    animation:j-press 240ms var(--j-ease);
+  }
+  :where([data-j-customer]) .j-choice-list input:checked + span,
+  :where([data-j-customer]) .outcomes [aria-pressed=true] {animation:j-edge 380ms ease-out}
+  :where([data-j-customer]) :is(.lines,.message,.fieldline):focus-within i[data-icon=quill] {
+    animation:j-quill 360ms var(--j-ease);
+    transform-origin:10% 90%;
+  }
+  :where([data-j-customer]) #toast:not([hidden]) {animation:j-ink 160ms ease-out}
+  :where([data-j-customer]) #page-wait:not([hidden]),
+  :where([data-j-customer]) .j-screen:has([aria-busy=true]) .j-guide-status {
+    background-image:linear-gradient(105deg,transparent 40%,#d4a65638 50%,transparent 60%);
+    background-size:260% 100%;background-repeat:no-repeat;
+    animation:j-read 1250ms ease-in-out 2;
+  }
+
+  /* Short sheets rise from the hand. A full letter opens from its top edge.
+     No transition keeps a dismissed private dialog or its backdrop alive. */
+  :where([data-j-customer]) dialog[open]:not(.j-friends-overlay,#share-card-modal) {
+    animation:j-drawer var(--j-turn) var(--j-ease);
+  }
+  :where([data-j-customer]) dialog[open]::backdrop {animation:j-veil 190ms ease-out}
+  :where([data-j-customer]) .j-friends-overlay[open] :is(.stationery,.sharing) > .paper {
+    animation:j-ink var(--j-turn) var(--j-ease);
+  }
+  :where([data-j-customer]) .j-friends-overlay[open] .paper > .ornament {
+    animation:j-line var(--j-turn) var(--j-ease);
+  }
+  :where([data-j-customer]) :is(.j-more,.j-phrases,.j-seat-more,.j-private-memo,.j-share-details,.j-navigation)[open] > :not(summary),
+  :where([data-j-customer]) .j-support-picker:not([hidden]) {
+    animation:j-drawer-small 190ms var(--j-ease);
+  }
+  :where([data-j-customer]) .j-more summary {transition:rotate 180ms var(--j-ease)}
+  :where([data-j-customer]) :is(.j-ticket-number,.j-order-disclosure,.j-privacy,.j-case-original,.j-case-history) > summary i {
+    transition:transform 180ms var(--j-ease),color 180ms;
+  }
+  :where([data-j-customer]) :is(.j-ticket-number,.j-order-disclosure,.j-privacy,.j-case-original,.j-case-history)[open] > summary i {
+    color:var(--wine);
+  }
+  :where([data-j-customer]) .j-more[open] summary {rotate:90deg}
+  @supports (interpolate-size:allow-keywords) and selector(details::details-content) {
+    :where([data-j-customer]) :is(.j-more,.j-navigation)::details-content {
+      interpolate-size:allow-keywords;block-size:0;overflow:clip;
+      transition:block-size 205ms var(--j-ease),content-visibility 205ms allow-discrete;
+    }
+    :where([data-j-customer]) :is(.j-more,.j-navigation)[open]::details-content {block-size:auto}
+  }
+
+  /* J01–05. Light catches the ribbon once. Leave the reading line stationary
+     during requests. The user's answer and the next question have different beats. */
+  :where([data-j-customer]:not([data-checking-identity])) #view-checkout:not([aria-busy]) #j-front:not([hidden]) .sash::before {
+    animation:j-ribbon 710ms var(--j-ease);
+  }
+  :where([data-j-customer]) #j-date:active::before {scale:.982}
+  :where([data-j-customer]) #j-order:not([hidden]) .order-head .package {animation:j-press 310ms var(--j-ease)}
+  :where([data-j-customer]) .j-screen[data-j-cue] .ornament [data-icon=branch] svg {
+    animation:j-vine var(--j-ink) var(--j-ease);
+  }
+  :where([data-j-customer]) .j-screen[data-j-cue] :is(.question,.letter,.manuscript) h3 {
+    animation:j-line 310ms var(--j-ease);
+  }
+  :where([data-j-customer]) .j-screen[data-j-cue] .question .previous {animation:j-ink 170ms ease-out}
+  :where([data-j-customer]) .j-screen[data-j-cue] .question .answers label {
+    animation:j-ink 245ms 50ms ease-out backwards;
+  }
+  :where([data-j-customer]) .j-screen[data-j-cue] .question .answers label:nth-of-type(2) {animation-delay:95ms}
+  :where([data-j-customer]) .j-screen[data-j-cue] .question .answers label:nth-of-type(3) {animation-delay:140ms}
+  :where([data-j-customer]) .j-other-answer:not([hidden]) {animation:j-ink 145ms ease-out}
+
+  /* First seal and first authorized reveal only. No progress depends on them. */
+  :where([data-j-customer]) .keepsake[data-velvet-motion=seal] .perforation,
+  :where([data-j-customer]) .revealed[data-velvet-motion=open] .memory .seam {
+    animation:j-vine 470ms var(--j-ease);
+  }
+  /* Fly an ink silhouette along the dotted route. The original drawing
+     takes over at the bend, without moving either year or the answer box. */
+  :where([data-j-customer]) .revisiting .flight [data-icon=plane] {position:relative}
+  :where([data-j-customer]) .revisiting .flight [data-icon=plane] svg {animation:j-trail 1020ms linear}
+  :where([data-j-customer]) .revisiting .flight [data-icon=plane]::after {
+    content:'';position:absolute;inset:0 auto auto 0;width:18%;aspect-ratio:1;
+    pointer-events:none;opacity:0;background:linear-gradient(146deg,#c3914a 43%,#f1d39d 44% 49%,#ab6d33 50%);
+    clip-path:polygon(0 48%,100% 0,66% 96%,37% 65%,32% 85%,23% 59%);
+    animation:j-flight 1020ms linear;
+  }
+  :where([data-j-customer]) .revealed[data-velvet-motion=open] .memory {
+    transform-origin:50% 0;animation:j-unfold 480ms var(--j-ease);
+  }
+  :where([data-j-customer]) .revealed[data-velvet-motion=open] .then-now > div:first-child {
+    animation:j-line 280ms 40ms var(--j-ease) backwards;
+  }
+  :where([data-j-customer]) .revealed[data-velvet-motion=open] .then-now > div + div,
+  :where([data-j-customer]) .revealed[data-velvet-motion=open] .note:first-of-type {
+    animation:j-line 330ms 145ms var(--j-ease) backwards;
+  }
+
+  /* J09–24. The wax mark and bow get the emphasis, never the scan target. */
+  :where([data-j-customer]) .view:not([aria-busy]) :is(.archive,.posted) .slip:nth-of-type(-n+3) {
+    animation:j-line var(--j-turn) var(--j-ease) backwards;
+  }
+  :where([data-j-customer]) :is(.archive,.posted) .slip:nth-of-type(2) {animation-delay:40ms}
+  :where([data-j-customer]) :is(.archive,.posted) .slip:nth-of-type(3) {animation-delay:80ms}
+  :where([data-j-customer]) .j-seat-more[open] .postmark span,
+  :where([data-j-customer]) .letter-open .postmark span,
+  :where([data-j-customer]) [data-j-page="32"] .impression {animation:j-stamp 430ms var(--j-ease)}
+  :where([data-j-customer]) .postcard .cardgift::before {animation:j-tie 410ms var(--j-ease)}
+  :where([data-j-customer]) .postcard .cardgift .package {animation:j-press 360ms 70ms var(--j-ease) backwards}
+  :where([data-j-customer]) [data-velvet-motion=tag] {animation:j-line 210ms var(--j-ease)}
+  :where([data-j-customer]) :is(.j-blessing-form,.j-sms-reminder) .ornament [data-icon=branch] svg {
+    animation:j-vine var(--j-ink) var(--j-ease);
+  }
+  :where([data-j-customer]) .j-screen.arrival .gift-stage {touch-action:pan-y pinch-zoom;user-select:none}
+  :where([data-j-customer]) .j-screen.arrival .gift-stage .orbit {animation:j-orbit 850ms var(--j-ease)}
+  :where([data-j-customer]) .j-screen.arrival .gift-stage i {animation:j-star 790ms ease-out}
+  :where([data-j-customer]) .j-screen.arrival .gift-stage i:nth-of-type(2) {animation-delay:95ms}
+}
+@keyframes j-ink {from{opacity:.64}to{opacity:1}}
+@keyframes j-press {0%{scale:.86}62%{scale:1.045}100%{scale:1}}
+@keyframes j-edge {from{box-shadow:0 0 0 1px #b78042a6}to{box-shadow:0 0 0 6px #b7804200}}
+@keyframes j-quill {0%,100%{rotate:0deg}42%{rotate:-18deg}75%{rotate:5deg}}
+@keyframes j-read {from{background-position:100% 0}to{background-position:0 0}}
+@keyframes j-drawer {from{translate:0 26px;opacity:.75}to{translate:0 0;opacity:1}}
+@keyframes j-drawer-small {from{translate:0 -5px;opacity:.6}to{translate:0 0;opacity:1}}
+@keyframes j-veil {from{opacity:0}to{opacity:1}}
+@keyframes j-line {from{translate:0 7px;opacity:.72}to{translate:0 0;opacity:1}}
+@keyframes j-ribbon {0%{translate:0 -4px;scale:.98;filter:brightness(.98)}48%{filter:brightness(1.19) drop-shadow(1px 4px 3px #45040f59)}100%{translate:0 0;scale:1}}
+@keyframes j-vine {from{clip-path:inset(-10% 100% -10% -5%)}to{clip-path:inset(-10% -5% -10% -5%)}}
+@keyframes j-unfold {from{transform:perspective(1000px) rotateX(-4deg) translateY(-5px);opacity:.81}to{transform:none;opacity:1}}
+@keyframes j-trail {
+  0%{clip-path:inset(0 100% 0 0)}28%{clip-path:inset(0 72% 0 0)}
+  48%{clip-path:inset(0 66% 0 0)}72%{clip-path:inset(0 44% 0 0)}
+  86%{clip-path:inset(0 20% 0 0)}100%{clip-path:inset(0)}
+}
+@keyframes j-flight {
+  0%{transform:translate(-30%,62%) rotate(42deg) scale(.16);opacity:0}
+  12%{transform:translate(50%,79%) rotate(34deg) scale(.43);opacity:1}
+  30%{transform:translate(118%,36%) rotate(-16deg) scale(.64)}
+  46%{transform:translate(151%,15%) rotate(18deg) scale(.7)}
+  60%{transform:translate(205%,51%) rotate(42deg) scale(.74)}
+  73%{transform:translate(260%,40%) rotate(8deg) scale(.86);opacity:1}
+  84%,100%{transform:translate(323%,15%) rotate(7deg) scale(1);opacity:0}
+}
+@keyframes j-stamp {0%{scale:1.24;opacity:.5;rotate:6deg}58%{scale:.94;opacity:1}100%{scale:1;rotate:0deg}}
+@keyframes j-tie {from{scale:.04 1}to{scale:1 1}}
+@keyframes j-orbit {from{rotate:24deg;opacity:.26}to{rotate:0deg;opacity:1}}
+@keyframes j-star {0%{scale:.5;rotate:-25deg}60%{scale:1.23;rotate:8deg}100%{scale:1;rotate:0deg}}
+
+/* Transient dimensional artwork in the existing 177px stage. The original
+   intact asset stays in the flow and returns when the tracks are removed. */
+.j-parcel,.j-thread {position:absolute;display:grid;place-items:center;pointer-events:none}
+.j-parcel {z-index:1;width:54%;height:90%;transform:rotate(-4deg);filter:drop-shadow(3px 9px 6px #612d1a2f)}
+#invite-unbox .j-parcel {width:145px;height:145px;max-width:100%;transform:translateY(-2.5px);filter:none}
+.j-presenting > :is(.package,.velvet-box-motion) {visibility:hidden}
+.j-box {position:relative;width:min(100%,159.3px);aspect-ratio:1;isolation:isolate}
+.j-box > span {position:absolute}
+.j-foot,.j-lid {inset:0;background:var(--gift) center/contain no-repeat}
+.j-lid {
+  z-index:2;clip-path:polygon(0 0,100% 0,100% 54%,91% 56%,42% 65.8%,40.3% 73%,38% 80%,35% 84%,31% 86.8%,26% 89%,19% 90.5%,31% 100%,0 100%,0 75%,21% 76.8%,27% 77.5%,31.5% 78.8%,33.2% 78.1%,34.6% 76%,35% 72%,33% 67%,0 18%);
+  transform-origin:33% 41%;
+}
+/* The ribbon's tail used to cover this corner. Paint the continuous
+   ivory faces behind it while the lid and ribbon lift together. */
+.j-box::before {
+  content:'';position:absolute;inset:0;background:linear-gradient(90deg,#e4d5c3,#ccbcab 31.6%,#74543f 32%,#91745d 43%,#b0997c 61%);
+  clip-path:polygon(11% 35%,32% 65%,88% 53%,86% 80%,32% 93.4%,11% 59%);
+}
+.j-box::after {
+  content:'';position:absolute;inset:0;background:var(--gift) center/contain no-repeat;
+  clip-path:polygon(10% 34%,32% 66%,34% 73%,32% 78.5%,23% 76.5%,20% 76%,10% 61%);
+}
+.j-foot {
+  clip-path:polygon(43% 65.5%,92% 55%,92% 82%,31.8% 95%,28% 90%,35% 87%,40% 81%);
+}
+.j-rim {inset:0;background:linear-gradient(162deg,#5c2719 22%,#97654a 50%,#efd2a3 72%);clip-path:polygon(10% 34%,67% 26%,90% 56%,32% 71%)}
+.j-envelope {
+  z-index:3;left:31%;top:29%;width:55%;height:40%;border:1px solid #c19c69;border-radius:3px;
+  background:linear-gradient(135deg,#f9e9cb,#fff8e9 74%,#f4dbb5);
+  box-shadow:0 2px 5px #5e280f4f,inset 0 0 0 3px #fff2d9,inset 0 0 0 4px #d4ab6b8a;
+}
+.j-envelope::before,.j-envelope::after {
+  content:'';position:absolute;inset:0 0 33%;clip-path:polygon(0 0,100% 0,50% 100%);background:#c29b64;
+}
+.j-envelope::after {bottom:36%;background:linear-gradient(#fff9ed,#efd6ad)}
+.j-envelope span {
+  position:absolute;top:43%;left:39%;width:22%;aspect-ratio:1;z-index:1;border-radius:50%;
+  background:radial-gradient(circle at 40% 30%,#be524b,#84172c 61%,#551126);
+  border:1px solid #881728;box-shadow:0 1px 2px #6c321c7a;
+}
+.j-envelope span::after,.j-thread b {
+  content:'';position:absolute;inset:16%;background:#efca85;
+  clip-path:polygon(50% 0,62% 37%,100% 50%,62% 63%,50% 100%,38% 63%,0 50%,38% 37%);
+}
+.j-thread {width:100%;max-width:298px;height:100%}
+.j-thread svg {width:100%;height:100%;stroke:#be8840;stroke-width:1.2;stroke-dasharray:1;stroke-linecap:round}
+.j-thread b {opacity:0;inset:auto auto 68% 19%;width:14px;height:16px;background:#c7954f}
+.j-thread b:nth-of-type(2) {left:78%;bottom:23%;width:16px}
+.j-thread b:nth-of-type(3) {left:11%;bottom:27%;width:9px}
+.j-thread b:nth-of-type(4) {left:86%;bottom:63%;width:10px}

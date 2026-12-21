@@ -43,7 +43,9 @@ window.HopeJCheckout=(()=>{
   }
   function select(n){if(!terms||$('checkout-controls').disabled)return;
     if(!terms.tiers.some(t=>t.seat_count===Math.max(2,n)))return;
+    const previous=one('[data-party][aria-pressed=true]');
     party=n;selectTier(Math.max(2,n));redraw();
+    window.HopeJMotion?.tier(previous,one('[data-party][aria-pressed=true]'));
   }
   function redraw(){
     if(!terms)return;

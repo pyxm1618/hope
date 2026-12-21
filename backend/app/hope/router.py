@@ -578,14 +578,14 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
-            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "checkout.js",
+            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
         }
     static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}
     all_ui = static_public | {"j/" + k for k in j_public}
-    media_types = {"svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
+    media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
                    "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
     digest = hashlib.sha256()
     # Snapshot immutable assets at startup. A file changed on disk cannot be
@@ -638,9 +638,7 @@ def create_hope_app(
     def j_asset(asset: str) -> FileResponse:
         if asset not in j_public:
             raise HTTPException(404, "静态资源不存在")
-        media = {"svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
-                 "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
-        return FileResponse(STATIC_DIR / "j" / asset, media_type=media[asset.rsplit(".", 1)[-1]], headers=SECURITY_HEADERS)
+        return FileResponse(STATIC_DIR / "j" / asset, media_type=media_types[asset.rsplit(".", 1)[-1]], headers=SECURITY_HEADERS)
 
     @app.get("/h5/static/{filename}")
     def h5_static(filename: str) -> FileResponse:

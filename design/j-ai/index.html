@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HOPE · 一句话的来年｜J 版愿望对话补稿</title>
+<link rel="stylesheet" href="review.css">
+</head>
+<body>
+<header>
+  <div class="folio"><span>HOPE</span> <em>✧</em> 愿望手记 <small>J &nbsp; / &nbsp; 15 幅状态稿</small></div>
+  <h1>一句话的来年</h1>
+  <p>从「想上台唱首歌」到「想唱给妈妈听」。选一组，对照这一路的选择。</p>
+</header>
+<nav aria-label="切换状态组"></nav>
+<main aria-label="手机画面"></main>
+<footer>画面沿用正式 H5 组件，内容为虚构示例。只切换设计稿，不会发出邀请、调用模型或封存愿望。</footer>
+
+<!-- Each canvas gets its own document so production selectors, radio groups,
+     container queries and modal top layers work exactly as on a narrow phone. -->
+<template id="canvas">
+  <link rel="stylesheet" href="../../backend/app/hope/static/j/velvet-j.css">
+  <link rel="stylesheet" href="../../backend/app/hope/static/j/suite.css">
+  <link rel="stylesheet" href="../../backend/app/hope/static/j/shell.css">
+  <link rel="stylesheet" href="../../backend/app/hope/static/j-journey.css">
+  <style>
+    html {overflow:hidden}
+    .j-screen .bar h2:focus, .hope-j .j-choice-list input:focus-visible + span, dialog button:focus {outline:none}
+    .hope-j .j-screen {min-height:844px}
+    dialog {margin:auto;box-sizing:border-box}
+  </style>
+  <div class="shell"><main id="page-views"><section id="view-studio"></section><section id="view-unlock"></section></main></div>
+  <button hidden id="page-retry"></button><button hidden id="mobile-back"></button>
+  <dialog id="input-sheet" aria-labelledby="sheet-title" aria-describedby="sheet-note">
+    <form id="sheet-form">
+      <h2 id="sheet-title"></h2><p id="sheet-note"></p><div id="sheet-fields"></div>
+      <div class="row"><button id="sheet-cancel" type="button" class="btn">取消</button><button id="sheet-submit" type="submit" class="btn primary">确认</button></div>
+    </form>
+  </dialog>
+  <script src="../../backend/app/hope/static/j/icons.js"></script>
+  <script src="../../backend/app/hope/static/mobile.js"></script>
+  <script src="../../backend/app/hope/static/j-journey.js"></script>
+  <script src="states.js"></script>
+</template>
+<script>
+const groups=[
+  ['从哪儿说起',[
+    ['03','先写一点念头','没想好可以换个提示，已经写下的字留在原处。'],
+    ['04','有选项，也能自己说','不替人预选。两个答案都不像自己，就换成自己的话。'],
+    ['04','直接用自己的话答','没有合适的选项时，只留一道问和一块写字的地方。']
+  ]],
+  ['把意思说准',[
+    ['05','先读一遍试写','把意思写出来就可以停下来读，不必为凑轮次多答几题。'],
+    ['05','告诉它哪里不对','她在意的是台下坐着谁。改口后，先听这次说的。'],
+    ['05','从自己的话里挑一句','新稿可以推翻。展开原话，自己决定留下哪一句。']
+  ]],
+  ['由我来确认',[
+    ['05','换一次语气','图中已点选「温柔」。只有确认润色才会把原句交给模型。'],
+    ['05','挑一位同伴','同名时显示席位。此时还没发送，下一页 J17 才核对原句与对象。'],
+    ['05','确认并封存','正文、日期、获准读这句话的人，最后再一起读一遍。']
+  ]],
+  ['想换条路',[
+    ['05','换件事，重新想','先讲明要清掉什么。还没确认，就仍然可以回到原稿。'],
+    ['30','暂时没能接上','本次输入留在眼前。可以稍后重试，也可以先自己写。'],
+    ['30','这次只能自己继续','额度已用完，仍能挑原话或手写，不会替人定稿。']
+  ]],
+  ['明年再见',[
+    ['07','先读到当年的问题','先不展示旧答案。今天可以回答，也可以跳过。'],
+    ['08','同一道题，两次答案','当年的愿望和今天的回答并排读。实现与否，留给自己判断。'],
+    ['08','没有旧题，也能打开','这是另一份全程手写的愿望。没有问答，就直接读原句。']
+  ]]
+];
+const nav=document.querySelector('nav'), gallery=document.querySelector('main');
+const pad=n=>String(n).padStart(2,'0');
+function show(i){
+  Array.from(nav.children).forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+  gallery.replaceChildren();
+  groups[i][1].forEach(([page,title,note],j)=>{
+    const index=i*3+j;
+    const card=document.createElement('article');
+    card.innerHTML='<h2><i>J'+page+'</i>'+title+'<small>'+pad(index+1)+'</small></h2><p>'+note+'</p>';
+    const frame=document.createElement('iframe');
+    frame.title=title;frame.inert=true;frame.tabIndex=-1;
+    frame.srcdoc='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body class="mobile-app hope-j" data-sample="'+index+'">'+
+      document.getElementById('canvas').innerHTML+'</body></html>';
+    card.append(frame);gallery.append(card);
+  });
+}
+groups.forEach(([name],i)=>{
+  const b=document.createElement('button');
+  b.type='button';b.innerHTML='<span>'+pad(i+1)+'</span>'+name;
+  b.onclick=()=>{show(i);window.scrollTo(0,0);};
+  nav.append(b);
+});
+show(0);
+</script>
+</body></html>

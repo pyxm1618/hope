@@ -21,6 +21,10 @@ async function shot(p,id){
  await p.evaluate(()=>document.fonts.ready);
  for(const w of [320,375,390,430]){
   await p.setViewportSize({width:w,height:844});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow '+id+' '+w);
+  if(id==='33'){
+    const sheet=await target.locator('.paper').boundingBox(),label=await target.locator('#consent').boundingBox();
+    assert.ok(label.height>=44&&sheet.y+sheet.height+9<=label.y,'activation consent needs its own tap area');
+  }
  }
  await p.setViewportSize({width:390,height:844});
 

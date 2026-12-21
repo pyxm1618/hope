@@ -34,7 +34,7 @@
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock,giftletter:loadGiftLetter};
   function stopSession(message){
     if(stopped)return;
-    stopped=true;++viewEpoch;velvet?.reset();cancelBridge?.();newPurchaseApproval=null;
+    stopped=true;++viewEpoch;velvet?.reset();window.HopeJSound?.off();cancelBridge?.();newPurchaseApproval=null;
     window.HopeJCheckout?.dismiss();if($('j-navigation'))$('j-navigation').hidden=true;
     mobile.forgetHistory();
     mobile.closeSheet();clearShareCard();clearPrivateStudioDom();clearVendor();wipePanels();
@@ -228,6 +228,7 @@
     if(stopped||parked)throw stale();
     window.HopeJCheckout?.dismiss();
     velvet?.reset();
+    window.HopeJMotion?.route(name);
     ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
     if(name!=='vendor' && vendorPage)clearVendor();
     if(name!=='studio')clearPrivateStudioDom();
@@ -350,22 +351,6 @@
       cancelBridge=()=>settle({ok:false});
       if(window.WeixinJSBridge)run();else document.addEventListener('WeixinJSBridgeReady',run);
     });
-  }
-
-  function playGentleChime() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = 528;
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.6);
-    } catch (_) {}
   }
 
   // ---- 1. Checkout (Fixes C09: never drop checkout_intent on UNPAID or bridge non-ok!) ----
@@ -768,7 +753,9 @@
       new URL('/h5',location.origin).href);
     if(current&&panel==='arrival'&&current.is_unlocked&&current.has_unlockable_content){
       list.replaceChildren(j.arrival(current,{open:()=>loadUnlock(expId,current.sealed_wish_id),
-        share:current.can_save_return_card?()=>share(current,true):null,back:homeBack}));return;
+        share:current.can_save_return_card?()=>share(current,true):null,back:homeBack}));
+      window.HopeJMotion?.parcel(list,'arrival');
+      return;
     }
     if(current&&panel==='reminder'&&!current.is_unlocked&&current.has_unlockable_content&&
       !['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY'].includes(current.sms_reminder_status)){
@@ -1020,10 +1007,12 @@
       $('j-wish')?.focus();
     };
     const tone=async()=>{
-      const [choice]=await mobile.form('换一次语气',[field('输入「温柔」或「坚定」',{required:true,max:2})],
-        '继续','这段已保存的愿望会交给 Kimi 润色，每席限一次。')||[];
+      if($('draft-text').value.trim()!==seenText)return toast('请先保存你刚修改的原句，再换语气。');
+      const [choice]=await mobile.form('换一次语气',[field('你想怎么说？',{required:true,choices:[
+        {label:'温柔',value:'gentle'},{label:'坚定',value:'firm'},
+      ]})],'请 AI 润色','只把已保存的这句话交给 Kimi 润色。每席只能成功换一次语气。')||[];
       if(!isCurrent()||!choice||guideBusy)return;
-      const id=({'温柔':'btn-tone-gentle','坚定':'btn-tone-firm'})[choice.trim()];
+      const id=({'gentle':'btn-tone-gentle','firm':'btn-tone-firm'})[choice];
       if(!id)return toast('请选择温柔或坚定');
       if($(id).disabled)return toast('本席已使用过换语气');
       await $(id).onclick();
@@ -1032,12 +1021,14 @@
     const audience=async()=>{
       const targets=[...$('share-companions').querySelectorAll('button')];
       if(!targets.length)return decide('提前分享这一句','暂无已领取的自填同伴可分享。','返回');
-      const summary=targets.map((b,i)=>(i+1)+' · '+b.textContent).join('\n');
-      const [number]=await mobile.form('提前分享这一句',[field('选择同伴的编号',{mode:'numeric',required:true,pattern:'[1-5]',max:1})],
-        '核对分享对象',summary+'\n只分享这一句，不分享问答与简析。')||[];
-      if(!isCurrent()||!number||guideBusy)return;
-      const button=targets[Number(number)-1];
-      if(!button)return toast('没有这个编号的同伴');
+      if(!$('draft-text').value.trim())return toast('请先写下一句愿望');
+      // A choice opens J17 only. The original button still owns the authorized recipient and confirmation.
+      const choices=targets.map((b,i)=>({label:b.textContent,value:String(i)}));
+      const [choice]=await mobile.form('提前分享这一句',[field('先让谁读到？',{required:true,choices})],
+        '核对分享对象','只分享正文，问答与简析保密。下一步再确认发送。')||[];
+      if(!isCurrent()||!choice||guideBusy)return;
+      const button=targets[Number(choice)];
+      if(!button||!button.isConnected)return toast('同伴列表已更新，请重新选择。');
       await button.onclick();
       if(isCurrent())renderJStudio();
     };
@@ -1149,7 +1140,10 @@
       };
       const save=()=>showShareCard('保存纪念票',ticketUrl,new URL('/h5',location.origin).href,'长按图片保存。票上没有愿望正文。');
       const root=journey.sealed({...res,ticketUrl},{mine:loadHome,save,bless});
-      if(celebrate&&!res.idempotent)velvet?.seal(root);
+      if(celebrate&&!res.idempotent){
+        velvet?.seal(root);
+        window.HopeJMotion?.parcel(root,'seal');
+      }
       api('/api/hope/wishes/mine').then(list=>{
         if(myEpoch!==studioEpoch||!studioSealed||$('view-studio').hidden||root?.dataset.jPage!=='06')return;
         const item=list.items.find(item=>item.experience_id===expId);
@@ -1761,7 +1755,6 @@
     showView('invite',token);
     if(window.HopeJAssets)await activateScreen('invite');
     $('invite-unbox').hidden=false;$('invite-detail').hidden=true;
-    $('btn-unbox-sound').onclick = playGentleChime;
     $('btn-unbox-skip').onclick = async () => {
       const epoch=viewEpoch;
       mobile.wait('正在核对邀请…');
@@ -1786,8 +1779,9 @@
           }
           if(epoch===viewEpoch)return openStudio(reply.seat_id,reply.experience_id);
         };
-        friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
+        const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
+        if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
   }
@@ -1827,6 +1821,7 @@
         if(epoch!==viewEpoch||stopped)return;
         if(result.status==='SEALED'){
           friends.blessing({target,info:{...info,unlock_date:result.unlock_date,remaining_days:result.remaining_days},home,checkout,done:true});
+          window.HopeJSound?.cue('stamp');
           toast('你的祝福已封存');
         }
       }catch(e){if(epoch===viewEpoch&&!stopped)mobile.failure(e);}

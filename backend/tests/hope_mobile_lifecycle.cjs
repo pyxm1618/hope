@@ -133,6 +133,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       fs.writeFileSync(file,JSON.stringify(state));
     }else if(phase==='vendor-sale'){
       const ordinary=await enter('ordinary','/vendor');await text(ordinary,'尚未绑定摊位');
+      assert.equal(await ordinary.locator('body[data-j-customer]').count(),0);
       assert.equal(await ordinary.locator('img[alt="公开推广码"]').count(),0);
       const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE);
       await j(scan,'01').locator('#j-confirm:enabled').tap();
@@ -240,6 +241,8 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await capture(guest,'05-invite');
       const preview=guest.locator('#velvet-preview-button'), proposed=guest.locator('#invite-velvet-gift');
       await preview.waitFor();await preview.focus();await guest.keyboard.press('Enter');assert.equal(await preview.getAttribute('aria-pressed'),'true');assert.equal(await proposed.getAttribute('data-preview'),'');
+      const parcel=guest.locator('#invite-unbox .j-parcel');
+      assert.equal(await parcel.count(),reduced?0:1);
       await guest.keyboard.press('Enter');assert.equal(await proposed.getAttribute('data-preview'),null);
       const cd=await guest.context().newCDPSession(guest);
       const rect=await preview.boundingBox(), coords={x:rect.x+rect.width/2,y:rect.y+rect.height/2,id:1};
@@ -249,7 +252,29 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       assert.equal(await preview.getAttribute('aria-pressed'),'false');
       await sendTouch('touchStart',[coords]);await sendTouch('touchMove',[{...coords,y:coords.y-28}]);await sendTouch('touchCancel',[]);
       assert.equal(await proposed.getAttribute('data-preview'),null);
+      // A horizontal drag only scrubs the decoration. Releasing it
+      // restores the untouched illustration without accepting the invitation.
+      await parcel.waitFor({state:'detached'});
+      const stage=guest.locator('#invite-unbox .gift-stage');
+      await stage.scrollIntoViewIfNeeded();
+      const b=await stage.boundingBox(), start={x:b.x+b.width/2-48,y:b.y+b.height/2,id:2};
+      await sendTouch('touchStart',[start]);
+      // A zero-duration 95px fling suppresses Chromium's next native click.
+      // Move over real frames, decelerate, then lift as in a slow ribbon pull.
+      for(const dx of [16,39,63,75,86,91,95]){
+        await sendTouch('touchMove',[{...start,x:start.x+dx}]);
+        await guest.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+      }
+      if(!reduced){
+        await parcel.waitFor({state:'visible'});
+        assert.equal(await parcel.getAttribute('aria-hidden'),'true');
+        assert.ok(await parcel.locator('.j-envelope').evaluate(e=>Number(getComputedStyle(e).opacity)>.9));
+      }else assert.equal(await parcel.count(),0);
+      await sendTouch('touchEnd',[]);
+      await parcel.waitFor({state:'detached'});
+      assert.equal(await proposed.isVisible(),true);
       assert.equal(await button(guest,'确认领取，开始写').count(),0);
+      await guest.locator('#btn-unbox-skip').scrollIntoViewIfNeeded();
       await tap(guest,'拆开礼物（可跳过动画）');await text(guest,'夹了一张密封便笺');
       for(const privateText of [note,wish,'私有备注'])assert(!(await guest.locator('body').innerText()).includes(privateText));
       await tap(guest,'确认领取，开始写');await form(guest,['阿宁']);await j(guest,'03').waitFor();

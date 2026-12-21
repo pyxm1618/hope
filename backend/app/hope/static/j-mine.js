@@ -53,7 +53,7 @@ window.HopeJMine = (() => {
   function arrival(item,{open,share,back}) {
     const things=[item.sealed_wish_id?'一份愿望':null,item.received_notes_count===1?'一张便笺':item.received_notes_count?item.received_notes_count+' 张便笺':null,
       item.received_gifts_count?item.received_gifts_count+' 份代写礼物':null].filter(Boolean);
-    return screen(23,'我的愿望',null,[label(date(item.unlock_date)),node('h3','','你等的这一天，到了。'),
+    return screen(23,'我的愿望',window.HopeJSound?.button(true),[label(date(item.unlock_date)),node('h3','','你等的这一天，到了。'),
       div('gift-stage',div('orbit'),gift(),icon('star'),icon('star')),node('h4','',things.join('，')||'到期内容'),
       sub((item.blessing_count?'还有 '+item.blessing_count+' 份朋友留给你的祝福。\n':'')+'不用等同伴，今天就可以自己拆开。'),
       seam(),hint('开封和以后回看都免费。')],[primary('打开这份礼物',open),share&&secondary('提醒同伴回来',share)],'arrival',back);

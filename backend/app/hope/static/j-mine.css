@@ -110,9 +110,9 @@
 
 /* The private activation consent is adjacent to the true submit button.
    Actual deadlines, status/errors, and cancellation remain rendered. */
-.j-stall-activation .actions:has(> #consent:not([hidden])) {padding-top:0!important}
+.j-stall-activation .actions:has(> #consent:not([hidden])) {padding-top:10px!important}
 .j-stall-activation .j-activation-consent {
-  color:#ffeddc;align-items:center;min-height:30px;margin:0;
+  color:#ffeddc;align-items:center;min-height:44px;margin:0;
 }
 .j-stall-activation .j-activation-actions {
   display:flex;align-items:start;justify-content:center;flex-wrap:wrap;gap:0 14px;margin-top:8px;

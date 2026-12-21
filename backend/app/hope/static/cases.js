@@ -9,6 +9,9 @@
     document.body.classList.add('op-detail');
   } else if(j) {
     const styles=['j/velvet-j.css','j/suite.css','j-mine.css'];
+    if(role==='buyer'&&ref){
+      document.body.setAttribute('data-j-customer','');styles.push('j/motion.css');
+    }
     for(const name of styles){const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/'+name;document.head.append(style);}
     document.body.classList.add('j-standalone');main.classList.add('j-standalone-main');
   } else document.body.classList.add('mobile-flow');

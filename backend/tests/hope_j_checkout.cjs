@@ -15,7 +15,9 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')calls.push(r.postDataJSON());});
    await p.goto(origin+'/h5?mock_openid=jcheckout-test-'+w);await p.locator('#view-home').waitFor();
    await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
+   await p.emulateMedia({reducedMotion:w===320?'reduce':'no-preference'});
    await p.locator('[data-party=group]').tap();
+   assert.equal(await p.locator('#j-group').evaluate(e=>getComputedStyle(e).animationName),w===320?'none':'j-drawer');
    await p.locator('#j-group-choices button').filter({hasText:'共 4 人'}).tap();
    const shot=async id=>{
     const root=p.locator('[data-j-page="'+id+'"]:visible').first();await root.waitFor();await p.evaluate(()=>document.fonts.ready);

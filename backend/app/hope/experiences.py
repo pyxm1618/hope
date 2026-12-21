@@ -1101,6 +1101,19 @@ def get_or_init_draft(
             (exp["id"], user_id),
         ).fetchall()
 
+        # A nickname is not an identity. Keep the same unambiguous labels
+        # in the picker, confirmation and reloaded draft when names collide.
+        names = {
+            int(c["holder_user_id"]): c["holder_display_name"] or (
+                "发起人" if c["role"] == "BUYER" else f"同伴 {c['seat_index']}"
+            )
+            for c in companions
+        }
+        if len(set(names.values())) < len(names):
+            for c in companions:
+                uid = int(c["holder_user_id"])
+                names[uid] = f"第{c['seat_index']}席 · {names[uid]}"
+
         return {
             "seat_id": seat_id,
             "experience_id": int(exp["id"]),
@@ -1132,14 +1145,14 @@ def get_or_init_draft(
                 {
                     "shared_sentence_id": int(sh["id"]),
                     "target_user_id": int(sh["target_user_id"]),
-                    "target_name": sh["target_name"] or "同伴",
+                    "target_name": names.get(int(sh["target_user_id"]), sh["target_name"] or "同伴"),
                 }
                 for sh in shares
             ],
             "eligible_companions": [
                 {
                     "user_id": int(c["holder_user_id"]),
-                    "display_name": c["holder_display_name"] or ("发起人" if c["role"] == "BUYER" else f"同伴 {c['seat_index']}"),
+                    "display_name": names[int(c["holder_user_id"])],
                 }
                 for c in companions
             ],

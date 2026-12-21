@@ -10,11 +10,9 @@
 
 
 @media (prefers-reduced-motion: no-preference) {
-  .j-screen[data-velvet-motion="seal"] .gift-stage .package { animation: j-ticket-settle 460ms ease-out; }
-  .j-screen[data-velvet-motion="open"] .memory { animation: j-letter-settle 420ms ease-out; }
+  .j-screen[data-velvet-motion="seal"] .gift-stage:not(.j-presenting) .package { animation: j-ticket-settle 460ms ease-out; }
 }
 @keyframes j-ticket-settle { from { transform: translateY(-6px) scale(1.03); } to { transform: none; } }
-@keyframes j-letter-settle { from { transform: translateY(5px); } to { transform: none; } }
 .j-screen .j-unsaved { color: #795747; font-size: 12px; }
 
 /* The official handwritten reveal has no invented comparison or staff line. */
@@ -83,4 +81,44 @@
 .hope-j .j-screen .j-guide-actions [hidden]{display:none}
 @container (max-width: 340px) {
   .hope-j .j-screen .j-guide-actions .secondary {flex:0 0 100%;justify-content:center}
+}
+
+/* The studio uses the same paper for review, choices and confirmation.
+   J17 supplies its own full-page layout inside the shared dialog. */
+.hope-j dialog.j-guide-sheet:not(.j-friends-overlay) {
+  width:min(360px,calc(100% - 32px));max-height:84vh;max-height:84dvh;overflow:auto;
+  padding:26px 22px 22px;color:var(--ink);font:15px/1.65 var(--body);
+  border:1px solid #c29361;border-radius:15px;
+  background:linear-gradient(#fff8eae6,#fff8eae6),url(j/assets/grain.svg),var(--ivory);
+  outline:1px solid #c3a07780;outline-offset:-7px;box-shadow:0 16px 50px #3204164d;
+}
+.hope-j .j-guide-sheet:not(.j-friends-overlay)::backdrop {background:#310517a8}
+.hope-j .j-guide-sheet:not(.j-friends-overlay) #sheet-title {
+  margin:0;color:var(--wine);font:23px/1.45 var(--display);text-align:center;
+}
+.hope-j .j-guide-sheet:not(.j-friends-overlay) #sheet-note {
+  color:var(--sienna);margin:12px 0 0;white-space:pre-line;overflow-wrap:anywhere;font:15px/1.75 var(--body);
+}
+.hope-j .j-choice-list {margin:16px 0 0;min-width:0;border:0;padding:0}
+.hope-j .j-choice-list legend {padding:0;font:16px/1.6 var(--display)}
+.hope-j .j-choice-list label {position:relative;display:block;margin-top:8px;cursor:pointer}
+.hope-j .j-choice-list input {
+  position:absolute;left:14px;top:50%;transform:translateY(-50%);margin:0;
+  appearance:auto;width:18px;height:18px;padding:0;min-height:0;accent-color:var(--wine);
+}
+.hope-j .j-choice-list span {
+  display:flex;align-items:center;min-height:48px;padding:10px 12px 10px 44px;
+  border:1px solid #cfb38c;border-radius:8px;overflow-wrap:anywhere;font:16px/1.5 var(--body);
+}
+.hope-j .j-choice-list input:checked + span {border-color:var(--wine);color:var(--wine);background:#f6e4d7}
+.hope-j .j-choice-list input:focus-visible + span {outline:2px solid var(--wine);outline-offset:2px}
+.hope-j .j-guide-sheet:not(.j-friends-overlay) #sheet-form > .row {
+  display:grid;grid-template-columns:1fr 2fr;gap:10px;margin:20px 0 0;
+}
+.hope-j .j-guide-sheet:not(.j-friends-overlay) .row button {
+  min-height:48px;padding:8px 4px;border:1px solid #c8a47e;border-radius:30px;
+  color:var(--wine);background:transparent;font:16px/1.4 var(--body);letter-spacing:0;
+}
+.hope-j .j-guide-sheet:not(.j-friends-overlay) #sheet-submit {
+  background:var(--wine);color:var(--ivory);border-color:var(--wine);
 }
