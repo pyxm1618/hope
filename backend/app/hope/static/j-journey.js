@@ -19,6 +19,7 @@ window.HopeJJourney = (() => {
   const icon = n => '<i data-icon="'+n+'"></i>';
   const seam = () => '<div class="seam">'+icon('floret')+'</div>';
   const locked = '<span class="locked">'+icon('key')+'仅自己可见</span>';
+  const privateAnswers = '<span class="locked">'+icon('key')+'问答仅自己可见</span>';
   const back = '<button type="button" class="back" data-j-act="back">'+icon('back')+'返回</button>';
   const brand = '<div class="brand">'+icon('brand')+'HOPE</div>';
   const mine = '<button type="button" data-j-act="mine">'+icon('mail')+'我的愿望</button>';
@@ -52,6 +53,9 @@ window.HopeJJourney = (() => {
       current=document.createElement('article');current.id='j-'+id+'-screen';view.append(current);
     }
     const changed=current.dataset.jPage!==page||current.className!=='j-screen '+cls;
+    // Repainting an unchanged draft (save/share) must not replay the question.
+    const answered=current.querySelector('.j-guide-actions[aria-busy=true]');
+    current.toggleAttribute('data-j-cue',id==='studio'&&(changed||!!answered));
     current.className='j-screen '+cls;
     current.dataset.jPage=page;
     current.innerHTML=inner;
@@ -91,6 +95,7 @@ window.HopeJJourney = (() => {
       if(b.hidden&&['ask','finish','hand','keep','retry'].includes(b.dataset.jAct)){b.hidden=false;b.disabled=true;}
       if(b.dataset.jAct==='inspire')b.disabled=true;
     });
+    screen.removeAttribute('data-j-cue');
     screen.querySelector('.actions')?.setAttribute('aria-busy','true');
     return screen;
   };
@@ -130,7 +135,7 @@ window.HopeJJourney = (() => {
     return p.busy?busy(screen):screen;
   };
   const ready = (p,h) => section('studio','05','ready',
-    bar('最后读一遍',locked)+paper('manuscript',
+    bar('最后读一遍',p.targets?.length?privateAnswers:locked)+paper('manuscript',
     ornament(p.isTrial?'AI 试写 · 尚未封存':'我想给未来留下一句')+
     '<h3>'+ (p.isTrial?'这句话，像你想说的吗？':'写下你想留下的愿望')+'</h3>'+
     lines('j-wish','愿望正文','只写你自己的意思',p.wish,3)+
@@ -144,7 +149,7 @@ window.HopeJJourney = (() => {
     actions(primary('seal','确认并封存','key',''),secondary('feedback','还差一点'),secondary('history','回看刚才的问答'),secondary('restart','换件事，重新想')),h);
   const feedback = (p,h) => {
     const screen=section('studio','05','ready j-guide-feedback',
-      bar('还差一点',locked)+paper('manuscript',ornament('还没有封存')+
+      bar('还差一点',p.targets?.length?privateAnswers:locked)+paper('manuscript',ornament('还没有封存')+
       (p.wish?'<div class="previous"><small>这次正文</small><p class="j-private-text">'+e(p.wish)+'</p></div>':'')+
       '<h3>哪里不像你想说的？</h3>'+
       lines('j-feedback','告诉我哪里不对','可以改意思，也可以只改几个字',p.input,3)+
@@ -161,7 +166,7 @@ window.HopeJJourney = (() => {
     phrases(p)+deadline(p))+
     actions(primary('hand',p.hasDraft?'回到愿望草稿':'保留原文，自己写'),
       secondary('retry','稍后重试这一问'),secondary('reload','重新打开草稿核对'),
-      secondary('keep','把这句放进正文'),secondary('restart','换件事，重新想')),h);
+      p.input?.trim()?secondary('keep','把这句放进正文'):'',secondary('restart','换件事，重新想')),h);
   function sealed(p,h){
     const sealDays=Number.isSafeInteger(p.remaining_days_at_seal)?p.remaining_days_at_seal:null;
     const days=Number.isSafeInteger(p.remaining_days_now)?p.remaining_days_now:sealDays;

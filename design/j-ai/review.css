@@ -1,0 +1,47 @@
+@font-face{font-family:ReviewSong;src:url(../../backend/app/hope/static/j/assets/song.woff2)}
+@font-face{font-family:ReviewBrand;src:url(../../backend/app/hope/static/j/assets/brand.woff2)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1320px;padding:32px 32px 40px;color:#532a2a;
+  font:15px/1.6 "PingFang SC","Microsoft YaHei",sans-serif;
+  background:radial-gradient(ellipse at top,#fffaf0,transparent 65%),#f5eddf}
+.folio{display:flex;align-items:center;gap:14px;color:#77473b;letter-spacing:.12em}
+.folio span{font:26px ReviewBrand,Georgia,serif;letter-spacing:.14em;color:#74182c}
+.folio em{font:22px Georgia;color:#b28249}
+.folio small{margin-left:auto}
+h1,h2,p{margin:0}
+h1{font:normal 40px/1.5 ReviewSong,"Songti SC",serif;letter-spacing:.09em;margin:24px 0 4px;color:#701427}
+header p,article p,footer{color:#775849}
+nav{display:flex;gap:6px 24px;flex-wrap:wrap;margin:18px 0 25px;border-bottom:1px solid #d9c4a5}
+button{font:inherit;padding:10px 3px 11px;color:inherit;cursor:pointer;background:none;
+  border:0;border-bottom:3px solid transparent}
+button span{font:italic 16px Georgia;color:#96692e;margin-right:7px}
+button[aria-pressed=true]{color:#74182c;border-color:#74182c;font-weight:600}
+button:hover{color:#a13642}
+button:focus-visible{outline:2px solid #9e583a;outline-offset:2px}
+main{display:grid;grid-template-columns:repeat(3,minmax(0,390px));justify-content:space-between;align-items:start;gap:40px 28px}
+article{min-width:0}
+h2{display:flex;align-items:center;gap:10px;font:normal 22px/1.5 ReviewSong,"Songti SC",serif}
+h2 i,h2 small{font:14px Georgia;letter-spacing:1px;color:#905337}
+h2 i{border-right:1px solid #c59f72;padding-right:10px}
+h2 small{margin-left:auto;font-style:italic;color:#a18261}
+article p{font-size:14px;min-height:3.2em;margin:7px 0 16px}
+iframe{width:100%;height:844px;display:block;border:none;border-radius:18px;pointer-events:none;background:#631526;
+  box-shadow:0 14px 24px #48201f21,0 3px 6px #48201f12}
+footer{margin-top:42px;text-align:center;font-size:13px}
+@media(max-width:1080px){
+  body{padding:24px 16px 30px}
+  main{grid-template-columns:repeat(2,minmax(0,390px));justify-content:center}
+  nav{gap:1px 12px}
+}
+@media(max-width:700px){
+  body{padding:16px 12px 24px}
+  main{grid-template-columns:minmax(0,390px)}
+  .folio{font-size:12px;gap:7px;letter-spacing:.02em}
+  .folio span{font-size:21px}
+  h1{font-size:30px}
+  nav{gap:0 9px}
+  button{font-size:14px;min-height:44px;padding-inline:0}
+  button span{font-size:13px;margin-right:4px}
+  article p{min-height:0}
+}
+@media(max-width:343px){body{padding-inline:0}header,nav,article h2,article p,footer{margin-inline:10px}iframe{border-radius:0}}

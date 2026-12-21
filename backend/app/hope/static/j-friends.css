@@ -49,6 +49,12 @@
 .hope-j .j-friends .j-friends-vhide {
   position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);
 }
+/* J09 leaves the gift its own column when both counts are present. */
+.hope-j .posted .salute h3 {
+  max-width:calc(75% - 14px);text-wrap:balance;
+}
+.hope-j .posted .salute h3:has(span) {font-size:clamp(18px,5.1cqi,22px)}
+.hope-j .posted .salute h3 span {display:inline-block;white-space:nowrap}
 .hope-j #sent-seats-list {display:grid;gap:17px}
 .hope-j #sent-seats-list .slip + .slip {margin-top:0}
 .hope-j #sent-seats-list .slip > .row {position:relative}
@@ -132,10 +138,10 @@
 .hope-j .j-aligned-form .message textarea {letter-spacing:.35px;color:#641e24}
 .hope-j .j-sheet-source {white-space:pre-wrap;overflow-wrap:anywhere}
 
-/* Fit the real recipient consent in the letter's existing action strip. */
-.hope-j .j-blessing-form .actions {padding-top:0!important}
+/* Keep the full consent target clear of the paper's raised bottom edge. */
+.hope-j .j-blessing-form .actions {padding-top:10px!important}
 .hope-j .j-blessing-form .j-bls-consent {
-  color:#ffeddc;justify-content:center;min-height:30px;margin:0;
+  color:#ffeddc;justify-content:center;min-height:44px;margin:0;
 }
 .hope-j .j-blessing-form .fieldline input {font:inherit;font-weight:500;letter-spacing:inherit}
 .hope-j .j-blessing-form .message textarea {height:70px;color:#641e24;letter-spacing:.35px}
@@ -160,12 +166,11 @@
    the design's lined paper. The alternative is not a second submit button. */
 .hope-j .j-response-form :is(.j-friends-submit,.j-form-secondary) {display:contents}
 
-/* Use the original empty 30px strip for the first invite's true receipt.
-   Let it grow in flow when text wraps so it cannot cover the copy action. */
+/* Keep the receipt below the paper shadow and allow it to wrap. */
 .hope-j .postcard .actions {position:relative}
-.hope-j [data-j-page="11"] .actions:has(> .velvet-invite-fresh:not([hidden])){padding-top:0!important}
+.hope-j [data-j-page="11"] .actions:has(> .velvet-invite-fresh:not([hidden])){padding-top:12px!important}
 .hope-j [data-j-page="11"] .actions > .velvet-invite-fresh:not([hidden]) {
-  min-height:30px;padding:2px 8px;line-height:1.5;
+  min-height:34px;padding:5px 8px;line-height:1.5;
   color:#ffeddc;background:transparent;border:0;
 }
 .hope-j .postcard .j-share-details a.secondary {margin-top:0}

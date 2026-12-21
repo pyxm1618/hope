@@ -13,3 +13,10 @@ def test_j_checkout_journey():
         if directory := os.getenv("HOPE_VISUAL_DIR"):
             Path(directory).mkdir(parents=True, exist_ok=True)
         run("hope_j_checkout.cjs")
+
+
+@pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="requires local Chromium")
+def test_j_sound_opt_in_and_playback():
+    with local_browser_server() as (clock, run):
+        clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
+        run("hope_j_sound.cjs")

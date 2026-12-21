@@ -4,6 +4,13 @@ body.hope-j{background:#4a101d}
 .hope-j #page-views{margin:0;padding:0}
 .hope-j .j-screen{min-height:max(820px,calc(100svh - 60px))}
 .hope-j .topbar{margin:0}
+/* Short-lived receipts must leave the main action legible after a save or seal. */
+.hope-j .toast {
+  top:calc(56px + env(safe-area-inset-top));bottom:auto;margin:0;
+  max-width:min(350px,calc(100% - 40px));overflow-wrap:anywhere;
+  background:#521323;color:#fff8ea;border:1px solid #cea671;
+  box-shadow:0 3px 12px #35061736;text-align:center;
+}
 .hope-j .j-screen .brand{color:inherit}
 .hope-j fieldset.j-contents{display:contents}
 .hope-j .j-screen .inline-status{margin:8px 0;padding:9px 12px;text-align:left;border-radius:6px;background:#fff6db;color:#643c25;font:13px/1.5 var(--body)}
@@ -79,3 +86,23 @@ body.hope-j{background:#4a101d}
 }
 
 .hope-j #pay-result .j-pending-reference[open] > span {display:block;margin-top:5px}
+
+/* Opt-in sound. Reuse the empty bar space, the invitation's existing action
+   and the expanded customer menu. No floating button over text or QR codes. */
+body:not([data-j-customer]) .j-sound {display:none}
+.hope-j #j-front .brand {position:relative}
+.hope-j .j-sound {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:none;border:none;color:inherit;font:14px var(--body);
+  min-height:44px;min-width:44px;cursor:pointer;letter-spacing:normal;
+}
+.hope-j .j-sound svg {width:19px;height:19px;flex-shrink:0}
+.hope-j .j-sound:not([data-sound=on]) .j-playing,
+.hope-j .j-sound[data-sound=on] .j-muted,
+.hope-j .j-sound-small span {display:none}
+.hope-j .j-sound-small {height:44px;width:44px;padding:0;justify-self:end}
+.hope-j .brand .j-sound-small {position:absolute;top:50%;left:100%;transform:translateY(-50%)}
+.hope-j .j-sound-small[data-sound=on] {color:#ffd598}
+.hope-j .j-sound[data-sound=loading] svg {opacity:.45}
+.hope-j .j-sound[data-sound=error] svg {stroke-dasharray:2 2}
+.hope-j .j-sound:focus-visible {outline:2px solid currentColor;outline-offset:-4px}

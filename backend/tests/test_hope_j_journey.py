@@ -89,6 +89,10 @@ def test_j_wish_conversation_states(width):
     from app.hope.ai_guide import AIProviderResult, _guide_answer_ids
 
     class LocalGuide:
+        def rewrite_tone(self, *, wish_text, target_tone):
+            assert target_tone == "firm"
+            return AIProviderResult({"candidate_wish": "我一定要" + wish_text}, "mock", "j-tone-fixture", 1, 1, 1)
+
         def next_step(self, *, turns, slots, followup_count, force_draft):
             text = next(t["content"] for t in reversed(turns) if t["role"].startswith("USER_"))
             eligible = _guide_answer_ids(turns)

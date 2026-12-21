@@ -22,6 +22,25 @@ async function shot(p,id){
  for(const w of [320,375,390,430]){
   await p.setViewportSize({width:w,height:844});
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),id+' '+w+' horizontal overflow');
+  if(id==='09') {
+    const header=node.first().locator('.salute');
+    const title=await header.locator('h3').boundingBox(), gift=await header.locator('.package').boundingBox();
+    assert.ok(title.x+title.width+8<=gift.x,'seat counts must clear the gift');
+  }
+  if(id==='11'||id==='20'){
+    const card=node.first();
+    const paper=await card.locator('.paper').boundingBox();
+    const notice=await card.locator(id==='11'?'.velvet-invite-fresh':'.j-bls-consent').boundingBox();
+    if(id==='20'||notice){
+      assert.ok(paper.y+paper.height+9<=notice.y,'notice clears the raised paper');
+      if(id==='20')assert.ok(notice.height>=44);
+    }
+  }
+  if(id==='32'&&await p.locator('#toast').isVisible()){
+    const msg=await p.locator('#toast').boundingBox();
+    const primary=await node.first().locator('.actions .primary').boundingBox();
+    assert.ok(msg.y+msg.height<=primary.y,'confirmation must not mask the main action');
+  }
   // The full-page dialogs can scroll independently of the document.
   assert(await node.first().evaluate(x=>x.scrollWidth<=x.clientWidth+1),id+' '+w+' internal overflow');
  }
@@ -65,6 +84,15 @@ async function tap(p,t){
   const extra=p.locator('details.j-seat-more:not([open])').filter({hasText:t}).first();
   if(!await b.count()&&await extra.count())await extra.locator('summary').click();
   await b.click();
+}
+async function selectCompanion(p,index=0){
+ const d=p.locator('#input-sheet');await d.waitFor();
+ assert.equal(await d.locator('input:checked').count(),0,'no recipient selected by default');
+ assert.equal(await d.getByText('不应展示的未领人',{exact:false}).count(),0);
+ const options=d.getByRole('radio');
+ await options.nth(index).check();
+ assert.ok((await options.nth(index).locator('..').boundingBox()).height>=44);
+ await d.locator('#sheet-submit').click();
 }
 async function sheet(p,values,yes=true){
  const d=p.locator('#input-sheet');await d.waitFor();
@@ -243,7 +271,7 @@ try{
   assert(!await guest.getByText('朋友不能提前看到的便笺').count());
   await tap(guest,'确认领取，开始写'); await sheet(guest,['阿宁']);
   await guest.locator('[data-j-act=hand]:visible').click();await guest.locator('#j-wish').fill('想把这句话给同伴读');
-  await guest.locator('[data-j-act=audience]:visible').click();await sheet(guest,['1']);
+  await guest.locator('[data-j-act=audience]:visible').click();await selectCompanion(guest);
   await shot(guest,'17');
   const disclosure=await guest.locator('[data-j-page="17"] .paper').innerText();
   assert.ok(disclosure.indexOf('只有你选中的人')<disclosure.indexOf('已选择'));
@@ -393,6 +421,34 @@ try{
   assert.equal(writes.length,prior+1,'double activation sends only the current confirmed blessing');
   assert.equal(writes.at(-1).postDataJSON().confirmed_recipient,true);
  }
+ if(env.PHASE==='duplicate-name'){
+  const p=await page('/h5','share-list-buyer');
+  await tap(p,'继续写');
+  await p.locator('[data-j-act=hand]:visible').click();
+  await p.locator('#j-wish').fill('只和第三席分享。');
+  const changes=[];
+  p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/share'))changes.push(r);});
+  const open=p.locator('[data-j-act=audience]:visible');
+  await open.click();
+  const radios=p.getByRole('radio');
+  assert.deepEqual(await radios.evaluateAll(list=>list.map(r=>r.parentElement.textContent)),
+    ['给 第2席 · 阿宁 看这一句','给 第3席 · 阿宁 看这一句']);
+  await selectCompanion(p,0);
+  await p.getByRole('button',{name:'暂不分享',exact:true}).click();
+  await open.click();await selectCompanion(p,1);
+  const send=p.getByRole('button',{name:'仅分享给第3席 · 阿宁',exact:true});
+  await send.waitFor();
+  assert.equal(changes.length,0);
+  await send.click();
+  await open.filter({hasText:'第3席 · 阿宁'}).waitFor();
+  assert.equal(changes.length,1);
+  assert.equal(changes[0].postDataJSON().target_user_id,Number(env.TARGET));
+  await p.reload();await tap(p,'继续写');
+  await open.filter({hasText:'第3席 · 阿宁'}).waitFor();
+  await p.locator('[data-j-act=seal]:visible').click();
+  await p.locator('#sheet-note').filter({hasText:'第3席 · 阿宁'}).waitFor();
+  await p.locator('#sheet-cancel').click();
+ }
  if(env.PHASE==='share-list'){
   const p=await page('/h5','share-list-buyer');
   await tap(p,'继续写');
@@ -403,7 +459,7 @@ try{
     if(!await p.locator('#j-wish').isVisible())await p.locator('[data-j-act=hand]:visible').click();
     await p.locator('#j-wish').fill(value);
     await p.locator('[data-j-act=audience]:visible').click();
-    await sheet(p,['1']);
+    await selectCompanion(p);
     await confirmation.getByText('阿宁 · 已领取',{exact:true}).waitFor();
     assert.equal(await confirmation.locator('h3').innerText(),value);
   };
