@@ -30,9 +30,11 @@ def test_real_operator_j_workbench(monkeypatch):
 def test_real_operator_code_inventory_scope_and_trade_period():
     from datetime import datetime, timedelta
 
-    from app.hope.auth import resolve_or_create_user
+    from app.hope.auth import issue_promo_entitlement_for_scan, resolve_or_create_user
     from app.hope.clock import BJ_TZ
     from app.hope.codes_ops import apply, change_code, confirm, make_batch
+    from app.hope.orders import confirm_payment_from_wx_payload, create_order
+    from app.hope.profit_sharing import review_appeal_and_decide, submit_after_sales_appeal
 
     with local_browser_server() as (clock, run_case):
         clock.set(datetime(2026,12,25,11,tzinfo=BJ_TZ))
@@ -51,6 +53,38 @@ def test_real_operator_code_inventory_scope_and_trade_period():
                        evidence="SYNTHETIC-SCOPE",secret=cfg.app_secret)["state"]=="BOUND"
         with pg.transaction() as c:
             vendor=c.execute("SELECT id FROM distributors WHERE openid=%s", (seller["openid"],)).fetchone()["id"]
+        def order(label, *, promoted=False, paid=True):
+            buyer=f"scope-fixture-{label}"
+            with pg.transaction() as c:
+                user=resolve_or_create_user(c,cfg,openid=buyer,now=clock.now_utc())
+                token=(issue_promo_entitlement_for_scan(c,buyer_user_id=user["id"],
+                    buyer_openid=buyer,promo_code=code,now=clock.now_utc())[0] if promoted else "")
+            original=create_order(pg,gw,cfg,clock,buyer_user_id=user["id"],buyer_openid=buyer,seat_count=2,
+                unlock_date_str="2027-12-24",checkout_intent="scope-fixture-"+label,agreed_after_sales=True,
+                entry_source="DIRECT_SCAN" if promoted else "ORGANIC",promo_entitlement_token=token,
+                quote_day=clock.today_bj().isoformat())
+            if paid:
+                fact=fixture._wx_paid_payload(original,cfg,buyer,clock.now_bj())
+                assert confirm_payment_from_wx_payload(pg,cfg,clock,resource=fact)["pay_status"]=="PAID"
+            else:
+                with pg.transaction() as c:
+                    c.execute("UPDATE orders SET pay_status='ANOMALY_REVIEW' WHERE id=%s",(original["order_id"],))
+            with pg.transaction() as c:
+                ref=c.execute("SELECT vendor_case_ref FROM orders WHERE id=%s",(original["order_id"],)).fetchone()["vendor_case_ref"]
+            return original,user["id"],str(ref)
+
+        _,_,verified_ref=order("verified",promoted=True)
+        _,_,anomaly_ref=order("anomaly",promoted=True,paid=False)
+        pending,owner,_=order("appeal")
+        pending_appeal=submit_after_sales_appeal(pg,clock,order_out_trade_no=pending["out_trade_no"],appellant_user_id=owner,
+                    reason_code="DUPLICATE_CHARGE",reason_detail="模拟申诉原因")
+        refundable,owner,_=order("refund")
+        approved=submit_after_sales_appeal(pg,clock,order_out_trade_no=refundable["out_trade_no"],appellant_user_id=owner,
+                    reason_code="DUPLICATE_CHARGE",reason_detail="模拟退款原因")
+        result=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=approved["appeal_no"],reviewer_id="fixture",
+                    decision="APPROVE_REFUND",approved_refund_fen=420)
         run_case("hope_operator_code_scope.cjs", HOPE_OPS_PASS=cfg.admin_password,
+                 HOPE_CODES_VERIFIED=verified_ref,HOPE_CODES_ANOMALY=anomaly_ref,
+                 HOPE_QUEUE_APPEAL=pending_appeal["appeal_no"],HOPE_QUEUE_REFUND=result["refund"]["out_refund_no"],
                  HOPE_CODES_A=code, HOPE_CODES_B1=b["items"][0]["code"], HOPE_CODES_B2=b["items"][1]["code"],
                  HOPE_CODES_VENDOR=str(vendor), HOPE_CODES_BATCH_A=str(a["batch_id"]))

@@ -39,7 +39,7 @@ body.hope-j{background:#4a101d}
 /* Secondary site-wide navigation is real and reachable, but never overlays a J card. */
 .j-navigation{padding:6px 16px;color:#ffe9dc;background:#4a101d;text-align:center;font:13px/1.5 var(--body)}
 .j-navigation summary{cursor:pointer;min-height:44px;line-height:44px}
-.hope-j .j-navigation .topbar{position:static;display:block;border:0;background:none}
+.hope-j .j-navigation .topbar{position:static;display:block;border:0;background:none;padding-top:8px}
 .hope-j .j-navigation .topbar>.velvet-mark{display:none}
 .hope-j .j-navigation #screen-title {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .hope-j .j-navigation .nav{position:static;background:none;border:0;display:flex;max-width:100%}
@@ -121,6 +121,13 @@ body:not([data-j-customer]) .j-sound {display:none}
     .j-vendor-recovery) button.btn, #page-retry.btn {
   border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer; font:revert-layer;
 }
+/* Narrowly restore the paper action perimeter after the velvet reset. */
+.hope-j [data-j-page="21"] button.j-live-reply,
+.hope-j #view-vendor .j-vendor-report button.j-vendor-report-action {
+  border:1px solid #ac7659; border-radius:6px; background:#fff8ea;
+  color:#672b33; padding:8px 12px; min-height:44px;
+}
+.hope-j [data-j-page="21"] button.j-live-reply { margin-inline-start:8px; }
 .hope-j #input-sheet:not(.j-friends-overlay,.j-guide-sheet) .row > button.btn {
   width:auto;flex:1;min-height:44px;
 }
@@ -138,7 +145,7 @@ body:not([data-j-customer]) .j-sound {display:none}
 .j-case-gate button { background: #6c1f2c; color: #fff2dc; border-radius: .4rem; padding: .5rem .75rem; }
 /* A screen enters the display inset once. Inline navigation owns the lower
    edge in the app; a standalone card or modal owns its own lower edge. */
-.j-screen { padding-top:var(--hope-safe-top); }
+.j-screen { padding-top:max(16px,var(--hope-safe-top)); }
 .j-standalone .j-screen .actions, dialog .j-screen .actions { padding-bottom:var(--hope-safe-bottom); }
 .hope-j .j-navigation { padding-bottom:max(6px,var(--hope-safe-bottom)); }
 .hope-j .j-navigation .nav { padding-bottom:4px; }

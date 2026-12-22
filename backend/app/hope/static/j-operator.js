@@ -126,6 +126,10 @@
       };
       if(i===currentFocus)anchor.focus({preventScroll:true});
     });
+  }
+  function renderGlobalCodes(c) {
+    const values=[['累计生成',c.generated],['已发出',c.delivered],['已绑定',c.ever_bound],
+      ['可推广',c.available],['已暂停',c.paused],['已作废',c.disabled]];
     $('ops-code-meter').replaceChildren(...values.map(([label,n],i)=>meter(label,n,c.generated,'',i===3?'safe':'')),
       node('p','创建和重复印刷不增加实际交付数。','op-hint'));
   }
@@ -169,6 +173,9 @@
     ]);
     const detail=$('ops-shop-detail');
     const savedVendor=detail.querySelector('select')?.value;
+    if(!data.items.length){
+      detail.replaceChildren();detail.hidden=true;when('shops',data);return;
+    }
     const select=node('select');select.setAttribute('aria-label','选择摊位详情');
     for(const r of data.items){const opt=node('option',r.vendor_name+' · '+r.vendor_id);opt.value=r.vendor_id;select.append(opt);}
     const current=node('div');
@@ -221,7 +228,6 @@
   function renderCaseDetail(item){
     const box=$('ops-case-detail');
     if(!item){box.replaceChildren();box.hidden=true;return;}
-    const statuses={MANUAL_REVIEW:'待人工核实',SUBMITTED:'待受理',IN_REVIEW:'核实中',WAITING_EXTERNAL:'等待渠道结果',PROCESSING:'处理中'};
     const refs=item.out_trade_no?{search:item.out_trade_no}:undefined;
     let operation;
     if(item.target?.startsWith('/h5/')){
@@ -234,7 +240,7 @@
       line('首次发现',item.seen?snapshotTime.format(new Date(item.seen)):'—'),
     ],operation),card('内部核对',[
       line('原单号',item.out_trade_no||'—'),
-      line('当前状态',statuses[item.status]||item.status||'—'),
+      line('当前状态',window.HopeAdmin.label(item.status)),
       node('p','本地待处理信号不是资金到账凭证；以核对原单结果为准。','op-hint'),
     ],refs?link('payments','查原单',refs):undefined));
     box.hidden=false;
@@ -374,6 +380,7 @@
     const scope=[f.vendor_id?'摊主 '+f.vendor_id:'',e.detail.reasonLabel].filter(Boolean).join(' · ');
     filterText('cases',dates,scope);
   });
+  document.addEventListener('hope:metrics',e=>renderGlobalCodes(e.detail.funnel.promo_codes));
   document.addEventListener('hope:code-inventory-metrics',e=>{
     codeMetrics=e.detail.totals;codeScope=e.detail.scope;renderCodes();
   });

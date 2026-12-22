@@ -887,7 +887,7 @@
               row.className = 'notice-box';
               row.innerHTML = `<strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」`;
               const btn = document.createElement('button');
-              btn.className = 'btn small'; btn.textContent = `回应 ${s.author_display_name}`;
+              btn.className = 'btn small j-live-reply'; btn.textContent = `回应 ${s.author_display_name}`;
               btn.onclick = liveReply(s,item.experience_id,true);
               row.append(btn);
               return row;

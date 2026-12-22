@@ -205,18 +205,95 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     role_pg.close()
                 with pytest.raises(RuntimeError, match="role"):
                     check_database(cfg, migration=True, expected_role=role)
-            called=[]
-            monkeypatch.setattr(alerts_worker,'main',lambda cfg:called.append(cfg))
-            monkeypatch.setenv('HOPE_LIVE_DB_ROLE_PREFIX',tasks.removesuffix('_worker'))
-            monkeypatch.delenv('HOPE_LIVE_ALLOW_ALERTS',raising=False)
-            assert release.run('alerts')==2 and called==[]
-            monkeypatch.setenv('HOPE_LIVE_ALLOW_ALERTS','1')
+            # One real optional process cycle using the established Worker login,
+            # with only the alert scanner's grants. Do not stub the scanner,
+            # entrypoint or database; replace only the loop clock and 10s wait.
+            from threading import Event
+            from app.hope.alerts_permissions import ALERT_SCAN_COLUMNS, ALERT_SEQUENCE
+            from app.hope.clock import Clock
+            scanner_clock=Clock(now)
+            cycles=[]
+            errors=[]
+            real_scan=alerts_worker.run_operational_alert_scan
+            def assert_scan_completes(*args,**kwargs):
+                try:
+                    return real_scan(*args,**kwargs)
+                except Exception as error:
+                    errors.append(error)
+                    raise
+            monkeypatch.setattr(alerts_worker,"run_operational_alert_scan",assert_scan_completes)
+            class OneCycle(Event):
+                def wait(self, timeout=None):
+                    assert timeout==10
+                    cycles.append(scanner_clock.now_utc())
+                    self.set()
+                    return True
+
+            monkeypatch.setattr(alerts_worker,"Clock",lambda:scanner_clock)
+            monkeypatch.setattr(alerts_worker,"Event",OneCycle)
+            monkeypatch.setenv("HOPE_LIVE_ALLOW_ALERTS","1")
+            monkeypatch.setenv("HOPE_LIVE_ALLOW_DB_CHECK","1")
+            monkeypatch.setenv("HOPE_LIVE_DB_CHECK_ROLE","alerts")
+            # The old cleanup-only gate passed here; the scan couldn't write.
+            assert release.run("alerts")==2 and cycles==[]
             with psycopg.connect(target(owner)) as command:
-                command.execute(sql.SQL("REVOKE DELETE ON hope_high_cost_windows FROM {}").format(ident(tasks)))
-            assert release.run('alerts')==2 and called==[]
+                command.execute(sql.SQL("""REVOKE ALL PRIVILEGES ON oauth_nonces,hope_h5_sessions,
+                    hope_high_cost_windows,experiences,background_jobs FROM {}""").format(ident(tasks)))
+                # Explicitly remove the worker's previously granted columns.
+                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                    command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
+                for table,grants in ALERT_SCAN_COLUMNS.items():
+                    for verb,columns in grants.items():
+                        command.execute(sql.SQL("GRANT {} ({}) ON TABLE {} TO {}").format(
+                            sql.SQL(verb),sql.SQL(",").join(map(ident,columns)),ident(table),ident(tasks)))
+                command.execute(sql.SQL("GRANT USAGE ON SEQUENCE {} TO {}").format(ident(ALERT_SEQUENCE),ident(tasks)))
+                command.execute("""INSERT INTO orders
+                    (out_trade_no,buyer_openid,buyer_user_id,checkout_intent,entry_source,after_sales_terms_version,
+                     after_sales_agreed_at,seat_count,amount_fen,payment_appid,payment_mchid,unlock_date,quote_valid_until,
+                     order_expires_at,created_at,updated_at,pay_status)
+                    VALUES('scan-proof','cleanup-role-fixture',%s,'alerts-intent','ORGANIC','fixture',%s,2,1000,%s,%s,
+                           '2028-12-24',%s,%s,%s,%s,'ANOMALY_REVIEW')""",
+                    (uid,now,worker_cfg.wx_appid,worker_cfg.wxpay_mchid,now,now,now,now))
+            with pytest.raises(RuntimeError,match="runtime table privilege missing"):
+                check_database(worker_cfg,migration=False,expected_role=tasks)
+            for table,col,verb in (("orders","payment_appid","SELECT"),("hope_watch_scans","last_scan_at","UPDATE"),
+                                    ("hope_financial_watch","local_state","INSERT")):
+                with psycopg.connect(target(owner)) as command:
+                    cmd=sql.SQL("{} {} ({}) ON {} {} {}")
+                    values=(sql.SQL(verb),ident(col),ident(table),ident(tasks))
+                    command.execute(cmd.format(sql.SQL("REVOKE"),*values[:3],sql.SQL("FROM"),values[-1]))
+                assert release.run("database")==release.run("alerts")==2 and cycles==[]
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(cmd.format(sql.SQL("GRANT"),*values[:3],sql.SQL("TO"),values[-1]))
             with psycopg.connect(target(owner)) as command:
-                command.execute(sql.SQL("GRANT DELETE ON hope_high_cost_windows TO {}").format(ident(tasks)))
-            assert release.run('alerts')==0 and called==[worker_cfg]
+                command.execute(sql.SQL("REVOKE USAGE ON SEQUENCE {} FROM {}").format(ident(ALERT_SEQUENCE),ident(tasks)))
+            assert release.run("alerts")==2 and cycles==[]
+            with psycopg.connect(target(owner)) as command:
+                command.execute(sql.SQL("GRANT USAGE ON SEQUENCE {} TO {}").format(ident(ALERT_SEQUENCE),ident(tasks)))
+            assert release.run("database")==0
+            monkeypatch.delenv("HOPE_LIVE_ALLOW_ALERTS")
+            assert release.run("alerts")==2 and cycles==[]
+            monkeypatch.setenv("HOPE_LIVE_ALLOW_ALERTS","1")
+            assert release.run("alerts")==0 and len(cycles)==1
+            assert errors==[]
+            with psycopg.connect(target(owner)) as command:
+                assert command.execute("SELECT order_ref,signal,present,occurrences FROM hope_financial_watch").fetchall()==[
+                    ("scan-proof","PAYMENT_REVIEW",True,1)]
+                assert command.execute("SELECT last_scan_at FROM hope_watch_scans").fetchone()==(now,)
+            scanner_clock.set(now+timedelta(seconds=11))
+            assert release.run("alerts")==0 and len(cycles)==2
+            with psycopg.connect(target(owner)) as command:
+                assert command.execute("SELECT occurrences FROM hope_financial_watch").fetchone()==(2,)
+                command.execute("UPDATE orders SET pay_status='CLOSED' WHERE out_trade_no='scan-proof'")
+            scanner_clock.set(now+timedelta(seconds=22))
+            assert release.run("alerts")==0 and len(cycles)==3
+            with psycopg.connect(target(owner)) as command:
+                assert command.execute("SELECT present,resolved_at FROM hope_financial_watch").fetchone()==(
+                    False,scanner_clock.now_utc())
+            for statement in ("SELECT * FROM hope_bill_imports","SELECT * FROM hope_h5_sessions",
+                              "UPDATE hope_financial_watch SET assigned_to='unexpected'","UPDATE orders SET pay_status='PAID'"):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege),psycopg.connect(target(tasks)) as bounded:
+                    bounded.execute(statement)
             with pytest.raises(RuntimeError, match="role"):
                 check_database(migrate_cfg, migration=False, expected_role=owner)
             with pytest.raises(RuntimeError, match="role"):

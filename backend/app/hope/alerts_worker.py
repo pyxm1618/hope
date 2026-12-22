@@ -21,7 +21,7 @@ def main(cfg=None):
         from .release import check_database,planned_role
         if os.getenv("HOPE_LIVE_ALLOW_ALERTS")!="1" or any(s!="OK" for s in inspect().values()):
             raise RuntimeError("Use the staged alerts entry point for live scanning")
-        check_database(cfg,migration=False,expected_role=planned_role("worker"))
+        check_database(cfg,migration=False,expected_role=planned_role("worker"),runtime_profile="alerts")
     stop=Event()
     if __name__ == "__main__" or not cfg.mock_mode:
         def shutdown(_signum,_frame):

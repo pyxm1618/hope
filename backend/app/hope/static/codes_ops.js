@@ -98,6 +98,7 @@
         const owner=sessionEpoch;
         const out=await api(path+'/'+action,'POST',{...data,version:r.version});
         if(owner!==sessionEpoch || !window.HopeAdmin.isSignedIn())return;
+        document.dispatchEvent(new Event('hope:code-inventory-change'));
         if(r.code===selected){
           if(out.private_activation_url){
             get('codes-private').value=out.private_activation_url;
@@ -190,7 +191,7 @@
     refresh();
   });
   document.addEventListener('hope:code-inventory-refresh',e=>{
-    load('',e.detail.getTotals()).catch(error=>status(error.message));
+    load('',e.detail.totals).catch(error=>status(error.message));
   });
   get('codes-hide-secret').onclick=clear;
   get('codes-refresh').onclick=refresh;
@@ -205,6 +206,7 @@
       await api('/api/hope/admin/codes','POST',{...data,count:Number(data.count),request_id:requestId});
       if(owner!==sessionEpoch || !window.HopeAdmin.isSignedIn())return;
       requestId=null;form.reset();
+      document.dispatchEvent(new Event('hope:code-inventory-change'));
       await load('已批量生成推广码');
     } catch(ex){status(ex.message);}
     finally {if(submit)submit.disabled=false;}

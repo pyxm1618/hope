@@ -12,7 +12,8 @@ APP_ROOT = Path(__file__).resolve().parents[2]
 COMMANDS = {"check", "database", "migrate", "api", "worker", "alerts"}
 
 
-def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False) -> None:
+def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False,
+                   runtime_profile: str | None = None) -> None:
     """Inspect release scope and actual runtime table privileges without modifying the target."""
     import psycopg
     from .pg import MIGRATIONS_DIR
@@ -54,10 +55,27 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
         if (not migration or post_migration) and existing != packaged:
             raise RuntimeError("run matching migrator before bringing up the application")
         if not migration:
-            verify_runtime_table_privileges(conn, role="worker" if expected_role.endswith("_worker") else "api")
+            login_profile = "worker" if expected_role.endswith("_worker") else "api"
+            if runtime_profile is not None and (runtime_profile != "alerts" or login_profile != "worker"):
+                raise RuntimeError("invalid runtime privilege profile")
+            verify_runtime_table_privileges(conn, role=runtime_profile or login_profile)
 
 
 def verify_runtime_table_privileges(conn, *, role: str) -> None:
+    if role == "alerts":
+        from .alerts_permissions import ALERT_SCAN_COLUMNS, ALERT_SEQUENCE
+
+        for table, permissions in ALERT_SCAN_COLUMNS.items():
+            for permission, columns in permissions.items():
+                if not conn.execute("""SELECT bool_and(has_column_privilege(current_user,to_regclass(%s),col,%s))
+                        FROM unnest(%s::text[]) AS fields(col)""",
+                        ("public."+table,permission,list(columns))).fetchone()[0]:
+                    raise RuntimeError("runtime alert scan column privilege missing")
+        if not conn.execute("SELECT has_sequence_privilege(current_user,to_regclass(%s),'USAGE')",
+                            ("public."+ALERT_SEQUENCE,)).fetchone()[0]:
+            raise RuntimeError("runtime alert scan sequence privilege missing")
+        return
+
     from .worker_cleanup import CLEANUP_TARGETS
 
     expected = {
@@ -102,7 +120,8 @@ def run(command: str) -> int:
         print(f"{gate}: BLOCKED", flush=True)
         return 2
 
-    role = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else "worker" if command=="alerts" else command
+    profile = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else command
+    role = "worker" if profile == "alerts" else profile
     try:
         if command == "database" and role == "migrate":
             raise ValueError("database check expects a runtime role")
@@ -115,7 +134,8 @@ def run(command: str) -> int:
     try:
         from .config import load_hope_settings
         cfg = load_hope_settings()
-        check_database(cfg, migration=command == "migrate", expected_role=expected_role)
+        check_database(cfg, migration=command == "migrate", expected_role=expected_role,
+                       runtime_profile="alerts" if profile == "alerts" else None)
         if command == "database":
             print("DATABASE: OK", flush=True)
             return 0

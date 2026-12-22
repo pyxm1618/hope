@@ -454,9 +454,9 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             raise HTTPException(422,"匹配超过 20000 行，请缩小日期或筛选后生成快照；不会截断")
         sort = ({"paid_count":"paid_count DESC,","gross":"gross_fen DESC,","verify":"verify_fen DESC,"}.get(q.sort,"")
                 if view in ("codes","vendors") else "")
-        # Presentation facts supplement admin JSON only; exported amount columns
-        # and all eligibility/commission sums keep their original definitions.
-        presentation=("channel_payment_verified", "paid_verified") if view=="orders" and user is None else ()
+        # Only expose the confirmation boolean on the seller's own row; do not
+        # add channel identifiers/evidence or change CSV/commission accounting.
+        presentation = (("paid_verified",) if user else ("channel_payment_verified", "paid_verified")) if view=="orders" else ()
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday

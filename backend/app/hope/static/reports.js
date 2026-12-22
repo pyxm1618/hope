@@ -67,6 +67,7 @@
       }
       l.append(ctl);parent.append(l,document.createTextNode(' '));return ctl;
     }
+    const controlClass=vendor?'j-vendor-report-action':undefined;
     const view=field('视图','view','',[['orders','按原支付日'],['funds','按事件成功日'],['codes','推广码与期间活动'],...(!vendor?[['vendors','摊位业绩排行']]:[])]);
     if(options.view){view.value=options.view;view.parentElement.hidden=true;}
     const start=field('开始日','start','date'), end=field('结束日（含）','end','date');
@@ -76,7 +77,7 @@
       form.elements.from_time.value='';form.elements.to_time.value='';
     };
     for(const [label,lag,span] of [['今天',0,0],['昨天',1,0],['近 7 天',0,6]]) {
-      const b=node('button',label); b.type='button';
+      const b=node('button',label,controlClass); b.type='button';
       b.onclick=()=>{const to=Date.now()-lag*86400000; setDates(new Date(to-span*86400000),new Date(to));load(false,true);};
       (advancedFields||form).append(b);
     }
@@ -93,9 +94,9 @@
     const crossday = vendor?null:field('按准确查询编号展开所有日期','crossday','checkbox');
     if (crossday) crossday.value='true';
     if(advanced)form.append(advanced);
-    const refresh=node('button','查询');refresh.type='submit';form.append(refresh);
-    const exportBtn=node('button','下载本筛选的 CSV');exportBtn.type='button';exportBtn.disabled=true;
-    const next=node('button','下一页');next.type='button';next.disabled=true;
+    const refresh=node('button','查询',controlClass);refresh.type='submit';form.append(refresh);
+    const exportBtn=node('button','下载本筛选的 CSV',controlClass);exportBtn.type='button';exportBtn.disabled=true;
+    const next=node('button','下一页',controlClass);next.type='button';next.disabled=true;
     const status=node('p');status.setAttribute('role','status');
     let footer;
     if(options.view) {
@@ -190,8 +191,12 @@
             const card=node('details');card.className='subcard';
             card.append(node('summary',(item.case_ref||item.code||item.label||'记录')+' · '+
               (enumText[item.payout]||enumText[item.event_type]||enumText[item.code_status]||'查看明细')));
-            for(const [k,v] of Object.entries(item))if(heading[k])
-              card.append(node('p',viewLabel(heading[k],k)+'：'+viewValue(k,v)));
+            for(const [k,v] of Object.entries(item))if(heading[k]) {
+              // Older snapshots omit the presentation boolean. Treat any
+              // unproven anomaly as quote-only, never as confirmed commission.
+              const quote=k==='expected_fen'&&item.payment==='ANOMALY_REVIEW'&&item.paid_verified!==true;
+              card.append(node('p',(quote?'佣金报价快照（元，未核实，不计应付）':viewLabel(heading[k],k))+'：'+viewValue(k,v)));
+            }
             if(item.case_ref){
               const link=node('a','反馈或查看这笔工单');
               link.href='/h5/cases?role=vendor&ref='+encodeURIComponent(item.case_ref);card.append(link);

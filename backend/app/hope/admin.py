@@ -356,7 +356,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         ).fetchall()
         appeals = conn.execute(
             """
-            SELECT ap.appeal_no, ap.status, ap.reason_code, ap.reason_detail,
+            SELECT ap.appeal_no, ap.status, ap.reason_code, ap.reason_detail, ap.created_at,
                    ap.exceeds_365_days, o.out_trade_no, o.amount_fen
             FROM after_sales_appeals ap JOIN orders o ON o.id = ap.order_id
             WHERE ap.status IN ('SUBMITTED', 'UNDER_REVIEW')
@@ -381,7 +381,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
                 }
                 for row in refunds
             ],
-            "appeals": [dict(row) for row in appeals],
+            "appeals": [dict(row,created_at=row["created_at"].isoformat()) for row in appeals],
         }
 
 
