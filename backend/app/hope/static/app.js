@@ -2172,6 +2172,9 @@
     if(j){
       page.jMark=null;page.status.classList.add('j-vendor-status');
       page.live.setAttribute('aria-busy','true');
+      // Keep the previous data visible, but do not let its controls dispatch
+      // a second request with the previous period/vendor filter closures.
+      page.live.inert=true;
       page.status.hidden=false;page.status.textContent='正在读取所选时段…';
     }
     const query=new URLSearchParams({offset,period});
@@ -2207,7 +2210,7 @@
           }
           const update=page.live.querySelector('.j-vendor-update');
           if(update)update.textContent='北京时间 '+j.dateTime(d.observed_at,true)+' 更新';
-          page.live.removeAttribute('aria-busy');page.status.textContent='';page.status.hidden=true;
+          page.live.inert=false;page.live.removeAttribute('aria-busy');page.status.textContent='';page.status.hidden=true;
           if(page.period&&!page.period.childElementCount)mountVendorPeriod(page,box);
           return;
         }
@@ -2246,7 +2249,7 @@
         page.status.textContent=page.lastOk
           ? '刷新失败；保留上次成功数据 '+page.lastOk+'（北京时间，可能已过期）。'
           : '暂时无法获取佣金状态，请重试。';
-        const retry=document.createElement('button');retry.textContent='重试';retry.onclick=()=>loadVendor('',offset,period,panel,caseRef);page.status.append(retry);
+        const retry=document.createElement('button');retry.textContent='重试';retry.onclick=()=>loadVendor('',offset,period,panel,caseRef,payout,custom);page.status.append(retry);
       },
     });
     vendorLive.start(!document.hidden);

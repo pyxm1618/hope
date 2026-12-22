@@ -261,7 +261,7 @@ window.HopeJMine = (() => {
     for(const [value,name] of Object.entries({today:'今天',yesterday:'昨天',week:'近 7 天',all:'累计'})){
       const opt=node('option','',name);opt.value=value;filters.append(opt);
     }
-    filters.value='';filters.onchange=()=>{if(filters.value)selectPeriod(filters.value);};
+    filters.value=d.period==='custom'?'':(d.period||'');filters.onchange=()=>{if(filters.value)selectPeriod(filters.value);};
     const states=node('select','j-payout-filter');states.setAttribute('aria-label','筛选佣金状态');
     for(const [value,name] of Object.entries({'':'全部佣金状态',SETTLED:'已到账',PROCESSING:'处理中',VERIFY:'待核实',CANCELLED:'佣金已取消',NONE:'不计佣'})){
       const option=node('option','',name);option.value=value;option.selected=value===(d.payout||'');states.append(option);

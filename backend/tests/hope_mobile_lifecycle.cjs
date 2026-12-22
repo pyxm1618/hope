@@ -152,6 +152,10 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await tap(seller,'查看推广订单');await j(seller,'35').getByText('此时段暂无推广成交',{exact:false}).waitFor();
       await j(seller,'35').getByLabel('筛选付款时间').selectOption('today');
       const filtered=j(seller,'35');
+      // Wait for Today's successful response; yesterday's disabled stale
+      // controls must not be able to submit Today’s commission filter.
+      await filtered.locator('.j-order-disclosure > summary').first().waitFor();
+      assert.equal(await filtered.getByLabel('筛选付款时间').inputValue(),'today');
       await filtered.getByLabel('筛选佣金状态').selectOption('CANCELLED');
       await filtered.getByText('此筛选暂无记录',{exact:false}).waitFor();
       await filtered.getByLabel('筛选佣金状态').selectOption('');
