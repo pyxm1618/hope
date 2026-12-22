@@ -281,3 +281,69 @@ def test_authoritative_terminal_receipt_invalidates_pending_refund_grant(fixture
         r=c.execute('SELECT status,rejection_recovery_authorized,rejected_request FROM refunds WHERE out_refund_no=%s',(ref,)).fetchone()
     assert r['status']=='SUCCESS' and not r['rejection_recovery_authorized'] and r['rejected_request']['out_refund_no']==ref
     assert staff_action(cfg,gw,clock,path,{}).status_code==409 and len(sent)==1
+
+
+@pytest.mark.parametrize('legacy_inventory_expires',[False,True])
+def test_after_private_invite_expires_only_original_dispatch_can_be_settled(fixture,monkeypatch,legacy_inventory_expires):
+    from app.hope.admin import create_promo_batch
+    from app.hope.auth import issue_promo_entitlement_for_scan
+    pg,gw,cfg,clock,user,_=fixture
+    batch=op.make_batch(pg,clock,request_id='original-receipt',name='现场库存',location='测试',prefix='NEW',count=2,actor='offline')
+    old=(create_promo_batch(pg,cfg,clock,batch_name='兼容旧库存',prefix='OLD',count=1,expires_in_days=1)[0]['code']
+         if legacy_inventory_expires else batch['items'][0]['code'])
+    new=batch['items'][1]['code']
+    def prepare(code):
+        delivered=op.change_code(pg,clock,code=code,version=1,action='deliver',actor='offline',name='现场',delivered_at=clock.now_utc())
+        inv=op.change_code(pg,clock,code=code,version=delivered['version'],action='invite',actor='offline')
+        orig=op.apply(pg,clock,token=inv['activation_token'],user_id=user['id'],secret=cfg.app_secret)
+        return inv,orig['short_code']
+    inv,short=prepare(old)
+    def new_confirm(code,ver,proof):
+        return staff_action(cfg,gw,clock,f'/api/hope/admin/codes/{code}/confirm',
+            dict(version=ver,short_code=proof,evidence='fixture-original-meeting'))
+    def follow(code,ver,application):
+        return staff_action(cfg,gw,clock,f'/api/hope/admin/codes/{code}/recheck-registration',
+            dict(version=ver,original_registration_id=application,evidence='fixture-ticket'))
+    def status_row(code):
+        return op.inventory(pg,clock,batch_id=None,code=code,offset=0,limit=10)[0]
+    def appid(code):
+        with pg.transaction() as c:
+            return c.execute("SELECT a.id FROM code_activation_applications a JOIN code_activation_invites i ON i.id=a.invite_id JOIN promo_codes p ON p.id=i.code_id WHERE p.code=%s",(code,)).fetchone()['id']
+    a=appid(old);ver=inv['version'];attempts=[];original=gw.add_profitsharing_receiver
+    def maybe(**kw):attempts.append(kw);return PayResult(503,'',{})
+    monkeypatch.setattr(gw,'add_profitsharing_receiver',maybe)
+    assert follow(old,ver,a).status_code==409 and not attempts   # pending, no prior two-party check
+    assert new_confirm(old,ver,short).json()['state']=='UNKNOWN'
+    del short
+    clock.advance(seconds=(86401 if legacy_inventory_expires else 901))
+    with pytest.raises(HTTPException):
+        op.apply(pg,clock,token=inv['activation_token'],user_id=user['id'],secret=cfg.app_secret)
+    assert status_row(old)['original_registration_id']==a
+    assert follow(old,ver,a).json()['state']=='UNKNOWN'
+    assert appid(old)==a and len(attempts)==2
+    ni,nshort=prepare(new)
+    assert follow(new,ni['version'],a).status_code==409
+    assert new_confirm(new,ni['version'],nshort).status_code==409 and len(attempts)==2
+    monkeypatch.setattr(gw,'add_profitsharing_receiver',lambda **kw: (attempts.append(kw),original(**kw))[1])
+    result=follow(old,ver,a).json()
+    assert all(x=={'openid':user['openid']} for x in attempts)
+    assert result['state']==('VERIFIED_EXPIRED' if legacy_inventory_expires else 'BOUND')
+    state=status_row(old)
+    assert state['original_registration_id'] is None and state['available'] is (not legacy_inventory_expires)
+    if legacy_inventory_expires:
+        assert state['status']=='UNBOUND' and not state['ever_bound']
+        with pg.transaction() as c:
+            qualification=issue_promo_entitlement_for_scan(c,buyer_user_id=user['id'],buyer_openid=user['openid'],promo_code=old,now=clock.now_utc())
+            assert not qualification[0]
+            ev=c.execute("SELECT metadata_json FROM audit_events WHERE resource_id=%s AND event_type='CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED'",(old,)).fetchone()
+            assert ev['metadata_json']['verified_registration'] and ev['metadata_json']['application']==a
+    assert staff_action(cfg,gw,clock,f'/api/hope/admin/codes/{old}/revoke',dict(version=state['version'],reason='换新码')).status_code==200
+    assert new_confirm(new,ni['version'],nshort).json()['state']=='BOUND'
+
+
+def test_multiline_and_prefixed_text_log_redaction_keeps_no_tail():
+    from app.log_sanitize import redact_secrets
+    for text in ['{"api_key": "fixture-one\nfixture-two"}','frame Cookie: a=fixture-one; b=fixture-two',
+                 "secret='fixture-one\nfixture-two", 'authorization="fixture-one\\"still-fixture-two"']:
+        assert 'fixture-' not in redact_secrets(text)
+    assert 'public=yes' in redact_secrets('route?api_key=fixture-one&public=yes')

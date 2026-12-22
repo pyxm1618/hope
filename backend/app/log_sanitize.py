@@ -9,17 +9,26 @@ _KEYS = ("secret", "appsecret", "app_secret", "client_secret", "access_token", "
          "password", "session_token", "openid", "phone", "phone_number", "private_key")
 _SENSITIVE = frozenset(_KEYS)
 _NAMES = "|".join(re.escape(k) for k in sorted(_KEYS,key=len,reverse=True))
-_ASSIGN_RE = re.compile(r"(?i)(?<![a-z0-9_-])(["+chr(34)+chr(39)+r"]?(?:"+_NAMES+r")["+chr(34)+chr(39)+r"]?\s*[:=]\s*)(?:(["+chr(34)+chr(39)+r"])(.*?)\2|([^&,;\s}\]]+))")
+# Quoted assignment values may contain line breaks and escaped quotes. If a
+# quoted value is incomplete, omit the remainder instead of emitting its tail.
+_ASSIGN_RE = re.compile(
+    rf"""(?ix)(?<![a-z0-9_-])(["']?(?:{_NAMES})["']?\s*[:=]\s*)
+    (?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^&,;\s}}\]]+)"""
+)
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
 _PRIVATE_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|$)", re.DOTALL)
-_HEADER = re.compile(r"(?im)^([ \t]*(?:authorization|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*")
+_HEADER = re.compile(r"(?im)(?<![a-z0-9_-])((?:authorization|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*")
 _RECORD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {"message","asctime"}
 def redact_secrets(text: str) -> str:
     if not text: return ""
     value=_PRIVATE_BLOCK.sub("***",str(text))
     value=_HEADER.sub(lambda m:m[1]+"***",value)
     value=_BEARER.sub("Bearer ***",value)
-    return _ASSIGN_RE.sub(lambda m:m[1]+((m[2] or "")+"***"+(m[2] or "")),value)
+    def masked(m):
+        v=m.group(0)[len(m[1]):]
+        quote=v[:1] if v[:1] in ('"',"'") else ""
+        return m[1]+quote+"***"+quote
+    return _ASSIGN_RE.sub(masked,value)
 
 def _redact(value):
     if isinstance(value,dict):

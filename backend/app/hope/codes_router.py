@@ -40,6 +40,12 @@ class Confirm(BaseModel):
     evidence: str = Field(min_length=3,max_length=120)
 
 
+class RecheckRegistration(BaseModel):
+    version: int = Field(ge=1)
+    original_registration_id: int = Field(ge=1)
+    evidence: str = Field(min_length=3,max_length=120)
+
+
 def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def result(data):
         return JSONResponse(jsonable_encoder(data),headers={"Cache-Control":"no-store"})
@@ -91,6 +97,14 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
             raise HTTPException(400,"请输入现场核验凭证编号")
         return result(codes_ops.confirm(pg,clock,gateway,code=code,version=req.version,short=req.short_code,
                                        evidence=req.evidence.strip(),actor=str(admin["sub"]),secret=cfg.app_secret))
+
+    @app.post("/api/hope/admin/codes/{code}/recheck-registration")
+    def recheck(code: str, req: RecheckRegistration, admin=Depends(admin_dep)):
+        evidence=req.evidence.strip()
+        if len(evidence)<3:
+            raise HTTPException(400,"请输入原登记的核验凭证编号")
+        return result(codes_ops.confirm(pg,clock,gateway,code=code,version=req.version,short="",actor=str(admin["sub"]),
+                                       evidence=evidence,secret=cfg.app_secret,original_registration_id=req.original_registration_id))
 
     @app.post("/api/hope/admin/codes/{code}/{action}")
     def mutate(code: str, action: str, req: Change, admin=Depends(admin_dep)):
