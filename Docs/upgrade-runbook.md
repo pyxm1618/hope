@@ -31,7 +31,7 @@
 ## 0033–0036：角色权限和会话预算清理
 
 - 完成备份、一致版本及停写后由专用迁移角色运行。`0036` 增加 `starts_at` 索引供 Worker 分批删除旧预算；锁获取超过 5 秒整笔失败。不要修改已登记迁移、临时给运行角色建表权限或吞掉冲突索引。
-- 检查实际运行角色，而非管理角色：API 对 `gift_claim_confirmation_windows`、`hope_h5_sessions`、`hope_high_cost_windows` 须有 `SELECT/INSERT/UPDATE`，另对 `hope_h5_sessions` 需 `DELETE` 供登出及彻底删除；Worker 对后两表的过期清理须有 `SELECT/DELETE`。检查旧库的默认授权是否覆盖新增表；缺少时由库主按上述最小范围补授，不向普通运行角色授予表所有权。
+- 检查实际运行角色，而非管理角色：API 对 `gift_claim_confirmation_windows`、`hope_h5_sessions`、`hope_high_cost_windows` 须有 `SELECT/INSERT/UPDATE`，另对 `hope_h5_sessions` 需 `DELETE` 供登出及彻底删除；Worker 对后两表须有 `SELECT/DELETE`。清理需要并发安全的 `FOR UPDATE SKIP LOCKED`，因此另分别授予 `UPDATE (expires_at)`、`UPDATE (starts_at)` 这两个列权限，不必对整表授予 `UPDATE`。检查旧库的默认授权是否覆盖新增表；缺少时由库主按上述最小范围补授，不向普通运行角色授予表所有权。
 - 迁移结束后，用 API 和 Worker 各自的实际连接和对应的 `HOPE_LIVE_DB_CHECK_ROLE=api` / `worker` 调用发布 `database` 预检。任何 `BLOCKED` 均停止上线。在隔离恢复库验证正常授权通过、撤去一种所需权限会失败，再验证 API 登录/撤销、Worker 过期清理及可选巡检，不向真实商户或短信接口发请求。
 - 如显式选择 `alerts` Compose profile，还须同一受控 Worker 环境设置 `HOPE_LIVE_ALLOW_ALERTS=1`，它只扫描本地事实，不发支付或短信；不默认启动。资金任务独立轮询，短信同时最多处理 1 项，停止时不再启动新项。
 

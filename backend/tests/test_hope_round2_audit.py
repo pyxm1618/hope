@@ -217,28 +217,47 @@ def test_vendor_phase_a_and_watch_disagree_only_with_real_unfreeze_evidence(fixt
     run_operational_alert_scan(pg,cfg,clock)
     assert not [r for r in list_local_alerts(pg,cfg)['alerts'] if r['signal']=='SPLIT_REVIEW']
     with pg.transaction() as c:
+        c.execute("UPDATE profit_sharing_intents SET unfreeze_executed=FALSE WHERE order_id=%s",(order['order_id'],))
+    clock.advance(minutes=3);run_operational_alert_scan(pg,cfg,clock)
+    assert any(r['signal']=='SPLIT_REVIEW' for r in list_local_alerts(pg,cfg)['alerts'])
+    with pg.transaction() as c:
+        # A partial refund cannot turn a verified unfreeze into a normal total refund.
+        c.execute("UPDATE profit_sharing_intents SET unfreeze_executed=TRUE WHERE order_id=%s",(order['order_id'],))
+        c.execute("UPDATE orders SET pay_status='PAID' WHERE id=%s",(order['order_id'],))
+        c.execute("""UPDATE refunds SET requested_fen=requested_fen-100,actual_refund_fen=actual_refund_fen-100,
+                     channel_customer_refund_fen=channel_customer_refund_fen-100 WHERE order_id=%s""",(order['order_id'],))
+    clock.advance(minutes=3);run_operational_alert_scan(pg,cfg,clock)
+    assert any(r['signal']=='SPLIT_REVIEW' for r in list_local_alerts(pg,cfg)['alerts'])
+    with pg.transaction() as c:
         c.execute("UPDATE profit_sharing_intents SET status='MANUAL_REVIEW' WHERE order_id=%s",(order['order_id'],))
     clock.advance(minutes=3);run_operational_alert_scan(pg,cfg,clock)
     assert [r['order_ref'] for r in list_local_alerts(pg,cfg)['alerts'] if r['signal']=='SPLIT_REVIEW']==[order['out_trade_no']]
 
 
-def test_support_case_does_not_attach_refund_request_to_delivery_receipt(fixture):
+@pytest.mark.parametrize('first_kind',['delivery','refund'])
+def test_support_and_delivery_requests_do_not_misattach_original_receipt(fixture,first_kind):
     from app.hope.profit_sharing import submit_after_sales_appeal
     pg,gw,cfg,clock,b,create=fixture
     order=create(); no=order['out_trade_no']
     confirm_payment_from_wx_payload(pg,cfg,clock,resource={'appid':cfg.wx_appid,'mchid':cfg.wxpay_mchid,
                                            'out_trade_no':no,'trade_state':'CLOSED'})
     confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b['openid'],clock.now_bj()))
-    submit_after_sales_appeal(pg,clock,order_out_trade_no=no,appellant_user_id=b['id'],
-                             reason_code='REQUEST_LATE_FULFILLMENT',reason_detail='合成补发申请')
     app=create_hope_app(cfg,clock=clock,pay_gateway=gw,run_migrations=False)
     with TestClient(app) as owner:
         headers=_client_session(owner,b['openid'])
-        response=owner.post(f'/api/hope/orders/{no}/case',headers=headers,json={'reason':'REFUND','message':'合成退款申请'})
-        assert response.status_code==409 and '原工单' in response.json()['detail']
+        def support():
+            return owner.post(f'/api/hope/orders/{no}/case',headers=headers,json={'reason':'REFUND','message':'合成退款申请'})
+        def delivery():
+            return owner.post(f'/api/hope/orders/{no}/appeals',headers=headers,
+                              json={'reason_code':'REQUEST_LATE_FULFILLMENT','reason_detail':'合成补发申请'})
+        actions={'refund':support,'delivery':delivery}
+        prior=actions[first_kind]();assert prior.status_code==200
+        next_kind='refund' if first_kind=='delivery' else 'delivery'
+        conflict=actions[next_kind]();assert conflict.status_code==409 and '原工单' in conflict.json()['detail']
         with pg.transaction() as c:
-            assert not c.execute('SELECT id FROM support_cases').fetchone()
-            assert c.execute('SELECT reason_code FROM after_sales_appeals').fetchall()==[{'reason_code':'REQUEST_LATE_FULFILLMENT'}]
+            assert c.execute('SELECT count(*) AS n FROM support_cases').fetchone()['n']==(first_kind=='refund')
+            reason='REFUND' if first_kind=='refund' else 'REQUEST_LATE_FULFILLMENT'
+            assert c.execute('SELECT reason_code,appeal_no FROM after_sales_appeals').fetchall()==[{'reason_code':reason,'appeal_no':prior.json()['appeal_no']}]
 
 
 def test_return_card_shares_existing_read_budget(fixture):

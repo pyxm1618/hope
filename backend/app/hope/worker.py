@@ -138,6 +138,17 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
                 stop.wait(2.0)
 
 
+def cleanup_expired_user_windows(conn, *, now: datetime, session_cutoff: datetime) -> tuple[int,int]:
+    """Production cleanup, bounded and safe for overlapping workers."""
+    sessions=conn.execute("""DELETE FROM hope_h5_sessions WHERE session_ref IN (
+          SELECT session_ref FROM hope_h5_sessions WHERE expires_at<%s
+          ORDER BY expires_at,session_ref LIMIT 200 FOR UPDATE SKIP LOCKED)""",(session_cutoff,)).rowcount
+    windows=conn.execute("""DELETE FROM hope_high_cost_windows WHERE (user_id,operation) IN (
+          SELECT user_id,operation FROM hope_high_cost_windows WHERE starts_at<%s
+          ORDER BY starts_at,user_id,operation LIMIT 200 FOR UPDATE SKIP LOCKED)""",(now-timedelta(days=1),)).rowcount
+    return sessions,windows
+
+
 def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(SafeHttpFormatter())
@@ -175,15 +186,11 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
         if time.monotonic() >= next_cleanup:
             with pg.transaction("worker") as c:
                 now=clock.now_utc()
-                for table,key in (("oauth_nonces","nonce"),("hope_h5_sessions","session_ref")):
-                    # Bounded chunks; nonce retention exceeds the cookie validity.
-                    cutoff = datetime.now(timezone.utc) if table=="hope_h5_sessions" else now
-                    c.execute(f"""DELETE FROM {table} WHERE {key} IN (
-                        SELECT {key} FROM {table} WHERE expires_at<%s
-                        ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (cutoff,))
-                c.execute("""DELETE FROM hope_high_cost_windows WHERE (user_id,operation) IN
-                  (SELECT user_id,operation FROM hope_high_cost_windows WHERE starts_at < %s
-                   ORDER BY starts_at LIMIT 200 FOR UPDATE SKIP LOCKED)""",(now-timedelta(days=1),))
+                # This earlier bounded nonce cleanup is unchanged.
+                c.execute("""DELETE FROM oauth_nonces WHERE nonce IN (
+                   SELECT nonce FROM oauth_nonces WHERE expires_at<%s
+                   ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (now,))
+                cleanup_expired_user_windows(c,now=now,session_cutoff=datetime.now(timezone.utc))
             next_cleanup=time.monotonic()+60
     try:
         run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,stop=stop,cleanup=cleanup)

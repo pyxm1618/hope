@@ -103,6 +103,36 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 check_database(runtime_cfg,migration=False,expected_role=runtime)
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("GRANT DELETE ON hope_h5_sessions TO {}").format(ident(runtime)))
+            from datetime import datetime,timedelta,timezone
+            from app.hope.worker import cleanup_expired_user_windows
+            now=datetime.now(timezone.utc)
+            old=now-timedelta(days=2)
+            with psycopg.connect(target(owner)) as command:
+                uid=command.execute("""INSERT INTO users(env_mode,appid,openid,created_at,updated_at)
+                          VALUES('mock','fixture','cleanup-role-fixture',%s,%s) RETURNING id""",(now,now)).fetchone()[0]
+                command.execute("INSERT INTO hope_h5_sessions(session_ref,user_id,expires_at) VALUES('older',%s,%s),('active',%s,%s)",(uid,old,uid,now+timedelta(days=1)))
+                command.execute("""INSERT INTO hope_high_cost_windows(user_id,operation,starts_at,used)
+                          VALUES(%s,'card-render',%s,1),(%s,'order-status',%s,1)""",(uid,old,uid,now))
+                for table,col in (("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                    command.execute(sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(ident(col),ident(table),ident(tasks)))
+            for table,col in (("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
+                with pytest.raises(RuntimeError,match="runtime cleanup column privilege missing"):
+                    check_database(worker_cfg,migration=False,expected_role=tasks)
+                with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as worker_conn:
+                    cleanup_expired_user_windows(worker_conn,now=now,session_cutoff=now)
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(ident(col),ident(table),ident(tasks)))
+            with psycopg.connect(target(tasks)) as lock, psycopg.connect(target(tasks)) as cleaner:
+                lock.execute("SELECT session_ref FROM hope_h5_sessions WHERE session_ref='older' FOR UPDATE")
+                assert cleanup_expired_user_windows(cleaner,now=now,session_cutoff=now)==(0,1)
+                lock.commit()
+                assert cleanup_expired_user_windows(cleaner,now=now,session_cutoff=now)==(1,0)
+                assert cleaner.execute('SELECT session_ref FROM hope_h5_sessions').fetchall()==[('active',)]
+                assert cleaner.execute('SELECT operation FROM hope_high_cost_windows').fetchall()==[('order-status',)]
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as bounded:
+                bounded.execute('UPDATE hope_high_cost_windows SET used=2')
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 check_database(cfg, migration=False, expected_role=role)
                 worker=(role==tasks)

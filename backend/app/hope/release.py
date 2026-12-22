@@ -75,6 +75,14 @@ def verify_runtime_table_privileges(conn, *, role: str) -> None:
                              ("public."+table,privilege)).fetchone()[0]
             if has is not True:
                 raise RuntimeError("runtime table privilege missing")
+    if role=="worker":
+        # PostgreSQL requires UPDATE on at least one column for SELECT FOR
+        # UPDATE. Require the documented, narrowly scoped expiry-column grant.
+        for table,column in (("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+            has=conn.execute("SELECT has_column_privilege(current_user,to_regclass(%s),%s,'UPDATE')",
+                ("public."+table,column)).fetchone()[0]
+            if has is not True:
+                raise RuntimeError("runtime cleanup column privilege missing")
 
 
 def planned_role(role: str) -> str:

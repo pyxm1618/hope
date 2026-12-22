@@ -375,8 +375,12 @@ try{
    const correctedResponse=ranged.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/vendor/dashboard');
    await corrected.getByRole('button',{name:'查询',exact:true}).click();await correctedResponse;
    await editRange.waitFor({state:'hidden'});
+   // A request hiding its recovery buttons does not authorize the stale
+   // rows. Wait for the freshly rendered order panel and its operable controls.
+   const updatedList=ranged.locator('#vendor-body > :not([inert]):not([aria-busy]) [data-j-page="35"]:visible');
+   await updatedList.locator('.j-order-disclosure > summary').first().waitFor();
    assert.equal(await prior.evaluate(el=>Boolean(el.closest('[inert]'))),false);
-   assert.equal(await orderList.locator('.j-order-disclosure').count(),2);
+   assert.equal(await updatedList.locator('.j-order-disclosure').count(),2);
    const q=await page('/vendor','test_seller_b');await tap(q,'查看推广订单');await tap(q,'查看待核实佣金');await shot(q,'36');
    assert(!await q.getByText('模拟花摊',{exact:true}).count());
    const expected=(await (await q.request.get(base+'/api/hope/vendor/dashboard?period=today')).json()).orders[0];
