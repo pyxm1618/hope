@@ -2157,15 +2157,17 @@
     if(!session.is_vendor){clearVendor();box.textContent='此微信尚未绑定摊位。请向项目方索取私密激活邀请；公开顾客码不能用于绑定。';return;}
     if (!vendorPage || vendorPage.owner!==owner) {
       clearVendor();
-      const status=document.createElement('p'), live=document.createElement('div'), period=document.createElement('div');
+      const status=document.createElement('p'), recovery=document.createElement('div'), live=document.createElement('div'), period=document.createElement('div');
       status.setAttribute('role','status');
       status.textContent='正在获取佣金状态';
-      box.replaceChildren(status,live,period);
-      vendorPage={owner,status,live,period,lastOk:null};
+      recovery.className='j-vendor-recovery';recovery.hidden=true;
+      box.replaceChildren(status,recovery,live,period);
+      vendorPage={owner,status,recovery,live,period,lastOk:null};
     }
     vendorLive?.stop();
     const page=vendorPage;
     const j=window.HopeJMine;
+    page.recovery.hidden=true;page.recovery.replaceChildren();
     const previousFocus=document.activeElement;
     let filterFocus=page.live.contains(previousFocus)?previousFocus.dataset.vendorFocus:null;
     page.selection=selected;
@@ -2188,18 +2190,22 @@
     if(selected.dates){query.set('start',selected.dates[0]);query.set('end',selected.dates[1]);}
     const dates=async()=>{
       const selection=await mobile.form('选择北京时间统计区间',
-        [field('开始日',{type:'date',required:true}),field('结束日（含）',{type:'date',required:true})],'查询');
+        [field('开始日',{type:'date',required:true,value:selected.dates?.[0]}),
+         field('结束日（含）',{type:'date',required:true,value:selected.dates?.[1]})],'查询');
       if(selection?.[0]&&selection?.[1])return move(panel==='dashboard'?'dashboard':'orders',0,'custom','',payout,selection);
     };
-    vendorLive=window.HopeVendorLive.create({
+    const isCurrent=()=>!stopped&&!parked&&visit===viewEpoch&&vendorPage===page;
+    const poll=window.HopeVendorLive.create({
       read: signal=>api('/api/hope/vendor/dashboard?'+query,'GET',undefined,signal),
       result: d=>{
-        if (vendorPage!==page) return;
+        if (!isCurrent()) return;
         if (d.viewer_user_id!==owner || session?.user_id!==owner) {
           clearVendor();
           box.textContent='账号已更换，已清除旧数据；请从微信重新进入。';
           return;
         }
+        page.recovery.hidden=true;page.recovery.replaceChildren();
+        page.live.inert=false;page.live.removeAttribute('aria-busy');
         const when=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'});
         page.lastOk=when.format(new Date(d.observed_at));
         page.status.textContent='状态更新：'+page.lastOk+'（北京时间）';
@@ -2216,7 +2222,7 @@
           }
           const update=page.live.querySelector('.j-vendor-update');
           if(update)update.textContent='北京时间 '+j.dateTime(d.observed_at,true)+' 更新';
-          page.live.inert=false;page.live.removeAttribute('aria-busy');page.status.textContent='';page.status.hidden=true;
+          page.status.textContent='';page.status.hidden=true;
           if(filterFocus && [previousFocus,document.body,document.documentElement].includes(document.activeElement)){
             Array.from(page.live.querySelectorAll('[data-vendor-focus]')).find(control=>control.dataset.vendorFocus===filterFocus)?.focus({preventScroll:true});
           }
@@ -2248,21 +2254,40 @@
         if (!page.period.childElementCount) mountVendorPeriod(page,box);
       },
       error: err=>{
-        if (vendorPage!==page) return;
+        if (!isCurrent()) return;
         page.live.removeAttribute('aria-busy');
         if ([401,403,404].includes(err.status)) {
           clearVendor();
           box.textContent='摊主身份已失效，已清除旧数据；请从微信重新进入。';
           return;
         }
+        const invalidDates=err.status===422&&period==='custom';
+        if(invalidDates)poll.stop(); // Do not keep polling invalid dates.
+        // Retain the last figures for reference, but don't reactivate their old
+        // order links, filters or disclosures. These controls have fresh state.
+        page.live.inert=true;
+        const message=(invalidDates?'开始日不能晚于结束日，区间最长 366 天且不能晚于今天。请修改日期。':'暂时无法获取佣金状态。')+
+          (page.lastOk?' 下方只保留上次成功数据 '+page.lastOk+'（北京时间），不是本次结果。':'');
         page.status.hidden=false;
-        page.status.textContent=page.lastOk
-          ? '刷新失败；保留上次成功数据 '+page.lastOk+'（北京时间，可能已过期）。'
-          : '暂时无法获取佣金状态，请重试。';
-        const retry=document.createElement('button');retry.textContent='重试';retry.onclick=()=>loadVendor('',offset,period,panel,caseRef,payout,custom);page.status.append(retry);
+        if(page.status.textContent!==message)page.status.textContent=message;
+        const recoveryKind=invalidDates?'dates':'retry';
+        if(page.recovery.hidden||page.recovery.dataset.kind!==recoveryKind){
+          const action=(text,run)=>{
+            const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=text;
+            b.onclick=()=>{if(isCurrent())return run();};return b;
+          };
+          page.recovery.dataset.kind=recoveryKind;
+          page.recovery.replaceChildren(
+            ...(!invalidDates?[action('重试',()=>loadVendor('',offset,period,panel,caseRef,payout,selected.dates))]:[]),
+            action(period==='custom'?'修改日期':'自选时段',dates),
+            action('查看今天推广订单',()=>move('orders',0,'today','',payout,null)),
+            action('回到我的摊位',()=>move('dashboard',0,'today','','',null)),
+          );
+          page.recovery.hidden=false;
+        }
       },
     });
-    vendorLive.start(!document.hidden);
+    vendorLive=poll;poll.start(!document.hidden);
   }
 
   function mountVendorPeriod(page,box){
