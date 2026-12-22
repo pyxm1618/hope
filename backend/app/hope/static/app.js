@@ -2121,12 +2121,16 @@
   }
 
   async function loadVendor(activateToken = '', offset = 0, period = 'today', panel='dashboard', caseRef='', payout='', custom=null) {
-    // Latch the requested period before any await (including lazy assets). The
-    // prior display may remain useful while this GET is in flight, but its
-    // drill-down must not restore its stale period when tapped quickly.
-    if(vendorPage && vendorPage.owner===session?.user_id)vendorPage.selectedPeriod=period;
-    showView('vendor',activateToken,offset,period,panel,caseRef);
+    // Treat a range, its custom dates, and the status filter as one selection.
+    // Latch it before lazy assets so rapid dashboard drill-down never reuses
+    // dates from the previous render. Browser history stores only route indices.
+    const owner=session?.user_id;
+    const selected={period,payout,dates:period==='custom'&&custom?custom.slice(0,2):null};
+    if(vendorPage && vendorPage.owner===owner)vendorPage.selection=selected;
+    showView('vendor',activateToken,offset,period,panel,caseRef,payout,selected.dates);
+    const visit=viewEpoch;
     if(window.HopeJAssets)await activateScreen('vendor');
+    if(stopped||parked||viewEpoch!==visit||session?.user_id!==owner)return;
     const box = $('vendor-body');
     if (activateToken) {
       clearVendor();
@@ -2151,7 +2155,6 @@
       return;
     }
     if(!session.is_vendor){clearVendor();box.textContent='此微信尚未绑定摊位。请向项目方索取私密激活邀请；公开顾客码不能用于绑定。';return;}
-    const owner=session?.user_id;
     if (!vendorPage || vendorPage.owner!==owner) {
       clearVendor();
       const status=document.createElement('p'), live=document.createElement('div'), period=document.createElement('div');
@@ -2165,24 +2168,24 @@
     const j=window.HopeJMine;
     const previousFocus=document.activeElement;
     let filterFocus=page.live.contains(previousFocus)?previousFocus.dataset.vendorFocus:null;
-    page.selectedPeriod=period;
-    const move=(target='dashboard',next=0,range=page.selectedPeriod,ref='',state=payout,dates=custom)=>{
+    page.selection=selected;
+    const move=(target='dashboard',next=0,range=page.selection.period,ref='',state=page.selection.payout,
+                dates=range===page.selection.period?page.selection.dates:null)=>{
       if(stopped||page!==vendorPage||session?.user_id!==owner||$('view-vendor').hidden)return;
-      page.selectedPeriod=range;
       return loadVendor('',next,range,target,ref,state,dates);
     };
     if(j){
       page.jMark=null;page.status.classList.add('j-vendor-status');
       page.live.setAttribute('aria-busy','true');
       // Stale order filters/details must not dispatch with a previous range.
-      // Dashboard navigation remains available and uses page.selectedPeriod,
+      // Dashboard navigation remains available and uses the latest selection,
       // so a quick open of the list shows the newly requested date range.
       page.live.inert=Boolean(page.live.querySelector('[data-j-page="35"],[data-j-page="36"]'));
       page.status.hidden=false;page.status.textContent='正在读取所选时段…';
     }
     const query=new URLSearchParams({offset,period});
     if(payout)query.set('payout',payout);
-    if(period==='custom'&&custom){query.set('start',custom[0]);query.set('end',custom[1]);}
+    if(selected.dates){query.set('start',selected.dates[0]);query.set('end',selected.dates[1]);}
     const dates=async()=>{
       const selection=await mobile.form('选择北京时间统计区间',
         [field('开始日',{type:'date',required:true}),field('结束日（含）',{type:'date',required:true})],'查询');

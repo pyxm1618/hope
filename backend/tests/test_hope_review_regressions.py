@@ -171,12 +171,6 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
             assert d1_repeat["idempotent"] is True
             assert d1_repeat["refund"]["out_refund_no"] == d1["refund"]["out_refund_no"]
 
-            # B02: Second appeal asking for 1100 fen exceeds remaining 1000 fen -> rejected!
-            ap2 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=b["id"], reason_code="PARTIAL2", reason_detail="超额申请")
-            with pytest.raises(HTTPException) as ei_cap:
-                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1100)
-            assert ei_cap.value.status_code == 400
-
             # B04: Refund query returning bare {"status":"SUCCESS"} without out_refund_no/amount/currency -> MISMATCH (ABNORMAL), NOT SUCCESS!
             rj1 = claim_due_jobs(pg, job_types=["REFUND_EXECUTE"], worker_id="w1", clock=clock)
             assert execute_refund_job(pg, pay_gw, clock, rj1[0], cfg=cfg)["outcome"] == "PROCESSING"
@@ -190,13 +184,21 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
             finally:
                 pay_gw.query_refund = orig_qr  # type: ignore[assignment]
 
-            # Complete refund cleanly via mock gateway -> reject open ap2 so ALL holds clear -> remaining 1000 fen supports 300 fen cap -> split RESUMES (I06/I07)!
-            review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="REJECT", resolution_note="超额驳回")
+            # Complete original refund cleanly via the verified mock gateway before opening a new issue.
             with pg.transaction("worker") as conn:
                 conn.execute("UPDATE refunds SET status = 'PROCESSING' WHERE out_refund_no = %s", (d1["refund"]["out_refund_no"],))
                 conn.execute("UPDATE background_jobs SET status = 'PENDING', run_after = %s, attempts = 1 WHERE dedupe_key = %s", (clock.now_utc(), f"refund:{d1['refund']['out_refund_no']}"))
             rj3 = claim_due_jobs(pg, job_types=["REFUND_EXECUTE"], worker_id="w1", clock=clock)
             assert execute_refund_job(pg, pay_gw, clock, rj3[0], cfg=cfg)["outcome"] == "SUCCESS"
+
+            # B02: Second appeal asking for 1100 fen exceeds remaining 1000 fen -> rejected!
+            ap2 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=b["id"], reason_code="PARTIAL2", reason_detail="超额申请")
+            with pytest.raises(HTTPException) as ei_cap:
+                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1100)
+            assert ei_cap.value.status_code == 400
+
+            # Reject the new over-cap appeal so all holds clear; the remaining 1000 supports the 300 fen split.
+            review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="REJECT", resolution_note="超额驳回")
 
             # B03: If query_profitsharing_amounts returns 503 -> split MUST retry, NEVER call request_profitsharing!
             clock.advance(seconds=70)
