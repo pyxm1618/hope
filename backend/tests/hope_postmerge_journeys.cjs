@@ -109,8 +109,9 @@ const apiPath=(r,p)=>new URL(r.url()).pathname===p;
     }else if(scenario==='history'){
       const [p]=await enter('history');
       await j(p,21).getByText('开封短信发送失败。仍可用原微信在「我的愿望」免费开封。',{exact:true}).waitFor();
-      await j(p,21).getByText('未能确认开封短信送达，不会自动重发。仍可用原微信在「我的愿望」免费开封。',{exact:true}).waitFor();
-      assert.equal(await button(j(p,21),'打开').count(),2);
+      const unconfirmed=j(p,21).getByText('未能确认开封短信送达，不会自动重发。仍可用原微信在「我的愿望」免费开封。',{exact:true});
+      await unconfirmed.first().waitFor();assert.equal(await unconfirmed.count(),2);
+      assert.equal(await button(j(p,21),'打开').count(),3);
       assert.doesNotMatch(await j(p,21).innerText(),/FAILED_FINAL|UNKNOWN_QUERY_BUDGET_EXHAUSTED/);
       await button(j(p,21),'订单').click();
       const number=process.env.HOPE_HISTORY_ORDER;

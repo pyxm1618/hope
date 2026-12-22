@@ -56,3 +56,22 @@ def test_mock_reminder_still_records_the_internal_unlock_date():
     provider = MockSmsProvider()
     provider.send_unlock_reminder('00000000000', '2027-01-01', 'https://example.invalid/h5')
     assert provider.sent_reminders[0]['unlock_date'] == '2027-01-01'
+
+
+@pytest.mark.parametrize("http,result,expected,serial",[
+    (200,{"RequestId":"normal-incomplete"},"UNKNOWN",""),
+    (200,{"RequestId":"empty-result","SendStatusSet":[]},"UNKNOWN",""),
+    (200,{"RequestId":"tracking-only","SendStatusSet":[{"SerialNo":"tracked"}]},"UNKNOWN","tracked"),
+    (200,{"SendStatusSet":[{"Code":False}]},"UNKNOWN",""),
+    (200,{"SendStatusSet":[{"Code":"Ok"},{"Code":"FailedOperation.TemplateIncorrectOrUnapproved"}]},"UNKNOWN",""),
+    (200,{"Error":{"Code":"InternalError.SendAndRecvFail"}},"UNKNOWN",""),
+    (200,{"Error":{"Code":"InvalidParameterValue.InvalidPhoneNumber"}},"FAILED",""),
+    (200,{"SendStatusSet":[{"Code":"FailedOperation.TemplateIncorrectOrUnapproved","SerialNo":""}]},"FAILED",""),
+    (200,{"SendStatusSet":[{"Code":"Ok","SerialNo":"accepted"}]},"SENT","accepted"),
+    (503,{"Error":{"Code":"InvalidParameterValue.InvalidPhoneNumber"}},"UNKNOWN",""),
+])
+def test_tencent_single_send_distinguishes_rejection_from_incomplete_response(tencent_wire,monkeypatch,http,result,expected,serial):
+    provider, _=tencent_wire
+    monkeypatch.setattr(provider,"_tc3_request",lambda *_:(http,{"Response":result}))
+    response=provider.send_unlock_reminder("00000000000","2027-01-01","https://example.invalid/h5")
+    assert (response.status,response.provider_msg_id)==(expected,serial)

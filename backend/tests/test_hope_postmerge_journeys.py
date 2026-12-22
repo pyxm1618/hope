@@ -9,8 +9,11 @@ from app.hope import codes_ops, experiences as ex
 from app.hope.auth import resolve_or_create_user
 from app.hope.cards import render_share_card_qr_png
 from app.hope.clock import BJ_TZ
-from app.hope.sms import MAX_SMS_QUERY_ATTEMPTS, MAX_SMS_SEND_ATTEMPTS, MockSmsProvider, SmsReminderService
-from tests.pg_test_helper import observed_draft_version
+from app.hope.sms import (
+    MAX_SMS_QUERY_ATTEMPTS, MAX_SMS_SEND_ATTEMPTS, MockSmsProvider,
+    SmsReminderService, TencentCloudSmsProvider,
+)
+from tests.pg_test_helper import make_test_hope_settings, observed_draft_version
 from tests.test_hope_h5_browser_smoke import local_browser_server
 from tests.test_hope_m3_experiences import _buy_experience
 from tests.test_hope_m5_http_e2e import _enter
@@ -129,21 +132,53 @@ def test_private_deletion_and_participant_home_credentials():
                 "status":"CANCELLED","phone_encrypted":""}
 
 
-def test_older_orders_and_terminal_reminder_are_reachable():
+
+class LocalTencentReply(MockSmsProvider):
+    """Synthetic wire data only; the actual adapter cannot reach Tencent."""
+    def __init__(self, result, monkeypatch):
+        super().__init__()
+        self.calls=[]
+        wire_cfg=make_test_hope_settings("postgresql://localhost/hope_test",base_overrides={"mock_mode":False},
+            app_env="staging",sms_provider="tencent",sms_app_id="1000000000",sms_sign_name="合成测试签名",
+            sms_template_id_verify="10001",sms_template_id_unlock="10002")
+        self.adapter=TencentCloudSmsProvider(wire_cfg)
+        def fixture_wire(action,payload):
+            self.calls.append(action)
+            if action=="SendSms":
+                return 200,{"Response":result}
+            if action=="PullSmsSendStatusByPhoneNumber":
+                assert payload["Limit"]==20
+                return 200,{"Response":{"PullSmsSendStatusSet":[]}}
+            raise AssertionError(action)
+        monkeypatch.setattr(self.adapter,"_tc3_request",fixture_wire)
+
+    def send_unlock_reminder(self,phone,unlock_date_str,home_url):
+        return self.adapter.send_unlock_reminder(phone,unlock_date_str,home_url)
+
+    def query_delivery_status(self,provider_msg_id,phone):
+        return self.adapter.query_delivery_status(provider_msg_id=provider_msg_id,phone=phone)
+
+def test_older_orders_and_terminal_reminder_are_reachable(monkeypatch):
     with local_browser_server() as (clock,run):
         app=run.app.state;pg,cfg,gw=app.hope_pg,app.hope_cfg,app.hope_pay_gw
         cipher=cfg.build_cipher()
         buyer=_actor(pg,cfg,clock,"history")
         finals={}
         services={}
-        for day,marker,phone in ((24,"FAILED","13800000001"),(25,"UNCONFIRMED","13800000002")):
+        responses={
+            "FAILED":{"SendStatusSet":[{"Code":"FailedOperation.TemplateIncorrectOrUnapproved"}]},
+            "TRACKED":{"RequestId":"tracked-fixture","SendStatusSet":[{"SerialNo":"fixture-original-serial"}]},
+            "UNCONFIRMED":{"RequestId":"fixture-request-only"},
+        }
+        for day,marker,phone in ((24,"FAILED","13800000001"),(25,"TRACKED","13800000002"),
+                                 (26,"UNCONFIRMED","13800000003")):
             paid=_buy_experience(pg,gw,cfg,clock,buyer,unlock=f"2027-12-{day}",intent=f"seed-history-{marker.lower()}")
             eid=paid["experience_id"]
             own=ex.list_my_wishes(pg,clock,user_id=buyer["id"],experience_id=eid)["items"][0]
             ex.save_wish_draft(pg,cipher,clock,user_id=buyer["id"],seat_id=own["my_seat_id"],wish_text="合成待开愿望")
             ex.confirm_seal_wish(pg,cipher,clock,user_id=buyer["id"],seat_id=own["my_seat_id"],confirmed_explicitly=True,
                                   expected_draft_version=observed_draft_version(pg,own["my_seat_id"]))
-            provider=MockSmsProvider(fail_unlock=marker=="FAILED",always_unknown=marker=="UNCONFIRMED")
+            provider=LocalTencentReply(responses[marker],monkeypatch)
             service=SmsReminderService(pg,cipher,cfg,clock,provider=provider)
             service.request_verification_code(user_id=buyer["id"],phone=phone,experience_id=eid)
             service.subscribe_unlock_reminder(user_id=buyer["id"],experience_id=eid,phone=phone,code=provider.sent_codes[phone])
@@ -151,28 +186,42 @@ def test_older_orders_and_terminal_reminder_are_reachable():
             services[marker]=(service,provider)
             clock.advance(minutes=2)
         clock.set(datetime(2027,12,24,10,tzinfo=BJ_TZ))
-        failed,_=services["FAILED"]
+        failed,failed_wire=services["FAILED"]
         for attempt in range(MAX_SMS_SEND_ATTEMPTS):
             event=failed.dispatch_due_reminders(worker_id="isolated-failed",limit=1)
             assert event[0]["status"]==("FAILED_FINAL" if attempt+1==MAX_SMS_SEND_ATTEMPTS else "RETRY")
             clock.advance(minutes=5)
         assert failed.dispatch_due_reminders(worker_id="isolated-failed",limit=1)==[]
+        assert failed_wire.calls==["SendSms"]*MAX_SMS_SEND_ATTEMPTS
         clock.set(datetime(2027,12,25,10,tzinfo=BJ_TZ))
-        pending,message_stub=services["UNCONFIRMED"]
+        pending,tracked_wire=services["TRACKED"]
         assert pending.dispatch_due_reminders(worker_id="isolated-unknown",limit=1)[0]["status"]=="UNKNOWN_PENDING_QUERY"
         for attempt in range(MAX_SMS_QUERY_ATTEMPTS):
             clock.advance(minutes=5)
             event=pending.dispatch_due_reminders(worker_id="isolated-unknown",limit=1)
             assert event[0]["status"]==("FAILED_FINAL" if attempt+1==MAX_SMS_QUERY_ATTEMPTS else "UNKNOWN_PENDING_QUERY")
         assert pending.dispatch_due_reminders(worker_id="isolated-unknown",limit=1)==[]
-        assert len(message_stub.sent_reminders)==1
+        assert tracked_wire.calls==["SendSms"]+["PullSmsSendStatusByPhoneNumber"]*MAX_SMS_QUERY_ATTEMPTS
+        clock.set(datetime(2027,12,26,10,tzinfo=BJ_TZ))
+        no_id,no_id_wire=services["UNCONFIRMED"]
+        for offset in (0,2,5):
+            clock.advance(minutes=offset)
+            results=no_id.dispatch_due_reminders(worker_id="isolated-no-serial",limit=1)
+            assert results[0]["status"]=="UNKNOWN_PENDING_QUERY"
+        clock.advance(hours=24)
+        assert no_id.dispatch_due_reminders(worker_id="isolated-no-serial",limit=1)[0]["status"]=="FAILED_FINAL_CRASH_UNKNOWN"
+        assert no_id.dispatch_due_reminders(worker_id="isolated-no-serial",limit=1)==[]
+        assert no_id_wire.calls==["SendSms"]
         with pg.transaction() as c:
             assert c.execute("""SELECT status,last_error,phone_encrypted FROM sms_subscriptions
                                 WHERE experience_id=ANY(%s) ORDER BY experience_id""",
                               ([value[0] for value in finals.values()],)).fetchall()==[
                 {"status":"FAILED_FINAL","last_error":"REMINDER_SEND_FAILED","phone_encrypted":""},
                 {"status":"FAILED_FINAL","last_error":"UNKNOWN_QUERY_BUDGET_EXHAUSTED","phone_encrypted":""},
+                {"status":"FAILED_FINAL","last_error":"SUBMISSION_UNCONFIRMED_NO_RESEND","phone_encrypted":""},
             ]
+            assert c.execute("""SELECT attempts,query_attempts FROM sms_subscriptions WHERE experience_id=%s""",
+                              (finals["UNCONFIRMED"][0],)).fetchone()=={"attempts":1,"query_attempts":0}
         _nav_order_rows(pg,cfg,clock,buyer,start=1,stop=50)
         number=finals["FAILED"][1]
         with httpx.Client(base_url=cfg.public_base_url,follow_redirects=True,trust_env=False) as client:
@@ -182,7 +231,7 @@ def test_older_orders_and_terminal_reminder_are_reachable():
             assert first["next_before"]=="fixture-new-1"
             _nav_order_rows(pg,cfg,clock,buyer,start=51,stop=51)
             next_page=client.get("/api/hope/orders/mine",params={"before":first["next_before"]}).json()
-            assert len(next_page["items"])==2 and next_page["next_before"] is None
+            assert len(next_page["items"])==3 and next_page["next_before"] is None
             ref=client.get("/api/hope/orders/mine",params={"order_no":number}).json()["items"][0]
             assert ref["pay_status"]=="PAID" and ref["out_trade_no"]==number
             assert client.get("/api/hope/orders/mine",params={"order_no":number,"before":"fixture-new-1"}).status_code==422

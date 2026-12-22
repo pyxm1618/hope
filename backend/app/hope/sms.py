@@ -132,27 +132,46 @@ def build_tc3_headers(
 
 
 def _sanitize_tencent_send_meta(status: int, data: dict[str, Any]) -> tuple[str, str, str]:
-    """Fix B12: Extract ONLY whitelisted status/code/serial_no — NEVER log PhoneNumber or raw body!"""
-    resp = data.get("Response") if isinstance(data.get("Response"), dict) else {}
-    req_id = str(resp.get("RequestId", ""))[:64]
-    err_obj = resp.get("Error") if isinstance(resp.get("Error"), dict) else None
-    if err_obj:
-        code = str(err_obj.get("Code", "ERROR"))[:64]
-        meta = json.dumps({"http": status, "code": code, "request_id": req_id})
-        return ("FAILED" if status < 500 else "UNKNOWN"), "", meta
+    """Only an explicit single-message result or rejection can authorize a send retry."""
+    response = data.get("Response") if isinstance(data,dict) else None
+    resp = response if isinstance(response,dict) else {}
+    req_id = resp.get("RequestId")
+    req_id = req_id[:64] if isinstance(req_id,str) else ""
 
+    def valid_code(value):
+        return value if isinstance(value,str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}",value) else ""
+
+    def ambiguous(code):
+        # Tencent documents SendAndRecvFail as submission/receive timeout.
+        return code in {"InternalError","InternalError.SendAndRecvFail","NETWORK_ERROR"}
+
+    error = resp.get("Error")
     send_set = resp.get("SendStatusSet")
-    if status == 200 and isinstance(send_set, list) and send_set:
-        first = send_set[0] if isinstance(send_set[0], dict) else {}
-        code = str(first.get("Code", ""))[:64]
-        serial = str(first.get("SerialNo", ""))[:64]
-        meta = json.dumps({"http": status, "code": code, "serial_no": serial, "request_id": req_id})
-        if code == "Ok":
-            return "SENT", serial, meta
-        return "FAILED", serial, meta
+    has_result = isinstance(send_set,list) and len(send_set)==1 and isinstance(send_set[0],dict)
+    if isinstance(error,dict):
+        code=valid_code(error.get("Code"))
+        meta=json.dumps({"http":status,"code":code or "UNKNOWN_RESPONSE","request_id":req_id})
+        # An error alongside a per-message result is contradictory. Do not
+        # infer rejection (and permit a resend) from an inconsistent reply.
+        rejected=bool(code and code!="Ok" and not ambiguous(code) and not send_set
+                      and (status==200 or 400<=status<500))
+        return ("FAILED" if rejected else "UNKNOWN"),"",meta
 
-    meta = json.dumps({"http": status, "code": "UNKNOWN_RESPONSE", "request_id": req_id})
-    return ("UNKNOWN" if status >= 500 else "FAILED"), "", meta
+    if status==200 and has_result:
+        first=send_set[0]
+        code=valid_code(first.get("Code"))
+        serial=first.get("SerialNo")
+        serial=serial.strip()[:64] if isinstance(serial,str) else ""
+        meta=json.dumps({"http":status,"code":code or "UNKNOWN_RESPONSE","serial_no":serial,"request_id":req_id})
+        if code=="Ok":
+            return "SENT",serial,meta
+        if code and not ambiguous(code):
+            return "FAILED",serial,meta
+        return "UNKNOWN",serial,meta
+
+    # RequestId identifies a call for diagnosis, not message submission or
+    # rejection. With no trustworthy result, the worker may only reconcile.
+    return "UNKNOWN","",json.dumps({"http":status,"code":"UNKNOWN_RESPONSE","request_id":req_id})
 
 
 class TencentCloudSmsProvider:
