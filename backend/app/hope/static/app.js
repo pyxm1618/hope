@@ -1960,6 +1960,17 @@
     }});
   }
 
+  function placeGiftRouteFocus(target,epoch,view) {
+    // The default heading/return link is useful when the route opens. Once
+    // the reader has focused an action, a delayed paint must not steal Enter.
+    requestAnimationFrame(()=>{
+      if(epoch!==viewEpoch||!target.isConnected)return;
+      const active=document.activeElement;
+      const defaultHeading=active?.matches('h2')&&view.contains(active);
+      if(active===document.body||active===$('mobile-route-focus')||defaultHeading)
+        target.focus({preventScroll:true});
+    });
+  }
   async function loadGiftLetter(expId,giftId) {
     // The in-app history entry contains only its opaque page index. Reopening
     // through Back/Forward requests a fresh date- and role-gated receipt.
@@ -1977,9 +1988,7 @@
     page.addEventListener('keydown',event=>{
       if(event.key==='Escape'){event.preventDefault();mobile.back();}
     });
-    requestAnimationFrame(()=>{
-      if(epoch===viewEpoch&&page.isConnected)heading.focus({preventScroll:true});
-    });
+    placeGiftRouteFocus(heading,epoch,$('view-giftletter'));
   }
 
   async function loadUnlock(expId, sealedWishId, opened=null) {
@@ -2200,9 +2209,7 @@
       render();
       if(openedWish?.first_open===true)velvet?.openJ?.($('j-unlock-screen'),true);
     }
-    if(giftFocus)requestAnimationFrame(()=>{
-      if(viewAtEntry===viewEpoch&&giftFocus.isConnected)giftFocus.focus({preventScroll:true});
-    });
+    if(giftFocus)placeGiftRouteFocus(giftFocus,viewAtEntry,$('view-unlock'));
   }
 
   // The same backend-eligible receipt can be opened from either buyer entry point.
