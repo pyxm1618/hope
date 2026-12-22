@@ -374,6 +374,7 @@
   }
   async function loadCheckout() {
     showView('checkout');
+    $('j-refresh-notice').hidden=true; $('j-refresh-notice').textContent='';
     quote=null; $('checkout-controls').disabled=true; $('btn-pay').disabled=true; $('checkout-total').textContent='待报价';
     if(window.HopeJAssets)await activateScreen('checkout');
     const j=window.HopeJCheckout; j?.reset();
@@ -610,7 +611,11 @@
           saveCheckoutDraft(null);
           $('agree-terms').checked=false;
           await loadCheckout();
-          window.HopeJCheckout?.orderNotice('价格或条款已更新，本次未下单。请重新核对并确认。');
+          const message='价格或条款已更新，本次未下单。请重新核对并确认。';
+          if(window.HopeJCheckout){
+            const notice=$('j-refresh-notice');notice.textContent=message;notice.hidden=false;
+          }else checkoutMessage(message);
+
           return;
         }
         throw postErr;
@@ -640,6 +645,7 @@
       checkoutBusy = false;
       $('checkout-controls').disabled=stopped||parked||!quote;
       $('btn-pay').disabled = stopped||parked||!quote || (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status));
+      if(window.HopeJCheckout)$('j-confirm').disabled=$('btn-pay').disabled;
     }
   };
 
@@ -776,7 +782,7 @@
       const [sent]=await friends.form('回应'+name,
         [field('现在就能看到的回应',{long:true,required:true,max:500,value:draft})],
         '把回应交给'+name,
-        name+'可以先封存，不用等你。'+(alternate?'想明年才让对方看到的话，可以另寄便笺。':'这句回应只给对方看。'),
+        (item.additional_history?'当前显示前 '+item.response_limit+' 条回应，其余历史不会删除。':'')+name+'可以先封存，不用等你。'+(alternate?'想明年才让对方看到的话，可以另寄便笺。':'这句回应只给对方看。'),
         friends.responseSpec(item,alternate),async([body])=>{
           if(!valid())throw Error('当前愿望已切换，请返回重新选择。');
           await api('/api/hope/shared/'+item.shared_sentence_id+'/respond','POST',{body});
@@ -1026,6 +1032,21 @@
   let guideStep=0, guideAvailable=true, guideBusy=false, starterIndex=0, legacyFeedback=false;
   const guideStarters=['明年这个时候，你最希望有什么不一样，或者有什么能一直不变？',
     '过去一年，有没有一个瞬间，你希望以后还能再有一次？','如果能少一件烦心事，你想先放下哪件？'];
+  function studioHasLocalEdits(){
+    if(!studioReady||studioSealed)return false;
+    const view=$('view-studio');
+    const visible=selector=>Array.from(view.querySelectorAll(selector)).find(el=>el.getClientRects().length);
+    const wish=visible('#j-wish')||$('draft-text');
+    if(wish.value.trim()!==seenText)return true;
+    if(!jStudio)return Boolean((visible('#ai-input')?.value||'').trim());
+    const editor=visible('#j-idea, #j-feedback, #j-followup');
+    const choice=visible('input[name="j-answer"]:checked');
+    // Both captures happen on button actions. A tab change must read a live edit
+    // even when the user never pressed Next. A cleared visible input wins.
+    const pending=editor?editor.value:choice?jStudio.options[Number(choice.value)]:
+      (jStudio.input||jStudio.feedback||'');
+    return Boolean(pending?.trim() && pending.trim()!==(jStudio.persistedInput||'').trim());
+  }
   function renderJStudio(stage=jStudio?.stage) {
     if(!journey||!jStudio||!studioReady||studioSealed||$('view-studio').hidden)return;
     const current=jStudio, epoch=studioEpoch;
@@ -1504,7 +1525,10 @@
       seenText=res.type==='draft'?res.candidate_wish:(res.current_wish??seenText);
       if(!localEdit)$('draft-text').value=seenText;
       rememberPhrase(text);
-      if(current&&text)current.history.push(['你说',text]);
+      if(current&&text){
+        if(res.type==='ask'||res.type==='draft'||res.preserved_input===text)current.persistedInput=text;
+        current.history.push(['你说',text]);
+      }
       guideStatus('');
       if(res.type==='ask'){
         legacyFeedback=false;
@@ -2462,8 +2486,7 @@
       const target = btn.getAttribute('data-nav');
       if(!$('view-studio').hidden && studioReady && !studioSealed){
         const before=studioEpoch;
-        const changed=$('draft-text').value.trim()!==seenText ||
-          Boolean((jStudio?.input||'').trim() || (jStudio?.feedback||'').trim());
+        const changed=studioHasLocalEdits();
         if(changed && !await decide('离开编辑？','尚未保存的修改不会上传。你可以留在这里继续写。','舍弃未保存的修改并离开'))return;
         if(before!==studioEpoch)return;
       }

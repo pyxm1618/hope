@@ -281,3 +281,18 @@ cleanup/claim 等可识别 PG 瞬断在轮询边界有限退避、可停止、�
 3. **数据库与维护**：在隔离同版本副本按实际角色演练备份→迁移→校验→回退，测试跨文件事务的锁等待、语句超时与 0029 全表更新时间；专用离线数据处理须维护窗口。0037 不回填旧退款证据。核对新增巡检读取列权限。在代表数据量验证时间/批次/摊位报表计划、最大人数订单的时延；没有证据不加索引。
 4. **慢服务与运行**：验证镜像中的 CJK 字体和 API 健康检查。监测 Worker 最后成功轮询、到期的最老任务和短信积压、瞬断/恢复/耗尽。容器 unhealthy 不等于自动重启。离线命令：cd backend && python scripts/load_mixed.py --smoke --peak-orders-per-second .4 --clients 6 --slow-ai-seconds 5 --slow-channel-seconds 5。本地 PG 和 TestClient 不是生产吞吐承诺。发布前须在相同反代、进程/线程池的隔离拓扑叠加 5–10 秒慢响应，观测核心业务和健康时延、积压与排空；资金重复、非预期失败或资源告急即停。无另外授权不碰真实 AI、短信或支付。
 5. **代码放行**：同一提交的 Ruff、JS 语法、Node 和完整 Python/PG/Chromium。继承原封存入口、隐私删除、开封后再许愿、历史分页、短信结果未明只查原号五项回归。精确代码签收与生产放行必须分开。
+
+## 可复核的离线用例
+
+| 范围 | 验证入口 | 验收对象 |
+| --- | --- | --- |
+| A3 | `test_hope_consensus68.py::test_j_checkout_crosses_midnight_clears_only_nonexistent_intent_and_reenables_primary` | J01 在北京时间跨日后，核原意图不存在，显示更新提示并恢复真实首屏按钮；仅用户再次确认才产生一笔新单。 |
+| A4 | 同文件 `test_exports_use_chinese_font_with_real_glyphs_not_replacement_boxes`；原导出与授权测试 | 生产镜像供应简体中文字体，脱机 Mac 可用简体中文原生字体。6 种合成图片另行逐个解码核对各自完整入口；微信长按手感仍单列真机验收。 |
+| A9、A16 | `hope_mobile_lifecycle.cjs` 的 vendor-apply；`hope_j_journey.cjs` 的 guide-states；完整 H5 遇迟到回复的离页用例 | 短码仍在有效期内遇临时错误不消失，离页清私密信息；两种屏宽下直接键入、选项、追问及反馈，取消保留，舍弃不上传，服务端已经接收的原话不重复提醒。 |
+| B3、B8/B12、B13 | `test_buyer_quota_does_not_block_accepted_intent_or_permanently_block_new_purchase`、`test_voluntary_share_invalidation_and_expiry_matrix`、`test_actual_log_pipeline_redacts_nested_mixed_case_and_keeps_safe_event` | 原订单重试不占新名额；第 51 条新回应被拒，超额旧资料仍在，未获准者无权查看；脱敏后数字与位置参数仍可用。 |
+| C1、C2、C3 | `test_paused_inflight_reconciliation_never_redispatches_on_missing_original`、`test_original_channel_refund_recovery_authorization_and_no_duplicate`、`test_partial_then_full_refund_cancels_unsent_fixed_commission`、`test_hope_admin_ui.cjs` | 暂停前已发送的分账只查原单。退款号、金额和发起次数锁定；界面区分从未发出和被渠道明确拒绝。部分再到全退不遗留未发佣金。 |
+| C4/C7/C8、C12 | `test_failed_close_followup_keeps_order_locked_and_records_each_operator_action`、`test_buyer_case_can_resubmit_only_after_verified_refund_closure` 和原资金状态用例 | 受控人工记录不等于财务终态；双 404 不解锁；原单只有权威 CLOSED 等全部前置齐全才可再受理一次申诉，不会自动新增退款。 |
+| C6/C9/C14/C16–18 | `test_hope_consensus68.py` 对应时间容差、AI 原意图、Worker 退避、碰撞、暂停待核收款人和期限清理 | 限定恢复不放宽发布、隐私或资金边界。 |
+| D8/D16 | `test_bills_previous_day_response_cannot_replace_current_day`、`test_payment_query_distinguishes_transport_local_and_unconfirmed_without_retry_authority` | 浏览器先返回新账日，再返回旧账日；保留最新界面。支付查询的瞬断、本地状态及未知结果保留不同诊断，不授予重发财务请求。 |
+
+所有素材、金额、身份和上游回执均为本次隔离合成用例。测试通过不代表真实微信登录、支付、退款、短信或异地恢复已验收。

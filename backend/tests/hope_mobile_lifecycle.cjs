@@ -136,6 +136,12 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await seller.locator('#private-code').getByText(/核对码：[A-Z0-9]{10}/).waitFor();
       state.short=(await seller.locator('#private-code').innerText()).split('：').at(-1);
       assert.equal(mutations.length,1);
+      await seller.route('**/api/hope/vendor/activation/status',r=>r.fulfill({status:503,body:'{}'}));
+      await seller.locator('#retry').click();
+      await seller.locator('#status').getByText('状态查询未完成，请重试。').waitFor();
+      assert((await seller.locator('#private-code:visible').innerText()).endsWith(state.short));
+      assert.equal(mutations.length,1,'checking original receipt does not submit a second application');
+      await seller.unroute('**/api/hope/vendor/activation/status');
       fs.writeFileSync(file,JSON.stringify(state));
     }else if(phase==='vendor-sale'){
       const ordinary=await enter('ordinary','/vendor');await text(ordinary,'尚未绑定摊位');

@@ -265,8 +265,12 @@
           message(originalPaymentMessage(out));
         }));
       } else if (ref.needs_original_resume || ref.rejected_recovery_available) {
-        card.append(button('核准恢复原未发送退款', async () => {
-          if (!confirm('确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。')) return;
+        const rejected=ref.rejected_recovery_available;
+        const action=rejected?'核准恢复渠道已拒绝的原退款':'核准恢复原未发送退款';
+        const warning=rejected?'上次已请求，渠道明确拒绝。确认仅恢复同一退款号和原核准金额？不会新建退款。':
+          '确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。';
+        card.append(button(action, async () => {
+          if (!confirm(warning)) return;
           const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
           message('原退款排队状态：' + label(out.outcome));
         }));

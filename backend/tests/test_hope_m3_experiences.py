@@ -366,6 +366,24 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         assert len(live_b) == 1 and live_b[0]["sentence"] == "第一版愿望"
         respond_to_shared_sentence(pg, cipher, clock, responder_user_id=u_b["id"], shared_sentence_id=sh1["shared_sentence_id"], body="加油v1")
 
+        assert list_live_shared_sentences_for_target(pg,cipher,clock,viewer_user_id=u_c["id"],experience_id=exp_id)==[]
+        assert list_live_shared_sentences_for_target(pg,cipher,clock,viewer_user_id=u_c["id"],experience_id=987654321)==[]
+        for i in range(49):
+            respond_to_shared_sentence(pg,cipher,clock,responder_user_id=u_b["id"],shared_sentence_id=sh1["shared_sentence_id"],body=f"测试回应 {i+2}")
+        with pytest.raises(HTTPException) as capped:
+            respond_to_shared_sentence(pg,cipher,clock,responder_user_id=u_b["id"],shared_sentence_id=sh1["shared_sentence_id"],body="第51份")
+        assert capped.value.status_code==429
+        limited=list_live_shared_sentences_for_target(pg,cipher,clock,viewer_user_id=u_b["id"],experience_id=exp_id)[0]
+        assert len(limited["responses"])==limited["response_limit"]==50 and not limited["additional_history"]
+        assert limited["responses"][-1]["body"]=="测试回应 50"
+        # Represent an old pre-limit row using a copy of one legitimate synthetic receipt.
+        with pg.transaction() as conn:
+            conn.execute("""INSERT INTO shared_responses(shared_sentence_id,experience_id,author_user_id,responder_user_id,
+                body_encrypted,status,created_at,updated_at) SELECT shared_sentence_id,experience_id,author_user_id,responder_user_id,
+                body_encrypted,status,created_at,updated_at FROM shared_responses WHERE shared_sentence_id=%s ORDER BY id LIMIT 1""",(sh1["shared_sentence_id"],))
+        limited=list_live_shared_sentences_for_target(pg,cipher,clock,viewer_user_id=u_b["id"],experience_id=exp_id)[0]
+        assert len(limited["responses"])==50 and limited["additional_history"] is True
+
         # A edits draft to v2 -> invalidates old share & response! New draft defaults private!
         upd = save_wish_draft(pg, cipher, clock, user_id=u_a["id"], seat_id=seat_a_id, wish_text="第二版愿望")
         assert upd["shares_invalidated"] is True

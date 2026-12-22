@@ -38,6 +38,8 @@ def test_actual_log_pipeline_redacts_nested_mixed_case_and_keeps_safe_event():
     try:
         logger.warning("probe event %s %s %s",{"nested":[{"ApIv3_KeY":"DEMO_VALUE"}]},
                        "/path?ACCESS_TOKEN=DEMO_VALUE&stable=action","Bearer DEMO_VALUE")
+        logger.warning("service callback openid=%s attempts=%d","DEMO_VALUE",3)
+        assert "openid=*** attempts=3" in stream.getvalue()
         text=stream.getvalue()
         assert "DEMO_VALUE" not in text and "probe event" in text and "stable=action" in text
     finally: logger.removeHandler(handler)
@@ -201,3 +203,169 @@ def test_worker_transient_db_failure_recovers_but_never_swallows_permanent_error
                     worker.run_background_lanes(None,None,Sms(),None,None,worker_id='isolated',stop=stop)
                 assert len(attempt)==(8 if mode=='persist' else 1)
                 assert stop.delays==([1,2,4,8,16,30,30] if mode=='persist' else [])
+
+
+def test_paused_inflight_reconciliation_never_redispatches_on_missing_original(fixture,monkeypatch):
+    from app.hope.profit_sharing import execute_profit_share_job
+    from test_hope_financial_state import _buyer,_checkout
+    pg,gw,cfg,clock,_,_=fixture
+    b,token=_buyer(pg,gw,cfg,clock,promo=True)
+    order=_checkout(pg,gw,cfg,clock,b,"paused-existing",token)
+    confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b["openid"],clock.now_bj()))
+    no=order['out_trade_no']
+    with pg.transaction() as c:
+        orig=c.execute("""UPDATE profit_sharing_intents SET request_dispatched=TRUE,status='PROCESSING',
+            first_requested_at=%s WHERE order_id=%s RETURNING out_order_no""",(clock.now_utc(),order['order_id'])).fetchone()['out_order_no']
+    appeal=submit_after_sales_appeal(pg,clock,order_out_trade_no=no,appellant_user_id=b['id'],
+        reason_code='REFUND',reason_detail='仅限测试核查')
+    with pg.transaction() as c:
+        c.execute("""UPDATE background_jobs SET status='PAUSED',last_error='OPEN_APPEAL_OR_REFUND_HOLD'
+                     WHERE dedupe_key=%s""",('split:'+no,))
+    review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=appeal['appeal_no'],reviewer_id='ops',decision='REJECT')
+    job=claim_due_jobs(pg,job_types=['PROFIT_SHARE'],worker_id='mock-local',clock=clock)[0]
+    refs=[]
+    def missing(**kw):
+        refs.append(kw['out_order_no']);return PayResult(404,'',{'code':'RESOURCE_NOT_EXISTS'})
+    monkeypatch.setattr(gw,'query_profitsharing',missing)
+    monkeypatch.setattr(gw,'request_profitsharing',lambda **kw: pytest.fail('no renewed external dispatch authority'))
+    monkeypatch.setattr(gw,'query_profitsharing_amounts',lambda **kw: pytest.fail('aggregate balance not evidence for the receiver'))
+    execute_profit_share_job(pg,gw,cfg,clock,job)
+    assert refs==[orig]
+    with pg.transaction() as c:
+        assert c.execute('SELECT status FROM profit_sharing_intents WHERE order_id=%s',(order['order_id'],)).fetchone()['status']=='PROCESSING'
+        assert c.execute('SELECT count(*) n FROM background_jobs WHERE dedupe_key=%s',('split:'+no,)).fetchone()['n']==1
+
+
+def test_partial_then_full_refund_cancels_unsent_fixed_commission(fixture):
+    from test_hope_financial_state import _buyer,_checkout
+    from app.hope.profit_sharing import handle_refund_notify_resource
+    pg,gw,cfg,clock,_,_=fixture
+    b,token=_buyer(pg,gw,cfg,clock,promo=True)
+    order=_checkout(pg,gw,cfg,clock,b,"two-refund-stages",token)
+    fact=_wx_paid(order,cfg,b["openid"],clock.now_bj())
+    confirm_payment_from_wx_payload(pg,cfg,clock,resource=fact)
+    original=order['out_trade_no']
+    for i,amount in enumerate((200,order['amount_fen']-200)):
+        ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=original,appellant_user_id=b['id'],reason_code='REFUND',reason_detail='分次退款测试')
+        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='ops',decision='APPROVE_REFUND',approved_refund_fen=amount)['refund']['out_refund_no']
+        r=handle_refund_notify_resource(pg,cfg,clock,resource={'mchid':cfg.wxpay_mchid,'out_trade_no':original,
+            'transaction_id':fact['transaction_id'],'out_refund_no':ref,'refund_id':f'mock-approved-{i}','refund_status':'SUCCESS',
+            'amount':{'total':order['amount_fen'],'refund':amount}})
+        assert r['outcome']=='SUCCESS'
+        with pg.transaction() as c:
+            intent=c.execute('SELECT status,last_error,request_dispatched FROM profit_sharing_intents WHERE order_id=%s',(order['order_id'],)).fetchone()
+            assert (intent['status'],intent['request_dispatched'])==(('MANUAL_REVIEW' if not i else 'CANCELLED'),False)
+    with pg.transaction() as c:
+        assert c.execute('SELECT sum(actual_refund_fen) n FROM refunds WHERE order_id=%s',(order['order_id'],)).fetchone()['n']==order['amount_fen']
+
+
+def test_uncertain_original_receiver_is_not_forgotten_or_replaced_when_paused(fixture,monkeypatch):
+    from app.hope import codes_ops as ops
+    pg,gw,cfg,clock,user,_=fixture
+    generated=ops.make_batch(pg,clock,request_id='batch-sample-01',name='合成批次',location='合成位置',prefix='CS',count=1,actor='ops')
+    code=generated['items'][0]['code']
+    def change(v,action,**kw):return ops.change_code(pg,clock,code=code,version=v,action=action,actor='ops',**kw)
+    v=generated['items'][0].get('inventory_version',1)
+    d=change(v,'deliver',name='合成摊位',delivered_at=clock.now_utc())
+    issued=change(d['version'],'invite')
+    token=issued['activation_token']
+    short=ops.apply(pg,clock,token=token,user_id=user['id'],secret=cfg.app_secret)['short_code']
+    def bind(v):return ops.confirm(pg,clock,gw,code=code,version=v,short=short,actor='ops',evidence='local-evidence-1',secret=cfg.app_secret)
+    original=gw.add_profitsharing_receiver
+    monkeypatch.setattr(gw,'add_profitsharing_receiver',lambda **kw:PayResult(503,'',{}))
+    assert bind(issued['version'])['state']=='UNKNOWN'
+    paused=change(issued['version'],'pause',reason='暂停核对')
+    clock.advance(seconds=901)
+    assert ops.applicant_status(pg,clock,token=token,user_id=user['id'])['state']=='REVIEW'
+    resumed=change(paused['version'],'resume',reason='受控核验')
+    with pytest.raises(HTTPException): change(resumed['version'],'invite')
+    monkeypatch.setattr(gw,'add_profitsharing_receiver',original)
+    assert bind(resumed['version'])['state']=='BOUND'
+    with pg.transaction() as c:
+        assert c.execute('SELECT distributor_openid FROM promo_codes WHERE code=%s',(code,)).fetchone()['distributor_openid']==user['openid']
+
+
+def test_j_checkout_crosses_midnight_clears_only_nonexistent_intent_and_reenables_primary(tmp_path):
+    from threading import Thread
+    from time import sleep,monotonic
+    from test_hope_h5_browser_smoke import local_browser_server
+    with local_browser_server() as (clock,run):
+        now=clock.now_bj()
+        clock.advance(seconds=(now.replace(hour=23,minute=59,second=59,microsecond=0)-now).total_seconds())
+        signal=tmp_path/'quote'
+        def next_day():
+            until=monotonic()+20
+            while not (tmp_path/'quote.ready').exists() and monotonic()<until:sleep(.02)
+            if (tmp_path/'quote.ready').exists():
+                clock.advance(seconds=3);(tmp_path/'quote.advanced').touch()
+        helper=Thread(target=next_day,daemon=True);helper.start()
+        try:run('hope_consensus_checkout.cjs',HOPE_QUOTE_SIGNAL=str(signal))
+        finally:helper.join(timeout=1)
+        with run.app.state.hope_pg.transaction() as c:
+            rows=c.execute("SELECT pay_status FROM orders").fetchall()
+            assert rows==[{'pay_status':'PAID'}]
+
+
+@pytest.mark.parametrize("exception,code,retry",[(TimeoutError,503,True),(TypeError,500,False),(ValueError,502,False)])
+def test_payment_query_distinguishes_transport_local_and_unconfirmed_without_retry_authority(exception,code,retry):
+    from app.wechat_pay import WeChatPayGateway,WeChatPayError
+    from types import SimpleNamespace
+    def fail(**kwargs):
+        raise exception("synthetic-private-marker")
+    gateway=object.__new__(WeChatPayGateway)
+    gateway.settings=SimpleNamespace(mock_mode=False)
+    gateway._client=SimpleNamespace(profitsharing_amount_query=fail)
+    with pytest.raises(WeChatPayError) as caught:gateway.query_profitsharing_amounts(transaction_id="original-synthetic")
+    assert (caught.value.status_code,caught.value.retryable,caught.value.raw_body)==(code,retry,"")
+    assert "synthetic-private-marker" not in str(caught.value)
+
+
+def test_failed_close_followup_keeps_order_locked_and_records_each_operator_action():
+    from fastapi.testclient import TestClient
+    from app.hope.router import create_hope_app
+    from app.hope.config import AFTER_SALES_TERMS_VERSION
+    from app.hope.clock import Clock,BJ_TZ
+    from tests.pg_test_helper import make_test_hope_settings,isolated_test_schema
+    from tests.test_hope_m5_http_e2e import _csrf,_enter
+    with isolated_test_schema() as dsn:
+        cfg=make_test_hope_settings(dsn);clock=Clock(datetime(2026,12,24,21,30,tzinfo=BJ_TZ))
+        app=create_hope_app(cfg,clock=clock)
+        with TestClient(app,base_url=cfg.public_base_url) as admin,TestClient(app,base_url=cfg.public_base_url) as buyer:
+            session=admin.post("/api/hope/admin/login",headers={"Origin":cfg.public_base_url},json={"password":cfg.admin_password}).json()
+            ah={"Origin":cfg.public_base_url,"X-CSRF-Token":session["csrf_token"]}
+            bh=_csrf(_enter(buyer,"/h5","test-followup"))
+            number=buyer.post("/api/hope/orders",headers=bh,json={"quote_day":"2026-12-24","seat_count":2,
+                "unlock_date":"2027-12-24","checkout_intent":"test-followup-original","terms_version":AFTER_SALES_TERMS_VERSION,
+                "agreed_after_sales":True}).json()["out_trade_no"]
+            url="/api/hope/admin/orders/"+number+"/review-followups"
+            data={"kind":"ORDER_CLOSE","state":"TAKEN","original_ref":number,"evidence_ref":"test-record-1",
+                "next_check_at":(clock.now_utc()+timedelta(days=1)).isoformat()}
+            assert admin.post(url,headers=ah,json=data).status_code==409
+            with app.state.hope_pg.transaction() as c:
+                assert c.execute("UPDATE background_jobs SET status='FAILED' WHERE dedupe_key=%s",("order_expire:"+number,)).rowcount==1
+            assert admin.post(url,headers=ah,json=dict(data,original_ref="wrong")).status_code==409
+            assert admin.post(url,headers=ah,json=dict(data,next_check_at=(clock.now_utc()+timedelta(days=32)).isoformat())).status_code==422
+            for state in ("TAKEN","EVIDENCE_RECORDED","ESCALATED","REOPENED"):
+                body=admin.post(url,headers=ah,json=dict(data,state=state)).json()
+                assert body=={"recorded":True,"financial_state_changed":False},body
+            items=admin.get(url).json()["items"]
+            assert [x["state"] for x in items]==["REOPENED","ESCALATED","EVIDENCE_RECORDED","TAKEN"]
+            assert all(x["original_ref"]==number and x["operator"] and x["checked_at"] for x in items)
+            with app.state.hope_pg.transaction() as c:
+                assert c.execute("SELECT pay_status FROM orders").fetchall()==[{"pay_status":"UNPAID"}]
+                assert c.execute("SELECT id FROM refunds").fetchall()==[]
+                assert c.execute("SELECT status FROM background_jobs WHERE dedupe_key=%s",("order_expire:"+number,)).fetchone()["status"]=="FAILED"
+
+
+def test_bills_previous_day_response_cannot_replace_current_day():
+    from test_hope_h5_browser_smoke import local_browser_server
+    with local_browser_server() as (_,run):
+        run("hope_consensus_bill_tabs.cjs")
+
+
+
+def test_exports_use_chinese_font_with_real_glyphs_not_replacement_boxes():
+    from app.hope.cards import _load_font
+    font=_load_font(26)
+    glyphs=[bytes(font.getmask(ch)) for ch in "愿开封远付请你"]
+    assert all(any(g) for g in glyphs) and len(set(glyphs))==len(glyphs)

@@ -1,6 +1,8 @@
 from datetime import datetime
 from uuid import UUID
 
+import psycopg
+import pytest
 from fastapi.testclient import TestClient
 
 from app.hope.config import AFTER_SALES_TERMS_VERSION
@@ -133,6 +135,24 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
 
             assert buyer.post(case_url, headers=bh, json=case_payload).json()["appeal_no"] == appeal
             assert notify("CLOSED").status_code == 200
+            # Only the authoritative original CLOSED proof permits a new application.
+            # The following are synthetic persisted variants; none can create money or a new appeal.
+            pg=app.state.hope_pg
+            with pg.transaction() as c:
+                original=c.execute("SELECT * FROM refunds WHERE out_refund_no=%s",(refund,)).fetchone()
+            # PostgreSQL itself disallows CLOSED records with unverified attribution.
+            with pytest.raises(psycopg.errors.CheckViolation),pg.transaction() as c:
+                c.execute("UPDATE refunds SET attribution_verified_at=NULL WHERE id=%s",(original["id"],))
+            for key,incorrect in (("external_dispatched",False),
+                    ("wx_refund_id",""),("last_error","WX_REFUND_ABNORMAL"),("status","ABNORMAL"),
+                    ("actual_refund_fen",1)):
+                with pg.transaction() as c:
+                    c.execute(f"UPDATE refunds SET {key}=%s WHERE id=%s",(incorrect,original["id"]))
+                assert buyer.post(case_url,headers=bh,json=case_payload).json()["appeal_no"]==appeal
+                with pg.transaction() as c:
+                    c.execute(f"UPDATE refunds SET {key}=%s WHERE id=%s",(original[key],original["id"]))
+            with pg.transaction() as c:
+                job_count=c.execute("SELECT count(*) n FROM background_jobs WHERE job_type='REFUND_EXECUTE'").fetchone()["n"]
             reopened = buyer.post(case_url, headers=bh, json=case_payload).json()
             assert reopened["case_no"] == initial["case_no"]
             assert reopened["appeal_no"] != appeal and reopened["appeal_status"] == "SUBMITTED"
@@ -141,3 +161,4 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
                 assert conn.execute("SELECT count(*) AS n FROM support_cases").fetchone()["n"] == 1
                 assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 2
                 assert conn.execute("SELECT status FROM refunds").fetchall() == [{"status": "CLOSED"}]
+                assert conn.execute("SELECT count(*) n FROM background_jobs WHERE job_type='REFUND_EXECUTE'").fetchone()["n"]==job_count

@@ -4,7 +4,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 const el=new Map(), requests=[], listeners={};
 let expired=false,reloads=0,seedAppeal=false;
-const answers=[];
+const answers=[], confirmations=[];
 function node(){return {value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
 function find(id){if(!el.has(id))el.set(id,node());return el.get(id);}
 const document={getElementById:find,createElement:node,body:node(),
@@ -19,12 +19,15 @@ async function fetch(url,opt={}) {
  if(url.endsWith('/financial-review-queue'))fake.json=async()=>({appeals:seedAppeal?[{
    appeal_no:'A-MOCK',out_trade_no:'O-MOCK',status:'SUBMITTED',reason_code:'DUPLICATE_CHARGE',
    reason_detail:'合成订单',created_at:'2026-12-25T03:00:00+00:00',
- }]:[],refunds:[]});
+ }]:[],refunds:seedAppeal?[
+   {out_refund_no:'R-UNSENT',needs_original_resume:true,channel_payment_verified:true},
+   {out_refund_no:'R-REJECTED',rejected_recovery_available:true,channel_payment_verified:true}
+ ]:[]});
  if(url.includes('/reconciliation?'))fake.json=async()=>({day:'2026-12-20',next_offset:null});
  if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
 }
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:msg=>{confirmations.push(msg);return true;},
  prompt:()=>answers.shift(),setTimeout:()=>{},URLSearchParams,URL:{createObjectURL:()=>'blob:mock',revokeObjectURL:()=>{}}});
 const evt={preventDefault(){}};
 (async()=>{
@@ -46,6 +49,12 @@ const evt={preventDefault(){}};
  assert.deepEqual(JSON.parse(issued[0].opt.body),{
    decision:'APPROVE_REFUND',approved_refund_fen:420,resolution_note:'合成测试',
  });
+ for(const [i,num,title,message] of [[0,'R-UNSENT','核准恢复原未发送退款',/尚未外发/],
+      [1,'R-REJECTED','核准恢复渠道已拒绝的原退款',/上次已请求，渠道明确拒绝.*同一退款号和原核准金额/]]){
+   const button=find('admin-refunds').children[i].children.find(b=>b.textContent===title);
+   assert(button);await button.onclick();assert.match(confirmations.at(-1),message);
+   assert.equal(requests.filter(r=>r.url.endsWith('/'+num+'/resume-original')&&r.opt.method==='POST').length,1);
+ }
  seedAppeal=false;
  find('admin-refund-no').value='ordinary-fixture';
  expired=true;await find('admin-query').onsubmit(evt);

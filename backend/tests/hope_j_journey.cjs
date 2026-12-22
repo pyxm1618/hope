@@ -52,6 +52,19 @@ const path = require('node:path');
       page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/ai/turn'))aiRequests.push(r);});
       await start();
       const opening=await check('03');
+      async function bottomHome(){
+        const menu=page.locator('#j-navigation');
+        if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
+        await menu.locator('[data-nav=home]').tap();
+      }
+      const posts=[];page.on('request',r=>{if(r.method()==='POST')posts.push(r.postData()||'');});
+      await opening.locator('#j-idea').fill('只在本地的未发送文字');
+      await bottomHome();await page.locator('#input-sheet:visible #sheet-cancel').click();
+      assert.equal(await opening.locator('#j-idea').inputValue(),'只在本地的未发送文字');
+      await bottomHome();await page.getByRole('button',{name:'舍弃未保存的修改并离开',exact:true}).click();
+      await page.locator('#view-home:visible').waitFor();
+      assert(!posts.some(body=>body.includes('只在本地的未发送文字')));
+      await start();assert.equal(await opening.locator('#j-idea').inputValue(),'');
       await opening.locator('#j-idea').fill('先把周末留出来');
       await opening.getByRole('button',{name:/还没想好/}).click();
       assert.match(await opening.locator('h3').innerText(),/过去一年/);
@@ -60,6 +73,18 @@ const path = require('node:path');
       await opening.getByRole('button',{name:'陪我想一想'}).click();
       const options=await check('04');
       assert.equal(await options.locator('input:checked').count(),0);
+      // The original input has already been accepted; opening this new question does not make it a dirty editor.
+      await bottomHome();await page.locator('#view-home:visible').waitFor();assert(!await page.locator('#input-sheet').isVisible());
+      await start();await check('04');
+      await options.locator('input[name=j-answer]').first().check();
+      await bottomHome();await page.locator('#input-sheet:visible #sheet-cancel').click();
+      assert.equal(await options.locator('input:checked').count(),1);
+      await options.getByRole('button',{name:'写下其他答案'}).click();
+      await options.locator('#j-followup').fill('追问中的本地答复');
+      await bottomHome();await page.locator('#input-sheet:visible #sheet-cancel').click();
+      assert.equal(await options.locator('#j-followup').inputValue(),'追问中的本地答复');
+      await options.locator('#j-followup').fill('');
+
       await options.getByRole('button',{name:'继续',exact:true}).click();
       assert.equal(aiRequests.length,1);
       await options.getByRole('button',{name:'先试写一句'}).click();
@@ -91,6 +116,9 @@ const path = require('node:path');
       await draft.locator('#j-wish').fill('我手写的新正文：陪妈妈');
       await draft.getByRole('button',{name:'还差一点'}).click();
       await draft.locator('#j-feedback').fill('不是工作，是兑现答应妈妈的事');
+      await bottomHome();await page.locator('#input-sheet:visible #sheet-cancel').click();
+      assert.equal(await draft.locator('#j-feedback').inputValue(),'不是工作，是兑现答应妈妈的事');
+
       await draft.getByRole('button',{name:'继续想一想'}).click();
       const noOptions=await check('04');
       assert.equal(aiRequests.at(-1).postDataJSON().editor_text,'我手写的新正文：陪妈妈');
