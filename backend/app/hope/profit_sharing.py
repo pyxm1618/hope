@@ -1995,7 +1995,9 @@ def execute_refund_job(
             return {"outcome": "MISSING"}
         order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_pk,)).fetchone()
-        assert order is not None and ref is not None
+        if order is None or ref is None:
+            fail_job_in_tx(conn,job,last_error="REFUND_ORIGINAL_UNVERIFIED",now=now)
+            return {"outcome":"MANUAL_REVIEW"}
         bg = conn.execute("SELECT status, lease_version, lease_until, payload_json FROM background_jobs WHERE id = %s FOR UPDATE", (job.id,)).fetchone()
         if (bg is None or bg["status"] != "RUNNING" or int(bg["lease_version"]) != job.lease_version
                 or bg["lease_until"] is None or bg["lease_until"] <= now):
@@ -2052,7 +2054,7 @@ def execute_refund_job(
             "total_fen": int(order["amount_fen"]),
             "requested_fen": int(ref["requested_fen"]),
             "already_dispatched": already_dispatched,
-            "expired": expired,
+            "expired": expired, "paid_at": order["paid_at"],
             "provider_acknowledged": bool(ref["wx_refund_id"] or ref["attribution_verified_at"]),
             "historical_resume": historical_resume,
             "original_identity": _refund_identity(order,ref),
@@ -2070,8 +2072,15 @@ def execute_refund_job(
     try:
         if snap["already_dispatched"]:
             res = pay_gw.query_refund(out_refund_no=snap["out_refund_no"])
-        # Only a definitive provider not-found may replay the identical immutable
-        # request. An ambiguous error, timeout or malformed 404 remains query-only.
+        # A query crossing the legal window may only repeat reconciliation.
+        if (snap["already_dispatched"] and res.http_status == 404 and not snap["expired"]
+                and clock.now_utc()-snap["paid_at"] > timedelta(days=365)):
+            result=_retry_refund_query(pg,job,refund_pk,"REFUND_WINDOW_EXPIRED_QUERY_ONLY",clock)
+            if result["outcome"] in {"RETRY","UNKNOWN_PENDING_QUERY"}:
+                result["outcome"]="REFUND_WINDOW_EXPIRED_QUERY_ONLY"
+            return result
+        # A definitive original rejection + reviewed immutable original parameters
+        # are mandatory; a query returning 404 alone never authorizes a resend.
         if not snap["already_dispatched"] or (
             not snap["expired"] and res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS"
             and snap["recovery_authorized"] and not snap["provider_acknowledged"]
@@ -2114,8 +2123,14 @@ def execute_refund_job(
                         return defer_for_unfreeze(conn,fresh)
                     if (not fresh["rejection_recovery_authorized"] or fresh["rejected_request"] != snap["original_identity"]
                             or _refund_identity(original,fresh)!=snap["original_identity"]):
+                        _reschedule_refund_job_in_tx(conn,job,fresh,reason="HISTORICAL_REFUND_RESUME_REVIEW",
+                            now=checked_at,delay_seconds=_backoff_seconds(job.attempts))
                         return {"outcome":"STALE_AUTHORIZATION"}
-                    _assert_original_refund_resumable(conn, original, intent, fresh, checked_at)
+                    try:
+                        _assert_original_refund_resumable(conn, original, intent, fresh, checked_at)
+                    except HTTPException:
+                        fail_job_in_tx(conn,job,last_error="HISTORICAL_REFUND_RESUME_REVIEW",now=checked_at)
+                        return {"outcome":"MANUAL_REVIEW"}
                     # Consume the permission BEFORE the external call. An interrupted
                     # send is query-only, including subsequent empty query receipts.
                     conn.execute("UPDATE refunds SET rejected_request=NULL,rejection_recovery_authorized=FALSE WHERE id=%s",(refund_pk,))

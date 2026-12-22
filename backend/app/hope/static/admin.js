@@ -56,6 +56,27 @@
   const formatTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'});
   const localTime=stamp=>stamp?formatTime.format(new Date(stamp)):'—';
   const yuan=fen=>fen==null?'待核实':'¥'+(Number(fen)/100).toFixed(2);
+  function followup(order,original,kind){
+    const panel=document.createElement('details'),summary=document.createElement('summary'),state=document.createElement('select');
+    summary.textContent='原单人工跟进（不改变资金）';panel.append(summary);
+    for(const [v,t] of Object.entries({TAKEN:'接手核查',EVIDENCE_RECORDED:'登记证据',ESCALATED:'升级处理',REOPENED:'重新跟进'})){
+      const option=document.createElement('option');option.value=v;option.textContent=t;state.append(option);
+    }
+    const ref=document.createElement('input'),when=document.createElement('input'),out=document.createElement('p');
+    ref.placeholder='证据编号，不含密钥/个人资料';ref.maxLength=64;ref.setAttribute('aria-label',ref.placeholder);
+    when.type='datetime-local';when.setAttribute('aria-label','下次复查时间（本机时区）');out.setAttribute('role','status');
+    const path=adminPrefix+'orders/'+encodeURIComponent(order)+'/review-followups';
+    const words={TAKEN:'接手核查',EVIDENCE_RECORDED:'登记证据',ESCALATED:'升级处理',REOPENED:'重新跟进'};
+    const read=async()=>{let r=await api(path);out.textContent=r.items.filter(x=>x.kind===kind&&x.original_ref===original)
+      .map(x=>localTime(x.checked_at)+' '+(words[x.state]||'已记录')+' · '+x.evidence_ref+' · 下次 '+localTime(x.next_check_at)).join('；')||'暂无跟进。';};
+    panel.append(state,ref,when,button('保存跟进',async()=>{
+      if(!/^[a-zA-Z0-9_.:-]{3,64}$/.test(ref.value)||!Number.isFinite(when.valueAsNumber)){out.textContent='请填写证据编号和复查时间。';return;}
+      await api(path,'POST',{kind,original_ref:original,state:state.value,evidence_ref:ref.value,next_check_at:new Date(when.value).toISOString()});
+      await read();
+    }),out);
+    panel.ontoggle=()=>{if(panel.open)read().catch(e=>{out.textContent=e.message;});};
+    return panel;
+  }
   function enteredFen(raw) {
     const parts=/^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(raw.trim());
     const value=parts ? Number(parts[1])*100+Number((parts[2]||'').padEnd(2,'0')) : NaN;
@@ -173,13 +194,13 @@
             block.scrollIntoView({block:'nearest'});
           };
           const inspect=document.createElement('button');inspect.type='button';inspect.textContent='查看摘要';inspect.onclick=()=>show(item);
-          if(item.status==='UNFREEZE_QUERY_ONLY'){
+          if(['UNFREEZE_QUERY_ONLY','UNFREEZE_CLOSED_NEEDS_REVIEW'].includes(item.status)){
             const recheck=button('只查询原解冻单',async()=>{
               const r=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-residual','POST',{});
               message('原解冻单核对结果：'+label(r.outcome));
-            });cell.append(inspect,recheck);
+            });cell.append(inspect,recheck,followup(item.out_trade_no,item.out_trade_no,'RESIDUAL_UNFREEZE'));
           }else if(item.reason==='ORDER_CLOSE_REVIEW'){
-            a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
+            cell.append(followup(item.out_trade_no,item.out_trade_no,'ORDER_CLOSE'));a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
               const result=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
               alert(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+label(result.status));
             });cell.append(inspect,retry);
@@ -230,6 +251,7 @@
         + (ref.next_query_at ? `低频任务 ${label(ref.slow_job_status)}，下次：${localTime(ref.next_query_at)}（北京时间）。` : '')
         + (ref.last_error ? `\n${label(ref.last_error,'请核对原单或联系运营负责人')}` : '');
       card.append(info);
+      if(ref.status==='SHORT_REFUND_REVIEW')card.append(followup(ref.out_trade_no,ref.out_refund_no,'SHORT_REFUND'));
       if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.needs_original_resume) {
         card.append(button('只查询原解冻单', async () => {
           const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});

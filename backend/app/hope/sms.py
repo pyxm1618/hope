@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import time
@@ -387,18 +388,20 @@ class SmsReminderService:
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (lk2,))
 
             recent_user = conn.execute(
-                "SELECT id FROM sms_verifications WHERE user_id = %s AND created_at > %s LIMIT 1",
+                "SELECT created_at FROM sms_verifications WHERE user_id = %s AND created_at > %s ORDER BY created_at DESC LIMIT 1",
                 (user_id, now - timedelta(seconds=60)),
             ).fetchone()
             if recent_user is not None:
-                raise HTTPException(429, "验证码发送过于频繁，请 60 秒后再试")
+                raise HTTPException(429, "验证码发送过于频繁，请 60 秒后再试", headers={
+                    "X-Hope-Error":"SMS_COOLDOWN","Retry-After":str(max(1,math.ceil(60-(now-recent_user["created_at"]).total_seconds())))})
 
             recent_phone = conn.execute(
-                "SELECT id FROM sms_verifications WHERE phone_hash = ANY(%s) AND created_at > %s LIMIT 1",
+                "SELECT created_at FROM sms_verifications WHERE phone_hash = ANY(%s) AND created_at > %s ORDER BY created_at DESC LIMIT 1",
                 (phone_candidates, now - timedelta(seconds=60)),
             ).fetchone()
             if recent_phone is not None:
-                raise HTTPException(429, "该手机号验证码请求过于频繁，请 60 秒后再试")
+                raise HTTPException(429, "该手机号验证码请求过于频繁，请 60 秒后再试", headers={
+                    "X-Hope-Error":"SMS_COOLDOWN","Retry-After":str(max(1,math.ceil(60-(now-recent_phone["created_at"]).total_seconds())))})
 
             row = conn.execute(
                 """

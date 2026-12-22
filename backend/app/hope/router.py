@@ -125,6 +125,14 @@ class ReviewAppealReq(BaseModel):
     resolution_note: str = ""
 
 
+class OriginalReviewFollowupReq(BaseModel):
+    kind: Literal["ORDER_CLOSE", "SHORT_REFUND", "RESIDUAL_UNFREEZE"]
+    state: Literal["TAKEN", "EVIDENCE_RECORDED", "ESCALATED", "REOPENED"]
+    original_ref: str = Field(min_length=1,max_length=96,pattern=r"^[a-zA-Z0-9_-]+$")
+    evidence_ref: str = Field(min_length=3,max_length=64,pattern=r"^[a-zA-Z0-9_.:-]+$")
+    next_check_at: datetime
+
+
 class ManualRefundCompleteReq(BaseModel):
     actual_refund_fen: int = Field(gt=0)
     manual_voucher: str = Field(min_length=1, max_length=500)
@@ -1637,6 +1645,49 @@ def create_hope_app(
     def api_admin_verify_original_payment(out_trade_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
         return _json_no_store(verify_legacy_paid_order(pg,pay_gw,cfg,app_clock,out_trade_no=out_trade_no,
                               operator_id=str(admin["sub"])))
+
+    @app.get("/api/hope/admin/orders/{out_trade_no}/review-followups")
+    def api_admin_review_followups(out_trade_no:str,admin:dict[str,Any]=Depends(_require_admin)):
+        with pg.transaction("api") as c:
+            row=c.execute("SELECT 1 FROM orders WHERE out_trade_no=%s AND payment_mchid=%s AND payment_appid=%s",
+                          (out_trade_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
+            if not row: raise HTTPException(404,"找不到原单")
+            rows=c.execute("""SELECT actor_id,metadata_json,created_at FROM audit_events WHERE
+                event_type='ORIGINAL_REVIEW_FOLLOWUP' AND resource_type='ORDER' AND resource_id=%s
+                ORDER BY id DESC LIMIT 20""",(out_trade_no,)).fetchall()
+        return _json_no_store({"items":[dict(r["metadata_json"],operator=r["actor_id"],
+            checked_at=r["created_at"].isoformat()) for r in rows]})
+
+    @app.post("/api/hope/admin/orders/{out_trade_no}/review-followups")
+    def api_admin_add_review_followup(out_trade_no:str,req:OriginalReviewFollowupReq,
+                                      admin:dict[str,Any]=Depends(_require_admin)):
+        now=app_clock.now_utc()
+        if not req.next_check_at.tzinfo or not now<req.next_check_at<=now+timedelta(days=31):
+            raise HTTPException(422,"复核时间应在未来31天内")
+        with pg.transaction("api") as c:
+            order=c.execute("""SELECT id,pay_status FROM orders WHERE out_trade_no=%s AND payment_mchid=%s AND payment_appid=%s
+                              FOR SHARE""",(out_trade_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
+            if not order: raise HTTPException(404,"找不到原单")
+            if req.kind=="SHORT_REFUND":
+                ok=c.execute("""SELECT 1 FROM refunds WHERE order_id=%s AND out_refund_no=%s
+                     AND status='SHORT_REFUND_REVIEW'""",(order["id"],req.original_ref)).fetchone()
+            elif req.kind=="RESIDUAL_UNFREEZE":
+                ok=c.execute("""SELECT 1 FROM profit_sharing_intents WHERE order_id=%s
+                    AND unfreeze_out_order_no IS NOT NULL AND NOT unfreeze_executed
+                    AND (unfreeze_channel_closed_at IS NOT NULL OR EXISTS (SELECT 1 FROM background_jobs j
+                        WHERE j.dedupe_key='split_unfreeze:'||%s AND j.status='FAILED'))""",
+                    (order["id"],out_trade_no)).fetchone() if req.original_ref==out_trade_no else None
+            else:
+                ok=c.execute("""SELECT 1 FROM background_jobs WHERE status='FAILED'
+                    AND job_type='ORDER_EXPIRE_SYNC' AND dedupe_key='order_expire:'||%s""",(out_trade_no,)).fetchone() if (
+                    req.original_ref==out_trade_no and order["pay_status"]=="UNPAID") else None
+            if not ok: raise HTTPException(409,"原单当前无需这项跟进，请刷新")
+            meta={"kind":req.kind,"state":req.state,"original_ref":req.original_ref,
+                  "evidence_ref":req.evidence_ref,"next_check_at":req.next_check_at.isoformat()}
+            c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,metadata_json,created_at)
+                         VALUES('ADMIN',%s,'ORIGINAL_REVIEW_FOLLOWUP','ORDER',%s,%s::jsonb,%s)""",
+                      (str(admin["sub"]),out_trade_no,json.dumps(meta),now))
+        return _json_no_store({"recorded":True,"financial_state_changed":False})
 
     @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-close")
     def api_admin_recheck_close(out_trade_no: str, admin: dict[str,Any]=Depends(_require_admin)) -> JSONResponse:

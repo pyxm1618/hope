@@ -64,7 +64,7 @@
         entry.actor_role==='BUYER'&&i===entries.length-1?'收到申诉':entry.actor_role==='ADMIN'?'项目方留言':'买家留言';
       const text=entry.kind==='STATUS'&&entry.body==='IN_REVIEW'?
         (reason==='DUPLICATE'?'正在核对这笔付款记录，请勿重复付款。':'正在核对你提交的问题。'):
-        entry.kind==='STATUS'?(statusText[entry.body]||entry.body):entry.body;
+        entry.kind==='STATUS'?(entry.body==='ORIGINAL_APPEAL_FOLLOWUP'?'新异议已登记；原财务申诉保留，不会新发退款。':statusText[entry.body]||entry.body):entry.body;
       const historicalOriginal=hasReview&&i>0&&i===entries.length-1&&rows.length===1&&
         entry.actor_role==='BUYER'&&entry.kind==='MESSAGE';
       const detail=historicalOriginal?j.node('details','j-case-original',

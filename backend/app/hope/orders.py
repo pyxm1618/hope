@@ -504,7 +504,7 @@ def create_order(
                            count(*) FILTER(WHERE created_at>%s) AS recent FROM orders
                            WHERE buyer_user_id=%s AND (order_expires_at>%s OR created_at>%s)""",
                          (now,now-timedelta(minutes=10),buyer_user_id,now,now-timedelta(minutes=10))).fetchone()
-            if counts["open"]>=5 or counts["recent"]>=12:
+            if counts["open"] >= cfg.buyer_open_order_limit or counts["recent"] >= cfg.buyer_ten_minute_order_limit:
                 raise HTTPException(429,"新订单过多，请先到「我的订单」查看原单或稍后再试",headers={"Retry-After":"60"})
             if entry_source == "DIRECT_SCAN":
                 if not promo_entitlement_token:

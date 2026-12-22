@@ -3,43 +3,34 @@ from __future__ import annotations
 import logging
 import re
 
-_SENSITIVE_QS_RE = re.compile(
-    r"([?&](?:secret|access_token|apiv3_key)=)([^&\s\"']+)",
-    flags=re.IGNORECASE,
-)
-
-
+# One vocabulary for structured pre-format fields and rendered HTTP/exception text.
+_KEYS = ("secret", "appsecret", "app_secret", "client_secret", "access_token", "refresh_token",
+         "apiv3_key", "api_v3_key", "api_key", "apikey", "authorization", "cookie", "set-cookie",
+         "password", "session_token", "openid", "phone", "phone_number", "private_key")
+_SENSITIVE = frozenset(_KEYS)
+_NAMES = "|".join(re.escape(k) for k in sorted(_KEYS,key=len,reverse=True))
+_ASSIGN_RE = re.compile(r"(?i)(?<![a-z0-9_-])(["+chr(34)+chr(39)+r"]?(?:"+_NAMES+r")["+chr(34)+chr(39)+r"]?\s*[:=]\s*)(?:(["+chr(34)+chr(39)+r"])(.*?)\2|([^&,;\s}\]]+))")
+_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
 def redact_secrets(text: str) -> str:
-    """脱敏任意日志文本或异常信息中的微信 AppSecret / access_token。"""
-    if not text:
-        return ""
-    return _SENSITIVE_QS_RE.sub(r"\1***", str(text))
+    if not text: return ""
+    value=_BEARER.sub("Bearer ***",str(text))
+    return _ASSIGN_RE.sub(lambda m:m[1]+((m[2] or "")+"***"+(m[2] or "")),value)
 
+def _redact(value):
+    if isinstance(value,dict):
+        return {k:("***" if str(k).lower() in _SENSITIVE else _redact(v)) for k,v in value.items()}
+    if isinstance(value,list): return [_redact(x) for x in value]
+    if isinstance(value,tuple): return tuple(_redact(x) for x in value)
+    return redact_secrets(value) if isinstance(value,str) else value
 
 class _SecretRedactingFilter(logging.Filter):
-    """
-    N09 / F21 彻底修复：
-    同时挂载到 logger 与 root handlers，并脱敏 msg、args 以及 exc_info，
-    确保 httpcore.connection 等所有子 logger 与应用 warning 异常日志均绝不泄露凭证。
-    """
-
     def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            if isinstance(record.msg, str):
-                record.msg = redact_secrets(record.msg)
-            if record.args:
-                if isinstance(record.args, tuple):
-                    record.args = tuple(
-                        redact_secrets(str(a)) if ("secret=" in str(a) or "access_token=" in str(a)) else a
-                        for a in record.args
-                    )
-                elif isinstance(record.args, dict):
-                    record.args = {
-                        k: (redact_secrets(str(v)) if ("secret=" in str(v) or "access_token=" in str(v)) else v)
-                        for k, v in record.args.items()
-                    }
-        except Exception:
-            pass
+        record.msg=_redact(record.msg)
+        record.args=_redact(record.args)
+        for k,v in list(record.__dict__.items()):
+            if k in ("msg","args","exc_info","exc_text"): continue
+            if k.lower() in _SENSITIVE: record.__dict__[k]="***"
+            elif isinstance(v,(dict,list)):record.__dict__[k]=_redact(v)
         return True
 
 

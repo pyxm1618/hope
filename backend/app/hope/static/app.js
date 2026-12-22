@@ -200,7 +200,7 @@
     }
     if (!resp.ok) {
       const err = new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请核对后重试');
-      err.status = resp.status;err.reason=resp.headers.get('X-Hope-Error')||'';
+      err.status = resp.status;err.retryAfter=Number(resp.headers.get('Retry-After'))||0;err.reason=resp.headers.get('X-Hope-Error')||'';
       if(!signal && feedback==='page' && [409,410,429,502,503].includes(err.status))mobile.failure(err);
       throw err;
     }
@@ -953,8 +953,8 @@
       j.node('div','j-archive-menu',
         buyer&&j.secondary('许愿选购',loadCheckout),
         j.link('再次许愿','/h5/renew','secondary'),
-        j.button('分享给朋友来许愿（无佣）',()=>{
-          $('btn-share-acquire').onclick();shareLink.textContent=$('share-acquire-out').textContent;
+        j.button('分享给朋友来许愿（无佣）',async()=>{
+          shareLink.textContent=await $('btn-share-acquire').onclick();
         },'secondary'),shareLink,
         j.button('删除我的私密愿望内容',()=>$('btn-delete-mine').onclick(),'secondary')));
     list.replaceChildren(j.archive(cards,{orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
@@ -981,9 +981,13 @@
     } catch (e) { toast(e.message); }
   }
 
-  $('btn-share-acquire').onclick = () => {
+  $('btn-share-acquire').onclick = async () => {
     const url = new URL('/h5/share', location.origin).href;
-    $('share-acquire-out').textContent = '复制无佣金分享链接：' + url;
+    const target=$('share-acquire-out');
+    target.textContent='长按复制无佣金分享链接：'+url;
+    try { await navigator.clipboard.writeText(url); target.textContent='已复制无佣金分享链接：'+url; }
+    catch(_) { /* Visible, selectable text is the fallback in restricted WebViews. */ }
+    return target.textContent;
   };
   const renewWish=()=>location.assign('/h5/renew');
   $('btn-renew-wish').onclick = renewWish;
@@ -1583,7 +1587,14 @@
       $('draft-text').value = r.candidate_wish;
       if(jStudio){jStudio.candidate=r.candidate_wish;jStudio.unsavedOriginal=false;}
       toast('已完成换语气（每席限一次）');
-    } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
+    } catch (e) {
+      if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) {
+        // Clear only a definite pre-generation refusal. Ambiguous transport
+        // or result errors keep the same number for the next status/retry.
+        if (e?.reason==='TONE_NOT_STARTED' || [400,403,404,422].includes(e?.status)) toneIntent=null;
+        toast(e.message);
+      }
+    }
   }
   $('btn-tone-gentle').onclick = () => switchTone('gentle');
   $('btn-tone-firm').onclick = () => switchTone('firm');
@@ -1814,7 +1825,7 @@
     showView('invite',token);
     if(window.HopeJAssets)await activateScreen('invite');
     $('invite-unbox').hidden=false;$('invite-detail').hidden=true;
-    $('btn-unbox-skip').onclick = async () => {
+    $('btn-unbox-skip').onclick = async (event) => {
       const epoch=viewEpoch;
       mobile.wait('正在核对邀请…');
       try {
@@ -1840,7 +1851,7 @@
         };
         const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
-        if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
+        if(info.status==='CLAIMABLE' && event?.detail?.playParcel===true)window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
   }
@@ -1994,6 +2005,22 @@
     };
     renderBlock('寄出的便笺', items.sent_notes_status, n=>`<p>${esc(n.status_label)}</p>`);
     if(!journey)renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
+    function reportObject(label,type,id){
+      const btn=document.createElement('button');btn.type='button';btn.className='btn small';btn.textContent=label;
+      let busy=false;btn.onclick=async()=>{
+        if(busy)return;busy=true;btn.disabled=true;
+        try{
+          const [reason]=await mobile.form(label,[field('原因（不要复制私密正文）',{required:true,long:true,max:500})],'提交举报')||[];
+          if(!reason?.trim())return;
+          await api('/api/hope/reports','POST',{target_type:type,target_id:id,reason});
+          btn.textContent='已提交举报';btn.dataset.submitted='1';
+        }catch(e){toast(e.message);}finally{busy=false;btn.disabled=btn.dataset.submitted==='1';}
+      };
+      return btn;
+    }
+    for(const n of items.received_notes||[])out.append(reportObject('举报 '+n.sender_display_name+' 的便笺','SEALED_NOTE',n.note_id));
+    for(const s of items.shared_sentences||[])if(s.role==='AUTHOR')for(const r of s.responses||[])
+      out.append(reportObject('举报这条同伴回应','SHARED_RESPONSE',r.response_id));
     let giftFocus=null;
     if(items.gifts?.length){
       const list=document.createElement('div');list.className='subcard';list.innerHTML='<h3>代写愿望礼物</h3>';
@@ -2002,7 +2029,7 @@
         b.textContent='读 '+g.author_display_name+' 的礼物';
         b.onclick=()=>loadGiftLetter(expId,g.gift_id);
         if(restoreFocus===g.gift_id)giftFocus=b;
-        list.append(b);
+        list.append(b);if(g.role==='RECIPIENT')list.append(reportObject('举报这份礼物','GIFTED_WISH',g.gift_id));
       }
       out.append(list);
     }
@@ -2025,7 +2052,9 @@
             report.disabled=true; report.textContent='已提交举报';
           } catch(e) { toast(e.message); }
         };
-        box.append(line,report);
+        const one=document.createElement('details'),label=document.createElement('summary');
+        label.textContent='打开 '+(f.author_display_name||'朋友')+' 的祝福';
+        one.append(label,line,report);box.append(one);
       }
       items.free_blessings.forEach(appendBlessing);
       let cursor=items.next_blessing_after;

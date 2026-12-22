@@ -1458,7 +1458,7 @@ def list_live_shared_sentences_for_target(
                 SELECT id, responder_user_id, body_encrypted, created_at
                 FROM shared_responses
                 WHERE shared_sentence_id = %s AND status = 'ACTIVE'
-                ORDER BY created_at ASC
+                ORDER BY created_at ASC, id ASC LIMIT 50
                 """,
                 (r["id"],),
             ).fetchall()

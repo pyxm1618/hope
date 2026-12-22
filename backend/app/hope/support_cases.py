@@ -126,6 +126,8 @@ def _submit(pg, clock, ref, role, user, req):
                                   closed_at=NULL, updated_at=%s WHERE id=%s RETURNING *""",
                                (appeal_no,now,row["id"])).fetchone()
             _entry(conn,row,role,str(user["uid"]),"STATUS","REOPENED",now)
+            if previous_appeal and not retry_after_closed_refund:
+                _entry(conn,row,role,str(user["uid"]),"STATUS","ORIGINAL_APPEAL_FOLLOWUP",now)
             if retry_after_closed_refund:
                 _entry(conn,row,role,str(user["uid"]),"STATUS",f"REFUND_CLOSED: {previous_appeal}",now)
         else:
