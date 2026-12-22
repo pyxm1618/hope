@@ -304,6 +304,13 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
               ON j.dedupe_key='order_expire:'||o.out_trade_no AND j.job_type='ORDER_EXPIRE_SYNC'
             WHERE j.status='FAILED' AND live.pay_status='UNPAID'
             UNION ALL
+            SELECT 'UNFREEZE:'||o.out_trade_no,'REFUND',o.out_trade_no,o.distributor_id,j.updated_at,
+                   'UNFREEZE_QUERY_ONLY','#admin-work-items'
+            FROM profit_sharing_intents p JOIN order_scope o ON o.id=p.order_id
+            JOIN background_jobs j ON j.dedupe_key='split_unfreeze:'||o.out_trade_no
+            WHERE p.unfreeze_out_order_no IS NOT NULL AND NOT p.unfreeze_executed
+            AND p.unfreeze_channel_closed_at IS NULL AND j.job_type='PROFIT_SHARE_UNFREEZE' AND j.status='FAILED'
+            UNION ALL
             SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
             UNION ALL

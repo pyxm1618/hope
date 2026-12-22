@@ -87,6 +87,7 @@ from .profit_sharing import (
     handle_refund_notify_resource,
     reconcile_refund_now,
     resume_unfreeze_waiting_refund,
+    recheck_exhausted_residual_unfreeze,
     review_appeal_and_decide,
     submit_after_sales_appeal,
 )
@@ -609,7 +610,7 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
-            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
+            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
@@ -1522,6 +1523,11 @@ def create_hope_app(
                 cfg=cfg,
             )
         )
+
+    @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-residual")
+    def api_admin_recheck_residual(out_trade_no:str,admin:dict[str,Any]=Depends(_require_admin))->JSONResponse:
+        return _json_no_store(recheck_exhausted_residual_unfreeze(pg,pay_gw,cfg,app_clock,
+            out_trade_no=out_trade_no,operator_id=str(admin.get("sub","admin"))))
 
     @app.post("/api/hope/admin/refunds/{out_refund_no}/resume-original")
     def api_admin_resume_original_refund(out_refund_no: str, admin: dict[str, Any]=Depends(_require_admin)) -> JSONResponse:

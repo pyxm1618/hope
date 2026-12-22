@@ -135,6 +135,10 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       const ordinary=await enter('ordinary','/vendor');await text(ordinary,'尚未绑定摊位');
       assert.equal(await ordinary.locator('body[data-j-customer]').count(),0);
       assert.equal(await ordinary.locator('img[alt="公开推广码"]').count(),0);
+      const firstSeller=await enter('seller','/vendor');
+      await tap(firstSeller,'查看推广订单');
+      await j(firstSeller,'35').getByText('当前已绑定，尚无推广成交。',{exact:true}).waitFor();
+      await firstSeller.context().close();
       const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE);
       await j(scan,'01').locator('#j-confirm:enabled').tap();
       await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
@@ -147,6 +151,11 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await dash.getByRole('button',{name:'昨天',exact:true,pressed:true}).waitFor();
       await tap(seller,'查看推广订单');await j(seller,'35').getByText('此时段暂无推广成交',{exact:false}).waitFor();
       await j(seller,'35').getByLabel('筛选付款时间').selectOption('today');
+      const filtered=j(seller,'35');
+      await filtered.getByLabel('筛选佣金状态').selectOption('CANCELLED');
+      await filtered.getByText('此筛选暂无记录',{exact:false}).waitFor();
+      await filtered.getByLabel('筛选佣金状态').selectOption('');
+
       const reference=j(seller,'35').locator('.j-order-disclosure > summary').first();
       await reference.tap();
       const feedback=j(seller,'35').getByRole('link',{name:'反馈或查看工单'});

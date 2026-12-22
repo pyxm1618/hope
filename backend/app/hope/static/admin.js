@@ -110,7 +110,12 @@
             block.scrollIntoView({block:'nearest'});
           };
           const inspect=document.createElement('button');inspect.type='button';inspect.textContent='查看摘要';inspect.onclick=()=>show(item);
-          if(item.reason==='ORDER_CLOSE_REVIEW'){
+          if(item.status==='UNFREEZE_QUERY_ONLY'){
+            const recheck=button('只查询原解冻单',async()=>{
+              const r=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-residual','POST',{});
+              message('原解冻单核对结果：'+r.outcome);
+            });cell.append(inspect,recheck);
+          }else if(item.reason==='ORDER_CLOSE_REVIEW'){
             a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
               const result=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
               alert(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+result.status);
@@ -162,6 +167,10 @@
         + (ref.next_query_at ? `低频任务 ${ref.slow_job_status}，下次：${ref.next_query_at}。` : '')
         + (ref.last_error ? `\n${ref.last_error}` : '');
       card.append(info);
+      if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE') card.append(button('只查询原解冻单', async () => {
+        const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});
+        message('原解冻单核对结果：'+out.outcome);
+      }));
       if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.status === 'PENDING') {
         card.append(button('核准恢复原未发送退款', async () => {
           if (!confirm('确认复核解冻后恢复同一笔原退款？不会增加金额。')) return;

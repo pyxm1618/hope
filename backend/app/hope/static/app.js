@@ -34,6 +34,7 @@
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock,giftletter:loadGiftLetter};
   function stopSession(message){
     if(stopped)return;
+    nativeShare?.suspend();
     stopped=true;++viewEpoch;velvet?.reset();window.HopeJSound?.off();cancelBridge?.();newPurchaseApproval=null;
     window.HopeJCheckout?.dismiss();if($('j-navigation'))$('j-navigation').hidden=true;
     mobile.forgetHistory();
@@ -280,16 +281,9 @@
   Object.assign(views,{home:loadHome,checkout:loadCheckout,orders:loadOrders,vendor:loadVendor,
     studio:openStudio,sent:loadSentSeats,invite:loadInviteView,gift:loadGiftView,blessing:loadBlessingView,unlock:loadUnlock,giftletter:loadGiftLetter});
 
-  let activeInvitationShare=null, applyWechatShare=null;
-  function setInvitationShare(value){
-    activeInvitationShare=null;
-    if(value){
-      const u=new URL(value,location.origin);
-      if(u.origin===location.origin&&/^\/h5\/c\/[A-Za-z0-9_-]{8,96}$/.test(u.pathname)&&!u.search&&!u.hash)
-        activeInvitationShare=u.href;
-    }
-    applyWechatShare?.();
-  }
+  const nativeShare=window.HopeNativeShare?.({browserOrigin:location.origin,onHint:enabled=>{
+    const hint=$('share-card-wechat-tip');if(hint)hint.hidden=!enabled;
+  }});
   async function initWechatShareSdk() {
     // WeChat signs the loaded document URL without its fragment. A clean
     // public landing is the only surface where we enable native SDK sharing;
@@ -327,15 +321,7 @@
           if(!current())return;
           await verifyIdentity();
           if(!current())return;
-          const common={title:'HOPE 跨年愿望',desc:'今晚写下一句愿望，明年今天免费开封。',
-            link:new URL('/h5/share',location.origin).href};
-          applyWechatShare=()=>{
-            if(!current())return;
-            const invite=activeInvitationShare;
-            wx.updateAppMessageShareData?.(invite?{...common,title:'给你的 HOPE 自填邀请',desc:'这是一份只想私发给你的邀请，请勿公开转发。',link:invite}:common);
-            wx.updateTimelineShareData?.(common);
-          };
-          applyWechatShare();
+          nativeShare?.bind(wx,current);
         } catch(_) { /* Explicit card-sharing UI does not depend on SDK. */ }
       });
     } catch(_) { /* Explicit card-sharing UI does not depend on SDK. */ }
@@ -770,7 +756,7 @@
   async function loadHome(panel='',expId=null,offset=0) {
     showView('home',panel,expId);
     if(window.HopeJAssets)await activateScreen('home');
-    const data = await api('/api/hope/wishes/mine?'+(expId?'experience_id='+expId:'offset='+offset));
+    const data = await api('/api/hope/wishes/mine'+(expId?'?experience_id='+expId:offset?'?offset='+offset:''));
     const list = $('my-wishes-list');
     const j=window.HopeJMine;
     const homeBack=()=>loadHome();
@@ -928,12 +914,13 @@
       return card;
     });
     const paging=[offset>0&&['上一页',Math.max(0,offset-40)],data.next_offset!=null&&['下一页',data.next_offset]].filter(Boolean);
-    const pager=document.createElement('nav');pager.setAttribute('aria-label','愿望记录分页');
+    const pager=paging.length?document.createElement('nav'):null;
+    if(pager)pager.setAttribute('aria-label','愿望记录分页');
     paging.forEach(([title,n])=>{const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=title;
       btn.onclick=()=>loadHome('',null,n);pager.append(btn);});
-    if(!j){list.replaceChildren(...cards,pager);return;}
+    if(!j){list.replaceChildren(...cards,...(pager?[pager]:[]));return;}
     const buyer=data.items.find(x=>x.is_buyer);
-    if(pager.childElementCount)cards.push(pager);
+    if(pager)cards.push(pager);
     const shareLink=j.node('p','explain');shareLink.setAttribute('role','status');
     const extra=j.node('details','j-privacy',j.node('summary','','分享、隐私与记录'),
       j.node('div','j-archive-menu',
@@ -1595,7 +1582,7 @@
   let resetJShare=null,shareCardGeneration=0;
   function clearShareCard() {
     ++shareCardGeneration;
-    setInvitationShare(null);
+    nativeShare?.set(null);
     velvet?.invitationCard(false);
     const card=$('share-card-modal');
     if (card) {mobile.closeDialog(card);card.hidden=true;}
@@ -1610,8 +1597,8 @@
     resetJShare?.();resetJShare=null;
     $('share-copy-label').textContent='复制链接';
     $('share-card-title').textContent = title;
-    setInvitationShare(invitation?shareUrl:null);
-    const meta=$('share-card-meta'); if (meta) meta.textContent=[info,activeInvitationShare&&'在微信内可点右上角「发送给朋友」私发；也可复制链接。请勿发到朋友圈。'].filter(Boolean).join(' · ');
+    nativeShare?.set(invitation?shareUrl:null);
+    const meta=$('share-card-meta'); if (meta) meta.textContent=info;
     $('share-card-qr').src = qrUrl;
     $('share-card-url').textContent = shareUrl;
     $('share-card-modal').hidden = false;
@@ -2294,6 +2281,7 @@
 
   });
   window.addEventListener('pagehide', () => {
+    nativeShare?.suspend();
     parked=true;++pageLifetime;
     document.body.setAttribute('data-checking-identity','');
     ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
@@ -2309,6 +2297,7 @@
       else if(!stopped)return boot();
       if(stopped||parked)return;
       await mobile.reloadActive();
+      if(!parked&&!stopped)initWechatShareSdk();
       if(!parked&&!stopped)document.body.removeAttribute('data-checking-identity');
     }catch(e){
       if(e.name==='StalePage')return;
@@ -2317,8 +2306,7 @@
   }
   window.addEventListener('pageshow', e => {
     if(!e.persisted)return;
-    if(privateLanding)restorePrivatePage();
-    else location.reload();
+    restorePrivatePage();
   });
 
   document.querySelectorAll('[data-nav]').forEach(btn => {

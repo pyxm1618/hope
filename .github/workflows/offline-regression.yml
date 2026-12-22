@@ -49,7 +49,7 @@ jobs:
         run: |
           ruff check --select F63,F7,F821,F822,F823 backend/app backend/tests
           find backend/app/hope/static -name '*.js' -exec node --check '{}' ';'
-          node --test backend/tests/test_hope_admin_ui.cjs backend/tests/test_hope_studio_ui.cjs backend/tests/test_hope_vendor_live.mjs miniprogram/tests/test_miniprogram.mjs
+          node --test backend/tests/test_hope_admin_ui.cjs backend/tests/test_hope_studio_ui.cjs backend/tests/test_hope_vendor_live.mjs backend/tests/test_hope_native_share.cjs miniprogram/tests/test_miniprogram.mjs
       - name: Full pytest against synthetic PostgreSQL
         working-directory: backend
         run: python -m pytest -q

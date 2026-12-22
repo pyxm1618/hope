@@ -570,6 +570,7 @@ class AIGuideService:
         self,
         *,
         seat_id: int,
+        user_id: int,
         orig_plain: str,
         followup_count: int,
         expected_draft_version: int,
@@ -706,6 +707,7 @@ class AIGuideService:
             if pending and pending["guide_attempts"] >= MAX_GUIDE_ATTEMPTS:
                 # Repeated submits after the cap must not create unlimited unbilled turns.
                 return self._safe_fallback_response(
+                    user_id=user_id,
                     seat_id=seat_id, orig_plain=self.cipher.decrypt_text(
                         draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")),
                     followup_count=draft["followup_count"], expected_draft_version=draft["draft_version"],
@@ -726,6 +728,7 @@ class AIGuideService:
                 (now.astimezone(BJ_TZ).date(), self.cfg.ai_day_attempt_budget),
             ).fetchone()):
                 return self._safe_fallback_response(
+                    user_id=user_id,
                     seat_id=seat_id, orig_plain=self.cipher.decrypt_text(
                         draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")),
                     followup_count=draft["followup_count"], expected_draft_version=draft["draft_version"],
@@ -848,6 +851,7 @@ class AIGuideService:
         acquired = self._sem.acquire(timeout=2.0)
         if not acquired:
             return self._safe_fallback_response(
+                user_id=user_id,
                 seat_id=seat_id,
                 orig_plain=orig_plain,
                 followup_count=followup_count,
@@ -943,6 +947,7 @@ class AIGuideService:
 
         if provider_res is None:
             return self._safe_fallback_response(
+                user_id=user_id,
                 seat_id=seat_id,
                 orig_plain=orig_plain,
                 followup_count=followup_count,
@@ -1248,7 +1253,10 @@ class AIGuideService:
             raise HTTPException(502, "换语气暂时不可用，已保留原愿望，你可直接手改") from exc
         now2 = self.clock.now_utc()
         with self.pg.transaction("api") as conn:
-            conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (seat_id,))
+            _acquire_user_privacy_barrier(conn,user_id)
+            seat=conn.execute("SELECT holder_user_id,status,mode FROM seats WHERE id=%s FOR UPDATE",(seat_id,)).fetchone()
+            if not seat or seat["holder_user_id"]!=user_id or seat["status"]!="CLAIMED" or seat["mode"]!="SELF_WRITE":
+                raise HTTPException(403,"无权操作该席位")
             self._require_fencing_token(conn, seat_id, token)
             exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (exp_id,)).fetchone()
             draft = conn.execute("SELECT * FROM wish_drafts WHERE id = %s FOR UPDATE", (draft_id,)).fetchone()

@@ -482,6 +482,9 @@ def _commit_gate_before_split_request(
             complete_job_in_tx(conn, job, now=now)
             return False, str(intent["status"])
         if intent["status"] != expected_intent_status or order["pay_status"] != "PAID":
+            if (intent["status"] == "PENDING" and not intent["request_dispatched"]):
+                conn.execute("""UPDATE profit_sharing_intents SET status='PAUSED',
+                   last_error='SPLIT_ORDER_AWAITING_REVIEW',updated_at=%s WHERE id=%s""",(now,intent["id"]))
             pause_job_by_dedupe_key(conn, dedupe_key=job.dedupe_key, reason=f"GATE_STATUS_{intent['status']}", now=now)
             return False, "PAUSED"
         if intent["unfreeze_executed"]:
@@ -2112,6 +2115,88 @@ def _retry_refund_query(
             (reason, now, refund_id),
         )
         return {"outcome": "UNKNOWN_PENDING_QUERY" if exhausted else "RETRY", "error": reason}
+
+
+def recheck_exhausted_residual_unfreeze(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
+    """Ask about the same submitted UF order, never dispatch, close, or infer from absence."""
+    now=clock.now_utc()
+    def locked(c):
+        order=c.execute("SELECT * FROM orders WHERE out_trade_no=%s FOR UPDATE",(out_trade_no,)).fetchone()
+        if not order:
+            raise HTTPException(404,"原单不存在")
+        _require_original_paid_order(order,cfg,pay_gw)
+        intent=c.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s FOR UPDATE",
+                        (order["id"],)).fetchone()
+        return order,intent
+
+    with pg.transaction("api") as c:
+        order,intent=locked(c)
+        if not _unfreeze_pending(intent):
+            if intent and (intent["unfreeze_executed"] or intent["unfreeze_channel_closed_at"]):
+                return {"outcome":"ALREADY_RECONCILED"}
+            raise HTTPException(409,"未找到已经提交的原解冻单，不发送任何新请求")
+        task=c.execute("""SELECT status FROM background_jobs WHERE dedupe_key=%s
+                         AND job_type='PROFIT_SHARE_UNFREEZE' FOR UPDATE""",
+                         ("split_unfreeze:"+out_trade_no,)).fetchone()
+        tx=order["transaction_id"]
+        original=intent["unfreeze_out_order_no"]
+        if (not task or task["status"]!="FAILED" or not tx or intent["transaction_id"] != tx
+            or original!="UF_"+out_trade_no):
+            raise HTTPException(409,"不在同一原解冻单待核范围")
+        recent=c.execute("""SELECT 1 FROM audit_events WHERE event_type='UNFREEZE_RECHECK_STARTED'
+                 AND resource_type='ORDER' AND resource_id=%s AND created_at>%s LIMIT 1""",
+                 (out_trade_no,now-timedelta(seconds=30))).fetchone()
+        if recent:
+            raise HTTPException(429,"请隔 30 秒后再次查原解冻单")
+        c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,
+                    resource_id,reason,created_at) VALUES('ADMIN',%s,'UNFREEZE_RECHECK_STARTED','ORDER',
+                    %s,'QUERY_ORIGINAL_ONLY',%s)""",(operator_id,out_trade_no,now))
+
+    try:
+        res=pay_gw.query_profitsharing(transaction_id=tx,out_order_no=original)
+    except WeChatPayError:
+        return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
+    data=res.data
+    valid= isinstance(data,dict) and res.http_status in (200,201) and data.get("transaction_id")==tx and (
+        data.get("out_order_no")==original and data.get("state")=="FINISHED"
+        and bool(isinstance(data.get("order_id"),str) and data["order_id"].strip())
+        and all(data.get(field,expected)==expected for field,expected in (
+            ("appid",order["payment_appid"]),("mchid",order["payment_mchid"])))
+        and isinstance(data.get("receivers"),list) and len(data["receivers"])==1
+    )
+    if not valid:
+        return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
+    detail=data["receivers"][0]
+    if not (isinstance(detail,dict) and detail.get("type")=="MERCHANT_ID"
+        and detail.get("account")==order["payment_mchid"] and detail.get("result") in {"SUCCESS","CLOSED"}
+        and type(detail.get("amount")) is int and 0<=detail["amount"]<=order["amount_fen"]
+        and isinstance(detail.get("detail_id"),str) and detail["detail_id"].strip()):
+        return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
+
+    with pg.transaction("api") as c:
+        current,target=locked(c)
+        if not _unfreeze_pending(target) or target["id"]!=intent["id"] or (
+            current["transaction_id"],target["transaction_id"],target["unfreeze_out_order_no"]
+        )!=(tx,tx,original):
+            return {"outcome":"UNFREEZE_RECORD_CHANGED"}
+        now=clock.now_utc()
+        if detail["result"]=="SUCCESS":
+            unfreeze_evidence.capture(c,current,target,data,residual=True)
+            c.execute("""UPDATE profit_sharing_intents SET unfreeze_executed=TRUE,updated_at=%s,
+                       status=CASE WHEN status='CANCELLED' THEN 'UNFROZEN' ELSE status END WHERE id=%s""",
+                      (now,target["id"]))
+            outcome="UNFROZEN"
+        else:
+            c.execute("UPDATE profit_sharing_intents SET unfreeze_channel_closed_at=%s,updated_at=%s WHERE id=%s",
+                      (now,now,target["id"]))
+            outcome="UNFREEZE_CLOSED"
+        c.execute("""UPDATE background_jobs SET status='SUCCEEDED',needs_escalation=FALSE,updated_at=%s
+                     WHERE dedupe_key=%s AND job_type='PROFIT_SHARE_UNFREEZE' AND status='FAILED'""",
+                  (now,"split_unfreeze:"+out_trade_no))
+        c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                 VALUES('ADMIN',%s,'UNFREEZE_ORIGINAL_TERMINAL','ORDER',%s,%s,%s)""",
+                  (operator_id,out_trade_no,outcome,now))
+        return {"outcome":outcome}
 
 
 def resume_unfreeze_waiting_refund(pg,pay_gw,cfg,clock,*,out_refund_no,operator_id):

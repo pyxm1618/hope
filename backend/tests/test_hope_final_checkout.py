@@ -1161,3 +1161,302 @@ def test_old_unstarted_refund_converts_without_creating_new_reservation(
                 "status": "PENDING",
             }
         ]
+
+
+def test_api_only_operator_close_uses_api_pool(fixture, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.hope import router
+
+    pg, gw, cfg, clock, b, create = fixture
+    order = create()
+    clock.advance(minutes=16)
+    with pg.transaction() as c:
+        c.execute(
+            "UPDATE background_jobs SET status='FAILED' WHERE job_type='ORDER_EXPIRE_SYNC'"
+        )
+    original_cls = router.PgDatabase
+
+    def api_only(*args, **kwargs):
+        kwargs["role"] = "api"
+        return original_cls(*args, **kwargs)
+
+    monkeypatch.setattr(router, "PgDatabase", api_only)
+    app = router.create_hope_app(cfg, clock=clock, pay_gateway=gw, run_migrations=False)
+    assert app.state.hope_pg.worker_pool is None
+    with TestClient(app, base_url=cfg.public_base_url) as client:
+        login = client.post(
+            "/api/hope/admin/login",
+            headers={"Origin": cfg.public_base_url},
+            json={"password": cfg.admin_password},
+        )
+        auth = {
+            "Origin": cfg.public_base_url,
+            "X-CSRF-Token": login.json()["csrf_token"],
+        }
+        close = client.post(
+            f"/api/hope/admin/orders/{order['out_trade_no']}/recheck-close",
+            headers=auth,
+            json={},
+        )
+        assert close.status_code == 200
+        assert close.json()["status"] == "CLOSED"
+
+
+def test_exhausted_residual_query_precedes_same_reserved_refund(fixture, monkeypatch):
+    from app.hope.auth import issue_promo_entitlement_for_scan
+    from app.hope.jobs import enqueue_job
+    from app.hope.profit_sharing import (
+        review_appeal_and_decide,
+        submit_after_sales_appeal,
+        resume_unfreeze_waiting_refund,
+        recheck_exhausted_residual_unfreeze,
+    )
+    from test_hope_review_regressions import _seed_vendor
+
+    pg, gw, cfg, clock, b, create = fixture
+    _seed_vendor(pg, gw, cfg, clock)
+    with pg.transaction() as c:
+        token, *_ = issue_promo_entitlement_for_scan(
+            c,
+            buyer_user_id=b["id"],
+            buyer_openid=b["openid"],
+            promo_code="RV001_ABCDEFGHJK",
+            now=clock.now_utc(),
+        )
+    order = create(entry_source="DIRECT_SCAN", promo_entitlement_token=token)
+    no = order["out_trade_no"]
+    uf = "UF_" + no
+    paid = _wx_paid(order, cfg, b["openid"], clock.now_bj())
+    confirm_payment_from_wx_payload(pg, cfg, clock, resource=paid)
+    ap = submit_after_sales_appeal(
+        pg,
+        clock,
+        order_out_trade_no=no,
+        appellant_user_id=b["id"],
+        reason_code="OTHER",
+        reason_detail="退款",
+    )
+    ref = review_appeal_and_decide(
+        pg,
+        gw,
+        cfg,
+        clock,
+        appeal_no=ap["appeal_no"],
+        reviewer_id="ops",
+        decision="APPROVE_REFUND",
+    )["refund"]["out_refund_no"]
+    with pg.transaction() as c:
+        c.execute(
+            "UPDATE profit_sharing_intents SET unfreeze_out_order_no=%s WHERE order_id=%s",
+            (uf, order["order_id"]),
+        )
+        c.execute(
+            "UPDATE refunds SET last_error='REFUND_WAITING_FOR_UNFREEZE' WHERE out_refund_no=%s",
+            (ref,),
+        )
+        enqueue_job(
+            c,
+            job_type="PROFIT_SHARE_UNFREEZE",
+            dedupe_key="split_unfreeze:" + no,
+            payload={"order_id": order["order_id"]},
+            run_after=clock.now_utc(),
+            now=clock.now_utc(),
+        )
+        c.execute(
+            "UPDATE background_jobs SET status='FAILED' WHERE job_type IN ('PROFIT_SHARE_UNFREEZE','REFUND_EXECUTE')"
+        )
+    for method in ("query_profitsharing_amounts", "unfreeze_order", "create_refund"):
+        monkeypatch.setattr(
+            gw,
+            method,
+            lambda **kwargs: pytest.fail("operator must only query same original UF"),
+        )
+
+    def resume():
+        return resume_unfreeze_waiting_refund(
+            pg, gw, cfg, clock, out_refund_no=ref, operator_id="fixture"
+        )
+
+    def query():
+        return recheck_exhausted_residual_unfreeze(
+            pg, gw, cfg, clock, out_trade_no=no, operator_id="fixture"
+        )
+
+    with pytest.raises(HTTPException, match="解冻"):
+        resume()
+    good = {
+        "transaction_id": paid["transaction_id"],
+        "out_order_no": uf,
+        "state": "FINISHED",
+        "order_id": "WXUF-A",
+        "receivers": [
+            {
+                "type": "MERCHANT_ID",
+                "account": cfg.wxpay_mchid,
+                "amount": 100,
+                "result": "CLOSED",
+                "detail_id": "WX-DR",
+            }
+        ],
+    }
+    for response in [
+        PayResult(404, "", {}),
+        PayResult(200, "", {**good, "mchid": "other-merchant"}),
+        PayResult(200, "", {**good, "out_order_no": "other-order"}),
+    ]:
+        monkeypatch.setattr(gw, "query_profitsharing", lambda **kw: response)
+        assert query()["outcome"] == "UNFREEZE_STILL_UNKNOWN"
+        with pytest.raises(HTTPException, match="解冻"):
+            resume()
+        clock.advance(seconds=31)
+
+    def same_original(**kw):
+        assert kw == {"transaction_id": paid["transaction_id"], "out_order_no": uf}
+        return PayResult(200, "{}", good)
+
+    monkeypatch.setattr(gw, "query_profitsharing", same_original)
+    assert query()["outcome"] == "UNFREEZE_CLOSED"
+    assert resume()["outcome"] == "QUEUED_ORIGINAL_REFUND"
+    with pg.transaction() as c:
+        assert c.execute(
+            "SELECT out_refund_no,external_dispatched FROM refunds"
+        ).fetchall() == [{"out_refund_no": ref, "external_dispatched": False}]
+        assert (
+            c.execute(
+                "SELECT status FROM background_jobs WHERE dedupe_key=%s",
+                ("refund:" + ref,),
+            ).fetchone()["status"]
+            == "PENDING"
+        )
+
+
+@pytest.mark.parametrize("state", ["CANCELLED", "SENDING", "SENT"])
+def test_refused_sms_resubscription_never_burns_new_code(fixture, state):
+    from app.hope.sms import SmsReminderService, MockSmsProvider
+
+    pg, gw, cfg, clock, b, create = fixture
+    order = create()
+    paid = confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(order, cfg, b["openid"], clock.now_bj())
+    )
+    provider = MockSmsProvider()
+    service = SmsReminderService(pg, cfg.build_cipher(), cfg, clock, provider=provider)
+    phone = "13811112222"
+    exp = paid["experience_id"]
+    uid = b["id"]
+    first = service.request_verification_code(
+        user_id=uid, phone=phone, experience_id=exp
+    )
+    code = provider.sent_codes[phone]
+
+    def confirm(value):
+        return service.subscribe_unlock_reminder(
+            user_id=uid, experience_id=exp, phone=phone, code=value
+        )
+
+    assert confirm(code)["status"] == "ACTIVE"
+    assert confirm(code)["idempotent"] is True
+    clock.advance(minutes=2)
+    second = service.request_verification_code(
+        user_id=uid, phone=phone, experience_id=exp
+    )
+    assert first["verification_id"] != second["verification_id"]
+    with pg.transaction() as c:
+        c.execute(
+            "UPDATE sms_subscriptions SET status=%s,send_started_at=%s",
+            (state, clock.now_utc()),
+        )
+    with pytest.raises(HTTPException, match="未使用"):
+        confirm(provider.sent_codes[phone])
+    with pg.transaction() as c:
+        assert (
+            c.execute(
+                "SELECT verified_at FROM sms_verifications WHERE id=%s",
+                (second["verification_id"],),
+            ).fetchone()["verified_at"]
+            is None
+        )
+        assert (
+            c.execute("SELECT status FROM sms_subscriptions").fetchone()["status"]
+            == state
+        )
+    assert not provider.sent_reminders
+
+
+@pytest.mark.parametrize("stage", ["fallback", "tone"])
+def test_ai_after_privacy_delete_never_returns_or_rewrites_old_content(fixture, stage):
+    from app.hope.ai_guide import AIGuideService, AIProviderError, MockAIGuideProvider
+    from app.hope.experiences import (
+        get_or_init_draft,
+        save_wish_draft,
+        delete_own_private_content,
+    )
+
+    pg, gw, cfg, clock, b, create = fixture
+    order = create()
+    paid = confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(order, cfg, b["openid"], clock.now_bj())
+    )
+    with pg.transaction() as c:
+        seat = c.execute(
+            "SELECT id FROM seats WHERE experience_id=%s AND role='BUYER'",
+            (paid["experience_id"],),
+        ).fetchone()["id"]
+    cipher = cfg.build_cipher()
+    d = get_or_init_draft(pg, cipher, clock, user_id=b["id"], seat_id=seat)
+    private = "仅供测试的删除前正文"
+
+    def delete():
+        delete_own_private_content(pg, clock, user_id=b["id"], impact_acknowledged=True)
+
+    class DeletingProvider(MockAIGuideProvider):
+        def next_step(self, **kwargs):
+            delete()
+            raise AIProviderError(
+                "MODEL_UNAVAILABLE", "synthetic unavailable", retryable=False
+            )
+
+        def rewrite_tone(self, **kwargs):
+            delete()
+            return super().rewrite_tone(**kwargs)
+
+    guide = AIGuideService(pg, cipher, cfg, clock, provider=DeletingProvider())
+    with pytest.raises(HTTPException) as stopped:
+        if stage == "fallback":
+            guide.submit_turn(
+                user_id=b["id"],
+                seat_id=seat,
+                request_id="protected-guide",
+                user_input=private,
+                observed_draft_version=d["draft_version"],
+                observed_step=0,
+            )
+        else:
+            saved = save_wish_draft(
+                pg,
+                cipher,
+                clock,
+                user_id=b["id"],
+                seat_id=seat,
+                wish_text=private,
+                expected_draft_version=d["draft_version"],
+            )
+            guide.switch_tone_once(
+                user_id=b["id"],
+                seat_id=seat,
+                target_tone="gentle",
+                request_id="protected-tone",
+                observed_draft_version=saved["draft_version"],
+            )
+    assert stopped.value.status_code in (403, 409) and private not in str(
+        stopped.value.detail
+    )
+    with pg.transaction() as c:
+        assert not c.execute(
+            "SELECT 1 FROM ai_turns WHERE seat_id=%s AND content_encrypted<>''", (seat,)
+        ).fetchone()
+        draft = c.execute(
+            "SELECT status,current_wish_encrypted FROM wish_drafts WHERE seat_id=%s",
+            (seat,),
+        ).fetchone()
+        assert draft == {"status": "EXPIRED_PURGED", "current_wish_encrypted": ""}

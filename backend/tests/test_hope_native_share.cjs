@@ -1,0 +1,28 @@
+'use strict';
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+test('pending SDK, confirmed private share, public reset on suspension, fresh binding',()=>{
+  const scope={window:{},URL};
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../app/hope/static/j/native-share.js'),'utf8'),scope);
+  const origin='https://example.test', publicUrl=origin+'/h5/share', invitation=origin+'/h5/c/invite_123';
+  let visible=false,authorized=true;
+  const friend=[],timeline=[];
+  const sdk={updateAppMessageShareData:x=>friend.push(x),updateTimelineShareData:x=>timeline.push(x)};
+  const share=scope.window.HopeNativeShare({browserOrigin:origin,onHint:value=>visible=value});
+  share.set(invitation);assert.equal(friend.length,0);assert.equal(visible,false);
+  share.bind(sdk,()=>authorized);
+  assert.equal(friend.at(-1).link,invitation);assert.equal(timeline.at(-1).link,publicUrl);assert.equal(visible,false);
+  friend.at(-1).success();assert.equal(visible,true);
+  share.set(null);assert.equal(friend.at(-1).link,publicUrl);assert.equal(visible,false);
+  share.set(invitation);const beforePause=friend.at(-1);
+  share.suspend();authorized=false;assert.equal(friend.at(-1).link,publicUrl);
+  beforePause.success();assert.equal(visible,false);
+  share.bind(sdk,()=>authorized);assert.equal(friend.at(-1).link,publicUrl);
+  authorized=true;share.bind(sdk,()=>authorized);
+  share.set('https://other.test/h5/c/invite_123');assert.equal(friend.at(-1).link,publicUrl);
+  share.set(invitation);friend.at(-1).success();assert.equal(visible,true);
+  assert(timeline.every(x=>x.link===publicUrl));
+});

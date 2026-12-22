@@ -70,6 +70,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    release();await finished(p);
    await p.locator('#pay-result').getByText(/已停止支付/).waitFor();
    assert.equal(created,0,'never charge without unchanged consent');
+   await p.getByRole('button',{name:'返回结账核对',exact:true}).tap();
    // Real mock charge commits, then the mobile client loses the acknowledgement.
    await p.route('**/api/hope/mock/pay-success/*',async r=>{const paid=await r.fetch();assert(paid.ok());await r.abort('failed');},{times:1});
    await pay(p);await finished(p);assert.equal(created,1);

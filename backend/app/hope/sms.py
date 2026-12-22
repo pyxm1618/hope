@@ -399,18 +399,30 @@ class SmsReminderService:
             if not is_within_write_window(exp["paid_at"], now) and not _user_has_unlockable_content(conn,experience_id,user_id):
                 raise HTTPException(409,"暂无待开封内容，不会用掉验证码或保存手机号")
 
+            prior=conn.execute("""SELECT id,status,unlock_date,phone_hash,send_started_at FROM sms_subscriptions
+                WHERE experience_id=%s AND user_id=%s AND purpose='UNLOCK_REMINDER' AND unlock_date=%s FOR UPDATE""",
+                (experience_id,user_id,exp["unlock_date"])).fetchone()
+            if prior and (prior["status"] in {"SENT","SENDING","UNKNOWN_PENDING_QUERY"}
+                          or (prior["status"]=="CANCELLED" and prior["send_started_at"] is not None)):
+                raise HTTPException(409,"原开封短信已发送或结果待核，不会重复订阅；验证码未使用")
+            same_active_phone=bool(prior and prior["status"]=="ACTIVE" and prior["phone_hash"] in phone_candidates)
             ver = conn.execute(
                 """
-                SELECT id, phone_hash, code_hash, attempts FROM sms_verifications
-                WHERE user_id = %s AND phone_hash = ANY(%s) AND verified_at IS NULL AND expires_at > %s
+                SELECT id, phone_hash, code_hash, attempts, verified_at FROM sms_verifications
+                WHERE user_id = %s AND phone_hash = ANY(%s) AND expires_at > %s
+                  AND (verified_at IS NULL OR %s)
                   AND (experience_id = %s OR (%s AND experience_id IS NULL))
                 ORDER BY created_at DESC LIMIT 1
                 FOR UPDATE
                 """,
-                (user_id, phone_candidates, now, experience_id, self.cfg.mock_mode),
+                (user_id, phone_candidates, now, same_active_phone, experience_id, self.cfg.mock_mode),
             ).fetchone()
             if ver is None:
                 raise HTTPException(400, "验证码错误或已过期")
+            if ver["verified_at"] is not None:
+                if same_active_phone and self.cipher.verify_code_hash(code, f"smsv:{user_id}:{ver['phone_hash']}",ver["code_hash"]):
+                    return {"subscription_id":int(prior["id"]),"status":"ACTIVE","unlock_date":prior["unlock_date"].isoformat(),"idempotent":True}
+                raise HTTPException(400,"验证码错误或已过期")
             if int(ver["attempts"]) >= MAX_VERIFY_ATTEMPTS:
                 wrong_code_error = "验证码错误次数过多，请重新获取验证码"
             elif not self.cipher.verify_code_hash(code, f"smsv:{user_id}:{ver['phone_hash']}", ver["code_hash"]):
@@ -425,7 +437,6 @@ class SmsReminderService:
                 )
                 wrong_code_error = "验证码错误" if new_att < MAX_VERIFY_ATTEMPTS else "验证码错误次数过多，请重新获取验证码"
             else:
-                conn.execute("UPDATE sms_verifications SET verified_at = %s WHERE id = %s", (now, ver["id"]))
                 phone_enc = self.cipher.encrypt_text(phone, aad=f"sms_subscriptions:{experience_id}:{user_id}:phone")
                 sub = conn.execute(
                     """
@@ -457,15 +468,10 @@ class SmsReminderService:
                     (experience_id, user_id, exp["unlock_date"], phone_hash, phone_enc, now, now, now),
                 ).fetchone()
                 if sub is None:
-                    # Never replace a reminder that may already have been submitted.
-                    sub = conn.execute(
-                        """
-                        SELECT id, status, unlock_date FROM sms_subscriptions
-                        WHERE experience_id = %s AND user_id = %s AND purpose = 'UNLOCK_REMINDER' AND unlock_date = %s
-                        """,
-                        (experience_id, user_id, exp["unlock_date"]),
-                    ).fetchone()
-                assert sub is not None
+                    # Another authenticated device/worker finalized the row after
+                    # lookup. The rejected attempt must not consume an OTP.
+                    raise HTTPException(409,"原短信状态已变化，不会重复订阅；验证码未使用")
+                conn.execute("UPDATE sms_verifications SET verified_at=%s WHERE id=%s",(now,ver["id"]))
                 result_data = {
                     "subscription_id": int(sub["id"]),
                     "status": sub["status"],

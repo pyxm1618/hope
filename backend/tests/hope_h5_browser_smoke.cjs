@@ -100,6 +100,7 @@ async function main() {
     await buyer.waitForFunction(() => !document.getElementById('btn-pay').disabled);
     assert.equal(checkoutCount,1);
     await buyer.unroute(checkoutURL,dropFirstCheckoutResponse);
+    await buyer.getByRole('button',{name:'返回结账核对',exact:true}).tap();
     const recovery = buyer.waitForResponse(r => new URL(r.url()).pathname.includes('/api/hope/checkout/intents/'));
     const order = posted(buyer,'/api/hope/orders');
     await get(buyer,'btn-pay').click();

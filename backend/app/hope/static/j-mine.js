@@ -286,7 +286,7 @@ window.HopeJMine = (() => {
         o.refund_fen>0&&sub('已退款 '+money(o.refund_fen)));
     });
     return screen(35,'推广订单',picker,[div('list-title',node('h3','',d.vendor_name),node('p','',vendorRange(d)+'　按顾客支付时间倒序')),
-      ...(items.length?items:[slip(sub(d.has_sales===false?'当前已绑定，尚无推广成交。':'此筛选暂无记录；本期到账可能来自更早的订单。'))]),
+      ...(items.length?items:[slip(sub(d.has_sales===false?'当前已绑定，尚无推广成交。':d.payout?'此筛选暂无记录；本期到账可能来自更早的订单。':'此时段暂无推广成交；本期到账可能来自更早的订单。'))]),
       sub('合计到账 '+money(d.summary.settled_commission_fen)+'。按顾客支付日期统计。'),vendorUpdated(d),
       div('j-pages',prev&&aside('上一页',prev),next&&aside('下一页',next))],[primary('回到我的摊位',back)],'free vendor vlist',back);
   }

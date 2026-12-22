@@ -66,7 +66,15 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
         await form.waitFor({state:'hidden'});
         assert.match(await fold.locator('summary').first().innerText(),/2026\.12\.24 — 12\.25/);
         if(id==='ledger')await page.locator('#ops-ledger-figures').getByText('¥49.00',{exact:true}).waitFor();
-        if(id==='shops')await page.locator('#ops-shop-detail').getByText('模拟糖葫芦摊',{exact:false}).waitFor();
+        if(id==='shops'){
+          const section=page.locator('#ops-shop-detail'), picker=section.getByLabel('选择摊位详情');
+          await section.getByRole('heading',{name:/模拟糖葫芦摊/}).waitFor();
+          const options=await picker.locator('option').evaluateAll(values=>values.map(o=>({value:o.value,label:o.textContent})));
+          const alternative=options.find(x=>!x.label.includes('模拟糖葫芦摊'));
+          assert(alternative);
+          await picker.selectOption(alternative.value);
+          await section.getByRole('heading',{name:new RegExp(alternative.label.split(' · ')[0])}).waitFor();
+        }
         if(id==='payments')await page.locator('#ops-payment-detail').getByText('原单归属',{exact:true}).waitFor();
       }
       if(id==='codes'){

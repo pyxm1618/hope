@@ -1252,6 +1252,7 @@ def expire_and_close_order_job(
     clock: Clock,
     *,
     out_trade_no: str,
+    pool_name: str = "worker",
 ) -> str:
     """
     Fix B01: Query WeChat first; only close local order & release entitlement if
@@ -1266,7 +1267,7 @@ def expire_and_close_order_job(
         return synced["pay_status"]
 
     now = clock.now_utc()
-    with pg.transaction("worker") as conn:
+    with pg.transaction(pool_name) as conn:
         row = conn.execute("SELECT id, out_trade_no, payment_appid, payment_mchid, order_expires_at, pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         if not row or row["pay_status"] != "UNPAID":
             return row["pay_status"] if row else "MISSING"
@@ -1282,7 +1283,7 @@ def expire_and_close_order_job(
         return "CLOSE_RETRY"
 
     now2 = clock.now_utc()
-    with pg.transaction("worker") as conn:
+    with pg.transaction(pool_name) as conn:
         row = conn.execute(
             "SELECT id, pay_status, promo_entitlement_id FROM orders WHERE out_trade_no = %s FOR UPDATE",
             (out_trade_no,),
@@ -1315,7 +1316,7 @@ def retry_failed_close_review(pg, pay_gw, cfg, clock, out_trade_no, operator_id)
         )
     try:
         result = expire_and_close_order_job(
-            pg, pay_gw, cfg, clock, out_trade_no=out_trade_no
+            pg, pay_gw, cfg, clock, out_trade_no=out_trade_no, pool_name="api"
         )
     except WeChatPayError:
         result = "CLOSE_RETRY"
