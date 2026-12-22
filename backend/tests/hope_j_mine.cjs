@@ -296,7 +296,9 @@ try{
    const actual=p.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/vendor/dashboard');
    await tap(p,'查看推广订单');const request=await next;resume();
    assert.equal(new URL(request.url()).searchParams.get('period'),'all');
-   await p.unroute(route);await text(p,'到账');await shot(p,'35');
+   await p.unroute(route);
+   await p.locator('[data-j-page="35"]:visible').waitFor();
+   await text(p,'到账');await shot(p,'35');
    const show=p.locator('[data-j-page="35"] .slip');
    assert.equal(await show.count(),2);
    const data=await (await actual).json();

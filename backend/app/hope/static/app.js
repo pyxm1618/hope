@@ -2174,9 +2174,10 @@
     if(j){
       page.jMark=null;page.status.classList.add('j-vendor-status');
       page.live.setAttribute('aria-busy','true');
-      // Keep the previous data visible, but do not let its controls dispatch
-      // a second request with the previous period/vendor filter closures.
-      page.live.inert=true;
+      // Stale order filters/details must not dispatch with a previous range.
+      // Dashboard navigation remains available and uses page.selectedPeriod,
+      // so a quick open of the list shows the newly requested date range.
+      page.live.inert=Boolean(page.live.querySelector('[data-j-page="35"],[data-j-page="36"]'));
       page.status.hidden=false;page.status.textContent='正在读取所选时段…';
     }
     const query=new URLSearchParams({offset,period});

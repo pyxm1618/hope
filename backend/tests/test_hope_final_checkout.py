@@ -1507,3 +1507,40 @@ def test_ai_fallback_requires_the_current_claim_when_channel_result_is_late(fixt
     with pg.transaction() as conn:
         retained = conn.execute("SELECT owner_user_id,draft_version,status FROM wish_drafts WHERE seat_id=%s", (seat_id,)).fetchone()
         assert retained["owner_user_id"] == old and retained["status"] == "EDITING"
+
+
+@pytest.mark.parametrize("open_state", ["APPROVED_REFUND", "MANUAL_CHANNEL_REQUIRED"])
+def test_direct_h5_appeal_keeps_one_receipt_until_the_original_is_terminal(fixture, open_state):
+    from fastapi.testclient import TestClient
+    from app.hope.router import create_hope_app
+
+    pg, gw, cfg, clock, buyer, create = fixture
+    order = create()
+    confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(order, cfg, buyer["openid"], clock.now_bj())
+    )
+    app = create_hope_app(cfg, clock=clock, pay_gateway=gw, run_migrations=False)
+    with TestClient(app) as browser:
+        assert browser.get("/h5", params={"mock_openid": buyer["openid"]}).status_code == 200
+        csrf = browser.get("/api/hope/session").json()["csrf"]
+
+        def submit(detail):
+            response = browser.post(f"/api/hope/orders/{order['out_trade_no']}/appeals",
+                                    headers={"X-Hope-CSRF":csrf},
+                                    json={"reason_code":"OTHER","reason_detail":detail})
+            assert response.status_code == 200
+            return response.json()
+
+        original = submit("模拟售后问题")
+        with pg.transaction() as conn:
+            conn.execute("UPDATE after_sales_appeals SET status=%s WHERE appeal_no=%s", (open_state,original["appeal_no"]))
+        replay = submit("仍在处理，查看原单")
+        assert (replay["appeal_no"], replay["status"]) == (original["appeal_no"], open_state)
+        with pg.transaction() as conn:
+            assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 1
+            conn.execute("UPDATE after_sales_appeals SET status='COMPLETED' WHERE appeal_no=%s", (original["appeal_no"],))
+        follow_up = submit("结单后出现了新问题")
+        assert follow_up["appeal_no"] != original["appeal_no"] and follow_up["status"] == "SUBMITTED"
+        with pg.transaction() as conn:
+            assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 2
+            assert not conn.execute("SELECT id FROM refunds").fetchone()

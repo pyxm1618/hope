@@ -1026,12 +1026,12 @@ def submit_after_sales_appeal(
         if reason_code == "REQUEST_LATE_FULFILLMENT":
             if order["pay_status"] != "ANOMALY_REVIEW" or order["anomaly_reason"] != "PAYMENT_AFTER_LOCAL_CLOSE" or not order["channel_payment_verified"] or order["profit_sharing_enabled"]:
                 raise HTTPException(409, "此单不可申请补发；可提交普通售后核实")
-        # Order lock serializes direct/standard/concurrent submissions. A pending
-        # delivery election is never overwritten by a proposed refund (or vice versa).
+        # The order lock and the shared case status set cover both direct and
+        # support-page requests, including an approved refund still in flight.
         existing = conn.execute(
-            """SELECT * FROM after_sales_appeals WHERE order_id=%s
-               AND status IN ('SUBMITTED','UNDER_REVIEW') ORDER BY id LIMIT 1""",
-            (order["id"],),
+            """SELECT * FROM after_sales_appeals WHERE order_id=%s AND appellant_user_id=%s
+               AND status=ANY(%s) ORDER BY id DESC LIMIT 1""",
+            (order["id"], appellant_user_id, list(OPEN_APPEAL_STATUSES)),
         ).fetchone()
         if existing:
             existing_delivery = existing["reason_code"] == "REQUEST_LATE_FULFILLMENT"
@@ -1076,7 +1076,7 @@ def submit_after_sales_appeal(
                 appeal_no,
                 order["id"],
                 appellant_user_id,
-                reason_code.strip()[:40] or "OTHER",
+                reason_code,
                 reason_detail[:1000],
                 json.dumps(evidence or [], ensure_ascii=False),
                 exceeds_365,
