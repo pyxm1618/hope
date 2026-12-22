@@ -22,7 +22,7 @@
     order_no:'原单号', channel:'渠道',source:'来源',batch:'批次',code:'码号',seats:'套餐人数',
     payment:'支付状态',payout:'分账状态',paid_at:'支付时间',split_at:'到账时间（微信接收成功）',moment:'归集或成功时间',row_id:'编号',
     amount_fen:'金额（分）',customer_fen:'顾客金额（分）',refund_fen:'成功退款（分）',
-    expected_fen:'应分（分）',transaction_id:'微信交易号',split_no:'分账单号',
+    quoted_commission_fen:'佣金报价快照（分）',absorbed_fen:'平台承担佣金成本（分）',expected_fen:'应分（分）',transaction_id:'微信交易号',split_no:'分账单号',
     receiver_detail_no:'接收明细号',anomaly_reason:'差异原因',external_no:'外部编号',event_type:'事件类型',
     case_ref:'工单关联编号',vendor_id:'摊主编号',batch_id:'批次编号',label:'码标签',code_status:'码状态',
     delivered_at:'交付时间',bound_at:'绑定时间',visits:'有效访问',visitors:'去重人数',converted_visits:'成交访问',vendor_name:'摊位',gross_fen:'成交额（分）',conversion_rate:'扫码成交率',

@@ -34,7 +34,7 @@ from .admin import (
 from .admin_session import ADMIN_API, AdminSessions
 from .ai_guide import AIGuideProvider, AIGuideService
 from .auth import (
-    H5_OAUTH_COOKIE,
+    h5_oauth_cookie_name,
     H5_SESSION_COOKIE,
     SECURITY_HEADERS,
     activate_vendor_code,
@@ -440,7 +440,7 @@ def create_hope_app(
             cfg, entry=entry, promo_code=promo_code, return_to=return_to, mock_openid=mock_openid
         )
         resp = RedirectResponse(redirect_url, status_code=303, headers=SECURITY_HEADERS)
-        set_secure_cookie(resp, H5_OAUTH_COOKIE, flow_cookie, max_age=300, cfg=cfg)
+        set_secure_cookie(resp, h5_oauth_cookie_name(cfg), flow_cookie, max_age=300, cfg=cfg)
         return resp
 
     @app.get("/q/{code}")
@@ -504,7 +504,7 @@ def create_hope_app(
     @app.get("/h5/oauth/callback")
     async def oauth_callback(request: Request, state: str = "", code: str = "") -> RedirectResponse:
         try:
-            flow = verify_token(request.cookies.get(H5_OAUTH_COOKIE, ""), cfg.app_secret, "hope_oauth")
+            flow = verify_token(request.cookies.get(h5_oauth_cookie_name(cfg), ""), cfg.app_secret, "hope_oauth")
         except AuthError as exc:
             raise HTTPException(400, "网页授权已过期，请重新扫码或重新打开链接") from exc
         if (
@@ -604,7 +604,7 @@ def create_hope_app(
             view, token = private_target.groups()
             target = f"/h5/app#view={view}&token={token}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
-        resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
+        resp.delete_cookie(h5_oauth_cookie_name(cfg), path="/", secure=not cfg.mock_mode or cfg.public_base_url.startswith("https://"), httponly=True, samesite="lax")
         set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
         return resp
 
@@ -1286,9 +1286,9 @@ def create_hope_app(
                 raise HTTPException(404,"该微信没有可回访的凭证")
             day=conn.execute("SELECT unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()["unlock_date"] if reminder else None
         if day is not None:
-            header, subtitle="HOPE Unlock Reminder",f"Unlock: {day.isoformat()} 00:00 (Beijing)"
+            header, subtitle="HOPE 开封提醒卡",f"开封日期：{day.isoformat()} 00:00（北京时间）"
         else:
-            header, subtitle="HOPE Return Card","Open My Wishes with your original WeChat"
+            header, subtitle="HOPE 回访凭证","请用原微信进入「我的愿望」"
         return Response(render_share_card_qr_png(url=home,header=header,subtitle=subtitle),
                         media_type="image/png",headers=SECURITY_HEADERS)
 
@@ -1323,7 +1323,7 @@ def create_hope_app(
         base = cfg.public_base_url.rstrip("/")
         if kind == "home_reminder":
             url = f"{base}/h5"
-            header, sub = "HOPE Unlock Reminder", "Scan in WeChat to open My Wishes"
+            header, sub = "HOPE 开封提醒卡", "微信扫码进入「我的愿望」"
         elif kind == "invite":
             from .cards import render_invite_qr_png
             from .clock import BJ_TZ
@@ -1359,8 +1359,8 @@ def create_hope_app(
                 raise HTTPException(404, "这张卡不可导出")
             prefix = {"gift": "g", "blessing": "b"}[kind]
             url = f"{base}/h5/{prefix}/{token}"
-            header = {"gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
-            sub = "Private card - open in WeChat"
+            header = {"gift": "HOPE 愿望礼物卡", "blessing": "HOPE 免费祝福卡"}[kind]
+            sub = "这是私密卡片，请用微信打开"
         else:
             raise HTTPException(400, "不支持的卡片类型")
         png = (render_compact_blessing_qr_png(url=url) if kind == "blessing" and compact

@@ -93,7 +93,7 @@ h4 { font-size: 14px; margin: 0 0 6px; }
 .qr-img { display: block; width: 220px; max-width: 100%; margin: 10px auto; border-radius: 10px; border: 1px solid var(--border); }
 .qr-img.small { width: 160px; }
 /* Reserve the card QR area so its arrival cannot move touch targets. */
-#share-card-qr { height:auto; aspect-ratio:1 / 1; }
+#share-card-qr { height:auto; aspect-ratio:auto 1 / 1; object-fit:contain; }
 .seal-box { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .warn-text { color: #9a3412; font-size: 13px; margin: 0 0 8px; }
 .unbox { text-align: center; padding: 18px 10px; background: var(--accent-bg); border-radius: 12px; }

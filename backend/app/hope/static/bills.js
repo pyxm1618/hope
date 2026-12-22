@@ -4,7 +4,7 @@ const get = id => document.getElementById(id);
 const path = "/api/hope/admin/bills";
 let csrf = "";
 let preview = null;
-let after = 0;
+let after = 0, billEpoch = 0;
 let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false;
 const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
@@ -51,10 +51,11 @@ const bjStamp=value=>{
 };
 
 async function render(cursor = 0) {
+  const generation=++billEpoch;
   const query = period();
   query.set("after", cursor);
   const data = await api(path + "?" + query);
-  if (query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
+  if (generation!==billEpoch || query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
   get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${bjStamp(data.bill.checked_at)} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
   if (data.official_fetch) {
     const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
@@ -156,6 +157,7 @@ function guarded(button, action) {
 }
 
 function reset() {
+  billEpoch++;
   setPreview(null);
   get("differences").replaceChildren();
   get("bill-state").textContent = "";

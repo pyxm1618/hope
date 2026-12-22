@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import psycopg
+
 import hashlib
 import json
 import secrets
@@ -1424,13 +1426,14 @@ def list_live_shared_sentences_for_target(
 ) -> list[dict[str, Any]]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        exp = _require_experience(conn, experience_id)
-        if not is_within_write_window(exp["paid_at"], now):
+        exp = conn.execute("""SELECT e.paid_at FROM experiences e WHERE e.id=%s AND EXISTS(
+                SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%s)""",(experience_id,viewer_user_id)).fetchone()
+        if not exp or not is_within_write_window(exp["paid_at"], now):
             return []
 
         rows = conn.execute(
             """
-            SELECT ss.*, s.holder_display_name AS author_name, d.status AS draft_status, d.draft_version AS cur_version
+            SELECT ss.*, s.seat_index AS author_seat, s.holder_display_name AS author_name, d.status AS draft_status, d.draft_version AS cur_version
             FROM shared_sentences ss
             JOIN seats s ON s.id = ss.seat_id
             JOIN wish_drafts d ON d.seat_id = ss.seat_id
@@ -1470,7 +1473,7 @@ def list_live_shared_sentences_for_target(
             result.append(
                 {
                     "shared_sentence_id": int(r["id"]),
-                    "author_display_name": r["author_name"] or "同伴",
+                    "author_display_name": r["author_name"] or "同伴", "author_seat": int(r["author_seat"]),
                     "sentence": sentence,
                     "responses": responses,
                 }
@@ -1510,6 +1513,10 @@ def respond_to_shared_sentence(
         if ss["status"] != "ACTIVE" or draft is None or draft["status"] != "EDITING" or int(draft["draft_version"]) != int(ss["draft_version"]):
             raise HTTPException(409, "对方已封存或改稿，原分享已结束回应")
 
+        # Serialize on the shared sentence held FOR UPDATE above. Existing
+        # replies remain available even when a new reply would exceed budget.
+        if conn.execute("SELECT count(*) AS n FROM shared_responses WHERE shared_sentence_id=%s",(ss["id"],)).fetchone()["n"]>=50:
+            raise HTTPException(429,"这次分享的回应已达上限，已有回应不受影响")
         enc = cipher.encrypt_text(body, aad=f"shared_responses:{ss['id']}:{responder_user_id}:body")
         row = conn.execute(
             """
@@ -1657,43 +1664,51 @@ def confirm_seal_wish(
             draft["mode"] == "AI_GUIDED" and bool(ai_analysis or (wish_text == cur_saved and draft["ai_candidate_encrypted"]))
         )
 
-        ticket_no = _gen_ticket_no(now)
         blessing_token = "bls_" + secrets.token_urlsafe(20)
         rem_days = remaining_days_to_unlock(exp["unlock_date"], now)
 
-        sealed = conn.execute(
-            """
-            INSERT INTO sealed_wishes (
-                seat_id, experience_id, owner_user_id, ticket_no, blessing_card_token,
-                mode, original_input_encrypted, qa_history_encrypted, ai_analysis_encrypted,
-                revisit_question_encrypted, revisit_old_answer_encrypted, final_wish_encrypted,
-                ai_assisted_label, confirmed_by_user_id, sealed_at, unlock_date,
-                remaining_days_at_seal, created_at
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING id
-            """,
-            (
-                seat_id,
-                exp["id"],
-                user_id,
-                ticket_no,
-                blessing_token,
-                draft["mode"],
-                cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")),
-                cipher.encrypt_json(qa_history, aad=_seal_aad(seat_id, user_id, "qa_history")) if qa_history else "",
-                cipher.encrypt_text(ai_analysis, aad=_seal_aad(seat_id, user_id, "ai_analysis")) if ai_analysis else "",
-                cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
-                cipher.encrypt_text(revisit_a, aad=_seal_aad(seat_id, user_id, "revisit_a")) if revisit_a else "",
-                cipher.encrypt_text(wish_text, aad=_seal_aad(seat_id, user_id, "final_wish")),
-                ai_assisted,
-                user_id,
-                now,
-                exp["unlock_date"],
-                rem_days,
-                now,
-            ),
-        ).fetchone()
+        for attempt in range(4):
+            ticket_no = _gen_ticket_no(now)
+            try:
+                with conn.transaction():
+                    sealed = conn.execute(
+                        """
+                        INSERT INTO sealed_wishes (
+                            seat_id, experience_id, owner_user_id, ticket_no, blessing_card_token,
+                            mode, original_input_encrypted, qa_history_encrypted, ai_analysis_encrypted,
+                            revisit_question_encrypted, revisit_old_answer_encrypted, final_wish_encrypted,
+                            ai_assisted_label, confirmed_by_user_id, sealed_at, unlock_date,
+                            remaining_days_at_seal, created_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            seat_id,
+                            exp["id"],
+                            user_id,
+                            ticket_no,
+                            blessing_token,
+                            draft["mode"],
+                            cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")),
+                            cipher.encrypt_json(qa_history, aad=_seal_aad(seat_id, user_id, "qa_history")) if qa_history else "",
+                            cipher.encrypt_text(ai_analysis, aad=_seal_aad(seat_id, user_id, "ai_analysis")) if ai_analysis else "",
+                            cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
+                            cipher.encrypt_text(revisit_a, aad=_seal_aad(seat_id, user_id, "revisit_a")) if revisit_a else "",
+                            cipher.encrypt_text(wish_text, aad=_seal_aad(seat_id, user_id, "final_wish")),
+                            ai_assisted,
+                            user_id,
+                            now,
+                            exp["unlock_date"],
+                            rem_days,
+                            now,
+                        ),
+                    ).fetchone()
+                break
+            except psycopg.errors.UniqueViolation as exc:
+                if exc.diag.constraint_name != "sealed_wishes_ticket_no_key" or attempt == 3:
+                    raise
+
         assert sealed is not None
 
         return {
@@ -2274,7 +2289,7 @@ def record_wish_outcome(
 # ---------------- 9. Cleanup, Content Reports & Private Content Deletion ----------------
 
 
-def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: int) -> dict[str, int]:
+def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: int) -> dict[str, Any]:
     """
     Fix B06: Strictly lock seats (ORDER BY id ASC FOR UPDATE) FIRST before touching
     seat_invites, sealed_notes, shared_sentences, or wish_drafts — eliminates deadlock with confirm_claim_invite!
@@ -2282,7 +2297,10 @@ def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: i
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
         exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (experience_id,)).fetchone()
-        if exp is None or is_within_write_window(exp["paid_at"], now):
+        if exp is not None and now < exp["write_deadline_at"]:
+            return {"deferred_until": exp["write_deadline_at"], "purged_drafts": 0, "expired_invites": 0,
+                    "voided_notes": 0, "invalidated_shares": 0}
+        if exp is None:
             return {"purged_drafts": 0, "expired_invites": 0, "voided_notes": 0, "invalidated_shares": 0}
 
         # Global lock order: seats (ascending id) -> seat_invites -> sealed_notes -> wish_drafts

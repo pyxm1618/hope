@@ -10,6 +10,9 @@ import time
 from datetime import timedelta
 from typing import Any
 
+import psycopg
+from psycopg_pool import PoolTimeout
+
 from ..wechat_pay import WeChatPayGateway
 from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
@@ -84,13 +87,21 @@ def run_worker_cycle(
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
                 out = cleanup_expired_experience(pg, clock, experience_id=int(job.payload["experience_id"]))
-                complete_job(pg, job, clock=clock)
+                if "deferred_until" in out:
+                    # Clock moved backwards: this is scheduling, not a failed attempt.
+                    with pg.transaction("worker") as c:
+                        c.execute("""UPDATE background_jobs SET status='PENDING',run_after=%s,
+                            attempts=GREATEST(0,attempts-1),lease_until=NULL,lease_owner='',updated_at=%s
+                            WHERE id=%s AND status='RUNNING' AND lease_owner=%s AND lease_version=%s""",
+                            (out["deferred_until"],clock.now_utc(),job.id,job.lease_owner,job.lease_version))
+                else:
+                    complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             else:
                 logger.warning("WORKER_UNKNOWN_JOB")
                 complete_job(pg, job, clock=clock)
         except Exception:
-            logger.warning("WORKER_JOB_ERROR")
+            logger.warning("WORKER_JOB_ERROR",extra={"hope_job_id":job.id, "hope_job_type":job.job_type})
             # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
             ok, exhausted = reschedule_job(
                 pg,
@@ -122,19 +133,35 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
     """One bounded SMS task at a time, without blocking subsequent financial polls."""
     future=None
     next_sms=0.0
+    failures=0
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
         while not stop.is_set():
-            cleanup()
-            if future is not None and future.done():
-                try:
-                    future.result()
-                except Exception:
-                    logger.warning("WORKER_SMS_ERROR")
-                future=None
-                next_sms=time.monotonic()+2
-            if future is None and not stop.is_set() and time.monotonic()>=next_sms:
-                future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
-            res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+            try:
+                cleanup()
+                if future is not None and future.done():
+                    try:
+                        future.result()
+                    except Exception:
+                        logger.warning("WORKER_SMS_ERROR")
+                    future=None
+                    next_sms=time.monotonic()+2
+                if future is None and not stop.is_set() and time.monotonic()>=next_sms:
+                    future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
+                res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+            except (psycopg.OperationalError, PoolTimeout) as exc:
+                state=getattr(exc,"sqlstate",None)
+                if not (isinstance(exc,PoolTimeout) or state is None or state.startswith("08") or state in {"57P01","57P02","57P03"}):
+                    raise
+                failures+=1
+                logger.error("WORKER_DB_TRANSIENT",extra={"hope_attempt":failures})
+                if failures >= 8:
+                    logger.error("WORKER_DB_RETRIES_EXHAUSTED")
+                    raise
+                stop.wait(min(30,2**(failures-1)))
+                continue
+            if failures:
+                logger.info("WORKER_DB_RECOVERED")
+                failures=0
             if not res["jobs"]:
                 stop.wait(2.0)
 

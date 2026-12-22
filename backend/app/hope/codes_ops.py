@@ -124,7 +124,16 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
                 raise HTTPException(400,"请填写处理原因")
             if pause_scope == "NEW_ORDERS_ONLY" and c["paused_at"] is not None:
                 raise HTTPException(409,"当前已暂停，须先核验恢复才能选择仅暂停新订单")
-            _retire(conn,c["id"],now)
+            uncertain = conn.execute("""SELECT i.id FROM code_activation_invites i JOIN code_activation_applications a
+                ON a.invite_id=i.id WHERE i.code_id=%s AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')""",
+                (c["id"],)).fetchone()
+            if uncertain:
+                # End the public application window, but keep the original
+                # identity and submitted registration available to the operator.
+                conn.execute("UPDATE code_activation_invites SET expires_at=LEAST(expires_at,%s) WHERE id=%s",(now,uncertain["id"]))
+                conn.execute("UPDATE code_activation_applications SET state='RETIRED' WHERE invite_id=%s AND state='PENDING'",(uncertain["id"],))
+            else:
+                _retire(conn,c["id"],now)
             conn.execute("""UPDATE promo_codes SET paused_at=COALESCE(paused_at,%s),
                 status=CASE WHEN %s THEN 'DISABLED' ELSE status END,
                 disabled_reason=CASE WHEN %s THEN %s ELSE disabled_reason END WHERE id=%s""",

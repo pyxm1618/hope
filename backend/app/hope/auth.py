@@ -23,6 +23,10 @@ def h5_session_cookie_name(cfg):
     return H5_SESSION_COOKIE if cfg.mock_mode else "__Host-hope_v1_session"
 
 
+def h5_oauth_cookie_name(cfg):
+    return H5_OAUTH_COOKIE if cfg.mock_mode else "__Host-hope_v1_oauth"
+
+
 ALLOWED_ENTRIES = {
     "DIRECT_SCAN",
     "ORGANIC",

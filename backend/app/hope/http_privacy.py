@@ -53,6 +53,14 @@ class SafeHttpFormatter(logging.Formatter):
                     and type(ms) is int and 0 <= ms <= 3_600_000):
                 return f"{level} http.completed surface={group} status={status} elapsed_ms={ms}"
         if record.name == "hope.worker" and type(record.msg) is str and record.msg in {
+                "WORKER_DB_TRANSIENT","WORKER_DB_RETRIES_EXHAUSTED","WORKER_DB_RECOVERED","WORKER_SMS_ERROR"}:
+            attempt=getattr(record,"hope_attempt",None)
+            return f"{level} worker.{record.msg}" + (f" attempt={attempt}" if type(attempt) is int and 1<=attempt<=8 else "")
+        if record.name == "hope.worker" and record.msg=="WORKER_JOB_ERROR":
+            jid,kind=getattr(record,"hope_job_id",None),getattr(record,"hope_job_type",None)
+            if type(jid) is int and jid>0 and type(kind) is str and kind in {"ORDER_EXPIRE_SYNC","PROFIT_SHARE","PROFIT_SHARE_UNFREEZE","REFUND_EXECUTE","REFUND_RECONCILE_SLOW","EXPERIENCE_DEADLINE_CLEANUP"}:
+                return f"{level} worker.WORKER_JOB_ERROR stage=execute job={jid} type={kind}"
+        if record.name == "hope.worker" and type(record.msg) is str and record.msg in {
                 "WORKER_JOB_ERROR", "WORKER_UNKNOWN_JOB", "WORKER_STOPPED_ERROR",
                 "HOPE background worker started", "HOPE background worker stopped"}:
             return f"{level} worker.{record.msg.replace(' ', '_')}"

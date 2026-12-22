@@ -38,7 +38,7 @@
     RESOLVED_NO_REFUND:'已结案（未退款）',FULFILLED_ORIGINAL:'原单已补发',PENDING:'等待处理',PROCESSING:'处理中',
     SUCCEEDED:'处理完成',SUCCESS:'已成功',FAILED:'待人工核对',FAILED_FINAL:'已停止重试',ABNORMAL:'渠道异常',
     SHORT_REFUND_REVIEW:'退款金额待核实',UNKNOWN_PENDING_QUERY:'待查询确认',CLOSED:'已关闭',MANUAL_COMPLETED:'线下处理完成',
-    UNFREEZE_QUERY_ONLY:'仅可查询原解冻单',UNFREEZING:'解冻待确认',UNFROZEN:'已解冻',PAUSED:'已暂停',
+    UNFREEZE_CLOSED_NEEDS_REVIEW:'原解冻单已关闭，余额未确认；请在账单预警登记核查',NOT_ENOUGH:'渠道明确余额不足，未受理原退款',UNFREEZE_QUERY_ONLY:'仅可查询原解冻单',UNFREEZING:'解冻待确认',UNFROZEN:'已解冻',PAUSED:'已暂停',
     MANUAL_REVIEW:'待人工核实',ANOMALY_REVIEW:'付款待核实',PAID:'已支付',REFUNDED:'已退款',UNPAID:'待支付',
     OPEN_COMPLAINT:'投诉待核实',REFUND_WAITING_FOR_UNFREEZE:'等待核实原解冻单',
     REFUND_ORIGINAL_UNVERIFIED:'原单实付尚未核实',HISTORICAL_REFUND_RESUME_REVIEW:'原退款待人工复核',
@@ -225,6 +225,7 @@
       const card = document.createElement('div'); card.className = 'subcard';
       const info = document.createElement('p');
       info.textContent = `${ref.out_refund_no} · ${label(ref.status)} · 核准 ${yuan(ref.requested_fen)} · ${localTime(ref.updated_at)}（北京时间）\n`
+        + (ref.status==='SHORT_REFUND_REVIEW'?' 实退 '+yuan(ref.actual_refund_fen)+'，仍待核 '+yuan(ref.short_refund_diff_fen)+'。只查原退款单，不另发差额退款。':'')
         + (ref.manual_check_required ? '需要人工核查。' : '')
         + (ref.next_query_at ? `低频任务 ${label(ref.slow_job_status)}，下次：${localTime(ref.next_query_at)}（北京时间）。` : '')
         + (ref.last_error ? `\n${label(ref.last_error,'请核对原单或联系运营负责人')}` : '');
@@ -240,7 +241,7 @@
           const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
           message(originalPaymentMessage(out));
         }));
-      } else if (ref.needs_original_resume) {
+      } else if (ref.needs_original_resume || ref.rejected_recovery_available) {
         card.append(button('核准恢复原未发送退款', async () => {
           if (!confirm('确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。')) return;
           const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});

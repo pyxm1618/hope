@@ -13,6 +13,7 @@ from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway
 from .clock import (
     BJ_TZ,
     Clock,
+    FIRST_CONFIRMATION_MAX_CLOCK_SKEW,
     checkout_unlock_date_window,
     end_of_bj_day_utc,
     is_unlock_date_valid_for_paid_at,
@@ -147,7 +148,7 @@ def _is_wx_close_confirmed(res: PayResult, order) -> bool:
             or (res.http_status==400 and code=="ORDER_CLOSED"))
 
 
-FIRST_CONFIRMATION_MAX_CLOCK_SKEW = timedelta(seconds=60)
+
 
 
 def compute_split_cap_check(
@@ -497,6 +498,14 @@ def create_order(
                     return _serialize_order_checkout(race_existing, cfg)
                 raise HTTPException(409, f"该结账请求已关联订单 {race_existing['out_trade_no']}")
 
+            # This buyer row is already locked; existing intent recovery above
+            # consumes no slot. The limits bound *new*, unexpired obligations.
+            counts=conn.execute("""SELECT count(*) FILTER(WHERE pay_status='UNPAID' AND order_expires_at>%s) AS open,
+                           count(*) FILTER(WHERE created_at>%s) AS recent FROM orders
+                           WHERE buyer_user_id=%s AND (order_expires_at>%s OR created_at>%s)""",
+                         (now,now-timedelta(minutes=10),buyer_user_id,now,now-timedelta(minutes=10))).fetchone()
+            if counts["open"]>=5 or counts["recent"]>=12:
+                raise HTTPException(429,"新订单过多，请先到「我的订单」查看原单或稍后再试",headers={"Retry-After":"60"})
             if entry_source == "DIRECT_SCAN":
                 if not promo_entitlement_token:
                     raise HTTPException(400, "推广码资格无效，请重新扫描有效摊位码（不可自动转为自然单）")
@@ -1174,29 +1183,37 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
             (order["id"], order["id"], now, now, order["promo_entitlement_id"]),
         )
 
-    exp_no = _gen_experience_no(now)
-    exp = conn.execute(
-        """
-        INSERT INTO experiences (
-            experience_no, order_id, buyer_user_id, seat_count,
-            unlock_date, paid_at, write_deadline_at, created_at, updated_at
-        )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
-        RETURNING id, experience_no
-        """,
-        (
-            exp_no,
-            order["id"],
-            order["buyer_user_id"],
-            order["seat_count"],
-            order["unlock_date"],
-            paid_at,
-            write_deadline_at,
-            now,
-            now,
-        ),
-    ).fetchone()
+    for attempt in range(4):
+        exp_no = _gen_experience_no(now)
+        try:
+            with conn.transaction():
+                exp = conn.execute(
+                    """
+                    INSERT INTO experiences (
+                        experience_no, order_id, buyer_user_id, seat_count,
+                        unlock_date, paid_at, write_deadline_at, created_at, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
+                    RETURNING id, experience_no
+                    """,
+                    (
+                        exp_no,
+                        order["id"],
+                        order["buyer_user_id"],
+                        order["seat_count"],
+                        order["unlock_date"],
+                        paid_at,
+                        write_deadline_at,
+                        now,
+                        now,
+                    ),
+                ).fetchone()
+            break
+        except psycopg.errors.UniqueViolation as exc:
+            if exc.diag.constraint_name != "experiences_experience_no_key" or attempt == 3:
+                raise
+
     assert exp is not None
     exp_id = int(exp["id"])
 

@@ -30,6 +30,14 @@ logging.getLogger("httpx").addFilter(_WeChatCredentialLogFilter())
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    # Production image ships Noto CJK (Simplified Chinese face); PingFang
+    # is the native fallback for offline previews on a Mac.
+    for path,index in (("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",2),
+                       ("/System/Library/Fonts/PingFang.ttc",0)):
+        try:
+            return ImageFont.truetype(path,size,index=index)
+        except OSError:
+            continue
     try:
         return ImageFont.load_default(size=size)
     except TypeError:
@@ -66,10 +74,10 @@ def render_commemorative_ticket_png(
     f_sub = _load_font(22)
     f_meta = _load_font(20)
 
-    draw.text((56, 56), "HOPE NEW YEAR WISH", fill="#18181B", font=f_title)
-    draw.text((56, 110), f"TICKET NO: {ticket_no}", fill="#52525B", font=f_sub)
-    draw.text((56, 152), f"UNLOCK DATE: {unlock_date} 00:00 (Beijing)", fill="#18181B", font=f_sub)
-    draw.text((56, 194), f"DAYS REMAINING {'AT CARD CREATION' if generated else 'AT SEAL'}: {remaining_days} DAYS", fill="#B45309", font=f_sub)
+    draw.text((56, 56), "HOPE 愿望纪念票", fill="#18181B", font=f_title)
+    draw.text((56, 110), f"纪念票号：{ticket_no}", fill="#52525B", font=f_sub)
+    draw.text((56, 152), f"开封日期：{unlock_date} 00:00（北京时间）", fill="#18181B", font=f_sub)
+    draw.text((56, 194), f"{'制卡时' if generated else '封存时'}距开封：{remaining_days} 天", fill="#B45309", font=f_sub)
 
     draw.line([(56, 248), (width - 56, 248)], fill="#E4E4E7", width=2)
 
@@ -77,9 +85,9 @@ def render_commemorative_ticket_png(
     qr_y = 285
     canvas.paste(qr_img, (qr_x, qr_y))
 
-    draw.text((56, 600), "Scan in WeChat to open My Wishes on unlock day.", fill="#3F3F46", font=f_meta)
-    draw.text((56, 636), "Free to open. Private to your original WeChat.", fill="#71717A", font=f_meta)
-    draw.text((56, 740), f"HOME: {home_url}", fill="#A1A1AA", font=_load_font(16))
+    draw.text((56, 600), "开封当天，请用微信扫码进入「我的愿望」。", fill="#3F3F46", font=f_meta)
+    draw.text((56, 636), "免费开封，仅限原微信本人查看。", fill="#71717A", font=f_meta)
+    draw.text((56, 740), f"回访入口：{home_url}", fill="#A1A1AA", font=_load_font(16))
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
@@ -97,7 +105,7 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
             return _load_font(size)
 
     sender=" ".join(sender.split())[:40] or "朋友"
-    rows=[("邀请你一起许愿",font(28)),("发件人："+sender,font(20)),
+    rows=[("邀请你一起许愿",font(28)),("这份我已经付好了",font(20)),("发件人："+sender,font(20)),
           ("填写截止："+deadline+"（北京时间）",font(18)),
           ("开封日："+unlock_date+" 00:00（北京时间）",font(18))]
     qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H,box_size=8,border=4)
@@ -161,7 +169,7 @@ def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
     draw.text((40, 36), header[:40], fill="#111827", font=_load_font(26))
     draw.text((40, 76), subtitle[:60], fill="#6B7280", font=_load_font(18))
     canvas.paste(qr_img, ((width - 300) // 2, 130))
-    draw.text((40, 468), "Long-press or scan in WeChat", fill="#4B5563", font=_load_font(18))
+    draw.text((40, 468), "长按保存，或在微信中扫码", fill="#4B5563", font=_load_font(18))
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")

@@ -307,11 +307,11 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             WHERE j.status='FAILED' AND live.pay_status='UNPAID'
             UNION ALL
             SELECT 'UNFREEZE:'||o.out_trade_no,'REFUND',o.out_trade_no,o.distributor_id,j.updated_at,
-                   'UNFREEZE_QUERY_ONLY','#admin-work-items'
+                   CASE WHEN p.unfreeze_channel_closed_at IS NULL THEN 'UNFREEZE_QUERY_ONLY' ELSE 'UNFREEZE_CLOSED_NEEDS_REVIEW' END,'#admin-work-items'
             FROM profit_sharing_intents p JOIN order_scope o ON o.id=p.order_id
             JOIN background_jobs j ON j.dedupe_key='split_unfreeze:'||o.out_trade_no
             WHERE p.unfreeze_out_order_no IS NOT NULL AND NOT p.unfreeze_executed
-            AND p.unfreeze_channel_closed_at IS NULL AND j.job_type='PROFIT_SHARE_UNFREEZE' AND j.status='FAILED'
+            AND j.job_type='PROFIT_SHARE_UNFREEZE' AND (p.unfreeze_channel_closed_at IS NOT NULL OR j.status='FAILED')
             UNION ALL
             SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
@@ -334,7 +334,9 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             """
             SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
                    r.status, r.last_error, r.updated_at, o.out_trade_no, o.channel_payment_verified,
-                   r.external_dispatched AS can_query_original,
+                   r.external_dispatched AS can_query_original, r.short_refund_diff_fen,
+                   (r.external_dispatched AND r.rejected_request IS NOT NULL AND r.wx_refund_id='' AND r.attribution_verified_at IS NULL
+                    AND r.status IN ('PROCESSING','UNKNOWN_PENDING_QUERY')) AS rejected_recovery_available,
                    (r.channel='WECHAT_API' AND r.status='PENDING' AND NOT r.external_dispatched
                     AND r.wx_refund_id='' AND r.attribution_verified_at IS NULL AND initial.status='FAILED'
                     AND initial.last_error=r.last_error

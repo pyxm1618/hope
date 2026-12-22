@@ -385,6 +385,10 @@
       banner.hidden = true;
     }
 
+    if (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status)){
+      const buy=document.createElement('a');buy.href='/h5/renew';buy.textContent='改为直接购买（不归属摊主）';
+      banner.append(' ',buy);banner.hidden=false;
+    }
     const tl = $('tier-list');
     const updateTotal=()=>{const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats);
       $('checkout-total').textContent=tier?fenToYuan(tier.amount_fen):'待报价';};
@@ -593,9 +597,15 @@
         // upstream prepay). No error code alone may discard the key.
         saveCheckoutDraft(draft);
         if (["CHECKOUT_QUOTE_CHANGED","CHECKOUT_TERMS_CHANGED"].includes(postErr.reason)) {
-          $('agree-terms').checked = false;
+          // A recovered intent may already have a real order. Discard only
+          // after the read-only original-intent lookup confirms no order.
+          const original=await api('/api/hope/checkout/intents/'+encodeURIComponent(draft.intent));
+          if(original.order){draft.orderNo=original.order.out_trade_no;saveCheckoutDraft(draft);throw postErr;}
+          saveCheckoutDraft(null);
+          $('agree-terms').checked=false;
           await loadCheckout();
-          if(quote)$('unlock-date').value = quote.unlock_date_default;
+          window.HopeJCheckout?.orderNotice('价格或条款已更新，本次未下单。请重新核对并确认。');
+          return;
         }
         throw postErr;
       }
@@ -634,17 +644,6 @@
     if(checked.pay_status==='PAID'){
       notice.textContent=(session.mock?'模拟':'')+'支付成功！填写截止：'+bjTime(checked.write_deadline_at)+' · 开封日：'+checked.unlock_date;
       if(recovered)notice.textContent='找到刚才已付款的原单，无须再次付款。'+notice.textContent;
-      if(quote)action('另买一份（新订单）',async()=>{
-        const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats),date=$('unlock-date').value;
-        if(!tier||!date)return;
-        const owner=sessionOwner(session),sourceQuote=quote;
-        if(!await decide('确认是另一笔新购','原单 '+checked.out_trade_no+' 已付款。只想继续写或送人请取消。另购为 '+tier.seat_count+' 人，整单 '+fenToYuan(tier.amount_fen)+'，开封日 '+date+'。','我要另买一份'))return;
-        if(quote!==sourceQuote||owner!==sessionOwner(session)||selectedSeats!==tier.seat_count||date!==$('unlock-date').value)return;
-        newPurchaseApproval={order:checked.out_trade_no,seats:tier.seat_count,date,quote,owner};
-        window.HopeJCheckout?.subpage('order');
-        window.HopeJCheckout?.orderNotice('已选择另买一份。请再次勾选规则并点击支付，才会创建新订单。');
-        $('agree-terms').checked=false;$('agree-terms').focus();
-      });
       const openPaid=async(send)=>{
         const orders=await api('/api/hope/orders/mine');
         const exp=orders.items.find(o=>o.out_trade_no===checked.out_trade_no)?.experience_id;
@@ -656,6 +655,17 @@
         return loadHome();
       };
       action('开始写我的愿望',()=>openPaid(false));action('送给朋友',()=>openPaid(true));
+      if(quote)action('另买一份（新订单）',async()=>{
+        const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats),date=$('unlock-date').value;
+        if(!tier||!date)return;
+        const owner=sessionOwner(session),sourceQuote=quote;
+        if(!await decide('确认是另一笔新购','原单 '+checked.out_trade_no+' 已付款。只想继续写或送人请取消。另购为 '+tier.seat_count+' 人，整单 '+fenToYuan(tier.amount_fen)+'，开封日 '+date+'。','我要另买一份'))return;
+        if(quote!==sourceQuote||owner!==sessionOwner(session)||selectedSeats!==tier.seat_count||date!==$('unlock-date').value)return;
+        newPurchaseApproval={order:checked.out_trade_no,seats:tier.seat_count,date,quote,owner};
+        window.HopeJCheckout?.subpage('order');
+        window.HopeJCheckout?.orderNotice('已选择另买一份。请再次勾选规则并点击支付，才会创建新订单。');
+        $('agree-terms').checked=false;$('agree-terms').focus();
+      });
     }else if(checked.pay_status==='CLOSED'){
       notice.textContent='原订单已关闭。确认要另购后，请重新勾选。';
     }else if(['REFUNDED','ANOMALY_REVIEW'].includes(checked.pay_status)){
@@ -887,9 +897,9 @@
             liveBox.replaceChildren(...live.items.map(s => {
               const row = document.createElement('div');
               row.className = 'notice-box';
-              row.innerHTML = `<strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」`;
+              row.innerHTML = `<strong>${esc(s.author_display_name)}（第 ${Number(s.author_seat)} 席）</strong>：「${esc(s.sentence)}」`;
               const btn = document.createElement('button');
-              btn.className = 'btn small j-live-reply'; btn.textContent = `回应 ${s.author_display_name}`;
+              btn.className = 'btn small j-live-reply'; btn.textContent = `回应 ${s.author_display_name}（第 ${Number(s.author_seat)} 席）`;
               btn.onclick = liveReply(s,item.experience_id,true);
               row.append(btn);
               return row;
@@ -906,7 +916,7 @@
           b.textContent=item.wish_opened?'回看':'打开';
           if(!item.wish_opened)b.onclick=()=>loadHome('arrival',item.experience_id);
           main=b;
-        }else actions.append(b);
+        }else if(item.has_unlockable_content)actions.append(b);
       }
       // Fix I03 & I05: Keep "取消短信提醒" available for ALL 3 active statuses (ACTIVE / SENDING / UNKNOWN_PENDING_QUERY) regardless of unlock date!
       const cancellableSmsStatuses = ['ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY'];

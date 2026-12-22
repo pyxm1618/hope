@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 BJ_TZ = ZoneInfo("Asia/Shanghai")
 UTC = timezone.utc
+FIRST_CONFIRMATION_MAX_CLOCK_SKEW = timedelta(seconds=60)
 
 
 def require_aware_utc(dt: datetime, *, name: str = "datetime") -> datetime:
@@ -128,11 +129,11 @@ def is_unlocked(unlock_date: date, now_utc: datetime) -> bool:
 
 
 def is_within_write_window(paid_at_utc: datetime, now_utc: datetime) -> bool:
-    """Allowed write interval: paid_at <= now < paid_at + 24h (computed strictly in UTC)."""
+    """Accept verified channel clock skew at start, never extend the 24h deadline."""
     paid_norm = require_aware_utc(paid_at_utc, name="paid_at_utc")
     now_norm = require_aware_utc(now_utc, name="now_utc")
     deadline = paid_norm + timedelta(hours=24)
-    return paid_norm <= now_norm < deadline
+    return paid_norm - FIRST_CONFIRMATION_MAX_CLOCK_SKEW <= now_norm < deadline
 
 
 def remaining_days_to_unlock(unlock_date: date, now_utc: datetime) -> int:

@@ -176,7 +176,10 @@ def _sanitize_tencent_send_meta(status: int, data: dict[str, Any]) -> tuple[str,
     send_set = resp.get("SendStatusSet")
     first = send_set[0] if isinstance(send_set, list) and len(send_set) == 1 and isinstance(send_set[0], dict) else None
     serial = first.get("SerialNo") if first is not None else None
-    serial = serial.strip()[:64] if isinstance(serial, str) else ""
+    serial_present = serial not in (None, "")
+    # Never look up a prefix of a provider identifier. Reject malformed IDs
+    # without treating the resulting missing lookup key as a confirmed rejection.
+    serial = serial if isinstance(serial, str) and re.fullmatch(r"[A-Za-z0-9_.:+-]{1,256}", serial) else ""
     error = resp.get("Error")
     if "Error" in resp:
         code = valid_code(error.get("Code")) if isinstance(error, dict) else ""
@@ -188,9 +191,9 @@ def _sanitize_tencent_send_meta(status: int, data: dict[str, Any]) -> tuple[str,
         result = "FAILED" if rejected else "UNKNOWN"
     elif status == 200 and first is not None:
         code = valid_code(first.get("Code"))
-        if code == "Ok":
+        if code == "Ok" and not (serial_present and not serial):
             result = "SENT"
-        elif code in TENCENT_SEND_EXPLICIT_REJECTIONS and not serial:
+        elif code in TENCENT_SEND_EXPLICIT_REJECTIONS and not serial_present:
             result = "FAILED"
         else:
             # A serial conflicts with a claim that this message never entered

@@ -22,6 +22,7 @@
   const root = staff ? '/api/hope/admin/cases' : vendor ? '/api/hope/vendor/orders/' : '/api/hope/orders/';
   const url = staff ? root : root + encodeURIComponent(ref) + '/case';
   const statusText = {SUBMITTED:'待受理', IN_REVIEW:'核实中', WAITING_EXTERNAL:'等待外部结果', CLOSED:'已关闭', REOPENED:'重新打开'};
+  const appealText=st=>({SUBMITTED:'已提交',UNDER_REVIEW:'核实中',APPROVED_REFUND:'已批准退款',REJECTED:'已驳回',COMPLETED:'已完成',MANUAL_CHANNEL_REQUIRED:'待人工渠道处理'})[st]||'待核验';
   let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false, displayed=[];
   const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
   let ready=false;
@@ -135,7 +136,7 @@
         const entries=[...x.entries].reverse();
         const defaultHeading=x.status==='CLOSED'?'本工单已关闭。':x.status==='SUBMITTED'?'我们已收到你的反馈。':'我们正在核对原单。';
         const heading=!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
-        const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+(x.appeal_status||'待核验')):null;
+        const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+appealText(x.appeal_status)):null;
         const receipt=vendor?j.sub('受理编号　'+x.case_no):j.idDisclosure(x.case_no,'受理编号','explain j-case-context',
           '受理编号　'+(x.case_no.length>16?x.case_no.slice(0,4)+'…'+x.case_no.slice(-8):x.case_no));
         if(!vendor)receipt.append(j.sub('关联订单　'+ref),...(finance?[finance]:[]));
@@ -231,7 +232,7 @@
   function draw(item) {
     const card = document.createElement('article');
     card.append(text('h2',item.case_no),text('p',statusText[item.status] || item.status));
-    if (item.appeal_no) card.append(text('p','财务申诉：'+item.appeal_no+' · '+(item.appeal_status || '待核验')));
+    if (item.appeal_no) card.append(text('p','财务申诉：'+item.appeal_no+' · '+appealText(item.appeal_status)));
     if (staff) card.append(text('p','原单：'+item.order_no),text('p','经办人：'+(item.assigned_to || '未分派')));
     for (const x of item.entries) {
       const who = x.actor_role === 'ADMIN' ? '项目方' : x.actor_role === 'VENDOR' ? '摊主' : '买家';
