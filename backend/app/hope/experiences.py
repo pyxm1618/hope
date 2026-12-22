@@ -2089,6 +2089,31 @@ def open_my_wish(
         }
 
 
+def _open_response(row,sentence_id,user_id,cipher):
+    return {"response_id":int(row["id"]), "is_mine":row["responder_user_id"]==user_id,
+            "body":cipher.decrypt_text(row["body_encrypted"],aad=f"shared_responses:{sentence_id}:{row['responder_user_id']}:body"),
+            "created_at":row["created_at"].isoformat()}
+
+
+def open_response_page(pg,cipher,clock,*,user_id,experience_id,sentence_id,after):
+    """Cursor is an existing locked response to this same authorized, opened sentence."""
+    with pg.transaction("api") as conn:
+        exp=require_participant_experience(conn,experience_id,user_id,opening=True)
+        if not is_unlocked(exp["unlock_date"],clock.now_utc()):
+            raise HTTPException(403,"尚未到达开封日")
+        cursor=conn.execute("""SELECT r.created_at,r.id FROM shared_sentences s JOIN shared_responses r
+             ON r.shared_sentence_id=s.id AND r.status='LOCKED' WHERE s.experience_id=%s AND s.id=%s
+             AND s.status='LOCKED' AND (s.author_user_id=%s OR s.target_user_id=%s) AND r.id=%s""",
+             (experience_id,sentence_id,user_id,user_id,after)).fetchone()
+        if not cursor:
+            raise HTTPException(404,"未找到这条回应")
+        rows=conn.execute("""SELECT id,responder_user_id,body_encrypted,created_at FROM shared_responses
+             WHERE shared_sentence_id=%s AND status='LOCKED' AND (created_at,id)>(%s,%s)
+             ORDER BY created_at,id LIMIT 51""",(sentence_id,cursor["created_at"],cursor["id"])).fetchall()
+        return {"responses":[_open_response(r,sentence_id,user_id,cipher) for r in rows[:50]],
+                "next_response_after":int(rows[49]["id"]) if len(rows)>50 else None}
+
+
 def open_experience_items(
     pg: PgDatabase,
     cipher: FieldCipher,
@@ -2178,9 +2203,11 @@ def open_experience_items(
         ).fetchall()
         response_map={}
         if ss_rows:
-            for response in conn.execute("""SELECT id,shared_sentence_id,responder_user_id,body_encrypted,created_at
-                       FROM shared_responses WHERE shared_sentence_id=ANY(%s) AND status='LOCKED'
-                       ORDER BY created_at,id""",([ss["id"] for ss in ss_rows],)):
+            for response in conn.execute("""SELECT r.* FROM unnest(%s::bigint[]) AS p(id)
+                 CROSS JOIN LATERAL (SELECT id,shared_sentence_id,responder_user_id,body_encrypted,created_at
+                     FROM shared_responses WHERE shared_sentence_id=p.id AND status='LOCKED'
+                     ORDER BY created_at,id LIMIT 51) AS r
+                 ORDER BY r.shared_sentence_id,r.created_at,r.id""",([ss["id"] for ss in ss_rows],)):
                 response_map.setdefault(response["shared_sentence_id"],[]).append(response)
         shared_items: list[dict[str, Any]] = []
         for ss in ss_rows:
@@ -2189,22 +2216,14 @@ def open_experience_items(
                 aad=f"shared_sentences:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}:sentence",
             )
             r_rows = response_map.get(ss["id"], [])
-            responses = [
-                {
-                    "response_id": int(rr["id"]),
-                    "is_mine": int(rr["responder_user_id"]) == int(user_id),
-                    "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"shared_responses:{ss['id']}:{rr['responder_user_id']}:body"),
-                    "created_at": rr["created_at"].isoformat(),
-                }
-                for rr in r_rows
-            ]
+            responses = [_open_response(rr,ss["id"],user_id,cipher) for rr in r_rows[:50]]
             shared_items.append(
                 {
                     "shared_sentence_id": int(ss["id"]),
                     "role": "AUTHOR" if int(ss["author_user_id"]) == int(user_id) else "TARGET",
                     "author_display_name": ss["author_name"] or "同伴",
                     "sentence": sentence,
-                    "responses": responses,
+                    "responses": responses,"next_response_after":responses[-1]["response_id"] if len(r_rows)>50 else None,
                 }
             )
 

@@ -428,7 +428,7 @@ class SmsReminderService:
             )
         if send_res.status == "FAILED":
             raise HTTPException(502, "验证码发送失败，请稍后重试；不订阅短信也不影响按时开封")
-        return {"verification_id": vid, "expires_in_seconds": 300}
+        return {"verification_id": vid, "expires_in_seconds": 300, "delivery_status": send_res.status}
 
     def subscribe_unlock_reminder(
         self,

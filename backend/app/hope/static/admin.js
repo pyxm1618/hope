@@ -38,7 +38,7 @@
     RESOLVED_NO_REFUND:'已结案（未退款）',FULFILLED_ORIGINAL:'原单已补发',PENDING:'等待处理',PROCESSING:'处理中',
     SUCCEEDED:'处理完成',SUCCESS:'已成功',FAILED:'待人工核对',FAILED_FINAL:'已停止重试',ABNORMAL:'渠道异常',
     SHORT_REFUND_REVIEW:'退款金额待核实',UNKNOWN_PENDING_QUERY:'待查询确认',CLOSED:'已关闭',MANUAL_COMPLETED:'线下处理完成',
-    UNFREEZE_CLOSED_NEEDS_REVIEW:'原解冻单已关闭，余额未确认；请在账单预警登记核查',NOT_ENOUGH:'渠道明确余额不足，未受理原退款',UNFREEZE_QUERY_ONLY:'仅可查询原解冻单',UNFREEZING:'解冻待确认',UNFROZEN:'已解冻',PAUSED:'已暂停',
+    UNFREEZE_CLOSED_NEEDS_REVIEW:'原解冻单已关闭，余额未确认；请在账单预警登记核查',ORIGINAL_SPLIT_STILL_UNCONFIRMED:'原分账尚未确认，须核对原单渠道终态',NOT_ENOUGH:'渠道明确余额不足，未受理原退款',UNFREEZE_QUERY_ONLY:'仅可查询原解冻单',UNFREEZING:'解冻待确认',UNFROZEN:'已解冻',PAUSED:'已暂停',
     MANUAL_REVIEW:'待人工核实',ANOMALY_REVIEW:'付款待核实',PAID:'已支付',REFUNDED:'已退款',UNPAID:'待支付',
     OPEN_COMPLAINT:'投诉待核实',REFUND_WAITING_FOR_UNFREEZE:'等待核实原解冻单',
     REFUND_ORIGINAL_UNVERIFIED:'原单实付尚未核实',HISTORICAL_REFUND_RESUME_REVIEW:'原退款待人工复核',
@@ -67,13 +67,13 @@
     when.type='datetime-local';when.setAttribute('aria-label','下次复查时间（本机时区）');out.setAttribute('role','status');
     const path=adminPrefix+'orders/'+encodeURIComponent(order)+'/review-followups';
     const words={TAKEN:'接手核查',EVIDENCE_RECORDED:'登记证据',ESCALATED:'升级处理',REOPENED:'重新跟进'};
-    const read=async()=>{let r=await api(path);out.textContent=r.items.filter(x=>x.kind===kind&&x.original_ref===original)
+    let readEpoch=0;const read=async()=>{const version=++readEpoch;let r=await api(path);if(version!==readEpoch)return;out.textContent=r.items.filter(x=>x.kind===kind&&x.original_ref===original)
       .map(x=>localTime(x.checked_at)+' '+(words[x.state]||'已记录')+' · '+x.evidence_ref+' · 下次 '+localTime(x.next_check_at)).join('；')||'暂无跟进。';};
     panel.append(state,ref,when,button('保存跟进',async()=>{
-      if(!/^[a-zA-Z0-9_.:-]{3,64}$/.test(ref.value)||!Number.isFinite(when.valueAsNumber)){out.textContent='请填写证据编号和复查时间。';return;}
+      if(!/^[a-zA-Z0-9_.:-]{3,64}$/.test(ref.value)||!Number.isFinite(when.valueAsNumber)){++readEpoch;out.textContent='请填写证据编号和复查时间。';return;}
       await api(path,'POST',{kind,original_ref:original,state:state.value,evidence_ref:ref.value,next_check_at:new Date(when.value).toISOString()});
       await read();
-    }),out);
+    },false),out);
     panel.ontoggle=()=>{if(panel.open)read().catch(e=>{out.textContent=e.message;});};
     return panel;
   }
@@ -92,14 +92,15 @@
   function announceSession(signedIn) {
     document.dispatchEvent(new CustomEvent('hope:admin-session', {detail: {signedIn}}));
   }
-  function button(label, action) {
+  function button(label, action, refreshAfter=true) {
     const btn = document.createElement('button');
     btn.className = 'btn small'; btn.textContent = label;
     btn.onclick = async () => {
+      if(btn.disabled)return;
       const myEpoch = epoch;
       btn.disabled = true;
-      try { await action(); if (myEpoch === epoch) await refresh(); }
-      catch (err) { if (myEpoch === epoch){message(err.message);const note=document.createElement('small');
+      try { await action(); if (myEpoch===epoch&&btn._errorNote){btn._errorNote.remove?.();btn._errorNote=null;} if (refreshAfter && myEpoch === epoch) await refresh(); }
+      catch (err) { if (myEpoch === epoch){message(err.message);const note=btn._errorNote||document.createElement('small');btn._errorNote=note;
         note.setAttribute?.('role','status');note.textContent=err.message;btn.after?.(note);} }
       finally { btn.disabled = false; }
     };

@@ -119,10 +119,10 @@ window.HopeJMine = (() => {
       code.value='';requesting=true;sync();
       note.removeAttribute('data-sms-fit');
       try{
-        await request(number);
+        const receipt=await request(number);
         if(phone.isConnected&&edit===phoneEdit&&phone.value===number){
           currentPhone=number;code.value='';code.hidden=false;cooldown(60);
-          status(mock?'模拟环境，不发送真实短信。':'请使用 5 分钟内收到的验证码。',true);
+          status(receipt?.delivery_status==='UNKNOWN'?'渠道尚未确认发送。如已收到，请输入最新验证码；不会自动重发。':mock?'模拟环境，不发送真实短信。':'请使用 5 分钟内收到的验证码。',true);
           code.focus();
         }
       }catch(err){

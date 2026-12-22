@@ -127,6 +127,8 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
             uncertain = conn.execute("""SELECT i.id FROM code_activation_invites i JOIN code_activation_applications a
                 ON a.invite_id=i.id WHERE i.code_id=%s AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')""",
                 (c["id"],)).fetchone()
+            if uncertain and action == "revoke":
+                raise HTTPException(409, "原收款登记仍在核对，请先核清原登记再作废")
             if uncertain:
                 # End the public application window, but keep the original
                 # identity and submitted registration available to the operator.
@@ -170,7 +172,7 @@ def apply(pg, clock, *, token, user_id, secret):
         conn.execute("""INSERT INTO code_activation_applications(invite_id,user_id,short_digest,created_at)
             VALUES (%s,%s,%s,%s) ON CONFLICT(invite_id,user_id) DO NOTHING""",
             (inv["id"],user_id,_proof(secret,inv["id"],short),now))
-        return {"code":c["code"],"short_code":short,"expires_at":inv["expires_at"]}
+        return {"code":c["code"],"short_code":short,"expires_at":inv["expires_at"],"server_now":now}
 
 
 def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret):
@@ -294,4 +296,4 @@ def preview(pg, clock, *, token):
             (_digest(token),now,now)).fetchone()
     if not r:
         raise HTTPException(404,"邀请无效或已经失效")
-    return r
+    return {**r, "server_now":now}

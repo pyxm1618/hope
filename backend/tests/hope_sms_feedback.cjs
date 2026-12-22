@@ -10,7 +10,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     const p=await ctx.newPage();await p.clock.install();p.setDefaultTimeout(20000);
     const errors=[],requests=[];p.on('pageerror',e=>errors.push(e.message));
-    let subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
+    let unknown=true,subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
     let gate,notify;
     await ctx.route('**/*',async r=>{
       const req=r.request(),u=new URL(req.url());
@@ -28,7 +28,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
       if(req.method()==='POST'&&u.pathname==='/api/hope/sms/verify-code'){
         requests.push('send');
         if(gate){notify();await gate;}
-        return fetchError?json({detail:'fixture-provider-diagnostic'},fetchError):json({});
+        return fetchError?json({detail:'fixture-provider-diagnostic'},fetchError):json({delivery_status:unknown?'UNKNOWN':'SENT'});
       }
       if(req.method()==='POST'&&u.pathname==='/api/hope/experiences/1/sms-reminder'){
         requests.push('save');
@@ -55,7 +55,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     await status.filter({hasText:'请求已受限'}).waitFor();
     assert.deepEqual(requests,['send']);assert.equal(await code.isVisible(),false);
     assert.ok(!(await p.locator('body').innerText()).includes('fixture-provider-diagnostic'));
-    fetchError=0;await get.click();await code.waitFor();await code.fill('000001');await save.click();
+    fetchError=0;await get.click();await code.waitFor();await status.filter({hasText:'渠道尚未确认'}).waitFor();assert(await get.isDisabled());unknown=false;await code.fill('000001');await save.click();
     await status.filter({hasText:'验证码未通过'}).waitFor();
     assert.deepEqual(requests,['send','send','save']);assert.equal(await phone.inputValue(),'13800000000');
     assert.doesNotMatch(await status.textContent(), /000001|13800000000|fixture-provider-diagnostic/);

@@ -100,11 +100,7 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
     """Private invite image: explicitly allowed metadata and an invite QR; no messages or identity keys."""
     from PIL.PngImagePlugin import PngInfo
 
-    def font(size):
-        try:
-            return ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",size,index=2)
-        except OSError:
-            return _load_font(size)
+    font=_load_font
 
     sender=" ".join(sender.split())[:40] or "朋友"
     rows=[("邀请你一起许愿",font(28)),("这份我已经付好了",font(20)),("发件人："+sender,font(20)),
@@ -168,8 +164,20 @@ def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
     canvas = Image.new("RGB", (width, height), "#FFFFFF")
     draw = ImageDraw.Draw(canvas)
     draw.rectangle([(16, 16), (width - 16, height - 16)], outline="#E5E7EB", width=2)
-    draw.text((40, 36), header[:40], fill="#111827", font=_load_font(26))
-    draw.text((40, 76), subtitle[:60], fill="#6B7280", font=_load_font(18))
+    def fit(text, font):
+        text=" ".join(text.split())
+        if draw.textlength(text,font=font)<=width-80:
+            return text
+        lo,hi=0,len(text)
+        while lo<hi:
+            mid=(lo+hi+1)//2
+            if draw.textlength(text[:mid]+"…",font=font)<=width-80:
+                lo=mid
+            else:
+                hi=mid-1
+        return text[:lo]+"…"
+    draw.text((40, 36), fit(header,_load_font(26)), fill="#111827", font=_load_font(26))
+    draw.text((40, 76), fit(subtitle,_load_font(18)), fill="#6B7280", font=_load_font(18))
     canvas.paste(qr_img, ((width - 300) // 2, 130))
     draw.text((40, 468), "长按保存，或在微信中扫码", fill="#4B5563", font=_load_font(18))
 

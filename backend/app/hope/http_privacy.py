@@ -64,6 +64,8 @@ class SafeHttpFormatter(logging.Formatter):
                 "WORKER_JOB_ERROR", "WORKER_UNKNOWN_JOB", "WORKER_STOPPED_ERROR",
                 "HOPE background worker started", "HOPE background worker stopped"}:
             return f"{level} worker.{record.msg.replace(' ', '_')}"
+        if record.name == "hope.alerts" and record.msg == "LOCAL_ALERT_SCAN_FAILED":
+            return f"{level} alerts.LOCAL_ALERT_SCAN_FAILED"
         source = ("server" if record.name.startswith("uvicorn") else
                   "application" if record.name.startswith("hope.") else "dependency")
         event = (EVENTS.get(record.msg, "event") if source == "server" and type(record.msg) is str else "event")

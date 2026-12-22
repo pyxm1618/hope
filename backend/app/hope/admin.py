@@ -91,6 +91,11 @@ def disable_promo_code(pg: PgDatabase, clock: Clock, *, code: str, reason: str, 
     """Disable promo code (never reassigns past orders!)."""
     now = clock.now_utc()
     with pg.transaction("api") as conn:
+        current=conn.execute("SELECT id FROM promo_codes WHERE code=%s FOR UPDATE",(code.strip().upper(),)).fetchone()
+        if current and conn.execute("""SELECT 1 FROM code_activation_invites i JOIN code_activation_applications a
+                     ON a.invite_id=i.id WHERE i.code_id=%s AND i.retired_at IS NULL
+                     AND a.state IN ('REGISTERING','UNKNOWN')""",(current["id"],)).fetchone():
+            raise HTTPException(409,"原收款登记仍在核对，请先核清原登记再作废")
         cur = conn.execute(
             """
             UPDATE promo_codes

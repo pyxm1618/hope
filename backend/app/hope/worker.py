@@ -33,6 +33,24 @@ def _worker_backoff_seconds(attempts: int) -> int:
     return schedule[min(max(0, attempts - 1), len(schedule) - 1)]
 
 
+def _transient_database_error(exc):
+    state=getattr(exc,"sqlstate",None)
+    return isinstance(exc,PoolTimeout) or isinstance(exc,psycopg.OperationalError) and (
+        state is None or state.startswith("08") or state in {"57P01","57P02","57P03"})
+
+
+def _return_interrupted_job(pg,job,clock):
+    # Compare-and-set: a different worker or completed result always wins.
+    check=clock.now_utc()
+    with pg.transaction("worker") as conn:
+        conn.execute("""UPDATE background_jobs SET status='PENDING',run_after=%s,
+            payload_json=CASE WHEN job_type='PROFIT_SHARE' THEN
+              payload_json||'{"reconcile_dispatched_hold":true}'::jsonb ELSE payload_json END,
+            attempts=GREATEST(0,attempts-1),lease_until=NULL,lease_owner='',updated_at=%s
+            WHERE id=%s AND status='RUNNING' AND lease_version=%s AND lease_owner=%s""",
+            (check+timedelta(seconds=30),check,job.id,job.lease_version,job.lease_owner))
+
+
 def run_worker_cycle(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -100,7 +118,21 @@ def run_worker_cycle(
             else:
                 logger.warning("WORKER_UNKNOWN_JOB")
                 complete_job(pg, job, clock=clock)
-        except Exception:
+        except Exception as exc:
+            if _transient_database_error(exc):
+                # Do not charge a domain retry for infrastructure. Only this
+                # lease may be returned; never undo an already settled job.
+                # Mark split recovery query-only when a dispatch may have occurred.
+                try:
+                    _return_interrupted_job(pg,job,clock)
+                except (psycopg.OperationalError,PoolTimeout) as unavailable:
+                    if not _transient_database_error(unavailable):
+                        raise
+                    # Database is still offline. Carry only the immutable lease
+                    # identity into the existing bounded reconnect loop.
+                    unavailable.hope_interrupted_job=job
+                    raise
+                raise  # outer loop applies bounded backoff, not the business retry policy
             logger.warning("WORKER_JOB_ERROR",extra={"hope_job_id":job.id, "hope_job_type":job.job_type})
             # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
             ok, exhausted = reschedule_job(
@@ -132,12 +164,16 @@ def run_worker_cycle(
 def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=lambda:None):
     """One bounded SMS task at a time, without blocking subsequent financial polls."""
     future=None
+    interrupted=None
     next_sms=0.0
     failures=0
     last_report=0.0
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
         while not stop.is_set():
             try:
+                if interrupted is not None:
+                    _return_interrupted_job(pg,interrupted,clock)
+                    interrupted=None
                 cleanup()
                 if future is not None and future.done():
                     try:
@@ -150,9 +186,9 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
                     future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
                 res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
             except (psycopg.OperationalError, PoolTimeout) as exc:
-                state=getattr(exc,"sqlstate",None)
-                if not (isinstance(exc,PoolTimeout) or state is None or state.startswith("08") or state in {"57P01","57P02","57P03"}):
+                if not _transient_database_error(exc):
                     raise
+                interrupted=getattr(exc,"hope_interrupted_job",None) or interrupted
                 failures+=1
                 logger.error("WORKER_DB_TRANSIENT",extra={"hope_attempt":failures})
                 if failures >= 8:

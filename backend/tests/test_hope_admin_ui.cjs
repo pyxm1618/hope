@@ -5,7 +5,7 @@ const vm=require('node:vm');
 const el=new Map(), requests=[], listeners={};
 let expired=false,reloads=0,seedAppeal=false;
 const answers=[], confirmations=[];
-function node(){return {value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
+function node(){return {value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},setAttribute(k,v){this[k]=v;},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
 function find(id){if(!el.has(id))el.set(id,node());return el.get(id);}
 const document={getElementById:find,createElement:node,body:node(),
  addEventListener(name,callback){listeners[name]=callback;},
@@ -21,8 +21,10 @@ async function fetch(url,opt={}) {
    reason_detail:'合成订单',created_at:'2026-12-25T03:00:00+00:00',
  }]:[],refunds:seedAppeal?[
    {out_refund_no:'R-UNSENT',needs_original_resume:true,channel_payment_verified:true},
-   {out_refund_no:'R-REJECTED',rejected_recovery_available:true,channel_payment_verified:true}
+   {out_refund_no:'R-REJECTED',rejected_recovery_available:true,channel_payment_verified:true},
+   {out_refund_no:'R-SHORT',out_trade_no:'O-SHORT',status:'SHORT_REFUND_REVIEW'}
  ]:[]});
+ if(url.endsWith('/review-followups'))fake.json=async()=>({items:[{kind:'SHORT_REFUND',original_ref:'R-SHORT',evidence_ref:'fixture-123',state:'TAKEN',checked_at:'2026-12-25T00:00:00Z',next_check_at:'2026-12-26T00:00:00Z'}]});
  if(url.includes('/reconciliation?'))fake.json=async()=>({day:'2026-12-20',next_offset:null});
  if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
@@ -37,6 +39,14 @@ const evt={preventDefault(){}};
  assert.equal(find('admin-message').textContent,'已登录；管理会话最多保留 30 分钟');
  seedAppeal=true;
  await find('admin-refresh').onclick();
+ const shortPanel=find('admin-refunds').children[2].children.find(n=>n.children.some(v=>v.textContent==='保存跟进'));
+ const [summary,state,ref,date,save,out]=shortPanel.children;
+ ref.value='';await save.onclick();assert.match(out.textContent,/请填写/);
+ assert.equal(find('admin-refunds').children[2].children.includes(shortPanel),true);
+ ref.value='fixture-123';date.value='2026-12-26T08:00';date.valueAsNumber=Date.parse('2026-12-26T00:00:00Z');
+ state.value='TAKEN';await save.onclick();
+ assert.match(out.textContent,/fixture-123/);
+ assert.equal(find('admin-refunds').children[2].children.includes(shortPanel),true);
  const approve=find('admin-appeals').children[0].children.find(btn=>btn.textContent==='核准退款');
  answers.push('1.234');
  await approve.onclick();

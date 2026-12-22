@@ -567,6 +567,7 @@ class AIGuideService:
         error_code: str,
         message: str,
         retryable: bool = False,
+        retry_original_request: bool = True,
         conn: Any = None,
     ) -> dict[str, Any]:
         """Re-read the authorized current draft, never return a stale AI request snapshot."""
@@ -599,6 +600,7 @@ class AIGuideService:
                 "guide_step": step,
                 "guide_available": available,
                 "retryable": available and retryable,
+                "retry_original_request": retry_original_request,
                 "error_code": error_code,
                 "message": message,
                 "preserved_input": orig_plain,
@@ -733,6 +735,10 @@ class AIGuideService:
                                  original_meta.get("after_version") == int(draft["draft_version"]))
                     if not own_retry:
                         raise HTTPException(409, "草稿或对话已更新，请重新打开核对")
+            if has_user_turn and not own_retry:
+                # Pre-snapshot interrupted attempts cannot prove the original edit,
+                # feedback or finish intent. Do not spend quota by guessing.
+                raise HTTPException(409, "这轮旧对话无法核对原请求，请重新打开草稿再继续")
             if not own_retry and observed_draft_version is not None and int(draft["draft_version"]) != observed_draft_version:
                 raise HTTPException(409, "草稿已更新，请重新查看最新内容后使用 AI")
             if not own_retry and observed_step is not None and observed_step != latest:
@@ -755,7 +761,7 @@ class AIGuideService:
                 return self._safe_fallback_response(user_id=user_id,seat_id=seat_id,
                     orig_plain=self.cipher.decrypt_text(draft["original_input_encrypted"],aad=_draft_aad(seat_id,"original_input")) or user_input,
                     followup_count=draft["followup_count"],expected_draft_version=draft["draft_version"],
-                    error_code=unavailable,message=messages[unavailable],retryable=(unavailable=="AI_BUSY"),conn=conn)
+                    error_code=unavailable,message=messages[unavailable],retryable=(unavailable=="AI_BUSY"),retry_original_request=has_user_turn,conn=conn)
             if not is_within_write_window(exp["paid_at"],self.clock.now_utc()):
                 raise HTTPException(403,"24 小时填写期已结束")
             if user_input and not has_user_turn:

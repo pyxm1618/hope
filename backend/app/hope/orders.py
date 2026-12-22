@@ -500,10 +500,16 @@ def create_order(
 
             # This buyer row is already locked; existing intent recovery above
             # consumes no slot. The limits bound *new*, unexpired obligations.
-            counts=conn.execute("""SELECT count(*) FILTER(WHERE pay_status='UNPAID' AND order_expires_at>%s) AS open,
-                           count(*) FILTER(WHERE created_at>%s) AS recent FROM orders
-                           WHERE buyer_user_id=%s AND (order_expires_at>%s OR created_at>%s)""",
-                         (now,now-timedelta(minutes=10),buyer_user_id,now,now-timedelta(minutes=10))).fetchone()
+            counted_at=clock.now_utc()
+            # Independent capped index ranges: exact threshold semantics, no need
+            # to walk every old order or count beyond the configured limit.
+            counts=conn.execute("""SELECT
+                (SELECT count(*) FROM (SELECT 1 FROM orders WHERE buyer_user_id=%s
+                 AND pay_status='UNPAID' AND order_expires_at>%s LIMIT %s) AS u) AS open,
+                (SELECT count(*) FROM (SELECT 1 FROM orders WHERE buyer_user_id=%s
+                 AND created_at>%s LIMIT %s) AS r) AS recent""",
+                (buyer_user_id,counted_at,cfg.buyer_open_order_limit,
+                 buyer_user_id,counted_at-timedelta(minutes=10),cfg.buyer_ten_minute_order_limit)).fetchone()
             if counts["open"] >= cfg.buyer_open_order_limit or counts["recent"] >= cfg.buyer_ten_minute_order_limit:
                 raise HTTPException(429,"新订单过多，请先到「我的订单」查看原单或稍后再试",headers={"Retry-After":"60"})
             if entry_source == "DIRECT_SCAN":

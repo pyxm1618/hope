@@ -327,7 +327,7 @@ def main():
     p.add_argument("--temp-dir",help="Parent directory for owned temporary PostgreSQL files")
     a=p.parse_args()
     if not 0 < a.peak_orders_per_second <= 100 or not 1 <= a.clients <= 64 or not 0 <= a.slow_ai_seconds <= 10 or not 0 <= a.slow_channel_seconds <= 10:
-        p.error("rate 0<r<=100; clients 1..64; slow AI 0..10 seconds")
+        p.error("rate 0<r<=100; clients 1..64; slow AI and slow channel 0..10 seconds")
     if any(not shutil.which(c) for c in ("initdb","postgres")):
         p.error("put PostgreSQL 18 binaries on PATH")
     for n in [n for n in os.environ if n.startswith("PG")]:

@@ -37,6 +37,11 @@
 - 迁移结束后，用 API 和 Worker 各自直接登录的最小权限连接（不能用管理员连接后 `SET ROLE` 代替）和对应的 `HOPE_LIVE_DB_CHECK_ROLE=api` / `worker` 调用发布 `database` 预检。任何 `BLOCKED` 均停止上线。在隔离恢复库验证正常授权通过、撤去一种所需权限会失败，再验证 API 登录/撤销、Worker 完整三表首轮清理、领取模拟任务和可选巡检，不向真实商户或短信接口发请求。
 - 如显式选择 `alerts` Compose profile，还须同一受控 Worker 环境设置 `HOPE_LIVE_ALLOW_ALERTS=1`，它只扫描本地事实，不发支付或短信；不默认启动。保留既有 Worker 实际登录与环境文件；用 `HOPE_LIVE_DB_CHECK_ROLE=alerts` 单独核对巡检合同。启动前检查 [ALERT_SCAN_COLUMNS](../backend/app/hope/alerts_permissions.py) 列级最小授权与 `hope_financial_watch_id_seq` 的 `USAGE`：只查所列业务事实，只写 `hope_watch_scans` 和 `hope_financial_watch` 的巡检字段；不因启用它额外授予客户数据、账单表或 Worker 清理权限。既有 Worker 写入/清理授权独立检查，不启动巡检的环境无新增授权要求。隔离库须实际运行一轮、证实预警落库与缺少所需权限时拒绝启动，再申请正式启用。资金任务独立轮询，短信同时最多处理 1 项，停止时不再启动新项。
 
+## 0037–0038：原退款证据与限额查询索引
+
+- 0037 仅为原退款保存渠道明确拒绝的证据与运营同号续办授权；不回填历史付款或退款，不把渠道未查到当成重发授权。
+- 0038 为未支付订单添加按买家和截止时间的部分索引，并为已封存的历史回应添加同时间可稳定续页的索引。按上述备份和停写流程执行；不放宽限额、不更新任何订单或授予运行角色建索引权限。
+
 ## 完整字段 AAD 矩阵
 
 | 资源 / 字段 | 早期 AAD | 新 AAD |

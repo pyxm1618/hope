@@ -73,7 +73,7 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
             if not row:
                 raise HTTPException(404,"推广码不存在")
         png=render_share_card_qr_png(url=f"{cfg.public_base_url.rstrip('/')}/q/{row['code']}",
-                                     header="HOPE Promotion",subtitle=row["label"])
+                                     header="HOPE 摊位推广码",subtitle=row["label"])
         return Response(png,media_type="image/png",headers={"Cache-Control":"no-store"})
 
     @app.get("/api/hope/admin/codes/batch/{batch_id}/print")

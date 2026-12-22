@@ -394,6 +394,18 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         respond_to_shared_sentence(pg, cipher, clock, responder_user_id=u_b["id"], shared_sentence_id=sh2["shared_sentence_id"], body="支持v2")
         confirm_seal_wish(pg, cipher, clock, user_id=u_a["id"], seat_id=seat_a_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_a_id))
 
+        # Preserve arbitrary pre-limit history, including ties in creation time.
+        from app.hope.experiences import open_response_page
+        sid=sh2["shared_sentence_id"]
+        with pg.transaction() as conn:
+            conn.execute("""INSERT INTO shared_responses(shared_sentence_id,experience_id,author_user_id,responder_user_id,
+                body_encrypted,status,created_at,updated_at) SELECT shared_sentence_id,experience_id,author_user_id,
+                responder_user_id,body_encrypted,status,created_at,updated_at FROM shared_responses,generate_series(1,101)
+                WHERE shared_sentence_id=%s""",(sid,))
+        with pytest.raises(HTTPException) as not_yet:
+            open_response_page(pg,cipher,clock,user_id=u_b["id"],experience_id=exp_id,sentence_id=sid,after=1)
+        assert not_yet.value.status_code==403
+
         # Immediately after A seals, live preview stops!
         assert list_live_shared_sentences_for_target(pg, cipher, clock, viewer_user_id=u_b["id"], experience_id=exp_id) == []
 
@@ -416,6 +428,22 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
         b_open = open_experience_items(pg, cipher, clock, user_id=u_b["id"], experience_id=exp_id)
         assert len(b_open["received_notes"]) == 1 and b_open["received_notes"][0]["body"] == "A给B的便笺"
         assert len(b_open["shared_sentences"]) == 1
+        first=b_open["shared_sentences"][0]
+        ids=[r["response_id"] for r in first["responses"]]
+        assert len(ids)==50
+        cursor=first["next_response_after"]
+        for expected in (50,2):
+            part=open_response_page(pg,cipher,clock,user_id=u_b["id"],experience_id=exp_id,sentence_id=sid,after=cursor)
+            assert len(part["responses"])==expected
+            ids.extend(r["response_id"] for r in part["responses"])
+            cursor=part["next_response_after"]
+        assert cursor is None and ids==sorted(set(ids)) and len(ids)==102
+        for wrong_user,wrong_exp,wrong_sentence,wrong_after in [
+            (u_c["id"],exp_id,sid,ids[0]),(u_b["id"],exp_id,sid,9999999),
+            (u_b["id"],exp_id,sh1["shared_sentence_id"],ids[0])]:
+            with pytest.raises(HTTPException):
+                open_response_page(pg,cipher,clock,user_id=wrong_user,experience_id=wrong_exp,
+                                  sentence_id=wrong_sentence,after=wrong_after)
         assert b_open["shared_sentences"][0]["sentence"] == "第二版愿望"
         assert b_open["shared_sentences"][0]["responses"][0]["body"] == "支持v2"
 

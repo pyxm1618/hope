@@ -47,7 +47,16 @@ const path = require('node:path');
         await dlg.locator('input,textarea').nth(i).fill(value);
       await dlg.locator('#sheet-submit').click();
     }
-    if(process.env.HOPE_J_PHASE==='guide-states'){
+    if(process.env.HOPE_J_PHASE==='original-retry'){
+      const payloads=[];
+      page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/ai/turn'))payloads.push(r.postDataJSON());});
+      await start();const opening=await check('03');
+      await opening.locator('#j-idea').fill('陪妈妈一起散步');
+      await opening.getByRole('button',{name:'陪我想一想'}).click();
+      const paused=await check('30');await paused.locator('[data-j-act=retry]').click();
+      const next=await check('04');assert(await next.isVisible());
+      assert.equal(payloads.length,2);assert.deepEqual(payloads[0],payloads[1]);assert.deepEqual(errors,[]);
+    }else if(process.env.HOPE_J_PHASE==='guide-states'){
       const aiRequests=[];
       page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/ai/turn'))aiRequests.push(r);});
       await start();
@@ -113,6 +122,17 @@ const path = require('node:path');
       await sheet.getByText(/旧|原分享/,{exact:false}).first().waitFor();
       await sheet.locator('#sheet-cancel').click();
       assert.equal(await draft.locator('#j-wish').inputValue(),'我一定要先把周末留出来');
+      // Feedback parked by the top-left Back is still local even if the saved
+      // main text is unchanged. Both Back and bottom navigation must guard it.
+      await draft.getByRole('button',{name:'还差一点'}).click();
+      await draft.locator('#j-feedback').fill('先别丢掉这条修改意见');
+      await draft.locator('[data-j-act=back]').click();
+      await draft.locator('[data-j-act=back]').click();
+      await sheet.locator('#sheet-cancel').click();
+      await bottomHome();await sheet.locator('#sheet-cancel').click();
+      await draft.getByRole('button',{name:'还差一点'}).click();
+      assert.equal(await draft.locator('#j-feedback').inputValue(),'先别丢掉这条修改意见');
+      await draft.locator('#j-feedback').fill('');await draft.locator('[data-j-act=back]').click();
       await draft.locator('#j-wish').fill('我手写的新正文：陪妈妈');
       await draft.getByRole('button',{name:'还差一点'}).click();
       await draft.locator('#j-feedback').fill('不是工作，是兑现答应妈妈的事');

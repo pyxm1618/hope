@@ -11,9 +11,14 @@ _SENSITIVE = frozenset(_KEYS)
 _NAMES = "|".join(re.escape(k) for k in sorted(_KEYS,key=len,reverse=True))
 _ASSIGN_RE = re.compile(r"(?i)(?<![a-z0-9_-])(["+chr(34)+chr(39)+r"]?(?:"+_NAMES+r")["+chr(34)+chr(39)+r"]?\s*[:=]\s*)(?:(["+chr(34)+chr(39)+r"])(.*?)\2|([^&,;\s}\]]+))")
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
+_PRIVATE_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|$)", re.DOTALL)
+_HEADER = re.compile(r"(?im)^([ \t]*(?:authorization|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*")
+_RECORD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {"message","asctime"}
 def redact_secrets(text: str) -> str:
     if not text: return ""
-    value=_BEARER.sub("Bearer ***",str(text))
+    value=_PRIVATE_BLOCK.sub("***",str(text))
+    value=_HEADER.sub(lambda m:m[1]+"***",value)
+    value=_BEARER.sub("Bearer ***",value)
     return _ASSIGN_RE.sub(lambda m:m[1]+((m[2] or "")+"***"+(m[2] or "")),value)
 
 def _redact(value):
@@ -30,7 +35,10 @@ class _SecretRedactingFilter(logging.Filter):
         # the producer's arguments, hiding the entire operational event.
         record.args=_redact(record.args)
         if record.args:
-            rendered=record.getMessage()
+            try:
+                rendered=record.getMessage()
+            except (ValueError, TypeError, KeyError, OverflowError):
+                rendered="Log details omitted: invalid format"
             record.args=()
             record.msg=redact_secrets(rendered)
         else:
@@ -38,7 +46,7 @@ class _SecretRedactingFilter(logging.Filter):
         for k,v in list(record.__dict__.items()):
             if k in ("msg","args","exc_info","exc_text"): continue
             if k.lower() in _SENSITIVE: record.__dict__[k]="***"
-            elif isinstance(v,(dict,list)):record.__dict__[k]=_redact(v)
+            elif k not in _RECORD_FIELDS:record.__dict__[k]=_redact(v)
         return True
 
 
@@ -48,7 +56,10 @@ class _RedactingRootFormatter(logging.Formatter):
         self._base = base
 
     def format(self, record: logging.LogRecord) -> str:
-        raw = self._base.format(record) if self._base else super().format(record)
+        try:
+            raw = self._base.format(record) if self._base else super().format(record)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return "Log details omitted: invalid format"
         return redact_secrets(raw)
 
 

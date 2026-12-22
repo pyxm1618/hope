@@ -63,7 +63,7 @@ from .experiences import (
     list_live_shared_sentences_for_target,
     list_my_wishes,
     list_sent_seats,
-    open_experience_items,
+    open_experience_items, open_response_page,
     open_my_wish,
     preview_blessing_card,
     preview_gift_card,
@@ -1275,6 +1275,12 @@ def create_hope_app(
             open_experience_items(pg,cipher,app_clock,user_id=int(user["uid"]),experience_id=experience_id,blessing_after=blessing_after)
         )
 
+    @app.get("/api/hope/experiences/{experience_id}/shared/{sentence_id}/opened-responses")
+    def api_open_responses(experience_id:int,sentence_id:int,after:int=Query(...,gt=0),
+                           user:dict[str,Any]=Depends(_current_user))->JSONResponse:
+        return _json_no_store(open_response_page(pg,cipher,app_clock,user_id=int(user["uid"]),
+                      experience_id=experience_id,sentence_id=sentence_id,after=after))
+
     @app.post("/api/hope/wishes/{sealed_wish_id}/outcome")
     def api_record_outcome(sealed_wish_id: int, req: RecordOutcomeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(
@@ -1479,7 +1485,7 @@ def create_hope_app(
                 raise HTTPException(404,"推广码不可用")
         _budget_read(user["uid"],"card-render",45)
         url = f"{cfg.public_base_url.rstrip('/')}/q/{item['code']}"
-        return Response(render_share_card_qr_png(url=url,header="HOPE Promotion",subtitle=item["label"]),
+        return Response(render_share_card_qr_png(url=url,header="HOPE 摊位推广码",subtitle=item["label"]),
                         media_type="image/png",headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/vendor/dashboard")

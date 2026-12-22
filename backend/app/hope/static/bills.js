@@ -113,10 +113,15 @@ async function localAlerts(cursor = 0) {
   const labels = {ORDER_CLOSE_REVIEW:"原单关单待核",PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
     SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
     DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
+  const stateNames={OPEN_COMPLAINT:'有申诉待核实',UNFROZEN:'已解冻',UNFREEZING:'解冻待确认',UNPAID:'待付款',PAID:'已付款',REFUNDED:'已退款',ANOMALY_REVIEW:'付款待核',
+    MANUAL_REVIEW:'待人工核实',PROCESSING:'处理中',PAUSED:'已暂停',PENDING:'待处理',CLOSED:'已关闭',
+    FAILED:'待复核',FAILED_FINAL:'已停止重试',UNKNOWN_PENDING_QUERY:'渠道结果待确认',ABNORMAL:'渠道异常',
+    SHORT_REFUND_REVIEW:'退款金额待核实',SUBMITTED:'已提交',UNDER_REVIEW:'核实中',REOPENED:'重新跟进',
+    UNFREEZE_QUERY_ONLY:'待查原解冻单',UNFREEZE_CLOSED_NEEDS_REVIEW:'原解冻已关闭待核'};
   for (const item of data.alerts) {
     const row = document.createElement("li");
     row.textContent = (labels[item.signal] || "待核") + " · 原单 " + item.order_ref +
-      " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + item.local_state +
+      " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + String(item.local_state||"").split(",").map(v=>stateNames[v]||"待核对").join("、") +
       " · 首见 " + bjStamp(item.first_seen_at) + " · 最近观察 " + bjStamp(item.last_seen_at) + " · 检出 " + item.occurrences + " 次" +
       (item.assigned_to ? " · 负责人 " + item.assigned_to : "") + (item.next_step ? " · 下一步 " + item.next_step : "");
     if(item.present){
@@ -165,7 +170,7 @@ function reset() {
 }
 function clearSession(label) {
   csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;
-  get("desk").hidden=true;
+  get("desk").hidden=true;get("bill-mock").hidden=true;
   get("access-retry").hidden=true;
   reset();
   get("file").value="";
