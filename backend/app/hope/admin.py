@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from ..qr_gen import build_qr_zip
 from .clock import BJ_TZ, Clock
+from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings
 from .pg import PgDatabase
 
@@ -139,10 +140,11 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
         dist = conn.execute("SELECT * FROM distributors WHERE openid=%s", (vendor_openid,)).fetchone()
         if not dist or not dist["identity_verified"]:
             raise HTTPException(404, "当前微信尚未绑定摊主身份")
-        codes = conn.execute("""SELECT code,label,status,paused_at,
-            (status='BOUND' AND paused_at IS NULL AND (expires_at IS NULL OR expires_at>%s)
-             AND delivered_at IS NOT NULL) AS enabled FROM promo_codes
-             WHERE distributor_id=%s ORDER BY id DESC""", (now,dist["id"])).fetchall()
+        codes = conn.execute("""SELECT p.code,p.label,p.status,p.paused_at,
+            """ + sellable_code_sql() + """ AS enabled FROM promo_codes p
+            JOIN distributors d ON d.id=p.distributor_id
+            WHERE p.distributor_id=%(vendor)s ORDER BY p.id DESC""",
+            {"now": now, "vendor": dist["id"]}).fetchall()
         p = {"asof":now,"vendor":dist["id"],"from":start,"to":end,"limit":limit,"offset":offset,"payout":payout}
         cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND paid_verified AND vendor_attributable AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
         stats = conn.execute(cte+""" SELECT count(*) AS eligible_orders,
@@ -168,7 +170,7 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
                 "receiver_added":bool(dist["receiver_added"]),"period":period,"payout":payout,"has_sales":total_sales,
                 "valid_scans":int(valid_scans),
                 "period_start":first.isoformat() if period!="all" else None,"period_end":last.isoformat(),
-                "promo_codes":[{"code":r["code"] if r["enabled"] and dist["status"]=="ACTIVE" and dist["receiver_added"] else None,
+                "promo_codes":[{"code":r["code"] if r["enabled"] else None,
                    "label":r["label"],"status":"PAUSED" if r["paused_at"] and r["status"]=="BOUND" else r["status"]} for r in codes],
                 "summary":{k:int(v) for k,v in stats.items()},
                 "next_offset":offset+limit if offset+limit<stats["filtered_orders"] else None,
@@ -383,14 +385,14 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         }
 
 
-def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
+def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None, *, inventory_filters=None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
     from .code_inventory_facts import inventory_totals
     from .reporting import ORDER_CONFIRMED_CASH, ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
 
     asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
-        codes = inventory_totals(conn, asof)
+        codes = inventory_totals(conn, asof, **(inventory_filters or {}))
         converted = conn.execute(f"""SELECT count(*) AS n FROM promo_entitlements e
             JOIN orders o ON o.id=e.consumed_order_id
             WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]

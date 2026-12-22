@@ -220,8 +220,8 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
       if(failNextMetrics){failNextMetrics=false;return r.fulfill({status:503,json:{detail:'模拟读失败'}});}
       return r.continue();
     });
-    await control('暂停').click();
-    let dialog=page.getByRole('dialog',{name:'暂停推广码'});
+    await control('仅暂停新订单').click();
+    let dialog=page.getByRole('dialog',{name:/暂停推广码/});
     await dialog.getByLabel('暂停原因').fill('合成暂停验证');
     const committed=page.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname.endsWith('/pause'));
     await dialog.getByRole('button',{name:'确认暂停'}).click();await committed;
@@ -239,7 +239,7 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
     dialog=page.getByRole('dialog',{name:'恢复推广码'});
     await dialog.getByLabel('运营复核凭证编号').fill('synthetic-recheck');
     await dialog.getByRole('button',{name:'确认恢复'}).click();
-    await control('暂停').waitFor();
+    await control('仅暂停新订单').waitFor();
     assert.equal(await tile('已暂停').locator('strong').innerText(),'0 张');
 
     // A failed drill may not give the previous rows the new scope label.

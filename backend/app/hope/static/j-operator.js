@@ -13,7 +13,7 @@
   const nav = [...document.querySelectorAll('#operations aside nav a')];
   const reportTypes = {codes:'codes',shops:'vendors',payments:'orders',ledger:'funds'};
   const loaded = new Set(), scalars = new Map();
-  let session = 0, summaryGeneration=0, drill = null, codeMetrics = null, reportQueue=Promise.resolve();
+  let session = 0, summaryGeneration=0, drill = null, codeMetrics = null, codeScope = {}, reportQueue=Promise.resolve();
   // Each snapshot creation competes for an insertion slot on the server.
   // Serialize creation/exports from this workbench, including rapid tab changes.
   function reportRequest(path) {
@@ -120,7 +120,10 @@
     const currentFocus=[...figures.querySelectorAll('a')].indexOf(document.activeElement);
     stats('codes',values.map(([label,v,desc])=>[label,v==null?'—':v+' 张',desc,'codes']));
     figures.querySelectorAll('a').forEach((anchor,i)=>{
-      anchor.onclick=e=>{e.preventDefault();openReport('codes',{state:values[i][3]});};
+      anchor.onclick=e=>{
+        e.preventDefault();
+        document.dispatchEvent(new CustomEvent('hope:code-scope',{detail:{...codeScope,state:values[i][3]}}));
+      };
       if(i===currentFocus)anchor.focus({preventScroll:true});
     });
     $('ops-code-meter').replaceChildren(...values.map(([label,n],i)=>meter(label,n,c.generated,'',i===3?'safe':'')),
@@ -340,7 +343,7 @@
     ++session;
     for(const key of Object.keys(reportTypes)){window.HopeReports.dispose($('ops-report-'+key));$('ops-toolbar-'+key).replaceChildren();}
     for(const id of ['codes-report-export','ops-payments-export','ops-ledger-export']) $(id).replaceChildren();
-    loaded.clear();scalars.clear();drill=null;codeMetrics=null;
+    loaded.clear();scalars.clear();drill=null;codeMetrics=null;codeScope={};
     for(const id of ['ops-summary-query','work-filter','codes-create']) $(id).reset();
     document.querySelectorAll('#operations .op-filter-fold[open]').forEach(fold=>{fold.open=false;});
     for(const id of ['summary-figures','code-meter','commission','summary-shops','codes-figures','shops-figures',
@@ -371,7 +374,9 @@
     const scope=[f.vendor_id?'摊主 '+f.vendor_id:'',e.detail.reasonLabel].filter(Boolean).join(' · ');
     filterText('cases',dates,scope);
   });
-  document.addEventListener('hope:code-inventory-metrics',e=>{codeMetrics=e.detail;renderCodes();});
+  document.addEventListener('hope:code-inventory-metrics',e=>{
+    codeMetrics=e.detail.totals;codeScope=e.detail.scope;renderCodes();
+  });
   $('admin-refresh').addEventListener('click',()=>{
     if(!window.HopeAdmin.isSignedIn())return;
     ++session;scalars.clear();

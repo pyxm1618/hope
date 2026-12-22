@@ -50,6 +50,7 @@ from .auth import (
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_blessing_qr_png, render_share_card_qr_png
 from .clock import Clock, is_unlocked
+from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
     apply_for_gift_claim,
@@ -1430,10 +1431,8 @@ def create_hope_app(
         with pg.transaction("api") as conn:
             item = conn.execute("""SELECT p.code,p.label FROM promo_codes p
                 JOIN distributors d ON d.id=p.distributor_id
-                WHERE p.code=%s AND d.openid=%s AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added
-                  AND p.status='BOUND' AND p.delivered_at IS NOT NULL AND p.paused_at IS NULL
-                  AND (p.expires_at IS NULL OR p.expires_at>%s)""",
-                (code,user["openid"],app_clock.now_utc())).fetchone()
+                WHERE p.code=%(code)s AND d.openid=%(owner)s AND """ + sellable_code_sql(),
+                {"code": code, "owner": user["openid"], "now": app_clock.now_utc()}).fetchone()
             if not item:
                 raise HTTPException(404,"推广码不可用")
         _budget_read(user["uid"],"card-render",45)
@@ -1633,8 +1632,13 @@ def create_hope_app(
         return _json_no_store(get_cash_flow(pg, clock=app_clock, day=day, offset=offset, undated=undated))
 
     @app.get("/api/hope/admin/metrics")
-    def api_admin_metrics(_admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
-        return _json_no_store(get_funnel_metrics(pg,app_clock))
+    def api_admin_metrics(batch_id:int|None=Query(None,ge=1), batch:str|None=Query(None,max_length=60),
+                          code:str|None=Query(None,max_length=64), vendor_id:int|None=Query(None,ge=1),
+                          _admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        # The toolbar shares these scoped inventory counts with its inventory
+        # list; the financial/traffic funnel itself remains global.
+        scope = {"batch_id":batch_id,"batch":batch,"code":code,"vendor_id":vendor_id}
+        return _json_no_store(get_funnel_metrics(pg,app_clock,inventory_filters=scope))
 
     from .support_cases import register_support_cases
 

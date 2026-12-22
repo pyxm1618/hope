@@ -749,18 +749,35 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
             or row["order_expires_at"] <= now
         ):
             return _serialize_order_checkout(row, cfg)
-        if (
-            row["promo_entitlement_id"] is not None
-            and not conn.execute(
+        if row["promo_entitlement_id"] is not None:
+            # Serialize with pause/revoke (code row before qualification). An
+            # existing checkout keeps its exact original beneficiary and terms.
+            conn.execute("""SELECT p.id FROM promo_codes p JOIN promo_entitlements e ON e.promo_code_id=p.id
+                WHERE e.id=%s FOR UPDATE OF p""", (row["promo_entitlement_id"],)).fetchone()
+            if row["anomaly_reason"] or not conn.execute(
                 """SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
-               JOIN distributors d ON d.id=e.distributor_id WHERE e.id=%s AND e.status='LOCKED'
-               AND e.locked_order_id=%s AND p.status='BOUND' AND p.paused_at IS NULL
-               AND (p.expires_at IS NULL OR p.expires_at>%s) AND d.status='ACTIVE'
-               AND d.receiver_added AND d.identity_verified FOR UPDATE OF e""",
-                (row["promo_entitlement_id"], row["id"], now),
-            ).fetchone()
-        ):
-            raise HTTPException(409, "原订单推广资格待核查，请勿重复付款")
+                JOIN distributors d ON d.id=e.distributor_id
+                WHERE e.id=%(qualification)s AND e.status='LOCKED' AND e.locked_order_id=%(order)s
+                AND e.entry_type='DIRECT_SCAN' AND e.buyer_user_id=%(buyer_id)s AND e.buyer_openid=%(buyer)s
+                AND p.code=e.promo_code AND p.code=%(code)s AND p.status='BOUND'
+                AND (p.inventory_batch_id IS NULL OR p.delivered_at IS NOT NULL)
+                AND (p.expires_at IS NULL OR p.expires_at>%(now)s)
+                AND p.distributor_id=e.distributor_id AND e.distributor_id=%(seller_id)s
+                AND d.openid=e.distributor_openid AND p.distributor_openid=e.distributor_openid
+                AND e.distributor_openid=%(seller)s AND d.status='ACTIVE'
+                AND d.receiver_added AND d.identity_verified
+                AND (p.paused_at IS NULL OR EXISTS (
+                    SELECT 1 FROM audit_events a WHERE a.event_type='CODE_PAUSE'
+                    AND a.actor_type='ADMIN' AND a.resource_type='PROMO_CODE' AND a.resource_id=p.code
+                    AND a.created_at=p.paused_at
+                    AND a.metadata_json->>'version'=p.inventory_version::text
+                    AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'))
+                FOR UPDATE OF e""",
+                {"qualification":row["promo_entitlement_id"],"order":row["id"],"buyer_id":row["buyer_user_id"],
+                 "buyer":row["buyer_openid"],"code":row["promo_code"],"now":now,
+                 "seller_id":row["distributor_id"],"seller":row["distributor_openid"]},
+            ).fetchone():
+                raise HTTPException(409, "原订单推广资格待核查，请勿重复付款")
         _require_original_prepay(row,cfg,pay_gw)
         if row["prepay_error"] in ("", "PREPAY_RETRYING") and now < row[
             "updated_at"

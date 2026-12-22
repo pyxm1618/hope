@@ -127,7 +127,8 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             assert admin_c.post("/api/hope/admin/promo-batches",headers=admin_h,
                                 json={"batch_name":"LIMIT","prefix":"L","count":101}).status_code == 422
             seller_qr = f"/api/hope/vendor/promotion/{promo_code}/qr.png"
-            assert vendor_c.get(seller_qr).status_code == 404
+            assert vendor_c.get(seller_qr).content.startswith(b"\x89PNG")  # verified no-batch historical code
+            # This fixture records a separate delivery event for later daily-report assertions.
             with app.state.hope_pg.transaction("api") as conn:
                 conn.execute("UPDATE promo_codes SET delivered_at=%s WHERE code=%s",(clock.now_utc(),promo_code))
             assert vendor_c.get(seller_qr).content.startswith(b"\x89PNG")

@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .clock import BJ_TZ, Clock
+from .code_inventory_facts import PAUSED_CODE_SQL, sellable_code_sql
 from .pg import PgDatabase
 
 NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -217,19 +218,17 @@ def _promotion_totals(conn, p, q):
           AND e.buyer_openid<>e.distributor_openid AND """+vendor_filter,p).fetchone()
     codes = conn.execute("""
        SELECT count(*) AS generated,
-          count(*) FILTER(WHERE bound_at<=%(asof)s) AS historically_bound,
+          count(*) FILTER(WHERE p.bound_at<=%(asof)s) AS historically_bound,
           count(*) FILTER(WHERE p.delivered_at<=%(asof)s) AS historically_delivered,
           count(*) FILTER(WHERE p.delivered_at >= %(from)s
                  AND p.delivered_at < %(until)s
                  AND p.delivered_at<=%(asof)s) AS period_delivered,
-          count(*) FILTER(WHERE p.paused_at IS NOT NULL AND status='BOUND') AS paused,
-          count(*) FILTER(WHERE bound_at >= %(from)s AND bound_at < %(until)s AND bound_at<=%(asof)s) AS period_bound,
-          count(*) FILTER(WHERE status='BOUND' AND p.delivered_at<=%(asof)s AND bound_at<=%(asof)s
-                 AND p.paused_at IS NULL AND (p.expires_at IS NULL OR p.expires_at>%(asof)s)
-                 AND EXISTS (SELECT 1 FROM distributors d WHERE d.id=p.distributor_id
-                     AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added)) AS available,
-          count(*) FILTER(WHERE status='DISABLED') AS disabled
-       FROM promo_codes p WHERE p.created_at<=%(asof)s AND """+vendor_filter,p).fetchone()
+          count(*) FILTER(WHERE """ + PAUSED_CODE_SQL + """) AS paused,
+          count(*) FILTER(WHERE p.bound_at >= %(from)s AND p.bound_at < %(until)s AND p.bound_at<=%(asof)s) AS period_bound,
+          count(*) FILTER(WHERE """ + sellable_code_sql(snapshot=True) + """) AS available,
+          count(*) FILTER(WHERE p.status='DISABLED') AS disabled
+       FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
+       WHERE p.created_at<=%(asof)s AND """+vendor_filter,p).fetchone()
     return {**scans,**codes,"conversion_rate": round(scans["converted_visits"]/scans["visits"],4)
             if scans["visits"] else None}
 

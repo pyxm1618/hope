@@ -37,18 +37,22 @@
   }
   const localStamp=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
     day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replace(' ','T');
+  const filterLabels={batch:'批次',batch_id:'批次编号',code:'推广码',vendor_id:'摊主编号'};
+  const metricScope=scope=>Object.fromEntries(Object.keys(filterLabels).filter(key=>scope[key]).map(key=>[key,scope[key]]));
+  window.HopeCodeInventory=Object.freeze({scope:()=>metricScope(inventoryFilters)});
   const scopes={EVER_DELIVERED:'曾实际交付',EVER_BOUND:'曾核实绑定',AVAILABLE:'当前可推广',
     PAUSED:'当前已暂停',DISABLED:'永久作废',DELIVERED:'当前仅已交付',BOUND:'当前已绑定',CREATED:'当前未交付'};
   async function load(savedMessage='', suppliedTotals=null) {
     const e=++epoch;
     get('codes-bind-actions').inert=true;
     const active=()=>e===epoch && window.HopeAdmin.isSignedIn();
-    const selectedScope=inventoryFilters;
-    const query=new URLSearchParams({limit:30,offset});
-    for(const key of ['batch','batch_id','code','vendor_id','state'])if(selectedScope[key])query.set(key,selectedScope[key]);
+    const selectedScope=inventoryFilters, applied=metricScope(selectedScope);
+    const totalsQuery=new URLSearchParams(applied);
+    const query=new URLSearchParams({limit:30,offset,...applied});
+    if(selectedScope.state)query.set('state',selectedScope.state);
     let data, totals;
     try {
-      [data,totals]=await Promise.all([api('/api/hope/admin/codes?'+query),suppliedTotals||api('/api/hope/admin/codes/metrics')]);
+      [data,totals]=await Promise.all([api('/api/hope/admin/codes?'+query),suppliedTotals||api('/api/hope/admin/codes/metrics'+(totalsQuery.size?'?'+totalsQuery:''))]);
     } catch {
       if(active()){
         markStale(true);
@@ -60,9 +64,10 @@
     const {items}=data;
     count=items.length;
     markStale(false);
-    get('codes-scope').textContent=scopes[selectedScope.state]||'全部推广码';
+    const scopeLabel=Object.entries(applied).map(([key,value])=>filterLabels[key]+' '+value);
+    get('codes-scope').textContent=[scopes[selectedScope.state]||'全部推广码',...scopeLabel].join(' · ');
     status(savedMessage);
-    document.dispatchEvent(new CustomEvent('hope:code-inventory-metrics',{detail:totals}));
+    document.dispatchEvent(new CustomEvent('hope:code-inventory-metrics',{detail:{totals,scope:applied}}));
     const table=document.createElement('table'), head=document.createElement('thead'), header=document.createElement('tr'), body=document.createElement('tbody');
     for(const label of ['编号','交付对象','位置与备注','绑定','状态','操作']){
       const h=document.createElement('th');h.scope='col';h.textContent=label;header.append(h);
@@ -128,8 +133,13 @@
         if(r.paused_at)binding.append(button('恢复',async()=>{
           const input=await collect('恢复推广码',[['运营复核凭证编号','']],'确认恢复');if(input)await change('resume',{reason:input[0]});
         }));
-        if(!r.paused_at)binding.append(button('暂停',async()=>{
-          const input=await collect('暂停推广码',[['暂停原因','']],'确认暂停');if(input)await change('pause',{reason:input[0]});
+        if(!r.paused_at)binding.append(button('仅暂停新订单',async()=>{
+          const input=await collect('暂停推广码（仅暂停新订单，已锁原单仍可继续）',[['暂停原因','']],'确认暂停');
+          if(input)await change('pause',{reason:input[0],pause_scope:'NEW_ORDERS_ONLY'});
+        }));
+        binding.append(button('风险暂停（含原单）',async()=>{
+          const input=await collect('风险暂停（阻止新订单及原单未准备支付）',[['暂停原因','']],'确认风险暂停');
+          if(input)await change('pause',{reason:input[0],pause_scope:'HOLD_EXISTING'});
         }));
         binding.append(button('永久作废',async()=>{
           const input=await collect('永久作废；该编号永不复用',[['作废原因','']],'确认永久作废');if(input)await change('revoke',{reason:input[0]});
@@ -166,6 +176,7 @@
     get('codes-list').replaceChildren(table);
     if(selectionVisible)showSelected();
     else {
+      clear();
       if(!count && !savedMessage)status('当前页没有推广码。');
       get('codes-selected').textContent=selected ?
         '原选择 '+selected+' 不在当前筛选结果中。' : '请先选中一张码。';
@@ -175,8 +186,8 @@
   }
   const refresh=()=>load().catch(e=>status(e.message));
   document.addEventListener('hope:code-scope',e=>{
-    inventoryFilters=e.detail||{};offset=0;selected=null;
-    clear();refresh();
+    inventoryFilters=e.detail||{};offset=0;
+    refresh();
   });
   document.addEventListener('hope:code-inventory-refresh',e=>{
     load('',e.detail.getTotals()).catch(error=>status(error.message));

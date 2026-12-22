@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
 
 from .admin import _gen_unguessable_suffix
-from .code_inventory_facts import INVENTORY_FACTS
+from .code_inventory_facts import INVENTORY_FACTS, INVENTORY_SCOPE
 
 
 def _digest(value):
@@ -69,10 +69,7 @@ def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vend
                  WHEN p.status='BOUND' THEN 'BOUND' WHEN p.delivered_at IS NOT NULL THEN 'DELIVERED' ELSE 'CREATED' END AS stage,
             p.id, """ + INVENTORY_FACTS + """
             FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
-            WHERE (%(batch_id)s::bigint IS NULL OR p.inventory_batch_id=%(batch_id)s)
-              AND (%(batch)s::text IS NULL OR p.batch_name=%(batch)s)
-              AND (%(code)s::text IS NULL OR p.code=%(code)s)
-              AND (%(vendor)s::bigint IS NULL OR p.distributor_id=%(vendor)s))
+            WHERE """ + INVENTORY_SCOPE + """)
             SELECT * FROM inventory WHERE (%(state)s::text IS NULL
               OR (%(state)s IN ('CREATED','DELIVERED','BOUND') AND stage=%(state)s)
               OR (%(state)s='EVER_DELIVERED' AND ever_delivered)
@@ -81,10 +78,12 @@ def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vend
               OR (%(state)s='PAUSED' AND paused)
               OR (%(state)s='DISABLED' AND disabled))
              ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s""",
-            {"batch_id":batch_id,"batch":batch,"code":code,"vendor":vendor_id,"state":state,"now":clock.now_utc(),"limit":limit,"offset":offset}).fetchall()
+            {"batch_id":batch_id,"batch":batch,"code":code,"vendor_id":vendor_id,"state":state,"now":clock.now_utc(),"limit":limit,"offset":offset}).fetchall()
 
 
-def change_code(pg, clock, *, code, version, action, actor, reason="", name="", note="", delivered_at=None):
+def change_code(pg, clock, *, code, version, action, actor, reason="", name="", note="", delivered_at=None, pause_scope=None):
+    if pause_scope is not None and (action != "pause" or pause_scope not in ("NEW_ORDERS_ONLY","HOLD_EXISTING")):
+        raise HTTPException(400,"暂停范围仅适用于暂停操作")
     now = clock.now_utc()
     token = None
     with pg.transaction("api") as conn:
@@ -123,6 +122,8 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
         elif action in ("pause","revoke"):
             if not reason:
                 raise HTTPException(400,"请填写处理原因")
+            if pause_scope == "NEW_ORDERS_ONLY" and c["paused_at"] is not None:
+                raise HTTPException(409,"当前已暂停，须先核验恢复才能选择仅暂停新订单")
             _retire(conn,c["id"],now)
             conn.execute("""UPDATE promo_codes SET paused_at=COALESCE(paused_at,%s),
                 status=CASE WHEN %s THEN 'DISABLED' ELSE status END,
@@ -132,7 +133,8 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
         else:
             raise ValueError(action)
         conn.execute("UPDATE promo_codes SET inventory_version=inventory_version+1,updated_at=%s WHERE id=%s",(now,c["id"]))
-        _audit(conn,now,actor,"CODE_"+action.upper(),code,reason,version=version+1)
+        details = {"pause_scope":pause_scope or "HOLD_EXISTING"} if action=="pause" else {}
+        _audit(conn,now,actor,"CODE_"+action.upper(),code,reason,version=version+1,**details)
     return {"code":code,"version":version+1,"activation_token":token}
 
 

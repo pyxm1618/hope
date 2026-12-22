@@ -26,6 +26,7 @@ class Change(BaseModel):
     name: str = Field(default="",max_length=60)
     note: str = Field(default="",max_length=240)
     delivered_at: datetime | None = None
+    pause_scope: Literal["NEW_ORDERS_ONLY","HOLD_EXISTING"] | None = None
 
 
 class Apply(BaseModel):
@@ -52,11 +53,14 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
                                                   state=state,code=code,batch=batch,vendor_id=vendor_id)})
 
     @app.get("/api/hope/admin/codes/metrics")
-    def metrics(admin=Depends(admin_dep)):
+    def metrics(batch_id:int|None=Query(None,ge=1),batch:str|None=Query(None,max_length=60),
+                code:str|None=Query(None,max_length=64),vendor_id:int|None=Query(None,ge=1),
+                admin=Depends(admin_dep)):
         from .code_inventory_facts import inventory_totals
 
         with pg.transaction("api") as conn:
-            return result(inventory_totals(conn, clock.now_utc()))
+            return result(inventory_totals(conn, clock.now_utc(), batch_id=batch_id,
+                                          batch=batch, code=code, vendor_id=vendor_id))
 
     @app.post("/api/hope/admin/codes")
     def batching(req: Batch, admin=Depends(admin_dep)):

@@ -278,10 +278,11 @@ def test_historical_code_drilldowns_match_totals_after_pause_revoke_and_replacem
 
 
 def test_tradeable_legacy_code_is_not_recorded_as_delivered_but_unissued_batch_code_cannot_sell(fixture):
+    from app.hope.auth import resolve_or_create_user
     from app.hope.codes_ops import make_batch
 
     pg, gw, cfg, clock, buyer, _ = fixture
-    _seed_vendor(pg, gw, cfg, clock)
+    seller = _seed_vendor(pg, gw, cfg, clock)
     old = "RV001_ABCDEFGHJK"
     batch = make_batch(pg, clock, request_id="new-not-delivered", name="New fixture", location="fixture",
                        prefix="NEW", count=1, actor="operator")
@@ -292,8 +293,10 @@ def test_tradeable_legacy_code_is_not_recorded_as_delivered_but_unissued_batch_c
         # Exercise the historic malformed import shape: a batch row may look
         # bound in storage but cannot issue a real promotion before delivery.
         now=clock.now_utc()
-        another = c.execute("""INSERT INTO distributors(openid,display_name,identity_verified,receiver_added,created_at,updated_at)
-            VALUES ('fixture-import-seller','另一个已核验摊主',TRUE,TRUE,%s,%s) RETURNING id,openid""", (now,now)).fetchone()
+        owner = resolve_or_create_user(c, cfg, openid="fixture-import-seller", now=now)
+        another = c.execute("""INSERT INTO distributors(user_id,openid,display_name,identity_verified,receiver_added,created_at,updated_at)
+            VALUES (%s,%s,'另一个已核验摊主',TRUE,TRUE,%s,%s) RETURNING id,openid""",
+            (owner["id"],owner["openid"],now,now)).fetchone()
         c.execute("""UPDATE promo_codes SET status='BOUND',distributor_id=%s,distributor_openid=%s,bound_at=%s
             WHERE code=%s""", (another["id"],another["openid"],now,new))
         valid, *_ = issue_promo_entitlement_for_scan(c, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
@@ -302,12 +305,234 @@ def test_tradeable_legacy_code_is_not_recorded_as_delivered_but_unissued_batch_c
                                                          promo_code=new, now=clock.now_utc())
         assert valid and not ineligible
     app=create_hope_app(cfg,clock=clock,pay_gateway=gw,run_migrations=False)
-    with TestClient(app,base_url=cfg.public_base_url) as client:
-        headers=_admin(client,cfg)
-        totals=client.get("/api/hope/admin/codes/metrics",headers=headers).json()
-        overview=client.get("/api/hope/admin/metrics",headers=headers).json()["funnel"]["promo_codes"]
-        assert totals==overview and totals["generated"]==2 and totals["available"]==1 and totals["delivered"]==0
+    base = cfg.public_base_url
+    with (
+        TestClient(app,base_url=base) as admin,
+        TestClient(app,base_url=base) as buyer_client,
+        TestClient(app,base_url=base) as old_owner,
+        TestClient(app,base_url=base) as new_owner,
+    ):
+        headers=_admin(admin,cfg)
+        assert old_owner.get("/vendor",params={"mock_openid":seller["openid"]}).status_code == 200
+        assert new_owner.get("/vendor",params={"mock_openid":owner["openid"]}).status_code == 200
+
+        def totals():
+            direct=admin.get("/api/hope/admin/codes/metrics",headers=headers).json()
+            overview=admin.get("/api/hope/admin/metrics",headers=headers).json()["funnel"]["promo_codes"]
+            assert direct==overview
+            return direct
+
         def codes(state):
-            return client.get("/api/hope/admin/codes",headers=headers,params={"state":state}).json()["items"]
+            response=admin.get("/api/hope/admin/codes",headers=headers,params={"state":state})
+            assert response.status_code==200
+            return response.json()["items"]
+
+        def promotion_report(code=None):
+            r=admin.get("/api/hope/admin/reports/codes",headers=headers,params={"code":code} if code else {})
+            assert r.status_code==200, r.text
+            return r.json()["summary"]["promotion"]
+
+        def promo_dashboard(client):
+            r=client.get("/api/hope/vendor/dashboard")
+            assert r.status_code==200, r.text
+            return [(v["code"],v["status"]) for v in r.json()["promo_codes"]]
+
+        def scan(code):
+            assert buyer_client.get(f"/q/{code}",params={"mock_openid":buyer["openid"]}).status_code==200
+            session=buyer_client.get("/api/hope/session").json()
+            quote=buyer_client.get("/api/hope/checkout/quote").json()
+            return session,quote
+
+        def qr(client, code):
+            return client.get(f"/api/hope/vendor/promotion/{code}/qr.png")
+
+        # A legacy, owner-bound code remains usable in every live view. The
+        # otherwise eligible modern seller has a malformed undelivered batch
+        # row: the same interfaces must all reject or hide it.
+        assert totals()["generated"]==2 and totals()["available"]==1 and totals()["delivered"]==0
         assert [(item["code"],item["available"],item["delivered_at"]) for item in codes("AVAILABLE")]==[(old,True,None)]
         assert not codes("EVER_DELIVERED")
+        report=promotion_report()
+        assert (report["available"],report["historically_delivered"],report["period_delivered"])==(1,0,0)
+        assert promotion_report(old)["available"]==1 and promotion_report(new)["available"]==0
+        assert promo_dashboard(old_owner)==[(old,"BOUND")]
+        assert promo_dashboard(new_owner)==[(None,"BOUND")]
+        active, good_quote=scan(old)
+        assert active["has_promo_entitlement"] and good_quote["promo_status"]=="VALID"
+        accepted_qr=qr(old_owner,old)
+        assert accepted_qr.status_code==200 and accepted_qr.headers["content-type"]=="image/png"
+        assert accepted_qr.content.startswith(b"\x89PNG")
+        assert qr(new_owner,old).status_code==404 and qr(buyer_client,old).status_code==404
+        assert qr(new_owner,new).status_code==404 and qr(old_owner,new).status_code==404
+        inactive, blocked_quote=scan(new)
+        assert not inactive["has_promo_entitlement"] and "已停用" in inactive["promo_error"]
+        assert blocked_quote["promo_status"]!="VALID"
+
+        # Neither the seller decision nor buyer gate is widened for historical
+        # ids with a real pause, expiry, invalid receiver, or missing identity.
+        for restriction,undo in (
+            ("UPDATE promo_codes SET paused_at=now() WHERE code=%s", "UPDATE promo_codes SET paused_at=NULL WHERE code=%s"),
+            ("UPDATE promo_codes SET expires_at='2020-01-01T00:00:00Z' WHERE code=%s", "UPDATE promo_codes SET expires_at=NULL WHERE code=%s"),
+            ("UPDATE distributors SET receiver_added=FALSE WHERE openid=%s", "UPDATE distributors SET receiver_added=TRUE WHERE openid=%s"),
+        ):
+            key=seller["openid"] if "distributors" in restriction else old
+            with pg.transaction() as c:
+                c.execute(restriction,(key,))
+            assert not codes("AVAILABLE") and totals()["available"]==0 and promotion_report()["available"]==0
+            assert promo_dashboard(old_owner)[0][0] is None and qr(old_owner,old).status_code==404
+            assert not scan(old)[0]["has_promo_entitlement"]
+            with pg.transaction() as c:
+                c.execute(undo,(key,))
+        with pg.transaction() as c:
+            c.execute("UPDATE distributors SET identity_verified=FALSE WHERE openid=%s",(seller["openid"],))
+        assert not codes("AVAILABLE") and promotion_report()["available"]==0
+        assert old_owner.get("/api/hope/vendor/dashboard").status_code==404 and qr(old_owner,old).status_code==404
+        assert not scan(old)[0]["has_promo_entitlement"]
+
+
+@pytest.mark.parametrize("stop", ["normal", "unknown", "risk", "risk_after_normal", "revoked", "expired", "code_expired", "receiver", "rebound", "unlocked", "merchant", "local_review"])
+def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, monkeypatch, stop):
+    from app.hope.config import AFTER_SALES_TERMS_VERSION
+
+    pg, gw, cfg, clock, buyer, _ = fixture
+    app = create_hope_app(cfg, clock=clock, pay_gateway=gw, run_migrations=False)
+    base = cfg.public_base_url
+    sent, requested = [], []
+    mock_prepay = gw.create_miniprogram_payment
+
+    def prep(**kw):
+        sent.append(kw)
+        if len(sent) == 1:
+            raise WeChatPayError("synthetic unavailable", status_code=503, raw_body="", retryable=True)
+        return mock_prepay(**kw)
+
+    def look(**kw):
+        requested.append(kw)
+        return PayResult(404, "", {"code":"ORDER_NOT_EXIST"})
+
+    monkeypatch.setattr(gw, "create_miniprogram_payment", prep)
+    monkeypatch.setattr(gw, "query_order", look)
+    monkeypatch.setattr(gw, "close_order", lambda **kw: pytest.fail("a same-key checkout must not close the order"))
+    monkeypatch.setattr(gw, "create_refund", lambda **kw: pytest.fail("preparation must not move money"))
+
+    def login_h5(client, openid, url="/h5"):
+        assert client.get(url, params={"mock_openid":openid}).status_code==200
+        session=client.get("/api/hope/session").json()
+        return session, {"X-Hope-CSRF":session["csrf"]}
+
+    with (
+        TestClient(app, base_url=base) as admin, TestClient(app, base_url=base) as buying,
+        TestClient(app, base_url=base) as seller, TestClient(app, base_url=base) as visitor,
+    ):
+        h=_admin(admin,cfg)
+        batch=admin.post("/api/hope/admin/codes",headers=h,json={
+            "request_id":"synthetic-pause-continuity","name":"普通收摊试例",
+            "location":"测试摊位","count":1,"prefix":"LOCK"})
+        assert batch.status_code==200, batch.text
+        code=batch.json()["items"][0]["code"]
+        stem=f"/api/hope/admin/codes/{code}"
+        delivery=admin.post(stem+"/deliver",headers=h,json={
+            "version":1,"name":"已核验测试摊主","delivered_at":clock.now_utc().isoformat()})
+        assert delivery.status_code==200, delivery.text
+        invited=admin.post(stem+"/invite",headers=h,json={"version":delivery.json()["version"]})
+        assert invited.status_code==200, invited.text
+        private=invited.json()["private_activation_url"].split("#",1)[1]
+        _, sh=login_h5(seller,"test-seller-pause-validated","/vendor")
+        application=seller.post("/api/hope/vendor/activation/apply",headers=sh,json={"token":private,"agreed":True})
+        assert application.status_code==200, application.text
+        attached=admin.post(stem+"/confirm",headers=h,json={
+            "version":invited.json()["version"],"short_code":application.json()["short_code"],"evidence":"SYNTHETIC"})
+        assert attached.status_code==200 and attached.json()["state"]=="BOUND", attached.text
+
+        session, bh=login_h5(buying,buyer["openid"],f"/q/{code}")
+        assert session["has_promo_entitlement"]
+        request_date=clock.today_bj().isoformat()
+        choices={"quote_day":request_date,"seat_count":2,"unlock_date":"2027-12-24","checkout_intent":"same-frozen-locked",
+                 "terms_version":AFTER_SALES_TERMS_VERSION,"agreed_after_sales":True}
+        first=buying.post("/api/hope/orders",headers=bh,json=choices)
+        assert first.status_code==502 and len(sent)==1, first.text
+        no=sent[0]["out_trade_no"]
+        prepare=f"/api/hope/orders/{no}/prepare"
+        with pg.transaction() as c:
+            frozen=c.execute("""SELECT o.id,o.commission_fen,o.receiver_snapshot_json,o.prepay_contract_sha256,
+                e.locked_order_id,e.status FROM orders o JOIN promo_entitlements e ON e.id=o.promo_entitlement_id
+                WHERE o.out_trade_no=%s""", (no,)).fetchone()
+            assert frozen["status"]=="LOCKED" and frozen["commission_fen"]==300
+            assert frozen["locked_order_id"]==frozen["id"] and frozen["prepay_contract_sha256"]
+
+        do_pause = {"version":attached.json()["version"],"reason":"合成停止运营"}
+        if stop != "unknown":
+            do_pause["pause_scope"]="HOLD_EXISTING" if stop=="risk" else "NEW_ORDERS_ONLY"
+        change=admin.post(stem+("/revoke" if stop=="revoked" else "/pause"),headers=h,
+                          json=({"version":attached.json()["version"],"reason":"合成永久作废"} if stop=="revoked" else do_pause))
+        assert change.status_code==200, change.text
+        if stop=="risk_after_normal":
+            back=admin.post(stem+"/resume",headers=h,json={"version":change.json()["version"],"reason":"合成恢复"})
+            assert back.status_code==200, back.text
+            second=admin.post(stem+"/pause",headers=h,json={"version":back.json()["version"],
+                               "reason":"另有收款核查","pause_scope":"HOLD_EXISTING"})
+            assert second.status_code==200, second.text
+            downgrade=admin.post(stem+"/pause",headers=h,json={"version":second.json()["version"],
+                                  "reason":"不可直接降低风险暂停","pause_scope":"NEW_ORDERS_ONLY"})
+            assert downgrade.status_code==409
+        if stop in ("receiver","rebound","unlocked","merchant","local_review","code_expired"):
+            with pg.transaction() as c:
+                if stop=="receiver":
+                    c.execute("UPDATE distributors SET receiver_added=FALSE WHERE openid=%s",("test-seller-pause-validated",))
+                elif stop=="rebound":
+                    c.execute("UPDATE promo_entitlements SET distributor_openid='other-fixture' WHERE locked_order_id=%s",(frozen["id"],))
+                elif stop=="unlocked":
+                    c.execute("UPDATE promo_entitlements SET locked_order_id=NULL,status='REVOKED' WHERE locked_order_id=%s",(frozen["id"],))
+                elif stop=="merchant":
+                    c.execute("UPDATE orders SET payment_mchid='other-merchant' WHERE id=%s",(frozen["id"],))
+                elif stop=="local_review":
+                    c.execute("UPDATE orders SET anomaly_reason='LOCAL_FUNDS_REVIEW_FIXTURE' WHERE id=%s",(frozen["id"],))
+                else:
+                    c.execute("UPDATE promo_codes SET expires_at=%s WHERE code=%s",(clock.now_utc(),code))
+        if stop=="expired":
+            clock.advance(minutes=16)
+
+        stranger, vh=login_h5(visitor,"test-visitor-pause",f"/q/{code}")
+        assert not stranger["has_promo_entitlement"]
+        assert visitor.post(prepare,headers=vh,json={}).status_code==404
+        newcomer=visitor.post("/api/hope/orders",headers=vh,json={**choices,"checkout_intent":"new-locked-must-not-start"})
+        assert newcomer.status_code in (400,409) and len(sent)==1 and not requested
+        resumed=buying.post(prepare,headers=bh,json={})
+        if stop=="normal":
+            assert resumed.status_code==200 and resumed.json()["pay_params"],resumed.text
+            assert resumed.json()["out_trade_no"]==no and resumed.json()["commission_fen"]==300
+            assert sent==[sent[0],sent[0]] and requested==[{"out_trade_no":no}]
+            repeat=buying.post(prepare,headers=bh,json={})
+            assert repeat.status_code==200 and repeat.json()["pay_params"]==resumed.json()["pay_params"]
+            assert sent==[sent[0],sent[0]] and requested==[{"out_trade_no":no}]
+        elif stop=="expired":
+            assert not resumed.json().get("pay_params") and len(sent)==1 and not requested
+        else:
+            assert resumed.status_code==409 and len(sent)==1, resumed.text
+
+    with pg.transaction() as c:
+        rows=c.execute("SELECT id,out_trade_no,commission_fen,receiver_snapshot_json,prepay_contract_sha256,pay_status FROM orders").fetchall()
+        assert len(rows)==1 and rows[0]=={
+            "id":frozen["id"],"out_trade_no":no,"commission_fen":300,"receiver_snapshot_json":frozen["receiver_snapshot_json"],
+            "prepay_contract_sha256":frozen["prepay_contract_sha256"],"pay_status":"UNPAID"}
+        assert not c.execute("SELECT id FROM experiences").fetchall()
+
+
+def test_unbound_modern_pause_report_count_matches_operational_pause_list(fixture):
+    pg, gw, cfg, clock, _, _ = fixture
+    app=create_hope_app(cfg,clock=clock,pay_gateway=gw,run_migrations=False)
+    with TestClient(app,base_url=cfg.public_base_url) as admin:
+        h=_admin(admin,cfg)
+        batch=admin.post("/api/hope/admin/codes",headers=h,json={
+            "request_id":"not-bound-paused","name":"未绑定暂停","prefix":"PAUSE","count":1}).json()
+        code=batch["items"][0]["code"]
+        r=admin.post(f"/api/hope/admin/codes/{code}/pause",headers=h,json={
+            "version":1,"reason":"模拟暂停","pause_scope":"NEW_ORDERS_ONLY"})
+        assert r.status_code==200, r.text
+        scope={"batch_id":batch["batch_id"]}
+        totals=admin.get("/api/hope/admin/codes/metrics",headers=h,params=scope).json()
+        rows=admin.get("/api/hope/admin/codes",headers=h,params={**scope,"state":"PAUSED"}).json()["items"]
+        report=admin.get("/api/hope/admin/reports/codes",headers=h,params=scope).json()["summary"]["promotion"]
+        assert totals["paused"]==report["paused"]==len(rows)==1
+        assert rows[0]["code"]==code and rows[0]["stage"]=="PAUSED" and rows[0]["status"]=="UNBOUND"
+        assert totals["available"]==report["available"]==totals["delivered"]==report["historically_delivered"]==0

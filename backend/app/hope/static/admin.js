@@ -57,7 +57,8 @@
     for(const [key,id] of [['start','work-start'],['end','work-end'],['vendor_id','work-vendor'],['reason','work-reason']]) {
       const value=$(id)?.value; if(value) filter.set(key,value);
     }
-    const metricsRequest=api('/api/hope/admin/metrics');
+    const inventoryScope=new URLSearchParams(refreshCodes?window.HopeCodeInventory?.scope()||{}:{});
+    const metricsRequest=api('/api/hope/admin/metrics'+(inventoryScope.size?'?'+inventoryScope:''));
     if(refreshCodes)document.dispatchEvent(new CustomEvent('hope:code-inventory-refresh',
       {detail:{getTotals:()=>metricsRequest.then(data=>data.funnel.promo_codes)}}));
     const [queue, ledger, metrics] = await Promise.all([
@@ -69,7 +70,7 @@
     $('previous-exceptions').disabled=ledgerOffset===0;
     $('next-exceptions').disabled=ledgerNext===null;
     const f=metrics.funnel,c=f.promo_codes;
-    $('admin-metrics').textContent = `已生成 ${c.generated}，实际已发 ${c.delivered}，历史已绑定 ${c.ever_bound}，当前可推广 ${c.available}，作废 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${f.buyer_sealed}，同伴封存 ${f.companion_sealed}，已开封 ${f.opened_wishes}。`;
+    $('admin-metrics').textContent = (inventoryScope.size?'推广码按当前筛选；成交按全站。':'')+`已生成 ${c.generated}，实际已发 ${c.delivered}，历史已绑定 ${c.ever_bound}，当前可推广 ${c.available}，作废 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${f.buyer_sealed}，同伴封存 ${f.companion_sealed}，已开封 ${f.opened_wishes}。`;
     $('admin-ledger').textContent = JSON.stringify(ledger, null, 2);
     document.dispatchEvent(new CustomEvent('hope:metrics', {detail:metrics}));
     const list=$('admin-work-items');
