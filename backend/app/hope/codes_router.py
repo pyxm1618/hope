@@ -51,6 +51,13 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
         return result({"items":codes_ops.inventory(pg,clock,batch_id=batch_id,offset=offset,limit=limit,
                                                   state=state,code=code,batch=batch,vendor_id=vendor_id)})
 
+    @app.get("/api/hope/admin/codes/metrics")
+    def metrics(admin=Depends(admin_dep)):
+        from .code_inventory_facts import inventory_totals
+
+        with pg.transaction("api") as conn:
+            return result(inventory_totals(conn, clock.now_utc()))
+
     @app.post("/api/hope/admin/codes")
     def batching(req: Batch, admin=Depends(admin_dep)):
         return result(codes_ops.make_batch(pg,clock,actor=str(admin["sub"]),**req.model_dump()))

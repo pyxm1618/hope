@@ -275,3 +275,39 @@ def test_historical_code_drilldowns_match_totals_after_pause_revoke_and_replacem
         check("disabled","DISABLED",{b})
         assert list_codes("BOUND")=={d} and list_codes("DELIVERED")=={c} and list_codes("CREATED")=={e}
         assert list_codes("EVER_DELIVERED", batch_id=batch["batch_id"], code=b)=={b}
+
+
+def test_tradeable_legacy_code_is_not_recorded_as_delivered_but_unissued_batch_code_cannot_sell(fixture):
+    from app.hope.codes_ops import make_batch
+
+    pg, gw, cfg, clock, buyer, _ = fixture
+    _seed_vendor(pg, gw, cfg, clock)
+    old = "RV001_ABCDEFGHJK"
+    batch = make_batch(pg, clock, request_id="new-not-delivered", name="New fixture", location="fixture",
+                       prefix="NEW", count=1, actor="operator")
+    new = batch["items"][0]["code"]
+    with pg.transaction() as c:
+        original = c.execute("SELECT distributor_id,distributor_openid,bound_at,delivered_at FROM promo_codes WHERE code=%s", (old,)).fetchone()
+        assert original["bound_at"] and original["delivered_at"] is None
+        # Exercise the historic malformed import shape: a batch row may look
+        # bound in storage but cannot issue a real promotion before delivery.
+        now=clock.now_utc()
+        another = c.execute("""INSERT INTO distributors(openid,display_name,identity_verified,receiver_added,created_at,updated_at)
+            VALUES ('fixture-import-seller','另一个已核验摊主',TRUE,TRUE,%s,%s) RETURNING id,openid""", (now,now)).fetchone()
+        c.execute("""UPDATE promo_codes SET status='BOUND',distributor_id=%s,distributor_openid=%s,bound_at=%s
+            WHERE code=%s""", (another["id"],another["openid"],now,new))
+        valid, *_ = issue_promo_entitlement_for_scan(c, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+                                                    promo_code=old, now=clock.now_utc())
+        ineligible, *_ = issue_promo_entitlement_for_scan(c,buyer_user_id=buyer["id"],buyer_openid=buyer["openid"],
+                                                         promo_code=new, now=clock.now_utc())
+        assert valid and not ineligible
+    app=create_hope_app(cfg,clock=clock,pay_gateway=gw,run_migrations=False)
+    with TestClient(app,base_url=cfg.public_base_url) as client:
+        headers=_admin(client,cfg)
+        totals=client.get("/api/hope/admin/codes/metrics",headers=headers).json()
+        overview=client.get("/api/hope/admin/metrics",headers=headers).json()["funnel"]["promo_codes"]
+        assert totals==overview and totals["generated"]==2 and totals["available"]==1 and totals["delivered"]==0
+        def codes(state):
+            return client.get("/api/hope/admin/codes",headers=headers,params={"state":state}).json()["items"]
+        assert [(item["code"],item["available"],item["delivered_at"]) for item in codes("AVAILABLE")]==[(old,True,None)]
+        assert not codes("EVER_DELIVERED")

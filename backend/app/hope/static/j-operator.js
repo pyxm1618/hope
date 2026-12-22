@@ -13,7 +13,7 @@
   const nav = [...document.querySelectorAll('#operations aside nav a')];
   const reportTypes = {codes:'codes',shops:'vendors',payments:'orders',ledger:'funds'};
   const loaded = new Set(), scalars = new Map();
-  let session = 0, summaryGeneration=0, drill = null, metrics = null, reportQueue=Promise.resolve();
+  let session = 0, summaryGeneration=0, drill = null, codeMetrics = null, reportQueue=Promise.resolve();
   // Each snapshot creation competes for an insertion slot on the server.
   // Serialize creation/exports from this workbench, including rapid tab changes.
   function reportRequest(path) {
@@ -109,16 +109,19 @@
     filterText(key,whenText,conditions.length?'已筛选 '+conditions.length+' 项（含范围条件以外）':'');
   }
   function renderCodes() {
-    const c=metrics?.funnel?.promo_codes;
+    const c=codeMetrics;
     if(!c) return;
     const values=[['累计生成',c.generated,'已生成，不等于发出',null],
       ['已发出',c.delivered,'曾登记实际交付（含已暂停、作废）','EVER_DELIVERED'],
       ['已绑定',c.ever_bound,'曾核实绑定（含已暂停、作废）','EVER_BOUND'],
       ['可推广',c.available,'当前可推广','AVAILABLE'],['已暂停',c.paused,'当前待复核','PAUSED'],
       ['已作废',c.disabled,'永久作废，不可恢复','DISABLED']];
+    const figures=$('ops-codes-figures');
+    const currentFocus=[...figures.querySelectorAll('a')].indexOf(document.activeElement);
     stats('codes',values.map(([label,v,desc])=>[label,v==null?'—':v+' 张',desc,'codes']));
-    $('ops-codes-figures').querySelectorAll('a').forEach((anchor,i)=>anchor.onclick=e=>{
-      e.preventDefault();openReport('codes',{state:values[i][3]});
+    figures.querySelectorAll('a').forEach((anchor,i)=>{
+      anchor.onclick=e=>{e.preventDefault();openReport('codes',{state:values[i][3]});};
+      if(i===currentFocus)anchor.focus({preventScroll:true});
     });
     $('ops-code-meter').replaceChildren(...values.map(([label,n],i)=>meter(label,n,c.generated,'',i===3?'safe':'')),
       node('p','创建和重复印刷不增加实际交付数。','op-hint'));
@@ -337,7 +340,7 @@
     ++session;
     for(const key of Object.keys(reportTypes)){window.HopeReports.dispose($('ops-report-'+key));$('ops-toolbar-'+key).replaceChildren();}
     for(const id of ['codes-report-export','ops-payments-export','ops-ledger-export']) $(id).replaceChildren();
-    loaded.clear();scalars.clear();drill=null;metrics=null;
+    loaded.clear();scalars.clear();drill=null;codeMetrics=null;
     for(const id of ['ops-summary-query','work-filter','codes-create']) $(id).reset();
     document.querySelectorAll('#operations .op-filter-fold[open]').forEach(fold=>{fold.open=false;});
     for(const id of ['summary-figures','code-meter','commission','summary-shops','codes-figures','shops-figures',
@@ -368,7 +371,7 @@
     const scope=[f.vendor_id?'摊主 '+f.vendor_id:'',e.detail.reasonLabel].filter(Boolean).join(' · ');
     filterText('cases',dates,scope);
   });
-  document.addEventListener('hope:metrics',e=>{metrics=e.detail;renderCodes();});
+  document.addEventListener('hope:code-inventory-metrics',e=>{codeMetrics=e.detail;renderCodes();});
   $('admin-refresh').addEventListener('click',()=>{
     if(!window.HopeAdmin.isSignedIn())return;
     ++session;scalars.clear();

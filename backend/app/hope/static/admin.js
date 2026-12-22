@@ -49,7 +49,7 @@
     return btn;
   }
   let ledgerOffset = 0, ledgerNext = null, refreshGeneration = 0;
-  async function refresh(closeWorkFilter=false) {
+  async function refresh(closeWorkFilter=false, refreshCodes=false) {
     const myEpoch = epoch;
     const generation = ++refreshGeneration;
     const day = $('ledger-day').value;
@@ -57,8 +57,11 @@
     for(const [key,id] of [['start','work-start'],['end','work-end'],['vendor_id','work-vendor'],['reason','work-reason']]) {
       const value=$(id)?.value; if(value) filter.set(key,value);
     }
+    const metricsRequest=api('/api/hope/admin/metrics');
+    if(refreshCodes)document.dispatchEvent(new CustomEvent('hope:code-inventory-refresh',
+      {detail:{getTotals:()=>metricsRequest.then(data=>data.funnel.promo_codes)}}));
     const [queue, ledger, metrics] = await Promise.all([
-      api('/api/hope/admin/financial-review-queue'+(filter.size?'?'+filter:'')), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')), api('/api/hope/admin/metrics'),
+      api('/api/hope/admin/financial-review-queue'+(filter.size?'?'+filter:'')), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')), metricsRequest,
     ]);
     if (myEpoch !== epoch || !csrf || generation !== refreshGeneration) return;
     $('ledger-day').value=ledger.day;
@@ -227,7 +230,7 @@
       message('查询结果：' + out.outcome); await refresh();
     } catch (err) { message(err.message); }
   };
-  $('admin-refresh').onclick = () => refresh().catch(err => message(err.message));
+  $('admin-refresh').onclick = () => refresh(false,true).catch(err => message(err.message));
   let flowNext = null, flowGeneration = 0;
   async function loadCashFlow(offset = 0) {
     const myEpoch = epoch, generation = ++flowGeneration;

@@ -385,21 +385,12 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
 
 def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
-    from .code_inventory_facts import INVENTORY_FACTS
+    from .code_inventory_facts import inventory_totals
     from .reporting import ORDER_CONFIRMED_CASH, ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
 
     asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
-        codes = conn.execute("""WITH inventory AS (SELECT p.status, """ + INVENTORY_FACTS + """
-              FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id)
-            SELECT count(*) AS generated,
-                   count(*) FILTER (WHERE ever_delivered) AS delivered,
-                   count(*) FILTER (WHERE ever_bound) AS ever_bound,
-                   count(*) FILTER (WHERE paused) AS paused,
-                   count(*) FILTER (WHERE available) AS available,
-                   count(*) FILTER (WHERE status='BOUND') AS active_bound,
-                   count(*) FILTER (WHERE status='UNBOUND') AS unbound,
-                   count(*) FILTER (WHERE disabled) AS disabled FROM inventory""", {"now": asof}).fetchone()
+        codes = inventory_totals(conn, asof)
         converted = conn.execute(f"""SELECT count(*) AS n FROM promo_entitlements e
             JOIN orders o ON o.id=e.consumed_order_id
             WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]

@@ -4,7 +4,11 @@
   const api = (...args) => window.HopeAdmin.api(...args);
   const status = msg => { get('codes-status').textContent = msg; };
   const clear = () => { get('codes-private').value = ''; get('codes-secret').hidden = true; };
-  let inventoryFilters={},offset=0, epoch=0, requestId=null, count=0, selected=null;
+  let inventoryFilters={},offset=0, epoch=0, sessionEpoch=0, requestId=null, count=0, selected=null;
+  function markStale(value){
+    get('codes-list').dataset.stale=String(value);
+    get('codes-bind-actions').inert=value;
+  }
   function button(title, callback) {
     const b = document.createElement('button');
     b.type='button'; b.textContent=title;
@@ -33,13 +37,32 @@
   }
   const localStamp=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
     day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replace(' ','T');
-  async function load() {
+  const scopes={EVER_DELIVERED:'曾实际交付',EVER_BOUND:'曾核实绑定',AVAILABLE:'当前可推广',
+    PAUSED:'当前已暂停',DISABLED:'永久作废',DELIVERED:'当前仅已交付',BOUND:'当前已绑定',CREATED:'当前未交付'};
+  async function load(savedMessage='', suppliedTotals=null) {
     const e=++epoch;
+    get('codes-bind-actions').inert=true;
+    const active=()=>e===epoch && window.HopeAdmin.isSignedIn();
+    const selectedScope=inventoryFilters;
     const query=new URLSearchParams({limit:30,offset});
-    for(const key of ['batch','batch_id','code','vendor_id','state'])if(inventoryFilters[key])query.set(key,inventoryFilters[key]);
-    const {items}=await api('/api/hope/admin/codes?'+query);
-    if(e!==epoch || !window.HopeAdmin.isSignedIn()) return;
+    for(const key of ['batch','batch_id','code','vendor_id','state'])if(selectedScope[key])query.set(key,selectedScope[key]);
+    let data, totals;
+    try {
+      [data,totals]=await Promise.all([api('/api/hope/admin/codes?'+query),suppliedTotals||api('/api/hope/admin/codes/metrics')]);
+    } catch {
+      if(active()){
+        markStale(true);
+        status((savedMessage ? savedMessage+'。' : '')+'名单和统计未更新，暂保留旧数据。请点本面板「刷新」。');
+      }
+      return;
+    }
+    if(!active())return;
+    const {items}=data;
     count=items.length;
+    markStale(false);
+    get('codes-scope').textContent=scopes[selectedScope.state]||'全部推广码';
+    status(savedMessage);
+    document.dispatchEvent(new CustomEvent('hope:code-inventory-metrics',{detail:totals}));
     const table=document.createElement('table'), head=document.createElement('thead'), header=document.createElement('tr'), body=document.createElement('tbody');
     for(const label of ['编号','交付对象','位置与备注','绑定','状态','操作']){
       const h=document.createElement('th');h.scope='col';h.textContent=label;header.append(h);
@@ -47,7 +70,8 @@
     head.append(header);table.append(head,body);
     // The selected code's current version alone feeds the mutation controls.
     // Selecting a different row clears any private invite text from the page.
-    if(!items.some(r=>r.code===selected)){selected=items[0]?.code??null;clear();}
+    if(selected===null)selected=items[0]?.code??null;
+    const selectionVisible=items.some(r=>r.code===selected);
     let showSelected=()=>{};
     const rowSelectors=[];
     body.replaceChildren(...items.map(r=>{
@@ -60,17 +84,22 @@
       }
       const state=document.createElement('td'), badge=document.createElement('span');
       badge.className='obadge '+(r.available?'':r.delivered_at?'pending':'paused');
-      badge.textContent=r.available?'可推广':r.status==='DISABLED'?'已作废':r.paused_at?'已暂停':r.delivered_at?'已交付':'未交付';
+      badge.textContent=r.available?'可推广':r.status==='DISABLED'?'已作废':r.paused_at?'已暂停':
+        r.status==='BOUND'?'当前不可推广':r.delivered_at?'已交付':'未交付';
       if(r.delivered_at)state.title='实际交付 '+display(r.delivered_at);
       state.append(badge);tr.append(state,row);
       const path='/api/hope/admin/codes/'+encodeURIComponent(r.code);
       const change=async (action,data={})=>{
-        clear(); const owner=epoch;
+        const owner=sessionEpoch;
         const out=await api(path+'/'+action,'POST',{...data,version:r.version});
-        if(owner!==epoch || r.code!==selected || !window.HopeAdmin.isSignedIn()) return;
-        if(out.private_activation_url){get('codes-private').value=out.private_activation_url;get('codes-secret').hidden=false;}
-        status(out.state ? '核对结果：'+out.state : '已记录操作');
-        await load();
+        if(owner!==sessionEpoch || !window.HopeAdmin.isSignedIn())return;
+        if(r.code===selected){
+          if(out.private_activation_url){
+            get('codes-private').value=out.private_activation_url;
+            get('codes-secret').hidden=false;
+          }else if(['deliver','pause','revoke'].includes(action) || out.state==='BOUND')clear();
+        }
+        await load(out.state ? '已保存，核对结果：'+out.state : '已记录操作');
       };
       if(r.batch_id){
         const print=document.createElement('a');
@@ -135,10 +164,11 @@
       return tr;
     }));
     get('codes-list').replaceChildren(table);
-    if(count)showSelected();
+    if(selectionVisible)showSelected();
     else {
-      status('当前页没有推广码。');
-      get('codes-selected').textContent='请先选中一张码。';
+      if(!count && !savedMessage)status('当前页没有推广码。');
+      get('codes-selected').textContent=selected ?
+        '原选择 '+selected+' 不在当前筛选结果中。' : '请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }
     get('codes-prev').disabled=offset===0;get('codes-next').disabled=count!==30;
@@ -146,29 +176,33 @@
   const refresh=()=>load().catch(e=>status(e.message));
   document.addEventListener('hope:code-scope',e=>{
     inventoryFilters=e.detail||{};offset=0;selected=null;
-    const scopes={EVER_DELIVERED:'曾实际交付',EVER_BOUND:'曾核实绑定',AVAILABLE:'当前可推广',
-      PAUSED:'当前已暂停',DISABLED:'永久作废',DELIVERED:'当前仅已交付',BOUND:'当前已绑定',CREATED:'当前未交付'};
-    get('codes-scope').textContent=scopes[inventoryFilters.state]||'全部推广码';
     clear();refresh();
+  });
+  document.addEventListener('hope:code-inventory-refresh',e=>{
+    load('',e.detail.getTotals()).catch(error=>status(error.message));
   });
   get('codes-hide-secret').onclick=clear;
   get('codes-refresh').onclick=refresh;
-  get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);refresh();};
-  get('codes-next').onclick=()=>{if(count===30){offset+=30;refresh();}};
+  get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);selected=null;clear();refresh();};
+  get('codes-next').onclick=()=>{if(count===30){offset+=30;selected=null;clear();refresh();}};
   get('codes-create').onsubmit=async e=>{
-    e.preventDefault();const data=Object.fromEntries(new FormData(e.currentTarget));
+    e.preventDefault();const form=e.currentTarget,data=Object.fromEntries(new FormData(form));
     const submit=e.submitter;if(submit)submit.disabled=true;
     try {
       if(!requestId)requestId=crypto.randomUUID();
+      const owner=sessionEpoch;
       await api('/api/hope/admin/codes','POST',{...data,count:Number(data.count),request_id:requestId});
-      requestId=null;offset=0;await load();
+      if(owner!==sessionEpoch || !window.HopeAdmin.isSignedIn())return;
+      requestId=null;form.reset();
+      await load('已批量生成推广码');
     } catch(ex){status(ex.message);}
     finally {if(submit)submit.disabled=false;}
   };
   document.addEventListener('hope:admin-session', e=>{
+    sessionEpoch++;
     if(e.detail.signedIn)refresh();
     else {
-      epoch++; offset=0; selected=null; count=0; requestId=null; clear();get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
+      epoch++; offset=0; selected=null; count=0; requestId=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
       get('codes-selected').textContent='请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }
