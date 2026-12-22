@@ -333,6 +333,14 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
                 conn.execute("UPDATE refunds SET status='PROCESSING',external_dispatched=TRUE WHERE out_refund_no=%s", (dec1["refund"]["out_refund_no"],))
             assert dec1["refund"]["out_refund_no"] not in pay_gw._mock_refund_records
         r1_step1 = execute_refund_job(pg, pay_gw, clock, rj1[0])
+        if interrupted_before_first_request:
+            # A missing provider record is not original non-acceptance evidence.
+            assert r1_step1["outcome"] == "RETRY"
+            assert dec1["refund"]["out_refund_no"] not in pay_gw._mock_refund_records
+            with pg.transaction() as conn:
+                assert conn.execute("SELECT status FROM refunds WHERE out_refund_no=%s",
+                    (dec1["refund"]["out_refund_no"],)).fetchone()["status"] == "UNKNOWN_PENDING_QUERY"
+            return
         assert r1_step1["outcome"] == "PROCESSING"
 
         # Refund job step 2: query_refund returns SUCCESS -> order marked REFUNDED

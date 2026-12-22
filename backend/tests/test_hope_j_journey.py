@@ -39,6 +39,25 @@ def test_j_journey_local(width):
         run_case("hope_j_journey.cjs", HOPE_J_WIDTH=str(width), HOPE_J_PHASE="open")
 
 
+def test_j_retry_returns_to_real_conversation():
+    from app.hope.ai_guide import MockAIGuideProvider, AIProviderError
+    with local_browser_server() as (clock, run):
+        clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
+        _fixture(run.app,clock)
+        provider=MockAIGuideProvider()
+        original=provider.next_step
+        calls=[]
+        def first_outage(**kw):
+            calls.append(1)
+            if len(calls)<=2:
+                raise AIProviderError("MODEL_TIMEOUT","隔离模拟",retryable=True)
+            return original(**kw)
+        provider.next_step=first_outage
+        run.app.state.hope_ai.provider=provider
+        run("hope_j_journey.cjs", HOPE_J_PHASE="original-retry")
+        assert len(calls)==3
+
+
 def test_j_journey_paused():
     with local_browser_server() as (clock, run_case):
         clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))

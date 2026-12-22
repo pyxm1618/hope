@@ -150,7 +150,7 @@
     track.append(fill);
     const checks=node('div',undefined,'op-line');
     checks.append(node('span','未核实事项'),link('cases','查看待处理'));
-    $('ops-commission').replaceChildren(split,track,line('处理中',money(s.processing_fen)),checks,
+    $('ops-commission').replaceChildren(split,track,line('处理中',money(s.processing_fen)),line('退款后平台承担的佣金成本',money(s.absorbed_fen)),checks,
       node('p','到账以指定收款人接收成功为准。参考余额未扣其他成本。','op-hint'));
     const scope=Object.fromEntries(Object.entries(data.filters||{}).filter(([k,v])=>v&&
       ['start','end','from_time','to_time','vendor_id','batch','batch_id','code'].includes(k)));

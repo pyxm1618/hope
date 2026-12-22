@@ -4,7 +4,7 @@ const get = id => document.getElementById(id);
 const path = "/api/hope/admin/bills";
 let csrf = "";
 let preview = null;
-let after = 0;
+let after = 0, billEpoch = 0;
 let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false;
 const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
@@ -51,10 +51,11 @@ const bjStamp=value=>{
 };
 
 async function render(cursor = 0) {
+  const generation=++billEpoch;
   const query = period();
   query.set("after", cursor);
   const data = await api(path + "?" + query);
-  if (query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
+  if (generation!==billEpoch || query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
   get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${bjStamp(data.bill.checked_at)} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
   if (data.official_fetch) {
     const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
@@ -68,7 +69,7 @@ async function render(cursor = 0) {
     const li = document.createElement("li");
     const title = document.createElement("p");
     const ev = row.evidence;
-    title.textContent = `#${row.id} ${types[row.event_kind]} / ${reasons[row.reason]} · ${row.present ? dispositions[row.status]+(row.status==="RESOLVED"?"（差异仍存在）":"") : "已无此差异"}` +
+    title.textContent = `#${row.id} ${types[row.event_kind]||'其他账单事项'} / ${reasons[row.reason]||'差异原因待核对'} · ${row.present ? dispositions[row.status]+(row.status==="RESOLVED"?"（差异仍存在）":"") : "已无此差异"}` +
       (ev.order_ref ? ` · 原单 ${ev.order_ref}` : "") + ` · 事件 ${row.event_key} · 检查 ${row.occurrences} 次` +
       (ev.bill_amount_fen !== undefined ? ` · 账单 ${ev.bill_amount_fen} 分` : "") +
       (ev.local_verified_fen != null ? ` · 本地已核 ${ev.local_verified_fen} 分` : "");
@@ -112,10 +113,15 @@ async function localAlerts(cursor = 0) {
   const labels = {ORDER_CLOSE_REVIEW:"原单关单待核",PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
     SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
     DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
+  const stateNames={OPEN_COMPLAINT:'有申诉待核实',UNFROZEN:'已解冻',UNFREEZING:'解冻待确认',UNPAID:'待付款',PAID:'已付款',REFUNDED:'已退款',ANOMALY_REVIEW:'付款待核',
+    MANUAL_REVIEW:'待人工核实',PROCESSING:'处理中',PAUSED:'已暂停',PENDING:'待处理',CLOSED:'已关闭',
+    FAILED:'待复核',FAILED_FINAL:'已停止重试',UNKNOWN_PENDING_QUERY:'渠道结果待确认',ABNORMAL:'渠道异常',
+    SHORT_REFUND_REVIEW:'退款金额待核实',SUBMITTED:'已提交',UNDER_REVIEW:'核实中',REOPENED:'重新跟进',
+    UNFREEZE_QUERY_ONLY:'待查原解冻单',UNFREEZE_CLOSED_NEEDS_REVIEW:'原解冻已关闭待核'};
   for (const item of data.alerts) {
     const row = document.createElement("li");
     row.textContent = (labels[item.signal] || "待核") + " · 原单 " + item.order_ref +
-      " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + item.local_state +
+      " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + String(item.local_state||"").split(",").map(v=>stateNames[v]||"待核对").join("、") +
       " · 首见 " + bjStamp(item.first_seen_at) + " · 最近观察 " + bjStamp(item.last_seen_at) + " · 检出 " + item.occurrences + " 次" +
       (item.assigned_to ? " · 负责人 " + item.assigned_to : "") + (item.next_step ? " · 下一步 " + item.next_step : "");
     if(item.present){
@@ -156,6 +162,7 @@ function guarded(button, action) {
 }
 
 function reset() {
+  billEpoch++;
   setPreview(null);
   get("differences").replaceChildren();
   get("bill-state").textContent = "";
@@ -163,7 +170,7 @@ function reset() {
 }
 function clearSession(label) {
   csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;
-  get("desk").hidden=true;
+  get("desk").hidden=true;get("bill-mock").hidden=true;
   get("access-retry").hidden=true;
   reset();
   get("file").value="";
@@ -215,6 +222,7 @@ async function bootstrap(){
   try {
     const session = await api("/api/hope/admin/session");
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw Error("登录失效");
+    get("bill-mock").hidden=session.mock!==true;
     csrf = session.csrf_token;
     get("day").value = new Date(Date.now() + 8 * 3600 * 1000 - 24 * 3600 * 1000).toISOString().slice(0, 10);
     get("access").textContent = "运营会话已登录";

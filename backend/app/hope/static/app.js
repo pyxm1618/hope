@@ -8,6 +8,12 @@
   let session = null, stopped=false, viewEpoch=0, routeKey='', giftReturn=null;
   const stale=()=>Object.assign(new Error(''),{name:'StalePage'});
   const field=(label,extra={})=>({label,...extra});
+  const pendingWrites=new Set();
+  async function withPending(key,label,fn){
+    if(pendingWrites.has(key))return;
+    pendingWrites.add(key);const pageAtStart=viewEpoch;mobile.wait(label);
+    try{return await fn();}finally{pendingWrites.delete(key);if(viewEpoch===pageAtStart)mobile.wait('');}
+  }
   const decide=async(title,note,action='确认')=>(await mobile.form(title,[],action,note))!==null;
   const monotonic=()=>globalThis.performance?.now?.() ?? NaN;
   const cashierDeadlines=new WeakMap();
@@ -144,14 +150,14 @@
   function clearPrivateStudioDom() {
     window.HopeJJourney?.clear('studio');
     jStudio=null;
-    guideStep=0;guideAvailable=true;guideBusy=false;starterIndex=0;legacyFeedback=false;
+    guideStep=0;guideAvailable=true;guideBusy=false;starterIndex=0;legacyFeedback=false;legacyPersistedInput='';
     $('ai-status').hidden=true;$('ai-status').textContent='';
     $('ai-phrases').hidden=true;$('ai-phrases').open=false;$('ai-phrase-list').replaceChildren();
     $('btn-ai-revise').hidden=true;$('btn-ai-restart').hidden=true;
     $('ai-opening').hidden=false;$('ai-starter').textContent=guideStarters[0];
     studioEpoch += 1;
     studioReady = false;
-    seenVersion=null;seenText='';seenTargets=[];seenDate=null;aiIntent=null;toneIntent=null;
+    seenVersion=null;seenText='';seenTargets=[];seenDate=null;aiIntent=null;toneIntent=null;legacyRetry=null;
     $('draft-text').value = '';
     $('ai-input').value = '';
     $('draft-text').disabled = true;
@@ -200,7 +206,7 @@
     }
     if (!resp.ok) {
       const err = new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请核对后重试');
-      err.status = resp.status;err.reason=resp.headers.get('X-Hope-Error')||'';
+      err.status = resp.status;err.retryAfter=Number(resp.headers.get('Retry-After'))||0;err.reason=resp.headers.get('X-Hope-Error')||'';
       if(!signal && feedback==='page' && [409,410,429,502,503].includes(err.status))mobile.failure(err);
       throw err;
     }
@@ -368,6 +374,7 @@
   }
   async function loadCheckout() {
     showView('checkout');
+    $('j-refresh-notice').hidden=true; $('j-refresh-notice').textContent='';
     quote=null; $('checkout-controls').disabled=true; $('btn-pay').disabled=true; $('checkout-total').textContent='待报价';
     if(window.HopeJAssets)await activateScreen('checkout');
     const j=window.HopeJCheckout; j?.reset();
@@ -385,6 +392,10 @@
       banner.hidden = true;
     }
 
+    if (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status)){
+      const buy=document.createElement('a');buy.href='/h5/buy';buy.textContent='改为直接购买（不归属摊主）';
+      banner.append(' ',buy);banner.hidden=false;
+    }
     const tl = $('tier-list');
     const updateTotal=()=>{const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats);
       $('checkout-total').textContent=tier?fenToYuan(tier.amount_fen):'待报价';};
@@ -593,9 +604,19 @@
         // upstream prepay). No error code alone may discard the key.
         saveCheckoutDraft(draft);
         if (["CHECKOUT_QUOTE_CHANGED","CHECKOUT_TERMS_CHANGED"].includes(postErr.reason)) {
-          $('agree-terms').checked = false;
+          // A recovered intent may already have a real order. Discard only
+          // after the read-only original-intent lookup confirms no order.
+          const original=await api('/api/hope/checkout/intents/'+encodeURIComponent(draft.intent));
+          if(original.order){draft.orderNo=original.order.out_trade_no;saveCheckoutDraft(draft);throw postErr;}
+          saveCheckoutDraft(null);
+          $('agree-terms').checked=false;
           await loadCheckout();
-          if(quote)$('unlock-date').value = quote.unlock_date_default;
+          const message='价格或条款已更新，本次未下单。请重新核对并确认。';
+          if(window.HopeJCheckout){
+            const notice=$('j-refresh-notice');notice.textContent=message;notice.hidden=false;
+          }else checkoutMessage(message);
+
+          return;
         }
         throw postErr;
       }
@@ -624,6 +645,7 @@
       checkoutBusy = false;
       $('checkout-controls').disabled=stopped||parked||!quote;
       $('btn-pay').disabled = stopped||parked||!quote || (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status));
+      if(window.HopeJCheckout)$('j-confirm').disabled=$('btn-pay').disabled;
     }
   };
 
@@ -634,17 +656,6 @@
     if(checked.pay_status==='PAID'){
       notice.textContent=(session.mock?'模拟':'')+'支付成功！填写截止：'+bjTime(checked.write_deadline_at)+' · 开封日：'+checked.unlock_date;
       if(recovered)notice.textContent='找到刚才已付款的原单，无须再次付款。'+notice.textContent;
-      if(quote)action('另买一份（新订单）',async()=>{
-        const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats),date=$('unlock-date').value;
-        if(!tier||!date)return;
-        const owner=sessionOwner(session),sourceQuote=quote;
-        if(!await decide('确认是另一笔新购','原单 '+checked.out_trade_no+' 已付款。只想继续写或送人请取消。另购为 '+tier.seat_count+' 人，整单 '+fenToYuan(tier.amount_fen)+'，开封日 '+date+'。','我要另买一份'))return;
-        if(quote!==sourceQuote||owner!==sessionOwner(session)||selectedSeats!==tier.seat_count||date!==$('unlock-date').value)return;
-        newPurchaseApproval={order:checked.out_trade_no,seats:tier.seat_count,date,quote,owner};
-        window.HopeJCheckout?.subpage('order');
-        window.HopeJCheckout?.orderNotice('已选择另买一份。请再次勾选规则并点击支付，才会创建新订单。');
-        $('agree-terms').checked=false;$('agree-terms').focus();
-      });
       const openPaid=async(send)=>{
         const orders=await api('/api/hope/orders/mine');
         const exp=orders.items.find(o=>o.out_trade_no===checked.out_trade_no)?.experience_id;
@@ -656,6 +667,17 @@
         return loadHome();
       };
       action('开始写我的愿望',()=>openPaid(false));action('送给朋友',()=>openPaid(true));
+      if(quote)action('另买一份（新订单）',async()=>{
+        const tier=quote?.tiers.find(t=>t.seat_count===selectedSeats),date=$('unlock-date').value;
+        if(!tier||!date)return;
+        const owner=sessionOwner(session),sourceQuote=quote;
+        if(!await decide('确认是另一笔新购','原单 '+checked.out_trade_no+' 已付款。只想继续写或送人请取消。另购为 '+tier.seat_count+' 人，整单 '+fenToYuan(tier.amount_fen)+'，开封日 '+date+'。','我要另买一份'))return;
+        if(quote!==sourceQuote||owner!==sessionOwner(session)||selectedSeats!==tier.seat_count||date!==$('unlock-date').value)return;
+        newPurchaseApproval={order:checked.out_trade_no,seats:tier.seat_count,date,quote,owner};
+        window.HopeJCheckout?.subpage('order');
+        window.HopeJCheckout?.orderNotice('已选择另买一份。请再次勾选规则并点击支付，才会创建新订单。');
+        $('agree-terms').checked=false;$('agree-terms').focus();
+      });
     }else if(checked.pay_status==='CLOSED'){
       notice.textContent='原订单已关闭。确认要另购后，请重新勾选。';
     }else if(['REFUNDED','ANOMALY_REVIEW'].includes(checked.pay_status)){
@@ -716,9 +738,11 @@
       '确认寄出','寄出后不能修改。即使已经封好自己的愿望，填写期内也能单独寄出这张便笺。',friends.noteSpec(comp.display_name,item,openOwn));
     if(!values||!valid())return;const [body,sender]=values;
     try {
-      await api(`/api/hope/experiences/${item.experience_id}/notes`, 'POST', {
-        recipient_user_id: comp.user_id, sender_display_name: sender, body,
-      });
+      const result=await withPending('note:'+item.experience_id+':'+comp.user_id,'正在确认寄送…',()=>
+        api(`/api/hope/experiences/${item.experience_id}/notes`, 'POST', {
+          recipient_user_id: comp.user_id, sender_display_name: sender, body,
+        }));
+      if(!result)return;
       toast(`写给 ${comp.display_name} 的密封便笺已确认寄出！`);
     } catch (e) { toast(e.message); }
   }
@@ -758,7 +782,7 @@
       const [sent]=await friends.form('回应'+name,
         [field('现在就能看到的回应',{long:true,required:true,max:500,value:draft})],
         '把回应交给'+name,
-        name+'可以先封存，不用等你。'+(alternate?'想明年才让对方看到的话，可以另寄便笺。':'这句回应只给对方看。'),
+        (item.additional_history?'当前显示前 '+item.response_limit+' 条回应，其余历史不会删除。':'')+name+'可以先封存，不用等你。'+(alternate?'想明年才让对方看到的话，可以另寄便笺。':'这句回应只给对方看。'),
         friends.responseSpec(item,alternate),async([body])=>{
           if(!valid())throw Error('当前愿望已切换，请返回重新选择。');
           await api('/api/hope/shared/'+item.shared_sentence_id+'/respond','POST',{body});
@@ -779,7 +803,7 @@
       new URL('/h5',location.origin).href);
     if(current&&panel==='arrival'&&current.is_unlocked&&current.has_unlockable_content){
       list.replaceChildren(j.arrival(current,{open:()=>loadUnlock(expId,current.sealed_wish_id),
-        share:current.can_save_return_card?()=>share(current,true):null,back:homeBack}));
+        share:current.can_share_reminder_card?()=>share(current,true):null,back:homeBack}));
       window.HopeJMotion?.parcel(list,'arrival');
       return;
     }
@@ -809,7 +833,7 @@
           <strong class="velvet-wish-date">开封日 ${esc(item.unlock_date)}</strong>
           <span class="small velvet-status">${item.is_unlocked ? '已到期 · 免费开封' : `还剩 ${esc(item.remaining_days)} 天`}</span>
         </div>
-        <div class="small muted velvet-wish-meta">我的愿望：${esc(({EDITING:'可继续写',EXPIRED:'未完成，已到截止',SEALED:'已封存',NONE:'仅收礼或便笺'})[item.my_wish_status]||item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(({ACTIVE:'已订阅',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待核对',CANCELLED:'已取消',NOT_SUBSCRIBED:'未订阅',SENT:'已发送',FAILED:'发送失败'})[item.sms_reminder_status]||item.sms_reminder_status)}</div>
+        <div class="small muted velvet-wish-meta">我的愿望：${esc(({EDITING:'可继续写',EXPIRED:'未完成，已到截止',SEALED:'已封存',NONE:'仅收礼或便笺'})[item.my_wish_status]||item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(({ACTIVE:'已订阅',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待核对',CANCELLED:'已取消',NOT_SUBSCRIBED:'未订阅',SENT:'已发送',FAILED:'发送失败',FAILED_FINAL:item.sms_reminder_terminal==='FAILED'?'发送失败，可用原微信打开':'未能确认送达，不会自动重发'})[item.sms_reminder_status]||'状态待确认')}</div>
       `;
       const actions = document.createElement('div');
       actions.className = 'row';
@@ -821,6 +845,8 @@
       if (item.can_save_return_card) {
         addCard('保存我的回访凭证','回访凭证 · '+item.unlock_date,
                 '/api/hope/experiences/'+item.experience_id+'/return-card.png');
+      }
+      if (item.can_share_reminder_card) {
         addCard('分享开封提醒卡','开封提醒 · '+item.unlock_date,'/api/hope/experiences/'+item.experience_id+'/return-card.png?reminder=true');
       }
       if (item.my_seat_id && item.my_wish_status === 'EDITING') {
@@ -885,9 +911,11 @@
             liveBox.replaceChildren(...live.items.map(s => {
               const row = document.createElement('div');
               row.className = 'notice-box';
-              row.innerHTML = `<strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」`;
+              const who=s.author_display_name, seatSuffix=Number.isInteger(s.author_seat)?'（第 '+s.author_seat+' 席）':'';
+              row.innerHTML = `<strong>${esc(who+seatSuffix)}</strong>：「${esc(s.sentence)}」`;
               const btn = document.createElement('button');
-              btn.className = 'btn small j-live-reply'; btn.textContent = `回应 ${s.author_display_name}`;
+              btn.className = 'btn small j-live-reply'; btn.textContent = '回应 '+who;
+              btn.setAttribute('aria-description',who+seatSuffix);
               btn.onclick = liveReply(s,item.experience_id,true);
               row.append(btn);
               return row;
@@ -904,7 +932,7 @@
           b.textContent=item.wish_opened?'回看':'打开';
           if(!item.wish_opened)b.onclick=()=>loadHome('arrival',item.experience_id);
           main=b;
-        }else actions.append(b);
+        }else if(item.has_unlockable_content)actions.append(b);
       }
       // Fix I03 & I05: Keep "取消短信提醒" available for ALL 3 active statuses (ACTIVE / SENDING / UNKNOWN_PENDING_QUERY) regardless of unlock date!
       const cancellableSmsStatuses = ['ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY'];
@@ -941,8 +969,8 @@
       j.node('div','j-archive-menu',
         buyer&&j.secondary('许愿选购',loadCheckout),
         j.link('再次许愿','/h5/renew','secondary'),
-        j.button('分享给朋友来许愿（无佣）',()=>{
-          $('btn-share-acquire').onclick();shareLink.textContent=$('share-acquire-out').textContent;
+        j.button('分享给朋友来许愿（无佣）',async()=>{
+          shareLink.textContent=await $('btn-share-acquire').onclick();
         },'secondary'),shareLink,
         j.button('删除我的私密愿望内容',()=>$('btn-delete-mine').onclick(),'secondary')));
     list.replaceChildren(j.archive(cards,{orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
@@ -960,8 +988,8 @@
       if(window.HopeJMine)return loadHome('reminder',expId);
       const [phone]=await mobile.form('订阅本单开封提醒',[field('本人 11 位手机号',{type:'tel',mode:'tel',autocomplete:'tel-national',pattern:'1[0-9]{10}',max:11,required:true})],'获取验证码','只用于本单的一次提醒，不订阅也能免费开封。')||[];
       if (!phone) return;
-      await api('/api/hope/sms/verify-code', 'POST', { phone, experience_id: expId });
-      const [code]=await mobile.form('验证本人手机号',[field('6 位验证码',{mode:'numeric',autocomplete:'one-time-code',pattern:'[0-9]{6}',max:6,required:true})],'确认订阅',session.mock?'模拟环境，不发送真实短信。':'请使用 5 分钟内收到的验证码。')||[];
+      const delivery=await api('/api/hope/sms/verify-code', 'POST', { phone, experience_id: expId });
+      const [code]=await mobile.form('验证本人手机号',[field('6 位验证码',{mode:'numeric',autocomplete:'one-time-code',pattern:'[0-9]{6}',max:6,required:true})],'确认订阅',session.mock?'模拟环境，不发送真实短信。':delivery.delivery_status==='UNKNOWN'?'短信提交结果尚未确认。若收到，请使用 5 分钟内的验证码；请勿立即重发。':'请使用 5 分钟内收到的验证码。')||[];
       if (!code) return;
       await api(`/api/hope/experiences/${expId}/sms-reminder`, 'POST', { phone, code });
       toast('已订阅开封日短信提醒');
@@ -969,13 +997,24 @@
     } catch (e) { toast(e.message); }
   }
 
-  $('btn-share-acquire').onclick = () => {
+  $('btn-share-acquire').onclick = async () => {
     const url = new URL('/h5/share', location.origin).href;
-    $('share-acquire-out').textContent = '复制无佣金分享链接：' + url;
+    const target=$('share-acquire-out');
+    target.textContent='长按复制无佣金分享链接：'+url;
+    try { await navigator.clipboard.writeText(url); target.textContent='已复制无佣金分享链接：'+url; }
+    catch(_) { /* Visible, selectable text is the fallback in restricted WebViews. */ }
+    return target.textContent;
   };
-  $('btn-renew-wish').onclick = () => { location.href = '/h5/renew'; };
+  const renewWish=()=>location.assign('/h5/renew');
+  $('btn-renew-wish').onclick = renewWish;
   $('btn-delete-mine').onclick = async () => {
-    if (!await decide('删除我的私密愿望','将删除你的愿望正文、草稿与问答记录，不能恢复。不影响他人已收到的独立内容与依法留存的交易记录。','确认删除')) return;
+    const impact=[
+      '这会处理你在所有订单里的私密内容，不限当前这笔，删除后不能恢复。',
+      '你的愿望、草稿和问答将删除。你送的还未绑定的已封礼物、尚未领取的便笺，以及尚未锁定的分享及其回应会撤回，即使你没有自己写过愿望也一样。',
+      '你的未发开封短信提醒将取消；已交给短信渠道的提醒可能仍会送达，无法撤回已发短信。',
+      '他人已收到的独立内容、已绑定的礼物与依法留存的交易记录不会因此删除。',
+    ].join('\n\n');
+    if (!await decide('删除我的私密愿望',impact,'确认删除')) return;
     try {
       clearPrivateStudioDom();
       const res = await api('/api/hope/privacy/delete-mine', 'POST', { impact_acknowledged: true });
@@ -990,9 +1029,23 @@
   // Keep transient editor state in memory; clear it with the existing seat epoch.
   let journey=window.HopeJJourney;
   let jStudio=null;
-  let guideStep=0, guideAvailable=true, guideBusy=false, starterIndex=0, legacyFeedback=false;
+  let guideStep=0, guideAvailable=true, guideBusy=false, starterIndex=0, legacyFeedback=false,legacyPersistedInput='';
   const guideStarters=['明年这个时候，你最希望有什么不一样，或者有什么能一直不变？',
     '过去一年，有没有一个瞬间，你希望以后还能再有一次？','如果能少一件烦心事，你想先放下哪件？'];
+  function studioHasLocalEdits(){
+    if(!studioReady||studioSealed)return false;
+    const view=$('view-studio');
+    const visible=selector=>Array.from(view.querySelectorAll(selector)).find(el=>el.getClientRects().length);
+    const wish=visible('#j-wish')||$('draft-text');
+    if(wish.value.trim()!==seenText)return true;
+    if(!jStudio){const pending=(visible('#ai-input')?.value||'').trim();return Boolean(pending&&pending!==legacyPersistedInput);}
+    const editor=visible('#j-idea, #j-feedback, #j-followup');
+    const choice=visible('input[name="j-answer"]:checked');
+    // Both captures happen on button actions. A tab change must read a live edit
+    // even when the user never pressed Next. A cleared visible input wins.
+    const values=editor?[editor.value]:choice?[jStudio.options[Number(choice.value)]]:[jStudio.input,jStudio.feedback];
+    return values.some(value=>value?.trim() && value.trim()!==(jStudio.persistedInput||'').trim());
+  }
   function renderJStudio(stage=jStudio?.stage) {
     if(!journey||!jStudio||!studioReady||studioSealed||$('view-studio').hidden)return;
     const current=jStudio, epoch=studioEpoch;
@@ -1075,7 +1128,7 @@
       back:async root=>{
         capture(root);
         if(stage==='feedback'){current.feedback=current.input;current.input='';show('ready');return;}
-        if($('draft-text').value.trim()!==seenText || current.input.trim()){
+        if(studioHasLocalEdits()){
           if(!await decide('离开写愿望？','已经保存的草稿和对话仍在。本页未保存的改动不会保留。','离开'))return;
         }
         if(isCurrent())return loadHome();
@@ -1097,7 +1150,7 @@
       },
       retry:canGuide&&current.failure?.retry?()=>{
         $('ai-input').value=current.failure.input;
-        return sendAi(current.failure.finish,current.failure.requestId,current.failure.editorText,current.failure.editorFeedback);
+        return sendAi(current.failure.finish,current.failure.requestId,current.failure.editorText,current.failure.editorFeedback,current.failure);
       }:null,
       reload:current.needsReload?async root=>{
         capture(root);
@@ -1181,7 +1234,7 @@
         velvet?.seal(root);
         window.HopeJMotion?.parcel(root,'seal');
       }
-      api('/api/hope/wishes/mine?experience_id='+expId).then(list=>{
+      const hydrate=()=>api('/api/hope/wishes/mine?experience_id='+expId).then(list=>{
         if(myEpoch!==studioEpoch||!studioSealed||$('view-studio').hidden||root?.dataset.jPage!=='06')return;
         const item=list.items.find(item=>item.experience_id===expId);
         if(!item)return;
@@ -1201,12 +1254,18 @@
           const invite=root.querySelector('[data-j-act="invite"]');
           invite.onclick=()=>loadSentSeats(expId);invite.hidden=false;
         }
-      }).catch(()=>{});
+      }).catch(()=>{
+        if(myEpoch!==studioEpoch || !studioSealed || !root?.isConnected || root.querySelector('[data-ticket-retry]'))return;
+        const retry=document.createElement('button');retry.type='button';retry.className='btn secondary';
+        retry.dataset.ticketRetry='1';retry.textContent='提醒和邀请信息未加载，重新获取';
+        retry.onclick=()=>{retry.remove();hydrate();};root.append(retry);
+      });
+      hydrate();
     }
   }
 
   let seenVersion, seenText, seenTargets, seenDate;
-  let aiIntent=null,toneIntent=null;
+  let aiIntent=null,toneIntent=null,legacyRetry=null;
   async function openStudio(seatId, expId) {
     clearPrivateStudioDom();
     activeSeatId = seatId;
@@ -1234,7 +1293,7 @@
     $('studio-sealed-panel').hidden = true;
     $('studio-draft-panel').hidden = false;
     $('studio-ai-panel').hidden = false;
-    aiIntent=null;toneIntent=null;
+    aiIntent=null;toneIntent=null;legacyRetry=null;
     $('studio-meta').textContent = `开封日：${d.unlock_date} · 填写截止：${bjTime(d.write_deadline_at)}`;
     seenVersion = d.draft_version; seenText = d.current_wish || ''; seenDate = d.unlock_date; seenTargets = d.shared_targets || [];
     guideStep=d.guide_step||0;
@@ -1320,9 +1379,10 @@
     $('incoming-shared-list').replaceChildren(...live.items.map(s => {
       const box = document.createElement('div');
       box.className = 'notice-box';
-      box.innerHTML = `<strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」`;
+      const who=s.author_display_name+(Number.isInteger(s.author_seat)?'（第 '+s.author_seat+' 席）':'');
+      box.innerHTML = `<strong>${esc(who)}</strong>：「${esc(s.sentence)}」`;
       const btn = document.createElement('button');
-      btn.className = 'btn small'; btn.textContent = '当场回应一句';
+      btn.className = 'btn small'; btn.textContent = '当场回应一句';btn.setAttribute('aria-description',who);
       btn.onclick = liveReply(s,expId,eligible.length>0);
       box.append(btn);
       return box;
@@ -1413,11 +1473,19 @@
     }
   }
   $('btn-ai-restart').onclick=restartGuide;
-  async function sendAi(finishNow,retryId=null,retryEditor=null,retryFeedback=null) {
+  async function sendAi(finishNow,retryId=null,retryEditor=null,retryFeedback=null,original=null) {
     if(!studioReady||studioSealed||guideBusy||!guideAvailable)return;
     const text=$('ai-input').value.trim();
     if(!text&&(!finishNow||!guideStep))return toast(finishNow?'先写一点想法，才能试写':'请选择一个回答，或用自己的话写下来');
-    const myEpoch=studioEpoch,mySeat=activeSeatId,requestVersion=seenVersion,requestStep=guideStep;
+    const myEpoch=studioEpoch,mySeat=activeSeatId,displayVersion=seenVersion,displayStep=guideStep;
+    if(!jStudio&&!retryId&&legacyRetry){
+      const r=legacyRetry;
+      if(r.input===text&&r.finish===finishNow&&r.displayStep===displayStep&&r.displayVersion===displayVersion
+          &&r.liveEditor===$('draft-text').value&&r.feedbackMode===legacyFeedback){
+        retryId=r.requestId;retryEditor=r.editorText;retryFeedback=r.editorFeedback;original=r;
+      }else{legacyRetry=null;}
+    }
+    const requestVersion=original?.requestVersion??displayVersion,requestStep=original?.requestStep??displayStep;
     const current=jStudio,wishAtRequest=$('draft-text').value;
     const unsaved=wishAtRequest.trim()!==seenText;
     const editorText=retryEditor??(current&&wishAtRequest.trim()!==current.candidate?.trim()&&(current.stage==='feedback'||current.editorContext)
@@ -1427,7 +1495,7 @@
     if(aiIntent&&aiIntent.key!==fingerprint)return toast('上一轮还没核实，请重试原请求或重新打开草稿。');
     if(seenTargets.length&&!aiIntent&&!await decide('继续 AI 引导','若生成新稿，原分享和回应将失效。','继续'))return;
     const valid=()=>myEpoch===studioEpoch&&mySeat===activeSeatId&&!studioSealed;
-    if(!valid()||guideBusy||requestVersion!==seenVersion||requestStep!==guideStep)return;
+    if(!valid()||guideBusy||displayVersion!==seenVersion||displayStep!==guideStep)return;
     aiIntent=aiIntent||{key:fingerprint,id:retryId||randId('ai_')};
     const requestId=aiIntent.id;
     guideBusy=true;setGuideControls();
@@ -1444,7 +1512,7 @@
         user_input:text,finish_now:finishNow,editor_feedback:editorFeedback,...(editorText?{editor_text:editorText}:{}),
       });
       if(!valid())return;
-      aiIntent=null;
+      aiIntent=null;legacyRetry=null;
       if(res.draft_version<seenVersion||res.guide_step<guideStep)return;
       const inputEl=document.querySelector('#j-idea, #j-feedback, .j-other-answer:not([hidden]) textarea');
       const newerInput=inputEl && inputEl.value.trim()!==text?inputEl.value:'';
@@ -1465,7 +1533,11 @@
       seenText=res.type==='draft'?res.candidate_wish:(res.current_wish??seenText);
       if(!localEdit)$('draft-text').value=seenText;
       rememberPhrase(text);
-      if(current&&text)current.history.push(['你说',text]);
+      if(text&&(res.type==='ask'||res.type==='draft'||res.preserved_input===text))legacyPersistedInput=text;
+      if(current&&text){
+        if(res.type==='ask'||res.type==='draft'||res.preserved_input===text)current.persistedInput=text;
+        current.history.push(['你说',text]);
+      }
       guideStatus('');
       if(res.type==='ask'){
         legacyFeedback=false;
@@ -1492,11 +1564,19 @@
       }else{
         const code=res.error_code,message=res.message||'AI 暂时无法继续，可以自己写。';
         guideStatus(message);
+        if(!current&&res.retryable===true&&guideAvailable){
+          legacyRetry={input:text,finish:finishNow,displayStep:guideStep,displayVersion:seenVersion,liveEditor:$('draft-text').value,
+            feedbackMode:legacyFeedback,requestId,editorText,editorFeedback,
+            requestStep:res.retry_original_request===false?guideStep:requestStep,
+            requestVersion:res.retry_original_request===false?seenVersion:requestVersion};
+        }
         if(current){
           if(code==='AI_DAILY_BUDGET'){guideAvailable=false;}
           const retry=res.retryable===true&&guideAvailable;
           Object.assign(current,{stage:'paused',input:newerInput||text||res.preserved_input||current.input,
-            failure:{message,retry,input:text,finish:finishNow,requestId,editorText,editorFeedback},needsReload:false});
+            failure:{message,retry,input:text,finish:finishNow,requestId,editorText,editorFeedback,
+              requestVersion:res.retry_original_request===false?seenVersion:requestVersion,
+              requestStep:res.retry_original_request===false?guideStep:requestStep},needsReload:false});
         }
         $('ai-phrases').open=true;
       }
@@ -1516,7 +1596,7 @@
         current.input=latest||text||current.input;
         current.stage='paused';
         current.needsReload=e.status===409;
-        current.failure={message:e.message,retry:uncertain,input:text,finish:finishNow,requestId,editorText,editorFeedback};
+        current.failure={message:e.message,retry:uncertain,input:text,finish:finishNow,requestId,editorText,editorFeedback,requestVersion,requestStep};
       }
     }finally{
       if(valid()){guideBusy=false;setGuideControls();renderJStudio();}
@@ -1564,7 +1644,14 @@
       $('draft-text').value = r.candidate_wish;
       if(jStudio){jStudio.candidate=r.candidate_wish;jStudio.unsavedOriginal=false;}
       toast('已完成换语气（每席限一次）');
-    } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
+    } catch (e) {
+      if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) {
+        // Clear only a definite pre-generation refusal. Ambiguous transport
+        // or result errors keep the same number for the next status/retry.
+        if (e?.reason==='TONE_NOT_STARTED' || [400,403,404,422].includes(e?.status)) toneIntent=null;
+        toast(e.message);
+      }
+    }
   }
   $('btn-tone-gentle').onclick = () => switchTone('gentle');
   $('btn-tone-firm').onclick = () => switchTone('firm');
@@ -1578,13 +1665,14 @@
     const changedText=wishText.trim()!==seenText;
     if (!mySeat || !wishText.trim())return toast('请先写下要封存的愿望');
     const targets = wishText.trim() === seenText ? seenTargets : [];
-    if (!await decide('确认并封存',`确认封存：${wishText}\n开封日：${seenDate}\n可看这一句：${targets.map(t=>t.target_name).join('、') || '仅本人'}\n封存后不可修改。${changedText&&jStudio?.candidate?'\n本次手改不会沿用旧题。':''}`,'确认并封存')) return;
+    if (!await decide('确认并封存',`确认封存：${wishText}\n开封日：${seenDate}\n可看这一句：${targets.map(t=>t.target_name).join('、') || '仅本人'}\n封存后不可修改。${changedText&&seenTargets.length?'\n改稿后原分享与已收到的回应将失效，本次不再沿用。':''}${changedText&&jStudio?.candidate?'\n本次手改不会沿用旧题。':''}`,'确认并封存')) return;
     if(myEpoch!==studioEpoch||mySeat!==activeSeatId||studioSealed||guideBusy||seenVersion!==versionAtConfirmation)return;
     try {
-      const res = await api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
+      const res = await withPending('seal:'+mySeat,'正在确认封存…',()=>api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
         confirmed_explicitly: true, final_wish_override: wishText,
         expected_draft_version: seenVersion, expected_target_ids: targets.map(t=>t.target_user_id),
-      });
+      }));
+      if(!res)return;
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
       $('page-feedback').hidden=true;
       $('page-error').textContent='';
@@ -1805,7 +1893,9 @@
         const claim=async (firstNote=false)=>{
           const values=await mobile.form('领取这份已付名额',[field('你的署名（可选）',{value:info.recipient_label,max:40})],'确认领取','不会收款。领取后该席位不能换人。');
           if(!values||epoch!==viewEpoch)return;
-          const reply=await api(path+'/claim','POST',{claimer_display_name:values[0]});
+          const reply=await withPending('claim:'+epoch,'正在确认领取…',()=>
+            api(path+'/claim','POST',{claimer_display_name:values[0]}));
+          if(!reply)return;
           toast('领取成功！');
           if(firstNote){
             // The invitation signature is only a display label. Compose an
@@ -1819,9 +1909,10 @@
           }
           if(epoch===viewEpoch)return openStudio(reply.seat_id,reply.experience_id);
         };
-        const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
+        friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
-        if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
+        // User explicitly used the skip/open control. The parcel preview already
+        // played (or was skipped); do not start a second decorative animation.
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
   }
@@ -1869,6 +1960,17 @@
     }});
   }
 
+  function placeGiftRouteFocus(target,epoch,view) {
+    // The default heading/return link is useful when the route opens. Once
+    // the reader has focused an action, a delayed paint must not steal Enter.
+    requestAnimationFrame(()=>{
+      if(epoch!==viewEpoch||!target.isConnected)return;
+      const active=document.activeElement;
+      const defaultHeading=active?.matches('h2')&&view.contains(active);
+      if(active===document.body||active===$('mobile-route-focus')||defaultHeading)
+        target.focus({preventScroll:true});
+    });
+  }
   async function loadGiftLetter(expId,giftId) {
     // The in-app history entry contains only its opaque page index. Reopening
     // through Back/Forward requests a fresh date- and role-gated receipt.
@@ -1886,9 +1988,7 @@
     page.addEventListener('keydown',event=>{
       if(event.key==='Escape'){event.preventDefault();mobile.back();}
     });
-    requestAnimationFrame(()=>{
-      if(epoch===viewEpoch&&page.isConnected)heading.focus({preventScroll:true});
-    });
+    placeGiftRouteFocus(heading,epoch,$('view-giftletter'));
   }
 
   async function loadUnlock(expId, sealedWishId, opened=null) {
@@ -1975,6 +2075,20 @@
     };
     renderBlock('寄出的便笺', items.sent_notes_status, n=>`<p>${esc(n.status_label)}</p>`);
     if(!journey)renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
+    function reportObject(label,type,id){
+      const btn=document.createElement('button');btn.type='button';btn.className='btn small';btn.textContent=label;
+      let busy=false;btn.onclick=async()=>{
+        if(busy)return;busy=true;btn.disabled=true;
+        try{
+          const [reason]=await mobile.form(label,[field('原因（不要复制私密正文）',{required:true,long:true,max:500})],'提交举报')||[];
+          if(!reason?.trim())return;
+          await api('/api/hope/reports','POST',{target_type:type,target_id:id,reason});
+          btn.textContent='已提交举报';btn.dataset.submitted='1';
+        }catch(e){toast(e.message);}finally{busy=false;btn.disabled=btn.dataset.submitted==='1';}
+      };
+      return btn;
+    }
+    for(const n of items.received_notes||[])out.append(reportObject('举报 '+n.sender_display_name+' 的便笺','SEALED_NOTE',n.note_id));
     let giftFocus=null;
     if(items.gifts?.length){
       const list=document.createElement('div');list.className='subcard';list.innerHTML='<h3>代写愿望礼物</h3>';
@@ -1983,13 +2097,30 @@
         b.textContent='读 '+g.author_display_name+' 的礼物';
         b.onclick=()=>loadGiftLetter(expId,g.gift_id);
         if(restoreFocus===g.gift_id)giftFocus=b;
-        list.append(b);
+        list.append(b);if(g.role==='RECIPIENT')list.append(reportObject('举报这份礼物','GIFTED_WISH',g.gift_id));
       }
       out.append(list);
     }
-    renderBlock('共同约定（分享句与回应）', items.shared_sentences, s =>
-      `<p><strong>${esc(s.author_display_name)}</strong>：「${esc(s.sentence)}」</p>` +
-      (s.responses || []).map(r => `<p class="small muted">回应：${esc(r.body)}</p>`).join(''));
+    if(items.shared_sentences?.length){
+      const section=document.createElement('div');section.className='subcard';out.append(section);
+      const title=document.createElement('h3');title.textContent='共同约定（分享句与回应）';section.append(title);
+      for(const s of items.shared_sentences){
+        const group=document.createElement('div'),line=document.createElement('p');section.append(group);
+        line.textContent=s.author_display_name+'：「'+s.sentence+'」';group.append(line);
+        const add=r=>{const row=document.createElement('p');row.className='small muted';row.textContent='回应：'+r.body;
+          if(s.role==='AUTHOR')row.append(' ',reportObject('举报这条同伴回应','SHARED_RESPONSE',r.response_id));
+          group.append(row);};
+        (s.responses||[]).forEach(add);
+        let cursor=s.next_response_after;
+        if(cursor){const more=document.createElement('button');more.type='button';more.className='btn small';more.textContent='查看更多回应';group.append(more);
+          more.onclick=async()=>{if(more.disabled)return;more.disabled=true;
+            try{const page=await api(`/api/hope/experiences/${expId}/shared/${s.shared_sentence_id}/opened-responses?after=${cursor}`);
+              if(viewAtEntry!==viewEpoch||!group.isConnected)return;
+              more.remove();page.responses.forEach(add);cursor=page.next_response_after;if(cursor)group.append(more);
+            }catch(e){if(viewAtEntry===viewEpoch)toast(e.message);}finally{more.disabled=false;}};
+        }
+      }
+    }
     if(!journey&&!sealedWishId && [items.received_notes,items.gifts,items.shared_sentences,items.free_blessings].some(x=>x?.length))
       velvet?.open(false,out); // Received-only items have no durable first-open fact.
     if (items.free_blessings?.length) {
@@ -2006,7 +2137,9 @@
             report.disabled=true; report.textContent='已提交举报';
           } catch(e) { toast(e.message); }
         };
-        box.append(line,report);
+        const one=document.createElement('details'),label=document.createElement('summary');
+        label.textContent='打开 '+(f.author_display_name||'朋友')+' 的祝福';
+        one.append(label,line,report);box.append(one);
       }
       items.free_blessings.forEach(appendBlessing);
       let cursor=items.next_blessing_after;
@@ -2064,7 +2197,7 @@
         };
         const prior=$('j-unlock-screen')?.querySelector('.j-unlock-extra');
         if(prior)out.append(...prior.childNodes);
-        const screen=journey.reveal(w,items,{back:loadHome,restart:loadCheckout,history,outcome});
+        const screen=journey.reveal(w,items,{back:loadHome,restart:renewWish,history,outcome});
         if(w?.outcome){
           const p=document.createElement('p');p.className='j-private-text';
           p.textContent='上次记录：'+(({ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'})[w.outcome.outcome_status]||'')+
@@ -2076,37 +2209,54 @@
       render();
       if(openedWish?.first_open===true)velvet?.openJ?.($('j-unlock-screen'),true);
     }
-    if(giftFocus)requestAnimationFrame(()=>{
-      if(viewAtEntry===viewEpoch&&giftFocus.isConnected)giftFocus.focus({preventScroll:true});
-    });
+    if(giftFocus)placeGiftRouteFocus(giftFocus,viewAtEntry,$('view-unlock'));
   }
 
   // The same backend-eligible receipt can be opened from either buyer entry point.
   const buyerCasePath=o=>['PAID','ANOMALY_REVIEW','REFUNDED'].includes(o.pay_status)
     ?'/h5/cases?role=buyer&ref='+encodeURIComponent(o.out_trade_no):null;
-  async function loadOrders(orderNo='') {
-    showView('orders',orderNo);
+  async function loadOrders(orderNo='',before='',trail=[]) {
+    if(typeof orderNo!=='string')orderNo='';
+    showView('orders',orderNo,before,trail);
+    const visit=viewEpoch, current=()=>viewEpoch===visit&&!stopped&&!parked;
+    const list=$('orders-list'), backToList=()=>loadOrders('',before,trail);
     if(window.HopeJAssets)await activateScreen('orders');
-    const data = await api('/api/hope/orders/mine');
-    const list = $('orders-list');
+    if(!current())return;
+    const search=new URLSearchParams(orderNo?{order_no:orderNo}:before?{before}:{});
+    let data;
+    try { data=await api('/api/hope/orders/mine'+(search.size?'?'+search:'')); }
+    catch(err) {
+      if(!current())return;
+      list.textContent=err.message;
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='btn small';retry.textContent=orderNo&&err.status===404?'返回我的订单':'重新查询';
+      retry.onclick=orderNo&&err.status===404?backToList:()=>loadOrders(orderNo,before,trail);
+      list.append(retry);
+      return;
+    }
+    if(!current())return;
     const j=window.HopeJMine;
+    const pager={
+      previous:trail.length?()=>loadOrders('',trail[trail.length-1],trail.slice(0,-1)):null,
+      next:data.next_before?()=>loadOrders('',data.next_before,[...trail,before]):null,
+    };
     if(j){
       const o=orderNo?data.items.find(x=>x.out_trade_no===orderNo):null;
       if(orderNo&&!o){list.replaceChildren(j.sub('未找到此订单。'));return;}
-      if(!o){list.replaceChildren(j.orders(data.items,x=>loadOrders(x.out_trade_no),()=>loadHome(),data.recovery_evaluated_at,buyerCasePath));return;}
+      if(!o){list.replaceChildren(j.orders(data.items,x=>loadOrders(x.out_trade_no,before,trail),()=>loadHome(),data.recovery_evaluated_at,buyerCasePath,pager));return;}
       const cases=buyerCasePath(o);
-      list.replaceChildren(j.order(o,{back:()=>loadOrders(),
+      list.replaceChildren(j.order(o,{back:backToList,
         manage:o.experience_id&&o.seat_count>1?()=>loadSentSeats(o.experience_id):null,
         check:o.pay_status==='UNPAID'?async()=>{
           const result=await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no));
           if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');
-          else return loadOrders(o.out_trade_no);
+          else return loadOrders(o.out_trade_no,before,trail);
         }:null,
         requestFulfillment:o.may_request_late_fulfillment?async()=>{
           if(!await decide('申请补发这笔原单','仅当你仍希望使用原单、且没有另购时申请。需运营核实；不会再次扣款或延长原截止时间。'))return;
           await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no)+'/appeals','POST',
             {reason_code:'REQUEST_LATE_FULFILLMENT',reason_detail:'付款人申请在原期限内补发原单，请核实未重复购买。'});
-          return loadOrders(o.out_trade_no);
+          return loadOrders(o.out_trade_no,before,trail);
         }:null,
         appeal:cases?cases+'&mode=submit':null,progress:cases?cases+'&mode=progress':null}));return;
     }
@@ -2118,7 +2268,7 @@
       if(o.pay_status==='UNPAID'){
         const check=document.createElement('button');check.className='btn';check.textContent='只查询支付结果';
         check.onclick=async()=>{const result=await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no));
-          if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');else return loadOrders();};
+          if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');else return backToList();};
         card.append(check);
       }
       if (['PAID', 'ANOMALY_REVIEW', 'REFUNDED'].includes(o.pay_status)) {
@@ -2133,6 +2283,14 @@
       });
       return card;
     }));
+    if(pager.previous||pager.next){
+      const nav=document.createElement('nav');nav.className='j-pages';nav.setAttribute('aria-label','订单记录分页');
+      for(const [label,action] of [['上一页',pager.previous],['更早订单',pager.next]])if(action){
+        const button=document.createElement('button');button.type='button';button.className='btn small';
+        button.textContent=label;button.onclick=action;nav.append(button);
+      }
+      list.append(nav);
+    }
   }
 
   async function loadVendor(activateToken = '', offset = 0, period = 'today', panel='dashboard', caseRef='', payout='', custom=null) {
@@ -2363,8 +2521,14 @@
   });
 
   document.querySelectorAll('[data-nav]').forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const target = btn.getAttribute('data-nav');
+      if(!$('view-studio').hidden && studioReady && !studioSealed){
+        const before=studioEpoch;
+        const changed=studioHasLocalEdits();
+        if(changed && !await decide('离开编辑？','尚未保存的修改不会上传。你可以留在这里继续写。','舍弃未保存的修改并离开'))return;
+        if(before!==studioEpoch)return;
+      }
       if (target === 'checkout') loadCheckout();
       else if (target === 'home') loadHome();
       else if (target === 'orders') loadOrders();

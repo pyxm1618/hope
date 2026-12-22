@@ -44,7 +44,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     for(const [mode,id] of [['progress','28'],['submit','27']]){
       await p.goto(base+'/h5/cases?'+new URLSearchParams({role:'buyer',mode,ref:E.CURRENT}));
       const screen=main.locator('[data-j-page="'+id+'"]');
-      await screen.waitFor();
+      await screen.waitFor();assert(await p.locator('#case-mock').isVisible());
       const form=p.locator('#message');if(mode==='submit')await form.fill('本地测试草稿');
       let pending=[],waiting=[];
       const routeHandler=async r=>{

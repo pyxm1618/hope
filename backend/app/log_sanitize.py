@@ -3,43 +3,59 @@ from __future__ import annotations
 import logging
 import re
 
-_SENSITIVE_QS_RE = re.compile(
-    r"([?&](?:secret|access_token|apiv3_key)=)([^&\s\"']+)",
-    flags=re.IGNORECASE,
+# One vocabulary for structured pre-format fields and rendered HTTP/exception text.
+_KEYS = ("secret", "appsecret", "app_secret", "client_secret", "access_token", "refresh_token",
+         "apiv3_key", "api_v3_key", "api_key", "apikey", "authorization", "cookie", "set-cookie",
+         "password", "session_token", "openid", "phone", "phone_number", "private_key")
+_SENSITIVE = frozenset(_KEYS)
+_NAMES = "|".join(re.escape(k) for k in sorted(_KEYS,key=len,reverse=True))
+# Quoted assignment values may contain line breaks and escaped quotes. If a
+# quoted value is incomplete, omit the remainder instead of emitting its tail.
+_ASSIGN_RE = re.compile(
+    rf"""(?ix)(?<![a-z0-9_-])(["']?(?:{_NAMES})["']?\s*[:=]\s*)
+    (?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^&,;\s}}\]]+)"""
 )
-
-
+_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
+_PRIVATE_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|$)", re.DOTALL)
+_HEADER = re.compile(r"(?im)(?<![a-z0-9_-])((?:authorization|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*")
+_RECORD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {"message","asctime"}
 def redact_secrets(text: str) -> str:
-    """脱敏任意日志文本或异常信息中的微信 AppSecret / access_token。"""
-    if not text:
-        return ""
-    return _SENSITIVE_QS_RE.sub(r"\1***", str(text))
+    if not text: return ""
+    value=_PRIVATE_BLOCK.sub("***",str(text))
+    value=_HEADER.sub(lambda m:m[1]+"***",value)
+    value=_BEARER.sub("Bearer ***",value)
+    def masked(m):
+        v=m.group(0)[len(m[1]):]
+        quote=v[:1] if v[:1] in ('"',"'") else ""
+        return m[1]+quote+"***"+quote
+    return _ASSIGN_RE.sub(masked,value)
 
+def _redact(value):
+    if isinstance(value,dict):
+        return {k:("***" if str(k).lower() in _SENSITIVE else _redact(v)) for k,v in value.items()}
+    if isinstance(value,list): return [_redact(x) for x in value]
+    if isinstance(value,tuple): return tuple(_redact(x) for x in value)
+    return redact_secrets(value) if isinstance(value,str) else value
 
 class _SecretRedactingFilter(logging.Filter):
-    """
-    N09 / F21 彻底修复：
-    同时挂载到 logger 与 root handlers，并脱敏 msg、args 以及 exc_info，
-    确保 httpcore.connection 等所有子 logger 与应用 warning 异常日志均绝不泄露凭证。
-    """
-
     def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            if isinstance(record.msg, str):
-                record.msg = redact_secrets(record.msg)
-            if record.args:
-                if isinstance(record.args, tuple):
-                    record.args = tuple(
-                        redact_secrets(str(a)) if ("secret=" in str(a) or "access_token=" in str(a)) else a
-                        for a in record.args
-                    )
-                elif isinstance(record.args, dict):
-                    record.args = {
-                        k: (redact_secrets(str(v)) if ("secret=" in str(v) or "access_token=" in str(v)) else v)
-                        for k, v in record.args.items()
-                    }
-        except Exception:
-            pass
+        # Keep placeholders intact until logging has applied its native %-format.
+        # Otherwise redacting e.g. "openid=%s" erases one placeholder but leaves
+        # the producer's arguments, hiding the entire operational event.
+        record.args=_redact(record.args)
+        if record.args:
+            try:
+                rendered=record.getMessage()
+            except (ValueError, TypeError, KeyError, OverflowError):
+                rendered="Log details omitted: invalid format"
+            record.args=()
+            record.msg=redact_secrets(rendered)
+        else:
+            record.msg=_redact(record.msg)
+        for k,v in list(record.__dict__.items()):
+            if k in ("msg","args","exc_info","exc_text"): continue
+            if k.lower() in _SENSITIVE: record.__dict__[k]="***"
+            elif k not in _RECORD_FIELDS:record.__dict__[k]=_redact(v)
         return True
 
 
@@ -49,7 +65,10 @@ class _RedactingRootFormatter(logging.Formatter):
         self._base = base
 
     def format(self, record: logging.LogRecord) -> str:
-        raw = self._base.format(record) if self._base else super().format(record)
+        try:
+            raw = self._base.format(record) if self._base else super().format(record)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return "Log details omitted: invalid format"
         return redact_secrets(raw)
 
 

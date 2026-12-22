@@ -72,15 +72,15 @@ def _order_base(paid_verified_sql: str) -> str:
       {ORDER_CASH_ONLY} AS cash_only, o.promo_entitlement_detached,
       {ORDER_VENDOR_CONTEXT} AS vendor_promo_context,
       {ORDER_VENDOR_ATTRIBUTABLE} AS vendor_attributable,
-      CASE WHEN o.commission_fen=0 THEN 'NONE'
+      CASE WHEN o.commission_fen=0 OR (o.pay_status IN ('UNPAID','CLOSED') AND s.id IS NULL) THEN 'NONE'
            WHEN s.status='SUCCESS' THEN 'SETTLED'
            WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
            WHEN s.status='CANCELLED' THEN 'VERIFY'
            WHEN o.pay_status='ANOMALY_REVIEW' OR s.status IN ('FAILED','MANUAL_REVIEW','PAUSED','UNFROZEN','UNFREEZING') THEN 'VERIFY'
            ELSE 'PROCESSING' END AS payout,
-      CASE WHEN {ORDER_CASH_ONLY} THEN 0
+      CASE WHEN {ORDER_CASH_ONLY} OR o.pay_status IN ('UNPAID','CLOSED') THEN 0
         WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 0 ELSE o.commission_fen END AS expected_fen,
-      COALESCE(r.refund_fen,0) AS refund_fen
+      o.commission_fen AS quoted_commission_fen, COALESCE(r.refund_fen,0) AS refund_fen
     FROM orders o LEFT JOIN promo_codes p ON p.code=o.promo_code
     LEFT JOIN profit_sharing_intents s ON s.order_id=o.id
     LEFT JOIN LATERAL (
@@ -456,7 +456,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 if view in ("codes","vendors") else "")
         # Only expose the confirmation boolean on the seller's own row; do not
         # add channel identifiers/evidence or change CSV/commission accounting.
-        presentation = (("paid_verified",) if user else ("channel_payment_verified", "paid_verified")) if view=="orders" else ()
+        presentation = (("paid_verified","quoted_commission_fen") if user else ("channel_payment_verified", "paid_verified","quoted_commission_fen","absorbed_fen")) if view=="orders" else ()
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday

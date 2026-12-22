@@ -98,3 +98,7 @@ def test_j_archive_four_actual_states_keep_compact_actions():
 
 def test_j_reminder_error_feedback_without_providers():
     subprocess.run(["node", str(Path(__file__).with_name("hope_sms_feedback.cjs"))], check=True, timeout=120)
+
+
+def test_activation_uses_server_deadline_not_device_clock_and_preserves_binding():
+    subprocess.run(["node",str(Path(__file__).with_name("hope_activation_deadline.cjs"))],check=True,timeout=90)

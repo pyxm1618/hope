@@ -78,7 +78,8 @@ def test_certificate_directory_shape(shape):
     p = run(env)
     assert p.returncode == 2 and "WXPAY_CERT_DIR: BLOCKED" in p.stdout
     (folder / "single.pem").write_text("not a certificate; metadata only")
-    assert run(env).returncode == 0
+    assert run(env).returncode == 2
+    assert "WECHAT_VERIFIER_MODE: BLOCKED" in run(env).stdout
 
 
 @pytest.mark.parametrize("field,value,blocked", [

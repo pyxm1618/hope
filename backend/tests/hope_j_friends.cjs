@@ -653,16 +653,42 @@ try{
        'j16-'+env.VIEWER+'-'+(bound?'bound':'unbound')+'-'+width+'.png'),animations:'disabled'});
    }
    if(received){
+     // Model a slow first paint after the relevant route's content has mounted.
+     // The previous route and network run normally; queued frames keep order.
+     const holdFirstPaint=selector=>p.evaluate(selector=>{
+       const native=requestAnimationFrame.bind(window),queued=[];
+       window.requestAnimationFrame=cb=>{
+         if(document.querySelector(selector)){queued.push(cb);return 0;}
+         return native(cb);
+       };
+       window.releasePaint=()=>{window.requestAnimationFrame=native;queued.forEach(cb=>native(cb));};
+     },selector);
+     const releasePaint=()=>p.evaluate(()=>new Promise(resolve=>{
+       window.releasePaint();requestAnimationFrame(()=>requestAnimationFrame(resolve));
+     }));
      await p.goBack();await read.waitFor();
      await p.waitForFunction(()=>document.activeElement?.textContent==='读 小林 的礼物');
      assert.equal(await p.locator('#gift-letter-content').evaluate(el=>el.childElementCount),0);
      const rechecked=p.waitForResponse(resp=>resp.ok()&&resp.request().method()==='GET'&&
        new URL(resp.url()).pathname.endsWith('/open-items'));
      await p.goForward();await rechecked;await letter.waitFor();
+     await holdFirstPaint('#unlock-content button');
      await letter.getByRole('button',{name:'返回',exact:true}).press('Enter');await read.waitFor();
+     const chosen=p.locator('#j-navigation > summary');
+     await chosen.focus();assert(await chosen.evaluate(el=>document.activeElement===el));
+     await releasePaint();
+     assert(await chosen.evaluate(el=>document.activeElement===el),'restoring the old letter link must not steal an explicit navigation focus');
+     await holdFirstPaint('#gift-letter-content [data-j-page="16"]');
      await read.press('Enter');await letter.waitFor();
+     const returning=letter.getByRole('button',{name:'回到我的愿望',exact:true});
+     await returning.focus();
+     assert(await returning.evaluate(el=>document.activeElement===el));
+     await releasePaint();
+     assert(await returning.evaluate(el=>document.activeElement===el),
+       'delayed initial focus must not leave the action the recipient has already selected');
    }
-   await letter.getByRole('button',{name:'回到我的愿望',exact:true}).press('Enter');
+   if(received)await p.keyboard.press('Enter'); // actual selected action, no implicit refocus
+   else await letter.getByRole('button',{name:'回到我的愿望',exact:true}).press('Enter');
    await p.locator('[data-j-page="21"]:visible').waitFor();
    assert.equal(await p.locator('#gift-letter-content').evaluate(el=>el.childElementCount),0);
  }

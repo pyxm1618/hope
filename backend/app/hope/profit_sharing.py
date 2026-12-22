@@ -634,6 +634,12 @@ def execute_profit_share_job(
             )
             action_logs.append(("QUERY", res.http_status, res.raw_body))
             if res.http_status == 404 and str(res.data.get("code", "")).upper() == "RESOURCE_NOT_EXISTS":
+                if job.payload.get("reconcile_dispatched_hold"):
+                    # A post-hold recovery is not a new dispatch authority.
+                    # An absent record and aggregate balance do not identify
+                    # whether the original receiver was paid.
+                    return _retry_or_escalate_split(pg,job,snap,action_logs,
+                                                    "ORIGINAL_SPLIT_STILL_UNCONFIRMED",clock)
                 amt_res = pay_gw.query_profitsharing_amounts(transaction_id=snap["transaction_id"])
                 action_logs.append(("QUERY_AMOUNTS", amt_res.http_status, amt_res.raw_body))
                 if not _is_verified_unsplit_amount(amt_res, snap["transaction_id"]):
@@ -842,15 +848,19 @@ def execute_residual_unfreeze_job(
                         if held:
                             return reconcile(conn, "UNFREEZE_WAITING_FOR_FINANCIAL_HOLD", wait_seconds=1800)
                         bg = conn.execute(
-                            "SELECT status, lease_version, lease_until FROM background_jobs WHERE id = %s FOR UPDATE",
+                            "SELECT status,lease_owner,lease_version,lease_until FROM background_jobs WHERE id=%s FOR UPDATE",
                             (job.id,),
                         ).fetchone()
                         now = clock.now_utc()
                         if (
-                            not bg or bg["status"] != "RUNNING" or bg["lease_version"] != job.lease_version
+                            not bg or bg["status"] != "RUNNING" or bg["lease_owner"]!=job.lease_owner or bg["lease_version"] != job.lease_version
                             or not bg["lease_until"] or bg["lease_until"] <= now
                         ):
                             return {"outcome": "STALE_LEASE"}
+                        # Refresh this still-owned lease before the single bounded
+                        # channel operation; never revive an expired/foreign lease.
+                        conn.execute("UPDATE background_jobs SET lease_until=GREATEST(lease_until,%s) WHERE id=%s",
+                                     (now+timedelta(seconds=60), job.id))
                         conn.execute(
                             "UPDATE profit_sharing_intents SET unfreeze_out_order_no = %s, updated_at = %s WHERE id = %s",
                             (out_no, now, intent["id"]),
@@ -1103,7 +1113,20 @@ def _resume_split_after_hold_cleared(
         "SELECT * FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE",
         (order["id"],),
     ).fetchone()
-    if not intent or intent["request_dispatched"]:
+    if not intent:
+        return
+    if intent["request_dispatched"]:
+        # A hold can pause the original job after dispatch. Do not create a
+        # fresh split, change the recipient, or reset a terminal/manual job.
+        # The original PROCESSING intent is queried before any other action.
+        if intent["status"] == "PROCESSING" and not _has_open_financial_holds(conn, int(order["id"])):
+            conn.execute("""UPDATE background_jobs SET status='PENDING',run_after=%s,
+                lease_owner='',lease_until=NULL,last_error='',updated_at=%s,
+                max_attempts=GREATEST(max_attempts, attempts+5),
+                payload_json=payload_json||'{"reconcile_dispatched_hold":true}'::jsonb
+                WHERE job_type='PROFIT_SHARE' AND dedupe_key=%s AND status='PAUSED'
+                AND last_error='OPEN_APPEAL_OR_REFUND_HOLD'""",
+                (now, now, f"split:{order['out_trade_no']}"))
         return
     # Existing installations may contain intents prematurely cancelled by the
     # old approval path. Only its explicitly tagged, never-dispatched rows qualify.
@@ -1111,6 +1134,7 @@ def _resume_split_after_hold_cleared(
         (intent["status"], intent["last_error"]) in {
             ("CANCELLED", "FULL_REFUND_APPROVED"),
             ("MANUAL_REVIEW", "PARTIAL_REFUND_CAP_INSUFFICIENT"),
+            ("MANUAL_REVIEW", "PARTIAL_REFUND_REMAINING_BELOW_CAP"),
         }
     ):
         return
@@ -1330,7 +1354,8 @@ def apply_refund_fact_in_tx(
     # Strict lock order: orders -> refunds -> after_sales_appeals -> profit_sharing_intents -> background_jobs
     order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
     ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_id,)).fetchone()
-    assert order is not None and ref is not None
+    if not (order is not None and ref is not None):
+        raise RuntimeError("REFUND_ORDER_MISSING")
 
     norm_status = (wx_status or "PROCESSING").strip().upper()
     dedupe_key = f"refund:{ref['out_refund_no']}"
@@ -1420,7 +1445,8 @@ def apply_refund_fact_in_tx(
         return {"outcome": "MISMATCH", "reason": reason}
 
     if norm_status == "SUCCESS":
-        assert wx_refund_fen is not None
+        if not (wx_refund_fen is not None):
+            raise RuntimeError("REFUND_AMOUNT_MISSING")
         actual_int = int(wx_refund_fen)
         req_int = int(ref["requested_fen"])
 
@@ -1432,7 +1458,7 @@ def apply_refund_fact_in_tx(
             conn.execute(
                 """
                 UPDATE refunds
-                SET status = 'SHORT_REFUND_REVIEW',
+                SET rejection_recovery_authorized = FALSE, status = 'SHORT_REFUND_REVIEW',
                     external_dispatched = TRUE,
                     attribution_verified_at = %s,
                     wx_refund_id = %s,
@@ -1474,7 +1500,7 @@ def apply_refund_fact_in_tx(
         conn.execute(
             """
             UPDATE refunds
-            SET status = 'SUCCESS',
+            SET rejection_recovery_authorized = FALSE, status = 'SUCCESS',
                 external_dispatched = TRUE,
                 attribution_verified_at = %s,
                 company_absorbed_commission_fen = 0,
@@ -1532,7 +1558,7 @@ def apply_refund_fact_in_tx(
         if job is not None:
             complete_job_in_tx(conn, job, now=now)
         conn.execute(
-            "UPDATE refunds SET status = 'CLOSED', external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, last_error = %s, updated_at = %s WHERE id = %s",
+            "UPDATE refunds SET rejection_recovery_authorized = FALSE, status = 'CLOSED', external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, last_error = %s, updated_at = %s WHERE id = %s",
             (now, wx_refund_id, ("WX_REFUND_CLOSED" if wx_status == "CLOSED" else "WX_REFUND_ABNORMAL"), now, ref["id"]),
         )
         conn.execute(
@@ -1554,7 +1580,7 @@ def apply_refund_fact_in_tx(
         if job is not None:
             fail_job_in_tx(conn, job, last_error="WX_REFUND_ABNORMAL", now=now)
         conn.execute(
-            "UPDATE refunds SET status = 'ABNORMAL', external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, last_error = %s, updated_at = %s WHERE id = %s",
+            "UPDATE refunds SET rejection_recovery_authorized = FALSE, status = 'ABNORMAL', external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, last_error = %s, updated_at = %s WHERE id = %s",
             (now, wx_refund_id, ("WX_REFUND_CLOSED" if wx_status == "CLOSED" else "WX_REFUND_ABNORMAL"), now, ref["id"]),
         )
         conn.execute(
@@ -1579,7 +1605,7 @@ def apply_refund_fact_in_tx(
         next_st = "PROCESSING"
 
     conn.execute(
-        "UPDATE refunds SET status = %s, external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, updated_at = %s WHERE id = %s AND status NOT IN ('SUCCESS', 'MANUAL_COMPLETED', 'CLOSED')",
+        "UPDATE refunds SET rejection_recovery_authorized = FALSE, status = %s, external_dispatched = TRUE, attribution_verified_at = %s, wx_refund_id = %s, updated_at = %s WHERE id = %s AND status NOT IN ('SUCCESS', 'MANUAL_COMPLETED', 'CLOSED')",
         (next_st, now, wx_refund_id, now, ref["id"]),
     )
     return {"outcome": next_st, "out_refund_no": ref["out_refund_no"]}
@@ -1730,7 +1756,8 @@ def review_appeal_and_decide(
             (order_id_ref,),
         ).fetchone()
         ap = conn.execute("SELECT * FROM after_sales_appeals WHERE id = %s FOR UPDATE", (ap_meta["id"],)).fetchone()
-        assert order is not None and ap is not None
+        if not (order is not None and ap is not None):
+            raise RuntimeError("APPEAL_ORDER_MISSING")
 
         if decision == "APPROVE_REFUND":
             existing = conn.execute("SELECT * FROM refunds WHERE appeal_id=%s",(ap["id"],)).fetchone()
@@ -1811,7 +1838,8 @@ def review_appeal_and_decide(
             (order_id_ref,),
         ).fetchone()
         ap = conn.execute("SELECT * FROM after_sales_appeals WHERE appeal_no = %s FOR UPDATE", (appeal_no,)).fetchone()
-        assert order is not None and ap is not None
+        if not (order is not None and ap is not None):
+            raise RuntimeError("APPEAL_ORDER_MISSING")
 
         existing_ref = conn.execute("SELECT * FROM refunds WHERE appeal_id = %s", (ap["id"],)).fetchone()
         if existing_ref is not None:
@@ -1909,7 +1937,8 @@ def review_appeal_and_decide(
                 now2,
             ),
         ).fetchone()
-        assert ref_row is not None
+        if not (ref_row is not None):
+            raise RuntimeError("REFUND_INSERT_NO_RESULT")
 
         if refund_channel == "WECHAT_API":
             enqueue_job(
@@ -1978,7 +2007,9 @@ def execute_refund_job(
             return {"outcome": "MISSING"}
         order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_pk,)).fetchone()
-        assert order is not None and ref is not None
+        if order is None or ref is None:
+            fail_job_in_tx(conn,job,last_error="REFUND_ORIGINAL_UNVERIFIED",now=now)
+            return {"outcome":"MANUAL_REVIEW"}
         bg = conn.execute("SELECT status, lease_version, lease_until, payload_json FROM background_jobs WHERE id = %s FOR UPDATE", (job.id,)).fetchone()
         if (bg is None or bg["status"] != "RUNNING" or int(bg["lease_version"]) != job.lease_version
                 or bg["lease_until"] is None or bg["lease_until"] <= now):
@@ -2035,9 +2066,11 @@ def execute_refund_job(
             "total_fen": int(order["amount_fen"]),
             "requested_fen": int(ref["requested_fen"]),
             "already_dispatched": already_dispatched,
-            "expired": expired,
+            "expired": expired, "paid_at": order["paid_at"],
             "provider_acknowledged": bool(ref["wx_refund_id"] or ref["attribution_verified_at"]),
             "historical_resume": historical_resume,
+            "original_identity": _refund_identity(order,ref),
+            "recovery_authorized": ref["rejection_recovery_authorized"] and ref["rejected_request"]==_refund_identity(order,ref),
         }
         if not already_dispatched:
             if _refund_blocked_by_unfreeze(conn, int(order["id"])):
@@ -2047,14 +2080,22 @@ def execute_refund_job(
                 (now, ref["id"]),
             )
 
+    sent_this_attempt=False
     try:
         if snap["already_dispatched"]:
             res = pay_gw.query_refund(out_refund_no=snap["out_refund_no"])
-        # Only a definitive provider not-found may replay the identical immutable
-        # request. An ambiguous error, timeout or malformed 404 remains query-only.
+        # A query crossing the legal window may only repeat reconciliation.
+        if (snap["already_dispatched"] and res.http_status == 404 and not snap["expired"]
+                and clock.now_utc()-snap["paid_at"] > timedelta(days=365)):
+            result=_retry_refund_query(pg,job,refund_pk,"REFUND_WINDOW_EXPIRED_QUERY_ONLY",clock)
+            if result["outcome"] in {"RETRY","UNKNOWN_PENDING_QUERY"}:
+                result["outcome"]="REFUND_WINDOW_EXPIRED_QUERY_ONLY"
+            return result
+        # A definitive original rejection + reviewed immutable original parameters
+        # are mandatory; a query returning 404 alone never authorizes a resend.
         if not snap["already_dispatched"] or (
             not snap["expired"] and res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS"
-            and not snap["provider_acknowledged"] and not snap["historical_resume"]
+            and snap["recovery_authorized"] and not snap["provider_acknowledged"]
             and job.job_type != "REFUND_RECONCILE_SLOW"
         ):
             if snap["already_dispatched"]:
@@ -2067,6 +2108,7 @@ def execute_refund_job(
                     except HTTPException:
                         fail_job_in_tx(conn,job,last_error="REFUND_ORIGINAL_UNVERIFIED",now=clock.now_utc())
                         return {"outcome":"MANUAL_REVIEW"}
+                    intent = conn.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s FOR UPDATE",(original["id"],)).fetchone()
                     fresh = conn.execute("SELECT * FROM refunds WHERE id=%s FOR UPDATE", (refund_pk,)).fetchone()
                     lease = conn.execute("SELECT * FROM background_jobs WHERE id=%s FOR UPDATE", (job.id,)).fetchone()
                     if (not lease or lease["status"] != "RUNNING" or int(lease["lease_version"]) != job.lease_version
@@ -2091,6 +2133,20 @@ def execute_refund_job(
                         return {"outcome":reason}
                     if _refund_blocked_by_unfreeze(conn, snap["order_id"]):
                         return defer_for_unfreeze(conn,fresh)
+                    if (not fresh["rejection_recovery_authorized"] or fresh["rejected_request"] != snap["original_identity"]
+                            or _refund_identity(original,fresh)!=snap["original_identity"]):
+                        _reschedule_refund_job_in_tx(conn,job,fresh,reason="HISTORICAL_REFUND_RESUME_REVIEW",
+                            now=checked_at,delay_seconds=_backoff_seconds(job.attempts))
+                        return {"outcome":"STALE_AUTHORIZATION"}
+                    try:
+                        _assert_original_refund_resumable(conn, original, intent, fresh, checked_at)
+                    except HTTPException:
+                        fail_job_in_tx(conn,job,last_error="HISTORICAL_REFUND_RESUME_REVIEW",now=checked_at)
+                        return {"outcome":"MANUAL_REVIEW"}
+                    # Consume the permission BEFORE the external call. An interrupted
+                    # send is query-only, including subsequent empty query receipts.
+                    conn.execute("UPDATE refunds SET rejected_request=NULL,rejection_recovery_authorized=FALSE WHERE id=%s",(refund_pk,))
+            sent_this_attempt=True
             res = pay_gw.create_refund(
                 out_refund_no=snap["out_refund_no"],
                 refund_fen=snap["requested_fen"],
@@ -2102,6 +2158,32 @@ def execute_refund_job(
         return _retry_refund_query(pg, job, refund_pk, "PROVIDER_ERROR", clock)
 
     now2 = clock.now_utc()
+    if sent_this_attempt and res.http_status == 403 and res.data.get("code")=="NOT_ENOUGH":
+        # Only a synchronous explicit rejection of THIS send can create this
+        # fact. Query errors, malformed replies and channel absence never do.
+        with pg.transaction("worker") as c:
+            order=c.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(snap["order_id"],)).fetchone()
+            fresh=c.execute("SELECT * FROM refunds WHERE id=%s FOR UPDATE",(refund_pk,)).fetchone()
+            lease=c.execute("SELECT * FROM background_jobs WHERE id=%s FOR UPDATE",(job.id,)).fetchone()
+            if (fresh["status"] in {"PROCESSING","UNKNOWN_PENDING_QUERY"} and not fresh["wx_refund_id"]
+                and not fresh["attribution_verified_at"] and _refund_identity(order,fresh)==snap["original_identity"]
+                and fresh["rejected_request"] is None and not fresh["rejection_recovery_authorized"]):
+                # No further dispatch is possible without this evidence and separate
+                # operator approval. A stale sender may record its receipt, never
+                # move the refund status, consume a new grant, or change the lease.
+                c.execute("UPDATE refunds SET rejected_request=%s::jsonb WHERE id=%s",
+                          (json.dumps(snap["original_identity"]),refund_pk))
+                owns = (lease and lease["status"]=="RUNNING" and lease["lease_version"]==job.lease_version
+                        and lease["lease_owner"]==job.lease_owner and lease["lease_until"]>now2)
+                if owns:
+                    c.execute("""UPDATE refunds SET status='UNKNOWN_PENDING_QUERY',last_error='NOT_ENOUGH',
+                              updated_at=%s WHERE id=%s""",(now2,refund_pk))
+                    _reschedule_refund_job_in_tx(c,job,fresh,reason="NOT_ENOUGH",now=now2,delay_seconds=_backoff_seconds(job.attempts))
+                c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                          VALUES('WORKER',%s,'REFUND_CHANNEL_REJECTED','REFUND',%s,'NOT_ENOUGH',%s)""",
+                          (job.lease_owner,snap["out_refund_no"],now2))
+                return {"outcome":"REJECTED_AWAITING_ORIGINAL_REVIEW" if owns else "REJECTION_RECORDED_AFTER_HANDOFF"}
+            return {"outcome":"REFUND_CHANGED_DURING_QUERY"}
     if res.http_status not in (200, 201):
         return _retry_refund_query(pg, job, refund_pk, safe_financial_reason(str(res.data.get("code") or "")) or "PROVIDER_ERROR", clock)
 
@@ -2140,7 +2222,8 @@ def _retry_refund_query(
             return {"outcome": "MISSING"}
         conn.execute("SELECT id FROM orders WHERE id = %s FOR UPDATE", (meta["order_id"],))
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_id,)).fetchone()
-        assert ref is not None
+        if not (ref is not None):
+            raise RuntimeError("REFUND_RECORD_MISSING")
         if ref["status"] in ("SUCCESS", "MANUAL_COMPLETED", "CLOSED", "SHORT_REFUND_REVIEW", "ABNORMAL"):
             complete_job_in_tx(conn, job, now=now)
             return {"outcome": ref["status"]}
@@ -2221,6 +2304,13 @@ _RESUME_REASONS = {
 }
 
 
+def _refund_identity(order, refund):
+    # Freeze the original merchant, scope, transaction, identifier and amount.
+    return {"appid":order["payment_appid"],"mchid":order["payment_mchid"],"out_trade_no":order["out_trade_no"],
+            "transaction_id":order["transaction_id"],"out_refund_no":refund["out_refund_no"],
+            "total_fen":int(order["amount_fen"]),"refund_fen":int(refund["requested_fen"]),"currency":"CNY"}
+
+
 def _refund_resume_record(conn, out_refund_no):
     return conn.execute("""SELECT 1 FROM audit_events
         WHERE event_type='RESUME_UNUSED_REFUND' AND resource_type='REFUND' AND resource_id=%s
@@ -2264,6 +2354,34 @@ def resume_original_refund(pg, pay_gw, cfg, clock, *, out_refund_no, operator_id
         intent = c.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s FOR UPDATE", (order_id,)).fetchone()
         refund = c.execute("SELECT * FROM refunds WHERE out_refund_no=%s FOR UPDATE", (out_refund_no,)).fetchone()
         _require_original_paid_order(order, cfg, pay_gw)
+        if refund["rejected_request"] is not None:
+            now=clock.now_utc()
+            if (refund["channel"]!="WECHAT_API" or refund["status"] not in {"PROCESSING","UNKNOWN_PENDING_QUERY"}
+                    or refund["wx_refund_id"] or refund["attribution_verified_at"]
+                    or refund["rejected_request"]!=_refund_identity(order,refund)):
+                raise HTTPException(409,"原退款状态或参数已变化，仅核查原单")
+            _assert_original_refund_resumable(c,order,intent,refund,now)
+            task=c.execute("""SELECT * FROM background_jobs WHERE job_type='REFUND_EXECUTE' AND dedupe_key=%s
+                              FOR UPDATE""",("refund:"+out_refund_no,)).fetchone()
+            if not task or task["payload_json"].get("refund_id")!=refund["id"] or task["payload_json"].get("out_refund_no")!=out_refund_no:
+                raise HTTPException(409,"原退款任务不匹配")
+            # A spent pending task or an expired last lease is not an active queue.
+            now=clock.now_utc()
+            live_lease=(task["status"]=="RUNNING" and task["lease_until"] is not None and task["lease_until"]>now)
+            claimable=(task["attempts"]<task["max_attempts"] and (
+                task["status"]=="PENDING" or (task["status"]=="RUNNING" and task["lease_until"] is not None)))
+            if refund["rejection_recovery_authorized"] and (live_lease or claimable):
+                return {"outcome":"ALREADY_QUEUED_ORIGINAL_REFUND"}
+            if live_lease or task["status"] not in {"FAILED","PENDING","RUNNING","SUCCEEDED"}:
+                raise HTTPException(409,"原退款正在核实或已完成")
+            c.execute("UPDATE refunds SET rejection_recovery_authorized=TRUE WHERE id=%s",(refund["id"],))
+            c.execute("""UPDATE background_jobs SET status='PENDING',lease_owner='',lease_until=NULL,
+                      run_after=%s,updated_at=%s,max_attempts=GREATEST(max_attempts,attempts+3),needs_escalation=FALSE
+                      WHERE id=%s""",(now,now,task["id"]))
+            c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                      VALUES('ADMIN',%s,'AUTHORIZE_ORIGINAL_REFUND_RECOVERY','REFUND',%s,'NOT_ENOUGH',%s)""",
+                      (operator_id,out_refund_no,now))
+            return {"outcome":"QUEUED_ORIGINAL_REFUND"}
         if (
             (refund["channel"], refund["status"]) != ("WECHAT_API", "PENDING")
             or refund["external_dispatched"] or refund["wx_refund_id"] or refund["attribution_verified_at"]
@@ -2426,7 +2544,8 @@ def complete_manual_offline_refund(
 
         order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (ref_meta["id"],)).fetchone()
-        assert order is not None and ref is not None
+        if not (order is not None and ref is not None):
+            raise RuntimeError("REFUND_ORDER_MISSING")
 
         if ref["channel"] != "MANUAL_OFFLINE":
             raise HTTPException(400, "仅人工渠道退款单可执行线下结案")

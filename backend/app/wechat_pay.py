@@ -9,6 +9,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
 from wechatpayv3 import WeChatPay, WeChatPayType
 
 from .config import Settings
@@ -64,6 +65,21 @@ class WeChatPayError(Exception):
         self.status_code = status_code
         self.raw_body = raw_body
         self.retryable = retryable
+
+
+def _local_gateway_invariant() -> WeChatPayError:
+    # Before calling the SDK, no usable client is a local configuration fault.
+    return WeChatPayError("支付客户端状态不完整", status_code=500, raw_body="", retryable=False)
+
+
+def _classified_gateway_failure(exc: Exception) -> WeChatPayError:
+    # A response was not established. None of these categories is authority to
+    # repeat a money movement: reconcile the exact original operation first.
+    if isinstance(exc,(TimeoutError,ConnectionError,RequestsTimeout,RequestsConnectionError)):
+        return WeChatPayError("支付通道通信暂时中断，需核对原单",status_code=503,raw_body="",retryable=True)
+    if isinstance(exc,(TypeError,AttributeError,AssertionError)):
+        return WeChatPayError("支付接口内部状态待核查",status_code=500,raw_body="",retryable=False)
+    return WeChatPayError("支付通道结果未确认，需核对原单",status_code=502,raw_body="",retryable=False)
 
 
 @dataclass
@@ -184,7 +200,8 @@ class WeChatPayGateway:
                 },
             }
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         settle_info = {"profit_sharing": True} if profit_sharing else None
         try:
             code, message = self._client.pay(
@@ -198,12 +215,7 @@ class WeChatPayGateway:
                 pay_type=WeChatPayType.JSAPI if self.settings.wx_channel == "h5" else WeChatPayType.MINIPROG,
             )
         except Exception as exc:
-            raise WeChatPayError(
-                f"调用微信统一下单网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
 
         res = self._parse_response(code, message)
         if res.http_status not in (200, 201) or not res.data.get("prepay_id"):
@@ -237,32 +249,24 @@ class WeChatPayGateway:
                     "trade_state":"NOTPAY","mock":True}
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.query(out_trade_no=out_trade_no)
         except Exception as exc:
-            raise WeChatPayError(
-                f"主动查询微信订单网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def close_order(self, *, out_trade_no: str) -> PayResult:
         if self.settings.mock_mode:
             return PayResult(204, "", {"closed": True, "mock": True})
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.close(out_trade_no=out_trade_no)
         except Exception as exc:
-            raise WeChatPayError(
-                f"关闭微信订单网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def verify_and_decrypt_notify(self, headers: dict[str, str], raw_body: bytes) -> dict[str, Any]:
@@ -327,7 +331,8 @@ class WeChatPayGateway:
             }
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.profitsharing_add_receiver(
                 account_type="PERSONAL_OPENID",
@@ -337,12 +342,7 @@ class WeChatPayGateway:
                 appid=self.settings.wx_appid,
             )
         except Exception as exc:
-            raise WeChatPayError(
-                f"调用微信添加分账接收方网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
 
         res = self._parse_response(code, message)
         if res.http_status not in (200, 201):
@@ -384,7 +384,8 @@ class WeChatPayGateway:
             self._mock_split_records[out_order_no] = data
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         receiver: dict[str, Any] = {
             "type": "PERSONAL_OPENID",
             "account": receiver_openid,
@@ -403,12 +404,7 @@ class WeChatPayGateway:
                 appid=self.settings.wx_appid,
             )
         except Exception as exc:
-            raise WeChatPayError(
-                f"请求微信分账网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def register_mock_expected(
@@ -474,19 +470,15 @@ class WeChatPayGateway:
                 }
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.profitsharing_order_query(
                 transaction_id=transaction_id,
                 out_order_no=out_order_no,
             )
         except Exception as exc:
-            raise WeChatPayError(
-                f"查询微信分账网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def unfreeze_order(
@@ -517,7 +509,8 @@ class WeChatPayGateway:
             self._mock_split_records[out_order_no] = data
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.profitsharing_unfreeze(
                 transaction_id=transaction_id,
@@ -525,12 +518,7 @@ class WeChatPayGateway:
                 description=description[:80],
             )
         except Exception as exc:
-            raise WeChatPayError(
-                f"解冻剩余资金网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def query_profitsharing_amounts(self, *, transaction_id: str) -> PayResult:
@@ -539,16 +527,12 @@ class WeChatPayGateway:
             data = {"transaction_id": transaction_id, "unsplit_amount": unsplit, "mock": True}
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.profitsharing_amount_query(transaction_id=transaction_id)
         except Exception as exc:
-            raise WeChatPayError(
-                f"查询剩余待分金额网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def create_refund(
@@ -584,7 +568,8 @@ class WeChatPayGateway:
             self._mock_refund_records[out_refund_no] = dict(data)
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.refund(
                 out_refund_no=out_refund_no,
@@ -595,12 +580,7 @@ class WeChatPayGateway:
                 notify_url=notify_url or f"{self.settings.public_base_url.rstrip('/')}/api/pay/refund-notify",
             )
         except Exception as exc:
-            raise WeChatPayError(
-                f"发起微信退款网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)
 
     def query_refund(self, *, out_refund_no: str) -> PayResult:
@@ -617,14 +597,10 @@ class WeChatPayGateway:
                 return PayResult(404, json.dumps(data), data)
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
-        assert self._client is not None
+        if self._client is None:
+            raise _local_gateway_invariant()
         try:
             code, message = self._client.query_refund(out_refund_no=out_refund_no)
         except Exception as exc:
-            raise WeChatPayError(
-                f"查询微信退款网络异常: {exc}",
-                status_code=503,
-                raw_body=str(exc),
-                retryable=True,
-            ) from exc
+            raise _classified_gateway_failure(exc) from exc
         return self._parse_response(code, message)

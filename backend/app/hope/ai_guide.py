@@ -567,6 +567,7 @@ class AIGuideService:
         error_code: str,
         message: str,
         retryable: bool = False,
+        retry_original_request: bool = True,
         conn: Any = None,
     ) -> dict[str, Any]:
         """Re-read the authorized current draft, never return a stale AI request snapshot."""
@@ -599,6 +600,7 @@ class AIGuideService:
                 "guide_step": step,
                 "guide_available": available,
                 "retryable": available and retryable,
+                "retry_original_request": retry_original_request,
                 "error_code": error_code,
                 "message": message,
                 "preserved_input": orig_plain,
@@ -696,8 +698,6 @@ class AIGuideService:
                 )
                 return {**{k: v for k, v in meta.items() if k != "_saved_editor_version"}, "idempotent": True}
 
-            if observed_draft_version is not None and int(draft["draft_version"]) != observed_draft_version:
-                raise HTTPException(409, "草稿已更新，请重新查看最新内容后使用 AI")
 
             pending = conn.execute(
                 "SELECT lease_until, guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)
@@ -713,14 +713,35 @@ class AIGuideService:
             if not user_input and initial_turn is None:
                 raise HTTPException(400, "先告诉我一点想法，再试写一句。")
             user_req_key = f"u:{request_id}"
-            has_user_turn = conn.execute(
-                "SELECT 1 FROM ai_turns WHERE seat_id = %s AND request_id = %s", (seat_id, user_req_key),
-            ).fetchone() is not None
+            user_turn = conn.execute(
+                "SELECT * FROM ai_turns WHERE seat_id=%s AND request_id=%s", (seat_id, user_req_key),
+            ).fetchone()
+            has_user_turn = user_turn is not None
             latest = conn.execute(
                 "SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,),
             ).fetchone()["m"]
 
-            if observed_step is not None and observed_step != latest:
+            retry_intent = {"input": user_input, "editor": editor_text, "feedback": bool(editor_feedback),
+                            "finish": bool(finish_now), "observed_step": observed_step,
+                            "observed_version": observed_draft_version}
+            own_retry = False
+            if user_turn and user_turn["metadata_encrypted"]:
+                original_meta = self.cipher.decrypt_json(user_turn["metadata_encrypted"], default={},
+                    aad=f"ai_turns:{seat_id}:{user_req_key}:meta")
+                if "retry_intent" in original_meta:
+                    if original_meta["retry_intent"] != retry_intent:
+                        raise HTTPException(409, "请求内容已变化，请按最新草稿重新开始")
+                    own_retry = (int(user_turn["step_no"]) == latest and
+                                 original_meta.get("after_version") == int(draft["draft_version"]))
+                    if not own_retry:
+                        raise HTTPException(409, "草稿或对话已更新，请重新打开核对")
+            if has_user_turn and not own_retry:
+                # Pre-snapshot interrupted attempts cannot prove the original edit,
+                # feedback or finish intent. Do not spend quota by guessing.
+                raise HTTPException(409, "这轮旧对话无法核对原请求，请重新打开草稿再继续")
+            if not own_retry and observed_draft_version is not None and int(draft["draft_version"]) != observed_draft_version:
+                raise HTTPException(409, "草稿已更新，请重新查看最新内容后使用 AI")
+            if not own_retry and observed_step is not None and observed_step != latest:
                 raise HTTPException(409, "对话已更新，请重新打开核对")
             # Reserve the first actual attempt before writing any conversation.
             # A peer taking the last slot cannot leave a partial AI thread.
@@ -740,7 +761,7 @@ class AIGuideService:
                 return self._safe_fallback_response(user_id=user_id,seat_id=seat_id,
                     orig_plain=self.cipher.decrypt_text(draft["original_input_encrypted"],aad=_draft_aad(seat_id,"original_input")) or user_input,
                     followup_count=draft["followup_count"],expected_draft_version=draft["draft_version"],
-                    error_code=unavailable,message=messages[unavailable],retryable=(unavailable=="AI_BUSY"),conn=conn)
+                    error_code=unavailable,message=messages[unavailable],retryable=(unavailable=="AI_BUSY"),retry_original_request=has_user_turn,conn=conn)
             if not is_within_write_window(exp["paid_at"],self.clock.now_utc()):
                 raise HTTPException(403,"24 小时填写期已结束")
             if user_input and not has_user_turn:
@@ -749,8 +770,13 @@ class AIGuideService:
                 is_initial = initial_turn is None
                 u_role = "USER_INITIAL" if is_initial else "USER_ANSWER"
                 enc_u = self.cipher.encrypt_text(user_input, aad=f"ai_turns:{seat_id}:{next_step}:content")
-                mark = self.cipher.encrypt_json({"editor_feedback": True},
-                    aad=f"ai_turns:{seat_id}:{user_req_key}:meta") if editor_feedback else ""
+                # Encrypted, seat-bound receipt for this exact input. No unencrypted content
+                # or implicit permission to continue after another editor has changed it.
+                after_version = int(draft["draft_version"]) + int(
+                    is_initial and not draft["original_input_encrypted"] and not draft["current_wish_encrypted"])
+                mark = self.cipher.encrypt_json({"editor_feedback":bool(editor_feedback),
+                    "retry_intent":retry_intent,"after_version":after_version},
+                    aad=f"ai_turns:{seat_id}:{user_req_key}:meta")
                 conn.execute(
                     """
                     INSERT INTO ai_turns (
@@ -1174,7 +1200,7 @@ class AIGuideService:
             expected_step = conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"]
 
         if not self._sem.acquire(timeout=2.0):
-            raise HTTPException(503, "AI 服务繁忙，已保留原愿望，你可直接手改")
+            raise HTTPException(503, "AI 服务繁忙，已保留原愿望，你可直接手改", headers={"X-Hope-Error":"TONE_NOT_STARTED"})
         token = secrets.token_hex(16)
         try:
             return self._complete_tone(
@@ -1196,7 +1222,7 @@ class AIGuideService:
             expected_step=expected_step, operation="tone", token=token,
         )
         if unavailable:
-            raise HTTPException(503, "暂不能换语气，已保留原愿望，你可继续手改")
+            raise HTTPException(503, "暂不能换语气，已保留原愿望，你可继续手改", headers={"X-Hope-Error":"TONE_NOT_STARTED"})
         try:
             res = self.provider.rewrite_tone(wish_text=strip_pii(current_wish), target_tone=target_tone)
             try:

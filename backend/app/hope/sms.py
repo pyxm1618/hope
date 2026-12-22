@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import time
@@ -26,6 +27,38 @@ MAX_SMS_QUERY_ATTEMPTS = 5
 SMS_CLAIM_LEASE = timedelta(seconds=15)
 SMS_PROVIDER_LEASE = timedelta(seconds=90)
 SMS_UNCONFIRMED_RETENTION = timedelta(hours=24)
+# Tencent SendSms documents these exact validation/eligibility failures before
+# acceptance: https://cloud.tencent.com/document/product/382/55981. A new code,
+# internal error or timeout does not prove a message was never submitted.
+TENCENT_SEND_EXPLICIT_REJECTIONS = frozenset({
+    "FailedOperation.ContainSensitiveWord",
+    "FailedOperation.FailResolvePacket",
+    "FailedOperation.InsufficientBalanceInSmsPackage",
+    "FailedOperation.JsonParseFail",
+    "FailedOperation.MarketingSendTimeConstraint",
+    "FailedOperation.PhoneNumberInBlacklist",
+    "FailedOperation.SignatureIncorrectOrUnapproved",
+    "FailedOperation.TemplateIncorrectOrUnapproved",
+    "FailedOperation.TemplateParamSetNotMatchApprovedTemplate",
+    "FailedOperation.TemplateUnapprovedOrNotExist",
+    "InvalidParameterValue.ContentLengthLimit",
+    "InvalidParameterValue.IncorrectPhoneNumber",
+    "InvalidParameterValue.ProhibitedUseUrlInTemplateParameter",
+    "InvalidParameterValue.SdkAppIdNotExist",
+    "InvalidParameterValue.TemplateParameterFormatError",
+    "InvalidParameterValue.TemplateParameterLengthLimit",
+    "MissingParameter.EmptyPhoneNumberSet",
+    "UnauthorizedOperation.IndividualUserMarketingSmsPermissionDeny",
+    "UnauthorizedOperation.RequestIpNotInWhitelist",
+    "UnauthorizedOperation.RequestPermissionDeny",
+    "UnauthorizedOperation.SdkAppIdIsDisabled",
+    "UnauthorizedOperation.ServiceSuspendDueToArrears",
+    "UnauthorizedOperation.SmsSdkAppIdVerifyFail",
+    "UnsupportedOperation.ChineseMainlandTemplateToGlobalPhone",
+    "UnsupportedOperation.ContainDomesticAndInternationalPhoneNumber",
+    "UnsupportedOperation.GlobalTemplateToChineseMainlandPhone",
+    "UnsupportedOperation.UnsupportedRegion",
+})
 
 
 @dataclass
@@ -132,27 +165,49 @@ def build_tc3_headers(
 
 
 def _sanitize_tencent_send_meta(status: int, data: dict[str, Any]) -> tuple[str, str, str]:
-    """Fix B12: Extract ONLY whitelisted status/code/serial_no — NEVER log PhoneNumber or raw body!"""
-    resp = data.get("Response") if isinstance(data.get("Response"), dict) else {}
-    req_id = str(resp.get("RequestId", ""))[:64]
-    err_obj = resp.get("Error") if isinstance(resp.get("Error"), dict) else None
-    if err_obj:
-        code = str(err_obj.get("Code", "ERROR"))[:64]
-        meta = json.dumps({"http": status, "code": code, "request_id": req_id})
-        return ("FAILED" if status < 500 else "UNKNOWN"), "", meta
+    """Only a documented, unambiguous rejection can authorize a send retry."""
+    response = data.get("Response") if isinstance(data, dict) else None
+    resp = response if isinstance(response, dict) else {}
+    req_id = resp.get("RequestId")
+    req_id = req_id[:64] if isinstance(req_id, str) else ""
+
+    def valid_code(value: object) -> str:
+        return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", value) else ""
 
     send_set = resp.get("SendStatusSet")
-    if status == 200 and isinstance(send_set, list) and send_set:
-        first = send_set[0] if isinstance(send_set[0], dict) else {}
-        code = str(first.get("Code", ""))[:64]
-        serial = str(first.get("SerialNo", ""))[:64]
-        meta = json.dumps({"http": status, "code": code, "serial_no": serial, "request_id": req_id})
-        if code == "Ok":
-            return "SENT", serial, meta
-        return "FAILED", serial, meta
+    first = send_set[0] if isinstance(send_set, list) and len(send_set) == 1 and isinstance(send_set[0], dict) else None
+    serial = first.get("SerialNo") if first is not None else None
+    serial_present = serial not in (None, "")
+    # Never look up a prefix of a provider identifier. Reject malformed IDs
+    # without treating the resulting missing lookup key as a confirmed rejection.
+    serial = serial if isinstance(serial, str) and re.fullmatch(r"[A-Za-z0-9_.:+-]{1,256}", serial) else ""
+    error = resp.get("Error")
+    if "Error" in resp:
+        code = valid_code(error.get("Code")) if isinstance(error, dict) else ""
+        # A per-message result beside a top-level error contradicts a simple
+        # rejection. Preserve only the original serial, if present, for lookup.
+        rejected = (code in TENCENT_SEND_EXPLICIT_REJECTIONS
+                    and (send_set is None or send_set == [])
+                    and (status == 200 or 400 <= status < 500))
+        result = "FAILED" if rejected else "UNKNOWN"
+    elif status == 200 and first is not None:
+        code = valid_code(first.get("Code"))
+        if code == "Ok" and not (serial_present and not serial):
+            result = "SENT"
+        elif code in TENCENT_SEND_EXPLICIT_REJECTIONS and not serial_present:
+            result = "FAILED"
+        else:
+            # A serial conflicts with a claim that this message never entered
+            # the channel. Ask only about that serial, never retry a send.
+            result = "UNKNOWN"
+    else:
+        # RequestId identifies a call, not a message or its acceptance.
+        code, result = "", "UNKNOWN"
 
-    meta = json.dumps({"http": status, "code": "UNKNOWN_RESPONSE", "request_id": req_id})
-    return ("UNKNOWN" if status >= 500 else "FAILED"), "", meta
+    meta = {"http": status, "code": code or "UNKNOWN_RESPONSE", "request_id": req_id}
+    if serial:
+        meta["serial_no"] = serial
+    return result, serial, json.dumps(meta)
 
 
 class TencentCloudSmsProvider:
@@ -222,16 +277,21 @@ class TencentCloudSmsProvider:
                 "SmsSdkAppId": self.cfg.sms_app_id,
             },
         )
-        if status != 200:
+        response = data.get("Response") if isinstance(data, dict) else None
+        if status != 200 or not isinstance(response, dict) or "Error" in response:
             return "UNKNOWN"
-        items = data.get("Response", {}).get("PullSmsSendStatusSet") or []
+        items = response.get("PullSmsSendStatusSet")
+        if not isinstance(items, list):
+            return "UNKNOWN"
+        reports = set()
         for item in items:
-            if isinstance(item, dict) and str(item.get("SerialNo", "")) == provider_msg_id:
-                rep = str(item.get("ReportStatus", "")).upper()
-                if rep == "SUCCESS":
-                    return "SENT"
-                if rep == "FAIL":
-                    return "FAILED"
+            if isinstance(item, dict) and item.get("SerialNo") == provider_msg_id:
+                rep = item.get("ReportStatus")
+                reports.add(rep if isinstance(rep, str) else "")
+        if reports == {"SUCCESS"}:
+            return "SENT"
+        if reports == {"FAIL"}:
+            return "FAILED"
         return "UNKNOWN"
 
 
@@ -328,18 +388,20 @@ class SmsReminderService:
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (lk2,))
 
             recent_user = conn.execute(
-                "SELECT id FROM sms_verifications WHERE user_id = %s AND created_at > %s LIMIT 1",
+                "SELECT created_at FROM sms_verifications WHERE user_id = %s AND created_at > %s ORDER BY created_at DESC LIMIT 1",
                 (user_id, now - timedelta(seconds=60)),
             ).fetchone()
             if recent_user is not None:
-                raise HTTPException(429, "验证码发送过于频繁，请 60 秒后再试")
+                raise HTTPException(429, "验证码发送过于频繁，请 60 秒后再试", headers={
+                    "X-Hope-Error":"SMS_COOLDOWN","Retry-After":str(max(1,math.ceil(60-(now-recent_user["created_at"]).total_seconds())))})
 
             recent_phone = conn.execute(
-                "SELECT id FROM sms_verifications WHERE phone_hash = ANY(%s) AND created_at > %s LIMIT 1",
+                "SELECT created_at FROM sms_verifications WHERE phone_hash = ANY(%s) AND created_at > %s ORDER BY created_at DESC LIMIT 1",
                 (phone_candidates, now - timedelta(seconds=60)),
             ).fetchone()
             if recent_phone is not None:
-                raise HTTPException(429, "该手机号验证码请求过于频繁，请 60 秒后再试")
+                raise HTTPException(429, "该手机号验证码请求过于频繁，请 60 秒后再试", headers={
+                    "X-Hope-Error":"SMS_COOLDOWN","Retry-After":str(max(1,math.ceil(60-(now-recent_phone["created_at"]).total_seconds())))})
 
             row = conn.execute(
                 """
@@ -366,7 +428,7 @@ class SmsReminderService:
             )
         if send_res.status == "FAILED":
             raise HTTPException(502, "验证码发送失败，请稍后重试；不订阅短信也不影响按时开封")
-        return {"verification_id": vid, "expires_in_seconds": 300}
+        return {"verification_id": vid, "expires_in_seconds": 300, "delivery_status": send_res.status}
 
     def subscribe_unlock_reminder(
         self,
@@ -691,7 +753,7 @@ class SmsReminderService:
                 )
             elif new_attempts >= MAX_SMS_SEND_ATTEMPTS:
                 finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=res.provider_msg_id,
-                       error=res.sanitized_meta[:300], purge_phone=True, attempts=new_attempts, clear_send_marker=True)
+                       error="REMINDER_SEND_FAILED", purge_phone=True, attempts=new_attempts, clear_send_marker=True)
             else:
                 finish(
                     "RETRY", status="ACTIVE", msg_id="", error=res.sanitized_meta[:300], purge_phone=False,

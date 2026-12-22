@@ -62,6 +62,8 @@ class HopeSettings:
     sms_verify_user_day_limit: int = 3
     sms_verify_phone_day_limit: int = 3
     ai_day_attempt_budget: int = 0
+    buyer_open_order_limit: int = 5
+    buyer_ten_minute_order_limit: int = 12
 
     @property
     def mock_mode(self) -> bool:
@@ -135,6 +137,8 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         raise ValueError("SPLIT_DELAY_SECONDS 必须在 [0, 86400] 秒之间")
     if not isinstance(cfg.kimi_timeout_seconds, (int, float)) or not math.isfinite(cfg.kimi_timeout_seconds) or not (1.0 <= cfg.kimi_timeout_seconds <= 120.0):
         raise ValueError("KIMI_TIMEOUT_SECONDS 必须为 1.0 至 120.0 之间的有限数值")
+    if not (1 <= cfg.buyer_open_order_limit <= 100 and 1 <= cfg.buyer_ten_minute_order_limit <= 200):
+        raise ValueError('新订单限额超出允许范围')
     if cfg.ai_max_concurrency < 1 or cfg.ai_max_concurrency > 100:
         raise ValueError("AI_MAX_CONCURRENCY 必须在 1-100 之间")
     if not 0 <= cfg.ai_day_attempt_budget <= 10000:
@@ -206,6 +210,8 @@ def load_hope_settings(base: Settings | None = None, *, validate: bool = True) -
         kimi_model=os.getenv("KIMI_MODEL", "kimi-k3.1-pro").strip(),
         kimi_timeout_seconds=float(os.getenv("KIMI_TIMEOUT_SECONDS", "15.0")),
         ai_max_concurrency=max(1, int(os.getenv("AI_MAX_CONCURRENCY", "8"))),
+        buyer_open_order_limit=int(os.getenv("BUYER_OPEN_ORDER_LIMIT", "5")),
+        buyer_ten_minute_order_limit=int(os.getenv("BUYER_TEN_MINUTE_ORDER_LIMIT", "12")),
         ai_day_attempt_budget=int(os.getenv("AI_DAY_ATTEMPT_BUDGET", "100" if s.mock_mode else "0")),
         sms_verify_day_budget=int(os.getenv("SMS_VERIFY_DAY_BUDGET", "100" if s.mock_mode else "0")),
         sms_verify_user_day_limit=int(os.getenv("SMS_VERIFY_USER_DAY_LIMIT", "3")),

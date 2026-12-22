@@ -144,7 +144,7 @@ def inspect() -> dict[str, str]:
     check("ENABLE_WX_SHIPPING_UPLOAD", env.get("ENABLE_WX_SHIPPING_UPLOAD", "false") in {"0", "false"})
     has_pair = bool(env.get("WXPAY_PUBLIC_KEY_ID") or env.get("WXPAY_PUBLIC_KEY_PATH"))
     has_dir = bool(env.get("WXPAY_CERT_DIR"))
-    check("WECHAT_VERIFIER_MODE", has_pair != has_dir)
+    check("WECHAT_VERIFIER_MODE", has_pair and not has_dir)
     if has_pair:
         field("WXPAY_PUBLIC_KEY_ID", lambda s: re.fullmatch(r"PUB_KEY_ID_[0-9]+", s))
         field("WXPAY_PUBLIC_KEY_PATH", _file)

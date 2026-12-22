@@ -54,12 +54,17 @@ class SlowModel(MockAIGuideProvider):
 
 
 class RecordingGateway(WeChatPayGateway):
-    def __init__(self, cfg, clock):
+    def __init__(self, cfg, clock, delay=0):
+        self.delay=delay
         require(cfg.mock_mode, "Gateway can only use synthetic configuration")
         super().__init__(cfg.base)
         self.clock = clock
         self.calls = defaultdict(list)
         self.lock = Lock()
+
+    def create_miniprogram_payment(self, **params):
+        sleep(self.delay)
+        return super().create_miniprogram_payment(**params)
 
     def request_profitsharing(self, **params):
         with self.lock:
@@ -77,7 +82,12 @@ def call(client, method, route, **kwargs):
     response = client.request(method, route, **kwargs)
     if response.status_code != 200:
         # Permit counts and failure route families without echoing bodies/identities.
-        raise RuntimeError(f"{method} /{route.split('/')[1]} HTTP {response.status_code}")
+        # Only record the registered route *template*, never private tokens or
+        # concrete identifiers (even in this intentionally synthetic scenario).
+        match=next((r for r in client.app.routes if getattr(r,"methods",None) and method in r.methods
+                    and getattr(r,"path_regex",None) and r.path_regex.fullmatch(route)),None)
+        template=getattr(match,"path",None) or "unmatched route"
+        raise RuntimeError(f"{method} {template} HTTP {response.status_code}")
     return response
 
 
@@ -130,7 +140,7 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         }
         def notify(payload):
             tick = monotonic()
-            call(buyer, "POST", "/api/pay/notify", json={"resource":payload})
+            call(buyer, "POST", "/api/pay/notify", json={"event_type":"TRANSACTION.SUCCESS","resource":payload})
             return monotonic() - tick
         primary = notify(fact)
         duplicate = notify(fact)
@@ -162,7 +172,10 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         call(buyer, "POST", f"/api/hope/seats/{buyer_seat}/seal", headers=h,
              json={"confirmed_explicitly":True,"expected_draft_version":turn["draft_version"]})
         # Delayed stale channel event must never undo the paid order.
-        stale = notify({**fact,"trade_state":"CLOSED"})
+        stale_started=monotonic()
+        stale=buyer.post("/api/pay/notify",json={"event_type":"TRANSACTION.SUCCESS","resource":{**fact,"trade_state":"CLOSED"}})
+        require(stale.status_code==400,"Stale notification was not rejected")
+        stale=monotonic()-stale_started
         return ref, primary, duplicate, stale, claim_seal, ai
 
 
@@ -209,8 +222,21 @@ def stage(app, cfg, clock, gateway, promo, prefix, seconds, rate, clients):
                 failures[str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__] += 1
 
     baseline = {n:getattr(pg,n+"_pool").get_stats() for n in ("api","notify","worker")}
+    def probe_health():
+        client=TestClient(app)
+        try:
+            while not stop.is_set():
+                start_probe=monotonic()
+                try:
+                    response=client.get("/healthz")
+                    if response.status_code!=200:failures["health_http"]+=1
+                except Exception:failures["health_request"]+=1
+                values["health"].append(monotonic()-start_probe)
+                stop.wait(.5)
+        finally: client.close()
     worker = Thread(target=worker_loop,daemon=True)
-    worker.start()
+    health=Thread(target=probe_health,daemon=True)
+    health.start();worker.start()
     start = monotonic()
     admitted = offered = dropped = 0
     try:
@@ -253,7 +279,7 @@ def stage(app, cfg, clock, gateway, promo, prefix, seconds, rate, clients):
         drain_elapsed=monotonic()-drain_start
     finally:
         stop.set()
-        worker.join(30)
+        worker.join(30);health.join(10)
         require(not worker.is_alive(),"Synthetic worker did not stop")
 
     with pg.transaction() as conn:
@@ -295,12 +321,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--peak-orders-per-second",type=float,required=True)
     p.add_argument("--clients",type=int,default=16)
+    p.add_argument("--slow-channel-seconds",type=float,default=0,help="delay a local fake payment setup only; no network")
     p.add_argument("--slow-ai-seconds",type=float,default=.4)
     p.add_argument("--smoke",action="store_true",help="5 seconds per stage and 2-second split delay; not a capacity acceptance")
     p.add_argument("--temp-dir",help="Parent directory for owned temporary PostgreSQL files")
     a=p.parse_args()
-    if not 0 < a.peak_orders_per_second <= 100 or not 1 <= a.clients <= 64 or not 0 <= a.slow_ai_seconds <= 10:
-        p.error("rate 0<r<=100; clients 1..64; slow AI 0..10 seconds")
+    if not 0 < a.peak_orders_per_second <= 100 or not 1 <= a.clients <= 64 or not 0 <= a.slow_ai_seconds <= 10 or not 0 <= a.slow_channel_seconds <= 10:
+        p.error("rate 0<r<=100; clients 1..64; slow AI and slow channel 0..10 seconds")
     if any(not shutil.which(c) for c in ("initdb","postgres")):
         p.error("put PostgreSQL 18 binaries on PATH")
     for n in [n for n in os.environ if n.startswith("PG")]:
@@ -316,7 +343,7 @@ def main():
                 worker_pool_max=4, split_delay_seconds=2 if a.smoke else 65,sms_provider="mock",
                 encryption_keys_raw="load="+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("="))
             clock=SyntheticClock()
-            gateway=RecordingGateway(cfg,clock)
+            gateway=RecordingGateway(cfg,clock,a.slow_channel_seconds)
             sms=MockSmsProvider()
             app=create_hope_app(cfg,clock=clock,pay_gateway=gateway,sms_provider=sms,ai_provider=SlowModel(a.slow_ai_seconds))
             try:

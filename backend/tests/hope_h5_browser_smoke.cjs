@@ -188,6 +188,7 @@ async function main() {
     await buyer.locator('[data-j-act=ask]:visible').click();
     assert.ok(await waiting);
     await nav(buyer,'home');
+    await text(buyer,'舍弃未保存的修改并离开').click();
     const late = posted(buyer,'/ai/turn');
     release();
     await late;

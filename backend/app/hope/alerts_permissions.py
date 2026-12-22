@@ -6,7 +6,7 @@ ALERT_SCAN_COLUMNS = {
     "experiences": {"SELECT": ("id", "order_id")},
     "after_sales_appeals": {"SELECT": ("order_id", "reason_code", "status")},
     "profit_sharing_intents": {"SELECT": ("order_id", "status", "unfreeze_executed",
-                                          "receiver_success_at", "eligible_at")},
+                                          "receiver_success_at", "eligible_at", "unfreeze_channel_closed_at")},
     "refunds": {"SELECT": ("order_id", "status", "actual_refund_fen", "attribution_verified_at",
                            "succeeded_at", "requested_at")},
     "sms_subscriptions": {"SELECT": ("experience_id", "status")},

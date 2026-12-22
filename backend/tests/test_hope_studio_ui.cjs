@@ -8,7 +8,7 @@ const vm = require('node:vm');
 test('wish studio isolates late operations across navigation by seat', async () => {
   const nodes = new Map(), requests = [], pending = new Map(), dialogs = [];
   const node = () => ({value:'', textContent:'', hidden:false, children:[],
-    removeAttribute(){},classList:{add(){},remove(){}}, append(...items){this.children.push(...items)},
+    querySelectorAll(){return [];},removeAttribute(){},classList:{add(){},remove(){}}, append(...items){this.children.push(...items)},
     replaceChildren(...items){this.children = items}});
   const get = id => { if (!nodes.has(id)) nodes.set(id,node()); return nodes.get(id); };
   const nav = {...node(), getAttribute: () => 'home'};

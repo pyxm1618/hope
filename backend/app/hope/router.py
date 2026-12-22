@@ -34,7 +34,7 @@ from .admin import (
 from .admin_session import ADMIN_API, AdminSessions
 from .ai_guide import AIGuideProvider, AIGuideService
 from .auth import (
-    H5_OAUTH_COOKIE,
+    h5_oauth_cookie_name,
     H5_SESSION_COOKIE,
     SECURITY_HEADERS,
     activate_vendor_code,
@@ -63,7 +63,7 @@ from .experiences import (
     list_live_shared_sentences_for_target,
     list_my_wishes,
     list_sent_seats,
-    open_experience_items,
+    open_experience_items, open_response_page,
     open_my_wish,
     preview_blessing_card,
     preview_gift_card,
@@ -123,6 +123,14 @@ class ReviewAppealReq(BaseModel):
     decision: str  # APPROVE_REFUND | REJECT
     approved_refund_fen: int | None = None
     resolution_note: str = ""
+
+
+class OriginalReviewFollowupReq(BaseModel):
+    kind: Literal["ORDER_CLOSE", "SHORT_REFUND", "RESIDUAL_UNFREEZE"]
+    state: Literal["TAKEN", "EVIDENCE_RECORDED", "ESCALATED", "REOPENED"]
+    original_ref: str = Field(min_length=1,max_length=96,pattern=r"^[a-zA-Z0-9_-]+$")
+    evidence_ref: str = Field(min_length=3,max_length=64,pattern=r"^[a-zA-Z0-9_.:-]+$")
+    next_check_at: datetime
 
 
 class ManualRefundCompleteReq(BaseModel):
@@ -440,7 +448,7 @@ def create_hope_app(
             cfg, entry=entry, promo_code=promo_code, return_to=return_to, mock_openid=mock_openid
         )
         resp = RedirectResponse(redirect_url, status_code=303, headers=SECURITY_HEADERS)
-        set_secure_cookie(resp, H5_OAUTH_COOKIE, flow_cookie, max_age=300, cfg=cfg)
+        set_secure_cookie(resp, h5_oauth_cookie_name(cfg), flow_cookie, max_age=300, cfg=cfg)
         return resp
 
     @app.get("/q/{code}")
@@ -454,6 +462,12 @@ def create_hope_app(
     @app.get("/vendor")
     def entry_vendor(mock_openid: str = Query(default="")) -> RedirectResponse:
         return _oauth_entry("ORGANIC", return_to="/h5/app?view=vendor", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.get("/h5/buy")
+    def entry_direct_buy(mock_openid: str = Query(default="")) -> RedirectResponse:
+        # A conscious switch from an unusable scan is a new organic visit, not
+        # a renewal. Resolve the same WeChat identity; do not edit the old order.
+        return _oauth_entry("ORGANIC", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5/share")
     def entry_share(mock_openid: str = Query(default="")) -> RedirectResponse:
@@ -504,7 +518,7 @@ def create_hope_app(
     @app.get("/h5/oauth/callback")
     async def oauth_callback(request: Request, state: str = "", code: str = "") -> RedirectResponse:
         try:
-            flow = verify_token(request.cookies.get(H5_OAUTH_COOKIE, ""), cfg.app_secret, "hope_oauth")
+            flow = verify_token(request.cookies.get(h5_oauth_cookie_name(cfg), ""), cfg.app_secret, "hope_oauth")
         except AuthError as exc:
             raise HTTPException(400, "网页授权已过期，请重新扫码或重新打开链接") from exc
         if (
@@ -604,7 +618,7 @@ def create_hope_app(
             view, token = private_target.groups()
             target = f"/h5/app#view={view}&token={token}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
-        resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
+        resp.delete_cookie(h5_oauth_cookie_name(cfg), path="/", secure=not cfg.mock_mode or cfg.public_base_url.startswith("https://"), httponly=True, samesite="lax")
         set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
         return resp
 
@@ -793,8 +807,31 @@ def create_hope_app(
         return _json_no_store(result)
 
     @app.get("/api/hope/orders/mine")
-    def api_my_orders(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_my_orders(
+        before: str | None = Query(default=None,min_length=1,max_length=64),
+        order_no: str | None = Query(default=None,min_length=1,max_length=64),
+        user: dict[str, Any] = Depends(_current_user),
+    ) -> JSONResponse:
+        if before is not None and order_no is not None:
+            raise HTTPException(422,"订单分页和指定原单不能同时使用")
+        buyer = int(user["uid"])
+        page_size = 50
         with pg.transaction("api") as conn:
+            # The cursor uses an already visible order number, is anchored to
+            # this buyer, and is immutable even if newer orders are inserted.
+            conditions = ["o.buyer_user_id = %s"]
+            params: list[Any] = [buyer]
+            if before is not None:
+                anchor = conn.execute("""SELECT created_at,id FROM orders
+                    WHERE buyer_user_id=%s AND out_trade_no=%s""",(buyer,before)).fetchone()
+                if not anchor:
+                    raise HTTPException(404,"未找到分页对应的订单")
+                conditions.append("(o.created_at,o.id) < (%s,%s)")
+                params.extend((anchor["created_at"],anchor["id"]))
+            if order_no is not None:
+                conditions.append("o.out_trade_no=%s")
+                params.append(order_no)
+            params.append(1 if order_no is not None else page_size+1)
             rows = conn.execute(
                 """
                 SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
@@ -806,12 +843,15 @@ def create_hope_app(
                        e.id AS experience_id
                 FROM orders o
                 LEFT JOIN experiences e ON e.order_id = o.id
-                WHERE o.buyer_user_id = %s
+                WHERE """+" AND ".join(conditions)+"""
                 ORDER BY o.created_at DESC,o.id DESC
-                LIMIT 50
-                """,
-                (int(user["uid"]),),
+                LIMIT %s
+                """,tuple(params),
             ).fetchall()
+            if order_no is not None and not rows:
+                raise HTTPException(404,"未找到此订单")
+            next_before=rows[page_size-1]["out_trade_no"] if len(rows)>page_size else None
+            rows=rows[:page_size]
             appeals_by_order: dict[int, list[dict[str, Any]]] = {}
             if rows:
                 linked = conn.execute(
@@ -856,7 +896,7 @@ def create_hope_app(
                         ],
                     }
                 )
-        return _json_no_store({"items": items, "recovery_evaluated_at": evaluated.isoformat()})
+        return _json_no_store({"items": items, "next_before":next_before,"recovery_evaluated_at": evaluated.isoformat()})
 
     @app.get("/api/hope/orders/{out_trade_no}")
     def api_get_order(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1235,6 +1275,12 @@ def create_hope_app(
             open_experience_items(pg,cipher,app_clock,user_id=int(user["uid"]),experience_id=experience_id,blessing_after=blessing_after)
         )
 
+    @app.get("/api/hope/experiences/{experience_id}/shared/{sentence_id}/opened-responses")
+    def api_open_responses(experience_id:int,sentence_id:int,after:int=Query(...,gt=0),
+                           user:dict[str,Any]=Depends(_current_user))->JSONResponse:
+        return _json_no_store(open_response_page(pg,cipher,app_clock,user_id=int(user["uid"]),
+                      experience_id=experience_id,sentence_id=sentence_id,after=after))
+
     @app.post("/api/hope/wishes/{sealed_wish_id}/outcome")
     def api_record_outcome(sealed_wish_id: int, req: RecordOutcomeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(
@@ -1251,21 +1297,20 @@ def create_hope_app(
 
     @app.get("/api/hope/experiences/{experience_id}/return-card.png")
     def api_return_card(experience_id: int, reminder: bool = False, user: dict[str, Any] = Depends(_current_user)) -> Response:
-        from .clock import remaining_days_to_unlock
         from .experiences import can_save_return_card
 
         _budget_read(user["uid"],"card-render",45)
-        with pg.transaction("api") as conn:
-            if not can_save_return_card(conn,experience_id,int(user["uid"])):
-                raise HTTPException(404,"该微信没有可回访的凭证")
-            row=conn.execute("SELECT experience_no,unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()
         home = f"{cfg.public_base_url.rstrip('/')}/h5"
-        if reminder:
-            return Response(render_share_card_qr_png(url=home,header="HOPE Unlock Reminder",
-                subtitle=f"Unlock: {row['unlock_date'].isoformat()} 00:00 (Beijing)"),media_type="image/png",headers=SECURITY_HEADERS)
-        return Response(render_commemorative_ticket_png(ticket_no=row["experience_no"],unlock_date=row["unlock_date"].isoformat(),
-            remaining_days=max(0,remaining_days_to_unlock(row["unlock_date"],app_clock.now_utc())),
-            generated=True, home_url=f"{cfg.public_base_url.rstrip('/')}/h5"),media_type="image/png",headers=SECURITY_HEADERS)
+        with pg.transaction("api") as conn:
+            if not can_save_return_card(conn,experience_id,int(user["uid"]),reminder=reminder):
+                raise HTTPException(404,"该微信没有可回访的凭证")
+            day=conn.execute("SELECT unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()["unlock_date"] if reminder else None
+        if day is not None:
+            header, subtitle="HOPE 开封提醒卡",f"开封日期：{day.isoformat()} 00:00（北京时间）"
+        else:
+            header, subtitle="HOPE 回访凭证","请用原微信进入「我的愿望」"
+        return Response(render_share_card_qr_png(url=home,header=header,subtitle=subtitle),
+                        media_type="image/png",headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/tickets/{sealed_wish_id}/png")
     def api_ticket_png(sealed_wish_id: int, user: dict[str, Any] = Depends(_current_user)) -> Response:
@@ -1298,7 +1343,7 @@ def create_hope_app(
         base = cfg.public_base_url.rstrip("/")
         if kind == "home_reminder":
             url = f"{base}/h5"
-            header, sub = "HOPE Unlock Reminder", "Scan in WeChat to open My Wishes"
+            header, sub = "HOPE 开封提醒卡", "微信扫码进入「我的愿望」"
         elif kind == "invite":
             from .cards import render_invite_qr_png
             from .clock import BJ_TZ
@@ -1334,8 +1379,8 @@ def create_hope_app(
                 raise HTTPException(404, "这张卡不可导出")
             prefix = {"gift": "g", "blessing": "b"}[kind]
             url = f"{base}/h5/{prefix}/{token}"
-            header = {"gift": "HOPE Gifted Wish", "blessing": "HOPE Free Blessing"}[kind]
-            sub = "Private card - open in WeChat"
+            header = {"gift": "HOPE 愿望礼物卡", "blessing": "HOPE 免费祝福卡"}[kind]
+            sub = "这是私密卡片，请用微信打开"
         else:
             raise HTTPException(400, "不支持的卡片类型")
         png = (render_compact_blessing_qr_png(url=url) if kind == "blessing" and compact
@@ -1440,7 +1485,7 @@ def create_hope_app(
                 raise HTTPException(404,"推广码不可用")
         _budget_read(user["uid"],"card-render",45)
         url = f"{cfg.public_base_url.rstrip('/')}/q/{item['code']}"
-        return Response(render_share_card_qr_png(url=url,header="HOPE Promotion",subtitle=item["label"]),
+        return Response(render_share_card_qr_png(url=url,header="HOPE 摊位推广码",subtitle=item["label"]),
                         media_type="image/png",headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/vendor/dashboard")
@@ -1612,6 +1657,49 @@ def create_hope_app(
     def api_admin_verify_original_payment(out_trade_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
         return _json_no_store(verify_legacy_paid_order(pg,pay_gw,cfg,app_clock,out_trade_no=out_trade_no,
                               operator_id=str(admin["sub"])))
+
+    @app.get("/api/hope/admin/orders/{out_trade_no}/review-followups")
+    def api_admin_review_followups(out_trade_no:str,admin:dict[str,Any]=Depends(_require_admin)):
+        with pg.transaction("api") as c:
+            row=c.execute("SELECT 1 FROM orders WHERE out_trade_no=%s AND payment_mchid=%s AND payment_appid=%s",
+                          (out_trade_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
+            if not row: raise HTTPException(404,"找不到原单")
+            rows=c.execute("""SELECT actor_id,metadata_json,created_at FROM audit_events WHERE
+                event_type='ORIGINAL_REVIEW_FOLLOWUP' AND resource_type='ORDER' AND resource_id=%s
+                ORDER BY id DESC LIMIT 20""",(out_trade_no,)).fetchall()
+        return _json_no_store({"items":[dict(r["metadata_json"],operator=r["actor_id"],
+            checked_at=r["created_at"].isoformat()) for r in rows]})
+
+    @app.post("/api/hope/admin/orders/{out_trade_no}/review-followups")
+    def api_admin_add_review_followup(out_trade_no:str,req:OriginalReviewFollowupReq,
+                                      admin:dict[str,Any]=Depends(_require_admin)):
+        now=app_clock.now_utc()
+        if not req.next_check_at.tzinfo or not now<req.next_check_at<=now+timedelta(days=31):
+            raise HTTPException(422,"复核时间应在未来31天内")
+        with pg.transaction("api") as c:
+            order=c.execute("""SELECT id,pay_status FROM orders WHERE out_trade_no=%s AND payment_mchid=%s AND payment_appid=%s
+                              FOR SHARE""",(out_trade_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
+            if not order: raise HTTPException(404,"找不到原单")
+            if req.kind=="SHORT_REFUND":
+                ok=c.execute("""SELECT 1 FROM refunds WHERE order_id=%s AND out_refund_no=%s
+                     AND status='SHORT_REFUND_REVIEW'""",(order["id"],req.original_ref)).fetchone()
+            elif req.kind=="RESIDUAL_UNFREEZE":
+                ok=c.execute("""SELECT 1 FROM profit_sharing_intents WHERE order_id=%s
+                    AND unfreeze_out_order_no IS NOT NULL AND NOT unfreeze_executed
+                    AND (unfreeze_channel_closed_at IS NOT NULL OR EXISTS (SELECT 1 FROM background_jobs j
+                        WHERE j.dedupe_key='split_unfreeze:'||%s AND j.status='FAILED'))""",
+                    (order["id"],out_trade_no)).fetchone() if req.original_ref==out_trade_no else None
+            else:
+                ok=c.execute("""SELECT 1 FROM background_jobs WHERE status='FAILED'
+                    AND job_type='ORDER_EXPIRE_SYNC' AND dedupe_key='order_expire:'||%s""",(out_trade_no,)).fetchone() if (
+                    req.original_ref==out_trade_no and order["pay_status"]=="UNPAID") else None
+            if not ok: raise HTTPException(409,"原单当前无需这项跟进，请刷新")
+            meta={"kind":req.kind,"state":req.state,"original_ref":req.original_ref,
+                  "evidence_ref":req.evidence_ref,"next_check_at":req.next_check_at.isoformat()}
+            c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,metadata_json,created_at)
+                         VALUES('ADMIN',%s,'ORIGINAL_REVIEW_FOLLOWUP','ORDER',%s,%s::jsonb,%s)""",
+                      (str(admin["sub"]),out_trade_no,json.dumps(meta),now))
+        return _json_no_store({"recorded":True,"financial_state_changed":False})
 
     @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-close")
     def api_admin_recheck_close(out_trade_no: str, admin: dict[str,Any]=Depends(_require_admin)) -> JSONResponse:
