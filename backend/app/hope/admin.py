@@ -331,11 +331,18 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         refunds = conn.execute(
             """
             SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
-                   r.status, r.last_error, r.updated_at, o.out_trade_no,
+                   r.status, r.last_error, r.updated_at, o.out_trade_no, o.channel_payment_verified,
+                   r.external_dispatched AS can_query_original,
+                   (r.channel='WECHAT_API' AND r.status='PENDING' AND NOT r.external_dispatched
+                    AND r.wx_refund_id='' AND r.attribution_verified_at IS NULL AND initial.status='FAILED'
+                    AND initial.last_error=r.last_error
+                    AND r.last_error IN ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED')) IS TRUE AS needs_original_resume,
                    ap.appeal_no, slow.status AS slow_job_status, slow.run_after AS next_query_at,
                    slow.attempts AS query_attempts, slow.max_attempts AS max_query_attempts
             FROM refunds r JOIN orders o ON o.id = r.order_id
             LEFT JOIN after_sales_appeals ap ON ap.id = r.appeal_id
+            LEFT JOIN background_jobs initial ON initial.dedupe_key='refund:' || r.out_refund_no
+                 AND initial.job_type='REFUND_EXECUTE'
             LEFT JOIN background_jobs slow ON slow.dedupe_key = 'refund_slow:' || r.out_refund_no
             WHERE r.status NOT IN ('SUCCESS', 'MANUAL_COMPLETED')
             """+shared+"""
@@ -368,7 +375,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
                     "next_query_at": row["next_query_at"].isoformat() if row["next_query_at"] else None,
                     "manual_check_required": row["status"] in ('ABNORMAL', 'SHORT_REFUND_REVIEW', 'CLOSED')
                     or row["slow_job_status"] == 'FAILED'
-                    or row["last_error"] in ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED'),
+                    or row["last_error"] in ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED','HISTORICAL_REFUND_RESUME_REVIEW'),
                 }
                 for row in refunds
             ],
@@ -378,20 +385,21 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
 
 def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
+    from .code_inventory_facts import INVENTORY_FACTS
     from .reporting import ORDER_CONFIRMED_CASH, ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
 
     asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
-        codes = conn.execute("""SELECT count(*) AS generated,
-            count(*) FILTER (WHERE p.delivered_at IS NOT NULL) AS delivered,
-            count(*) FILTER (WHERE p.bound_at IS NOT NULL) AS ever_bound,
-            count(*) FILTER (WHERE p.status<>'DISABLED' AND p.paused_at IS NOT NULL) AS paused,
-            count(*) FILTER (WHERE p.status='BOUND' AND p.delivered_at IS NOT NULL AND p.paused_at IS NULL
-              AND (p.expires_at IS NULL OR p.expires_at>%s) AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added) AS available,
-            count(*) FILTER (WHERE p.status='BOUND') AS active_bound,
-            count(*) FILTER (WHERE p.status='UNBOUND') AS unbound,
-            count(*) FILTER (WHERE p.status='DISABLED') AS disabled FROM promo_codes p
-              LEFT JOIN distributors d ON d.id=p.distributor_id""",(asof,)).fetchone()
+        codes = conn.execute("""WITH inventory AS (SELECT p.status, """ + INVENTORY_FACTS + """
+              FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id)
+            SELECT count(*) AS generated,
+                   count(*) FILTER (WHERE ever_delivered) AS delivered,
+                   count(*) FILTER (WHERE ever_bound) AS ever_bound,
+                   count(*) FILTER (WHERE paused) AS paused,
+                   count(*) FILTER (WHERE available) AS available,
+                   count(*) FILTER (WHERE status='BOUND') AS active_bound,
+                   count(*) FILTER (WHERE status='UNBOUND') AS unbound,
+                   count(*) FILTER (WHERE disabled) AS disabled FROM inventory""", {"now": asof}).fetchone()
         converted = conn.execute(f"""SELECT count(*) AS n FROM promo_entitlements e
             JOIN orders o ON o.id=e.consumed_order_id
             WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]

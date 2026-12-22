@@ -167,21 +167,28 @@
         + (ref.next_query_at ? `低频任务 ${ref.slow_job_status}，下次：${ref.next_query_at}。` : '')
         + (ref.last_error ? `\n${ref.last_error}` : '');
       card.append(info);
-      if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE') card.append(button('只查询原解冻单', async () => {
-        const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});
-        message('原解冻单核对结果：'+out.outcome);
-      }));
-      if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.status === 'PENDING') {
-        card.append(button('核准恢复原未发送退款', async () => {
-          if (!confirm('确认复核解冻后恢复同一笔原退款？不会增加金额。')) return;
-          const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
-          message('原退款已重新排队：' + out.outcome);
+      if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.needs_original_resume) {
+        card.append(button('只查询原解冻单', async () => {
+          const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});
+          message('原解冻单核对结果：'+out.outcome);
         }));
-      } else if (ref.channel === 'WECHAT_API') card.append(button('仅查询原单并对账', async () => {
+      }
+      if (ref.needs_original_resume && !ref.channel_payment_verified) {
+        card.append(button('只核实历史原单实付', async () => {
+          const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
+          message('实付核对：'+out.status+'。此操作不发送退款。');
+        }));
+      } else if (ref.needs_original_resume) {
+        card.append(button('核准恢复原未发送退款', async () => {
+          if (!confirm('确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。')) return;
+          const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
+          message('原退款排队状态：' + out.outcome);
+        }));
+      } else if (ref.channel === 'WECHAT_API' && ref.can_query_original) card.append(button('仅查询原单并对账', async () => {
         const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/reconcile`, 'POST', {});
         message('原退款单查询结果：' + out.outcome);
       }));
-      else card.append(button('录入已执行的线下凭证', async () => {
+      else if (ref.channel === 'MANUAL_OFFLINE') card.append(button('录入已执行的线下凭证', async () => {
         const voucher = prompt('线下退款已实际完成后，填写凭证号及处理说明：');
         if (!voucher || !confirm(`确认已向顾客退还完整 ${ref.requested_fen} 分？`)) return;
         await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/manual-complete`, 'POST', {

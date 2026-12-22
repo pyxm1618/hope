@@ -111,11 +111,14 @@
   function renderCodes() {
     const c=metrics?.funnel?.promo_codes;
     if(!c) return;
-    const values=[['累计生成',c.generated,'已生成，不等于发出'],['已发出',c.delivered,'登记实际交付'],
-      ['已绑定',c.ever_bound,'历史已绑定'],['可推广',c.available,'永久作废 '+count(c.disabled)],['已暂停',c.paused,'需要运营复核']];
-    stats('codes',values.map(([label,v,desc],i)=>[label,v==null?'—':v+' 张',desc,'codes']));
+    const values=[['累计生成',c.generated,'已生成，不等于发出',null],
+      ['已发出',c.delivered,'曾登记实际交付（含已暂停、作废）','EVER_DELIVERED'],
+      ['已绑定',c.ever_bound,'曾核实绑定（含已暂停、作废）','EVER_BOUND'],
+      ['可推广',c.available,'当前可推广','AVAILABLE'],['已暂停',c.paused,'当前待复核','PAUSED'],
+      ['已作废',c.disabled,'永久作废，不可恢复','DISABLED']];
+    stats('codes',values.map(([label,v,desc])=>[label,v==null?'—':v+' 张',desc,'codes']));
     $('ops-codes-figures').querySelectorAll('a').forEach((anchor,i)=>anchor.onclick=e=>{
-      e.preventDefault();openReport('codes',{state:[null,'DELIVERED','BOUND','AVAILABLE','PAUSED'][i]});
+      e.preventDefault();openReport('codes',{state:values[i][3]});
     });
     $('ops-code-meter').replaceChildren(...values.map(([label,n],i)=>meter(label,n,c.generated,'',i===3?'safe':'')),
       node('p','创建和重复印刷不增加实际交付数。','op-hint'));

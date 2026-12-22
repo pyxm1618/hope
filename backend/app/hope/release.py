@@ -22,11 +22,11 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
         raise RuntimeError("migration bundle required")
     with psycopg.connect(cfg.database_url, connect_timeout=5) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        search_path, username, can_create, powerful = conn.execute("""
-            SELECT current_schema(), current_user, has_schema_privilege(current_user, 'public', 'CREATE'),
+        search_path, username, login_role, can_create, powerful = conn.execute("""
+            SELECT current_schema(), current_user, session_user, has_schema_privilege(current_user, 'public', 'CREATE'),
                    (SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_catalog.pg_roles WHERE rolname=current_user)
         """).fetchone()
-        if search_path != "public" or username != expected_role or powerful is not False or can_create != migration:
+        if search_path != "public" or username != expected_role or login_role != expected_role or powerful is not False or can_create != migration:
             raise RuntimeError("database role or default schema not valid for this release operation")
         conn.execute("SET LOCAL search_path = public")
         row = conn.execute("""SELECT current_setting('server_version_num')::int, pg_is_in_recovery(),
@@ -58,16 +58,15 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
 
 
 def verify_runtime_table_privileges(conn, *, role: str) -> None:
+    from .worker_cleanup import CLEANUP_TARGETS
+
     expected = {
         "api": {
             "gift_claim_confirmation_windows": ("SELECT","INSERT","UPDATE"),
             "hope_h5_sessions": ("SELECT","INSERT","UPDATE","DELETE"),
             "hope_high_cost_windows": ("SELECT","INSERT","UPDATE"),
         },
-        "worker": {
-            "hope_h5_sessions": ("SELECT","DELETE"),
-            "hope_high_cost_windows": ("SELECT","DELETE"),
-        },
+        "worker": {table: ("SELECT","DELETE") for table, _, _ in CLEANUP_TARGETS},
     }[role]
     for table, privileges in expected.items():
         for privilege in privileges:
@@ -78,7 +77,7 @@ def verify_runtime_table_privileges(conn, *, role: str) -> None:
     if role=="worker":
         # PostgreSQL requires UPDATE on at least one column for SELECT FOR
         # UPDATE. Require the documented, narrowly scoped expiry-column grant.
-        for table,column in (("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+        for table, _, column in CLEANUP_TARGETS:
             has=conn.execute("SELECT has_column_privilege(current_user,to_regclass(%s),%s,'UPDATE')",
                 ("public."+table,column)).fetchone()[0]
             if has is not True:

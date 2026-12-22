@@ -1227,7 +1227,7 @@ def test_exhausted_residual_query_precedes_same_reserved_refund(fixture, monkeyp
     from app.hope.profit_sharing import (
         review_appeal_and_decide,
         submit_after_sales_appeal,
-        resume_unfreeze_waiting_refund,
+        resume_original_refund,
         recheck_exhausted_residual_unfreeze,
     )
     from test_hope_review_regressions import _seed_vendor
@@ -1282,7 +1282,9 @@ def test_exhausted_residual_query_precedes_same_reserved_refund(fixture, monkeyp
             now=clock.now_utc(),
         )
         c.execute(
-            "UPDATE background_jobs SET status='FAILED' WHERE job_type IN ('PROFIT_SHARE_UNFREEZE','REFUND_EXECUTE')"
+            """UPDATE background_jobs SET status='FAILED',
+            last_error=CASE WHEN job_type='REFUND_EXECUTE' THEN 'REFUND_WAITING_FOR_UNFREEZE' ELSE last_error END
+            WHERE job_type IN ('PROFIT_SHARE_UNFREEZE','REFUND_EXECUTE')"""
         )
     for method in ("query_profitsharing_amounts", "unfreeze_order", "create_refund"):
         monkeypatch.setattr(
@@ -1292,7 +1294,7 @@ def test_exhausted_residual_query_precedes_same_reserved_refund(fixture, monkeyp
         )
 
     def resume():
-        return resume_unfreeze_waiting_refund(
+        return resume_original_refund(
             pg, gw, cfg, clock, out_refund_no=ref, operator_id="fixture"
         )
 

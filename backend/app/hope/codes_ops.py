@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
 
 from .admin import _gen_unguessable_suffix
+from .code_inventory_facts import INVENTORY_FACTS
 
 
 def _digest(value):
@@ -66,17 +67,19 @@ def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vend
             p.bound_at,p.paused_at,p.status,p.distributor_id,
             CASE WHEN p.status='DISABLED' THEN 'DISABLED' WHEN p.paused_at IS NOT NULL THEN 'PAUSED'
                  WHEN p.status='BOUND' THEN 'BOUND' WHEN p.delivered_at IS NOT NULL THEN 'DELIVERED' ELSE 'CREATED' END AS stage,
-            p.id,
-            (p.status='BOUND' AND p.paused_at IS NULL AND d.receiver_added AND d.identity_verified AND d.status='ACTIVE'
-                AND (p.expires_at IS NULL OR p.expires_at>%(now)s)
-                AND (p.inventory_batch_id IS NULL OR p.delivered_at IS NOT NULL)) IS TRUE AS available
+            p.id, """ + INVENTORY_FACTS + """
             FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
             WHERE (%(batch_id)s::bigint IS NULL OR p.inventory_batch_id=%(batch_id)s)
               AND (%(batch)s::text IS NULL OR p.batch_name=%(batch)s)
               AND (%(code)s::text IS NULL OR p.code=%(code)s)
               AND (%(vendor)s::bigint IS NULL OR p.distributor_id=%(vendor)s))
-            SELECT * FROM inventory WHERE (%(state)s::text IS NULL OR stage=%(state)s
-              OR (%(state)s='AVAILABLE' AND available))
+            SELECT * FROM inventory WHERE (%(state)s::text IS NULL
+              OR (%(state)s IN ('CREATED','DELIVERED','BOUND') AND stage=%(state)s)
+              OR (%(state)s='EVER_DELIVERED' AND ever_delivered)
+              OR (%(state)s='EVER_BOUND' AND ever_bound)
+              OR (%(state)s='AVAILABLE' AND available)
+              OR (%(state)s='PAUSED' AND paused)
+              OR (%(state)s='DISABLED' AND disabled))
              ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s""",
             {"batch_id":batch_id,"batch":batch,"code":code,"vendor":vendor_id,"state":state,"now":clock.now_utc(),"limit":limit,"offset":offset}).fetchall()
 

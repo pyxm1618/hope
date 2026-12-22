@@ -86,7 +86,7 @@ from .profit_sharing import (
     complete_manual_offline_refund,
     handle_refund_notify_resource,
     reconcile_refund_now,
-    resume_unfreeze_waiting_refund,
+    resume_original_refund,
     recheck_exhausted_residual_unfreeze,
     review_appeal_and_decide,
     submit_after_sales_appeal,
@@ -1551,7 +1551,7 @@ def create_hope_app(
 
     @app.post("/api/hope/admin/refunds/{out_refund_no}/resume-original")
     def api_admin_resume_original_refund(out_refund_no: str, admin: dict[str, Any]=Depends(_require_admin)) -> JSONResponse:
-        return _json_no_store(resume_unfreeze_waiting_refund(pg,pay_gw,cfg,app_clock,
+        return _json_no_store(resume_original_refund(pg,pay_gw,cfg,app_clock,
             out_refund_no=out_refund_no,operator_id=str(admin.get("sub","admin"))))
 
     @app.post("/api/hope/admin/refunds/{out_refund_no}/reconcile")

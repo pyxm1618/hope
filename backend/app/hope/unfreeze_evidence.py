@@ -29,6 +29,50 @@ def _utc_time(v):
         return None
 
 
+def residual_finality(order, intent, http_status, data) -> str | None:
+    """Determine only the original UF's financial outcome, not bill matchability.
+
+    WeChat ordinary-merchant response contract omits top-level appid/mchid.
+    The callers have already bound the authenticated gateway to the frozen
+    order; any scope WeChat does include must agree, and the sole receiver
+    must be that merchant. A bill additionally needs a known posting time.
+    """
+    out = intent["unfreeze_out_order_no"]
+    tx = order["transaction_id"]
+    if (
+        http_status not in (200, 201)
+        or not isinstance(data, dict)
+        or not order["channel_payment_verified"]
+        or not order["profit_sharing_enabled"]
+        or not order["payment_mchid"]
+        or not _key(tx)
+        or not _key(out)
+        or out != "UF_" + order["out_trade_no"]
+        or intent["transaction_id"] != tx
+        or data.get("transaction_id") != tx
+        or data.get("out_order_no") != out
+        or ("mchid" in data and data["mchid"] != order["payment_mchid"])
+        or ("appid" in data and data["appid"] != order["payment_appid"])
+        or not _key(data.get("order_id"))
+        or data.get("state") != "FINISHED"
+        or not isinstance(data.get("receivers"), list)
+        or len(data["receivers"]) != 1
+    ):
+        return None
+    detail = data["receivers"][0]
+    if (
+        not isinstance(detail, dict)
+        or detail.get("type") != "MERCHANT_ID"
+        or detail.get("account") != order["payment_mchid"]
+        or detail.get("result") not in ("SUCCESS", "CLOSED")
+        or not _key(detail.get("detail_id"))
+        or type(detail.get("amount")) is not int
+        or not 0 <= detail["amount"] <= order["amount_fen"]
+    ):
+        return None
+    return detail["result"]
+
+
 def capture(conn, order, intent, data, *, residual=False):
     # Caller holds order then intent. A statement itself never calls this function.
     if (

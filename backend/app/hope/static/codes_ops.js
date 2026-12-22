@@ -144,7 +144,13 @@
     get('codes-prev').disabled=offset===0;get('codes-next').disabled=count!==30;
   }
   const refresh=()=>load().catch(e=>status(e.message));
-  document.addEventListener('hope:code-scope',e=>{inventoryFilters=e.detail||{};offset=0;selected=null;clear();refresh();});
+  document.addEventListener('hope:code-scope',e=>{
+    inventoryFilters=e.detail||{};offset=0;selected=null;
+    const scopes={EVER_DELIVERED:'曾实际交付',EVER_BOUND:'曾核实绑定',AVAILABLE:'当前可推广',
+      PAUSED:'当前已暂停',DISABLED:'永久作废',DELIVERED:'当前仅已交付',BOUND:'当前已绑定',CREATED:'当前未交付'};
+    get('codes-scope').textContent=scopes[inventoryFilters.state]||'全部推广码';
+    clear();refresh();
+  });
   get('codes-hide-secret').onclick=clear;
   get('codes-refresh').onclick=refresh;
   get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);refresh();};
@@ -162,7 +168,7 @@
   document.addEventListener('hope:admin-session', e=>{
     if(e.detail.signedIn)refresh();
     else {
-      epoch++; offset=0; selected=null; count=0; requestId=null; clear();get('codes-create').reset();get('codes-list').replaceChildren();status('');
+      epoch++; offset=0; selected=null; count=0; requestId=null; clear();get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
       get('codes-selected').textContent='请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }

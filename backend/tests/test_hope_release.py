@@ -51,14 +51,18 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
     uniq = secrets.token_hex(5)
     db, owner, runtime, tasks = (f"release_{uniq}_test",f"release_{uniq}_migrate",f"release_{uniq}_api",f"release_{uniq}_worker")
     ident = sql.Identifier
+    fixture_password = secrets.token_urlsafe(24)
     with psycopg.connect(DEFAULT_TEST_DB_URL, autocommit=True) as admin:
         assert admin.execute("SELECT current_database()").fetchone()[0].endswith("_test")
         for r in (owner, runtime, tasks):
-            admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(ident(r)))
+            admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEROLE NOCREATEDB").format(
+                ident(r), sql.Literal(fixture_password)))
         admin.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(ident(db), ident(owner)))
         try:
             def target(role):
-                return urlunsplit(endpoint._replace(path="/"+db, query=urlencode({"options":"-c role="+role}, quote_via=quote)))
+                hostport = endpoint.netloc.rsplit("@", 1)[-1]
+                return urlunsplit(endpoint._replace(netloc=f"{role}:{quote(fixture_password, safe='')}@{hostport}",
+                                                   path="/"+db))
             migrate_cfg = make_test_hope_settings(target(owner))
             runtime_cfg = make_test_hope_settings(target(runtime))
             worker_cfg = make_test_hope_settings(target(tasks))
@@ -77,7 +81,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 assert command.execute("SELECT to_regclass('hope_h5_sessions') IS NULL").fetchone()==(True,)
                 for service in (runtime,tasks):
                     command.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(ident(service)))
-                    command.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}").format(ident(service)))
+                    command.execute(sql.SQL("GRANT SELECT ON identity_realm,schema_migrations TO {}").format(ident(service)))
             for cfg,role in ((runtime_cfg,runtime),(worker_cfg,tasks)):
                 with pytest.raises(RuntimeError,match="run matching migrator"):
                     check_database(cfg,migration=False,expected_role=role)
@@ -85,9 +89,10 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             assert m.api_pool.max_size==1 and m.worker_pool is None and m.notify_pool is None
             m.close()
             with psycopg.connect(target(owner)) as command:
-                for service in (runtime, tasks):
-                    command.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(ident(service)))
-                    command.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA public TO {}").format(ident(service)))
+                command.execute(sql.SQL("""GRANT SELECT ON gift_claim_confirmation_windows,
+                    hope_h5_sessions,hope_high_cost_windows TO {}""").format(ident(runtime)))
+                command.execute(sql.SQL("""GRANT SELECT ON oauth_nonces,hope_h5_sessions,
+                    hope_high_cost_windows,experiences,background_jobs TO {}""").format(ident(tasks)))
             check_database(migrate_cfg, migration=True, expected_role=owner, post_migration=True)
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 with pytest.raises(RuntimeError, match="runtime table privilege missing"):
@@ -95,7 +100,9 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("""GRANT INSERT,UPDATE ON gift_claim_confirmation_windows,hope_h5_sessions,
                     hope_high_cost_windows TO {}""").format(ident(runtime)))
-                command.execute(sql.SQL("GRANT DELETE ON hope_h5_sessions,hope_high_cost_windows TO {}").format(ident(tasks)))
+                command.execute(sql.SQL("GRANT DELETE ON oauth_nonces,hope_h5_sessions,hope_high_cost_windows TO {}").format(ident(tasks)))
+                command.execute(sql.SQL("""GRANT UPDATE (status,attempts,lease_owner,lease_until,lease_version,
+                    needs_escalation,last_error,updated_at) ON background_jobs TO {}""").format(ident(tasks)))
                 assert command.execute("SELECT to_regclass('hope_high_cost_windows_expiry') IS NOT NULL").fetchone()==(True,)
             # API's logout and user erasure both DELETE sessions; the
             # otherwise complete API grants must still fail without it.
@@ -104,7 +111,37 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("GRANT DELETE ON hope_h5_sessions TO {}").format(ident(runtime)))
             from datetime import datetime,timedelta,timezone
-            from app.hope.worker import cleanup_expired_user_windows
+            from app.hope.worker_cleanup import cleanup_expired_rows
+            from app.hope import alerts_worker, config, release, worker
+            monkeypatch.setattr(release,'emit_checks',lambda:True)
+            monkeypatch.setattr(config,'load_hope_settings',lambda:worker_cfg)
+            monkeypatch.setenv('HOPE_LIVE_DB_ROLE_PREFIX',tasks.removesuffix('_worker'))
+            monkeypatch.setenv('HOPE_LIVE_ALLOW_WORKER','1')
+            checks = []
+            real_loop = worker.run_background_lanes
+
+            def observe_first_loop(*args, **kwargs):
+                stop = kwargs["stop"]
+                real_cycle = worker.run_worker_cycle
+
+                def observe_cycle(*a, **kw):
+                    cycle = real_cycle(*a, **kw)
+                    checks.append(cycle)
+                    stop.set()
+                    return cycle
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(worker, "run_worker_cycle", observe_cycle)
+                    real_loop(*args, **kwargs)
+
+            class NoNetworkSMS:
+                def __init__(self, *_args): pass
+                def dispatch_due_reminders(self, **_args): return []
+
+            monkeypatch.setattr(worker, "run_background_lanes", observe_first_loop)
+            monkeypatch.setattr(worker, "SmsReminderService", NoNetworkSMS)
+            monkeypatch.setattr(worker.signal, "signal", lambda *_args: None)
+
             now=datetime.now(timezone.utc)
             old=now-timedelta(days=2)
             with psycopg.connect(target(owner)) as command:
@@ -113,26 +150,47 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 command.execute("INSERT INTO hope_h5_sessions(session_ref,user_id,expires_at) VALUES('older',%s,%s),('active',%s,%s)",(uid,old,uid,now+timedelta(days=1)))
                 command.execute("""INSERT INTO hope_high_cost_windows(user_id,operation,starts_at,used)
                           VALUES(%s,'card-render',%s,1),(%s,'order-status',%s,1)""",(uid,old,uid,now))
-                for table,col in (("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                command.execute("""INSERT INTO oauth_nonces(nonce,entry,consumed_at,expires_at)
+                    VALUES('old-nonce','home',%s,%s),('fresh-nonce','home',%s,%s)""",
+                    (old,old,now,now+timedelta(days=1)))
+                command.execute("""INSERT INTO background_jobs(job_type,dedupe_key,payload_json,run_after,created_at,updated_at)
+                    VALUES ('EXPERIENCE_DEADLINE_CLEANUP','test-worker-first-claim','{"experience_id":99999}',%s,%s,%s)""",
+                    (old,old,old))
+                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
                     command.execute(sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(ident(col),ident(table),ident(tasks)))
-            for table,col in (("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+            for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
                 with psycopg.connect(target(owner)) as command:
                     command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
                 with pytest.raises(RuntimeError,match="runtime cleanup column privilege missing"):
                     check_database(worker_cfg,migration=False,expected_role=tasks)
                 with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as worker_conn:
-                    cleanup_expired_user_windows(worker_conn,now=now,session_cutoff=now)
+                    cleanup_expired_rows(worker_conn,now=now,session_cutoff=now)
+                assert release.run("worker")==2 and checks==[]
                 with psycopg.connect(target(owner)) as command:
                     command.execute(sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(ident(col),ident(table),ident(tasks)))
-            with psycopg.connect(target(tasks)) as lock, psycopg.connect(target(tasks)) as cleaner:
+            with psycopg.connect(target(owner)) as command:
+                command.execute(sql.SQL("REVOKE DELETE ON oauth_nonces FROM {}").format(ident(tasks)))
+            assert release.run("worker")==2 and checks==[]
+            with psycopg.connect(target(owner)) as command:
+                command.execute(sql.SQL("GRANT DELETE ON oauth_nonces TO {}").format(ident(tasks)))
+            with psycopg.connect(target(tasks)) as lock:
                 lock.execute("SELECT session_ref FROM hope_h5_sessions WHERE session_ref='older' FOR UPDATE")
-                assert cleanup_expired_user_windows(cleaner,now=now,session_cutoff=now)==(0,1)
+                assert release.run("worker")==0 and len(checks)==1
+                with psycopg.connect(target(tasks)) as cleaner:
+                    assert cleaner.execute("SELECT nonce FROM oauth_nonces").fetchall()==[('fresh-nonce',)]
+                    assert cleaner.execute("SELECT operation FROM hope_high_cost_windows").fetchall()==[('order-status',)]
+                    assert cleaner.execute("SELECT session_ref FROM hope_h5_sessions ORDER BY session_ref").fetchall()==[('active',),('older',)]
+                    assert cleaner.execute("SELECT status,attempts FROM background_jobs WHERE dedupe_key='test-worker-first-claim'").fetchone()==('SUCCEEDED',1)
                 lock.commit()
-                assert cleanup_expired_user_windows(cleaner,now=now,session_cutoff=now)==(1,0)
-                assert cleaner.execute('SELECT session_ref FROM hope_h5_sessions').fetchall()==[('active',)]
-                assert cleaner.execute('SELECT operation FROM hope_high_cost_windows').fetchall()==[('order-status',)]
-            with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as bounded:
-                bounded.execute('UPDATE hope_high_cost_windows SET used=2')
+                with psycopg.connect(target(tasks)) as cleaner:
+                    assert cleanup_expired_rows(cleaner,now=now,session_cutoff=now)==(0,1,0)
+                    assert cleaner.execute("SELECT session_ref FROM hope_h5_sessions").fetchall()==[('active',)]
+            for statement in ("UPDATE hope_high_cost_windows SET used=2", "UPDATE oauth_nonces SET entry='other'"):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as bounded:
+                    bounded.execute(statement)
+            switched = urlunsplit(endpoint._replace(path="/"+db, query=urlencode({"options":"-c role="+tasks}, quote_via=quote)))
+            with pytest.raises(RuntimeError, match="role"):
+                check_database(make_test_hope_settings(switched), migration=False, expected_role=tasks)
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 check_database(cfg, migration=False, expected_role=role)
                 worker=(role==tasks)
@@ -142,15 +200,12 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     assert (role_pg.notify_pool is None)==worker
                     assert (role_pg.worker_pool is not None)==worker
                     with role_pg.transaction("worker" if worker else "api") as read:
-                        assert read.execute("SELECT current_user AS runtime").fetchone()["runtime"]==role
+                        assert read.execute("SELECT current_user AS runtime,session_user AS login").fetchone()=={"runtime":role,"login":role}
                 finally:
                     role_pg.close()
                 with pytest.raises(RuntimeError, match="role"):
                     check_database(cfg, migration=True, expected_role=role)
-            from app.hope import alerts_worker,config,release
             called=[]
-            monkeypatch.setattr(release,'emit_checks',lambda:True)
-            monkeypatch.setattr(config,'load_hope_settings',lambda:worker_cfg)
             monkeypatch.setattr(alerts_worker,'main',lambda cfg:called.append(cfg))
             monkeypatch.setenv('HOPE_LIVE_DB_ROLE_PREFIX',tasks.removesuffix('_worker'))
             monkeypatch.delenv('HOPE_LIVE_ALLOW_ALERTS',raising=False)

@@ -303,6 +303,7 @@ def test_refund_approval_waits_for_attributed_residual_terminal_fact(terminal_re
 
         provider_terminal = {
             "transaction_id": paid["transaction_id"], "out_order_no": stable_key, "state": "FINISHED",
+            "order_id": "WX-release-order",
             "receivers": [{"type": "MERCHANT_ID", "account": cfg.wxpay_mchid, "amount": 80,
                            "detail_id": "WX-release", "result": terminal_receiver_result}],
         }

@@ -167,18 +167,18 @@ def _refund_blocked_by_unfreeze(conn: Any, order_id: int) -> bool:
     ).fetchone())
 
 
-def _has_open_refund(conn: Any, order_id: int) -> bool:
+def _has_open_refund(conn: Any, order_id: int, *, exclude_refund_id: int | None = None) -> bool:
     """A reserved refund or a channel result whose money status is unknown."""
     return (
         conn.execute(
             """
             SELECT 1 FROM refunds
-            WHERE order_id = %s
+            WHERE order_id = %s AND (%s::bigint IS NULL OR id <> %s)
               AND (status IN ('PENDING', 'PROCESSING', 'UNKNOWN_PENDING_QUERY', 'SHORT_REFUND_REVIEW')
                    OR (status = 'ABNORMAL' AND external_dispatched = TRUE))
             LIMIT 1
             """,
-            (order_id,),
+            (order_id, exclude_refund_id, exclude_refund_id),
         ).fetchone()
         is not None
     )
@@ -723,6 +723,24 @@ def execute_profit_share_job(
         )
 
 
+def _apply_residual_terminal(conn, order, intent, result: PayResult, *, now: datetime) -> str | None:
+    """Persist terminal facts only once; callers hold order then intent."""
+    if not _unfreeze_pending(intent):
+        return None
+    finding = unfreeze_evidence.residual_finality(order, intent, result.http_status, result.data)
+    if finding == "SUCCESS":
+        unfreeze_evidence.capture(conn, order, intent, result.data, residual=True)
+        conn.execute("""UPDATE profit_sharing_intents SET unfreeze_executed=TRUE,
+            status=CASE WHEN status='CANCELLED' THEN 'UNFROZEN' ELSE status END,
+            updated_at=%s WHERE id=%s""", (now, intent["id"]))
+        return "UNFROZEN"
+    if finding == "CLOSED":
+        conn.execute("""UPDATE profit_sharing_intents SET unfreeze_channel_closed_at=%s,
+                        updated_at=%s WHERE id=%s""", (now, now, intent["id"]))
+        return "UNFREEZE_CLOSED"
+    return None
+
+
 def execute_residual_unfreeze_job(
     pg: PgDatabase, pay_gw: WeChatPayGateway, clock: Clock, job: ClaimedJob,
 ) -> dict[str, Any]:
@@ -772,20 +790,23 @@ def execute_residual_unfreeze_job(
         if not eligible(order, intent) and not (order and _unfreeze_pending(intent)):
             complete_job_in_tx(conn, job, now=clock.now_utc())
             return {"outcome": "NOT_ELIGIBLE"}
+        try:
+            _require_original_paid_order(order, pg.settings, pay_gw)
+        except HTTPException:
+            return reconcile(conn, "UNFREEZE_CHANNEL_RESULT_UNKNOWN")
         dispatch_allowed = eligible(order, intent)
         tx = intent["transaction_id"]
-        mchid = order["payment_mchid"]
         out_no = intent["unfreeze_out_order_no"] or f"UF_{order['out_trade_no']}"
         was_dispatched = bool(intent["unfreeze_out_order_no"])
 
     logs: list[tuple[str, PayResult]] = []
     reason = "UNFREEZE_CHANNEL_RESULT_UNKNOWN"
-    merchant_outcome = ""
+    result: PayResult | None = None
     no_balance = False
     try:
-        res = pay_gw.query_profitsharing(transaction_id=tx, out_order_no=out_no)
-        logs.append(("UNFREEZE_QUERY", res))
-        if res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS":
+        result = pay_gw.query_profitsharing(transaction_id=tx, out_order_no=out_no)
+        logs.append(("UNFREEZE_QUERY", result))
+        if result.http_status == 404 and isinstance(result.data, dict) and result.data.get("code") == "RESOURCE_NOT_EXISTS":
             amounts = pay_gw.query_profitsharing_amounts(transaction_id=tx)
             logs.append(("UNFREEZE_QUERY_AMOUNTS", amounts))
             balance = amounts.data.get("unsplit_amount")
@@ -802,6 +823,13 @@ def execute_residual_unfreeze_job(
                                 return reconcile(conn, "UNFREEZE_QUERY_ONLY")
                             complete_job_in_tx(conn, job, now=clock.now_utc())
                             return {"outcome": "NOT_ELIGIBLE"}
+                        try:
+                            _require_original_paid_order(order, pg.settings, pay_gw)
+                        except HTTPException:
+                            return reconcile(conn, reason)
+                        if (order["transaction_id"] != tx or intent["transaction_id"] != tx
+                                or intent["unfreeze_out_order_no"] not in (None, out_no)):
+                            return reconcile(conn, reason)
                         # First dispatch yields to an open appeal. Once this exact
                         # key reserves the outbound lane, a later unapproved
                         # appeal cannot strand both workflows: a definitive
@@ -827,24 +855,8 @@ def execute_residual_unfreeze_job(
                             "UPDATE profit_sharing_intents SET unfreeze_out_order_no = %s, updated_at = %s WHERE id = %s",
                             (out_no, now, intent["id"]),
                         )
-                    res = pay_gw.unfreeze_order(transaction_id=tx, out_order_no=out_no)
-                    logs.append(("UNFREEZE_REQUEST", res))
-
-        data = res.data
-        if (
-            res.http_status in (200, 201) and data.get("transaction_id") == tx
-            and data.get("out_order_no") == out_no and data.get("state") == "FINISHED"
-            and isinstance(data.get("receivers"), list)
-        ):
-            for detail in data["receivers"]:
-                if (
-                    isinstance(detail, dict) and detail.get("type") == "MERCHANT_ID"
-                    and detail.get("account") == mchid and detail.get("result") in ("SUCCESS", "CLOSED")
-                    and type(detail.get("amount")) is int and detail["amount"] >= 0
-                    and isinstance(detail.get("detail_id"), str) and detail["detail_id"].strip()
-                ):
-                    merchant_outcome = detail["result"]
-                    break
+                    result = pay_gw.unfreeze_order(transaction_id=tx, out_order_no=out_no)
+                    logs.append(("UNFREEZE_REQUEST", result))
     except WeChatPayError:
         pass
 
@@ -858,39 +870,27 @@ def execute_residual_unfreeze_job(
             _log_split(conn, order_id=order_id, intent_id=intent["id"], out_trade_no=order["out_trade_no"],
                        out_order_no=out_no, action=action, http_status=res.http_status,
                        response_body=res.raw_body, now=now)
-        if merchant_outcome == "SUCCESS" and intent["unfreeze_out_order_no"] == out_no:
-            unfreeze_evidence.capture(conn,order,intent,res.data,residual=True)
-            # Record real channel facts even when the lease has expired, but do
-            # not regress a separately verified seller payout.
-            conn.execute(
-                """UPDATE profit_sharing_intents SET unfreeze_executed = TRUE,
-                       status = CASE WHEN status = 'CANCELLED' THEN 'UNFROZEN' ELSE status END,
-                       updated_at = %s WHERE id = %s""",
-                (now, intent["id"]),
+        try:
+            _require_original_paid_order(order, pg.settings, pay_gw)
+        except HTTPException:
+            return reconcile(conn, reason)
+        outcome = None
+        if result is not None and intent["unfreeze_out_order_no"] == out_no:
+            outcome = _apply_residual_terminal(conn, order, intent, result, now=now)
+        if outcome:
+            event, evidence = (
+                ("SPLIT_RESIDUAL_UNFROZEN", "Merchant receiver success detail verified")
+                if outcome == "UNFROZEN"
+                else ("SPLIT_RESIDUAL_MANUAL_REVIEW", UNFREEZE_VERIFIED_CLOSED)
             )
-            conn.execute(
-                """INSERT INTO audit_events
-                    (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
-                    VALUES ('WORKER', %s, 'SPLIT_RESIDUAL_UNFROZEN', 'ORDER', %s, %s, %s)""",
-                (job.lease_owner, order["out_trade_no"], "Merchant receiver success detail verified", now),
-            )
+            conn.execute("""INSERT INTO audit_events
+                (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
+                VALUES ('WORKER', %s, %s, 'ORDER', %s, %s, %s)""",
+                (job.lease_owner, event, order["out_trade_no"], evidence, now))
             complete_job_in_tx(conn, job, now=now)
-            return {"outcome": "UNFROZEN"}
-        if merchant_outcome == "CLOSED" and _unfreeze_pending(intent) and intent["unfreeze_out_order_no"] == out_no:
-            conn.execute(
-                """UPDATE profit_sharing_intents SET unfreeze_channel_closed_at = %s,
-                       updated_at = %s WHERE id = %s""",
-                (now, now, intent["id"]),
-            )
-            conn.execute(
-                """INSERT INTO audit_events
-                    (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
-                    VALUES ('WORKER', %s, 'SPLIT_RESIDUAL_MANUAL_REVIEW', 'ORDER', %s, %s, %s)""",
-                (job.lease_owner, order["out_trade_no"], UNFREEZE_VERIFIED_CLOSED, now),
-            )
-            complete_job_in_tx(conn, job, now=now)
-            return {"outcome": "UNFREEZE_CLOSED"}
-        if no_balance and eligible(order, intent) and not intent["unfreeze_out_order_no"]:
+            return {"outcome": outcome}
+        if (no_balance and eligible(order, intent) and not intent["unfreeze_out_order_no"]
+                and order["transaction_id"] == intent["transaction_id"] == tx):
             complete_job_in_tx(conn, job, now=now)
             return {"outcome": "NO_RESIDUAL"}
         if not eligible(order, intent) and not _unfreeze_pending(intent):
@@ -1979,7 +1979,7 @@ def execute_refund_job(
         order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_pk,)).fetchone()
         assert order is not None and ref is not None
-        bg = conn.execute("SELECT status, lease_version, lease_until FROM background_jobs WHERE id = %s FOR UPDATE", (job.id,)).fetchone()
+        bg = conn.execute("SELECT status, lease_version, lease_until, payload_json FROM background_jobs WHERE id = %s FOR UPDATE", (job.id,)).fetchone()
         if (bg is None or bg["status"] != "RUNNING" or int(bg["lease_version"]) != job.lease_version
                 or bg["lease_until"] is None or bg["lease_until"] <= now):
             return {"outcome": "STALE_LEASE"}
@@ -2016,6 +2016,16 @@ def execute_refund_job(
             or ref["external_dispatched"] or bool(ref["wx_refund_id"] or ref["attribution_verified_at"])
             or ref["status"] in ("PROCESSING", "UNKNOWN_PENDING_QUERY")
         )
+        historical_resume = bg["payload_json"].get("historical_resume") is True
+        if historical_resume and not already_dispatched:
+            intent = conn.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s", (order["id"],)).fetchone()
+            try:
+                _assert_original_refund_resumable(conn, order, intent, ref, now)
+            except HTTPException:
+                reason = "HISTORICAL_REFUND_RESUME_REVIEW"
+                fail_job_in_tx(conn, job, last_error=reason, now=now)
+                conn.execute("UPDATE refunds SET last_error=%s,updated_at=%s WHERE id=%s", (reason, now, ref["id"]))
+                return {"outcome":"MANUAL_REVIEW"}
         snap = {
             "refund_pk": int(ref["id"]),
             "out_refund_no": str(ref["out_refund_no"]),
@@ -2027,6 +2037,7 @@ def execute_refund_job(
             "already_dispatched": already_dispatched,
             "expired": expired,
             "provider_acknowledged": bool(ref["wx_refund_id"] or ref["attribution_verified_at"]),
+            "historical_resume": historical_resume,
         }
         if not already_dispatched:
             if _refund_blocked_by_unfreeze(conn, int(order["id"])):
@@ -2043,7 +2054,8 @@ def execute_refund_job(
         # request. An ambiguous error, timeout or malformed 404 remains query-only.
         if not snap["already_dispatched"] or (
             not snap["expired"] and res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS"
-            and not snap["provider_acknowledged"] and job.job_type != "REFUND_RECONCILE_SLOW"
+            and not snap["provider_acknowledged"] and not snap["historical_resume"]
+            and job.job_type != "REFUND_RECONCILE_SLOW"
         ):
             if snap["already_dispatched"]:
                 # The query could have overlapped a callback or lease handoff.
@@ -2184,23 +2196,6 @@ def recheck_exhausted_residual_unfreeze(pg,pay_gw,cfg,clock,*,out_trade_no,opera
         res=pay_gw.query_profitsharing(transaction_id=tx,out_order_no=original)
     except WeChatPayError:
         return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
-    data=res.data
-    valid= isinstance(data,dict) and res.http_status in (200,201) and data.get("transaction_id")==tx and (
-        data.get("out_order_no")==original and data.get("state")=="FINISHED"
-        and bool(isinstance(data.get("order_id"),str) and data["order_id"].strip())
-        and all(data.get(field,expected)==expected for field,expected in (
-            ("appid",order["payment_appid"]),("mchid",order["payment_mchid"])))
-        and isinstance(data.get("receivers"),list) and len(data["receivers"])==1
-    )
-    if not valid:
-        return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
-    detail=data["receivers"][0]
-    if not (isinstance(detail,dict) and detail.get("type")=="MERCHANT_ID"
-        and detail.get("account")==order["payment_mchid"] and detail.get("result") in {"SUCCESS","CLOSED"}
-        and type(detail.get("amount")) is int and 0<=detail["amount"]<=order["amount_fen"]
-        and isinstance(detail.get("detail_id"),str) and detail["detail_id"].strip()):
-        return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
-
     with pg.transaction("api") as c:
         current,target=locked(c)
         if not _unfreeze_pending(target) or target["id"]!=intent["id"] or (
@@ -2208,16 +2203,9 @@ def recheck_exhausted_residual_unfreeze(pg,pay_gw,cfg,clock,*,out_trade_no,opera
         )!=(tx,tx,original):
             return {"outcome":"UNFREEZE_RECORD_CHANGED"}
         now=clock.now_utc()
-        if detail["result"]=="SUCCESS":
-            unfreeze_evidence.capture(c,current,target,data,residual=True)
-            c.execute("""UPDATE profit_sharing_intents SET unfreeze_executed=TRUE,updated_at=%s,
-                       status=CASE WHEN status='CANCELLED' THEN 'UNFROZEN' ELSE status END WHERE id=%s""",
-                      (now,target["id"]))
-            outcome="UNFROZEN"
-        else:
-            c.execute("UPDATE profit_sharing_intents SET unfreeze_channel_closed_at=%s,updated_at=%s WHERE id=%s",
-                      (now,now,target["id"]))
-            outcome="UNFREEZE_CLOSED"
+        outcome = _apply_residual_terminal(c, current, target, res, now=now)
+        if outcome is None:
+            return {"outcome":"UNFREEZE_STILL_UNKNOWN"}
         c.execute("""UPDATE background_jobs SET status='SUCCEEDED',needs_escalation=FALSE,updated_at=%s
                      WHERE dedupe_key=%s AND job_type='PROFIT_SHARE_UNFREEZE' AND status='FAILED'""",
                   (now,"split_unfreeze:"+out_trade_no))
@@ -2227,28 +2215,91 @@ def recheck_exhausted_residual_unfreeze(pg,pay_gw,cfg,clock,*,out_trade_no,opera
         return {"outcome":outcome}
 
 
-def resume_unfreeze_waiting_refund(pg,pay_gw,cfg,clock,*,out_refund_no,operator_id):
-    """Requeue only a specifically exhausted, unshipped refund after its hold clears."""
-    now = clock.now_utc()
+_RESUME_REASONS = {
+    "REFUND_WAITING_FOR_UNFREEZE": "VERIFIED_UNFREEZE_HOLD_CLEARED",
+    "REFUND_ORIGINAL_UNVERIFIED": "VERIFIED_HISTORICAL_ORIGINAL_PAYMENT",
+}
+
+
+def _refund_resume_record(conn, out_refund_no):
+    return conn.execute("""SELECT 1 FROM audit_events
+        WHERE event_type='RESUME_UNUSED_REFUND' AND resource_type='REFUND' AND resource_id=%s
+        LIMIT 1""", (out_refund_no,)).fetchone()
+
+
+def _assert_original_refund_resumable(c, order, intent, refund, now):
+    """Revalidate under the same order lock before authorization and first send."""
+    order_id = order["id"]
+    appeal = c.execute("""SELECT order_id, status, approved_refund_fen, exceeds_365_days
+        FROM after_sales_appeals WHERE id=%s""", (refund["appeal_id"],)).fetchone()
+    if (
+        not appeal or appeal["order_id"] != order_id or appeal["status"] != "APPROVED_REFUND"
+        or appeal["approved_refund_fen"] != refund["requested_fen"]
+    ):
+        raise HTTPException(409, "核准记录与原退款金额不一致，保留原单待核")
+    if appeal["exceeds_365_days"] or now - order["paid_at"] > timedelta(days=365):
+        raise HTTPException(409, "原交易已超过微信退款时限，请人工核查，不发送退款")
+    if _unfreeze_pending(intent):
+        raise HTTPException(409, "渠道解冻仍待核实，继续保留原核准额度")
+    if intent and intent["status"] not in ("SUCCESS", "CANCELLED", "UNFROZEN") and (
+        intent["status"] == "PROCESSING" or intent["request_dispatched"]
+    ):
+        raise HTTPException(409, "分账仍在途或结果未核清，继续保留原核准额度")
+    if _has_open_refund(c, order_id, exclude_refund_id=refund["id"]):
+        raise HTTPException(409, "同一原单另有在途或待核退款，不可同时续办")
+    if refund["requested_fen"] + _compute_committed_refund_fen(
+        c, order_id, exclude_refund_id=refund["id"]
+    ) > order["amount_fen"]:
+        raise HTTPException(409, "原核准金额超过剩余可退额度，保留原单待核")
+
+
+def resume_original_refund(pg, pay_gw, cfg, clock, *, out_refund_no, operator_id):
+    """Explicitly resume the same verifiably unsent, already-approved refund."""
     with pg.transaction("api") as c:
-        m = c.execute("SELECT order_id FROM refunds WHERE out_refund_no=%s",(out_refund_no,)).fetchone()
-        if not m:
-            raise HTTPException(404,"退款单不存在")
-        order = c.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(m["order_id"],)).fetchone()
-        refund = c.execute("SELECT * FROM refunds WHERE out_refund_no=%s FOR UPDATE",(out_refund_no,)).fetchone()
-        _require_original_paid_order(order,cfg,pay_gw)
-        if (refund["channel"],refund["status"],refund["last_error"]) != ("WECHAT_API","PENDING","REFUND_WAITING_FOR_UNFREEZE") or refund["external_dispatched"] or refund["wx_refund_id"] or refund["attribution_verified_at"]:
-            raise HTTPException(409,"该退款不是尚未外发的解冻待办；只能查原退款单")
-        if _refund_blocked_by_unfreeze(c,int(order["id"])):
-            raise HTTPException(409,"渠道解冻仍待核实，继续保留原核准额度")
-        enqueue_job(c,job_type="REFUND_EXECUTE",dedupe_key="refund:"+out_refund_no,
-                    payload={"refund_id":int(refund["id"]),"out_refund_no":out_refund_no},
-                    run_after=now,now=now,allow_reopen_failed=True,extend_attempts_on_resume=3)
-        c.execute("UPDATE refunds SET last_error='',updated_at=%s WHERE id=%s",(now,refund["id"]))
+        meta = c.execute("SELECT order_id FROM refunds WHERE out_refund_no=%s", (out_refund_no,)).fetchone()
+        if not meta:
+            raise HTTPException(404, "退款单不存在")
+        order_id = meta["order_id"]
+        order = c.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE", (order_id,)).fetchone()
+        intent = c.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s FOR UPDATE", (order_id,)).fetchone()
+        refund = c.execute("SELECT * FROM refunds WHERE out_refund_no=%s FOR UPDATE", (out_refund_no,)).fetchone()
+        _require_original_paid_order(order, cfg, pay_gw)
+        if (
+            (refund["channel"], refund["status"]) != ("WECHAT_API", "PENDING")
+            or refund["external_dispatched"] or refund["wx_refund_id"] or refund["attribution_verified_at"]
+        ):
+            raise HTTPException(409, "该退款不能作为未外发退款续办；已发或不明只查原退款单")
+
+        key = "refund:" + out_refund_no
+        job = c.execute("""SELECT id, job_type, payload_json, status, last_error
+            FROM background_jobs WHERE dedupe_key=%s FOR UPDATE""", (key,)).fetchone()
+        payload = {"refund_id": int(refund["id"]), "out_refund_no": out_refund_no}
+        if not job or job["job_type"] != "REFUND_EXECUTE" or job["payload_json"] not in (
+            payload, {**payload, "historical_resume": True}
+        ):
+            raise HTTPException(409, "未找到对应原退款任务，不可新增或替换退款单")
+        if _refund_resume_record(c, out_refund_no):
+            if job["status"] in ("PENDING", "RUNNING"):
+                return {"outcome": "ALREADY_QUEUED_ORIGINAL_REFUND"}
+            raise HTTPException(409, "原退款已续办过，请核查原任务，不重复续办")
+        reason = _RESUME_REASONS.get(refund["last_error"])
+        if not reason or job["status"] != "FAILED" or job["last_error"] != refund["last_error"]:
+            raise HTTPException(409, "原退款不在可续办的已阻塞状态")
+
+        now = clock.now_utc()
+        _assert_original_refund_resumable(c, order, intent, refund, now)
+        enqueue_job(c, job_type="REFUND_EXECUTE", dedupe_key=key, payload=payload, run_after=now,
+                    now=now, allow_reopen_failed=True, extend_attempts_on_resume=3)
+        if reason == "VERIFIED_HISTORICAL_ORIGINAL_PAYMENT":
+            # Save the single-send policy in the existing exact job before an
+            # executor can see it. This does not alter any outbound refund data.
+            c.execute("""UPDATE background_jobs SET payload_json=
+                payload_json || '{"historical_resume": true}'::jsonb WHERE id=%s""", (job["id"],))
+        c.execute("UPDATE refunds SET last_error='',updated_at=%s WHERE id=%s", (now, refund["id"]))
         c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
-                     VALUES('ADMIN',%s,'RESUME_UNUSED_REFUND','REFUND',%s,'VERIFIED_UNFREEZE_HOLD_CLEARED',%s)""",
-                  (operator_id,out_refund_no,now))
-        return {"outcome":"QUEUED_ORIGINAL_REFUND"}
+                     VALUES('ADMIN',%s,'RESUME_UNUSED_REFUND','REFUND',%s,%s,%s)""",
+                  (operator_id, out_refund_no, reason, now))
+        return {"outcome": "QUEUED_ORIGINAL_REFUND"}
 
 
 def reconcile_refund_now(

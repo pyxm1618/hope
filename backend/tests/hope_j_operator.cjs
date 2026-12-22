@@ -89,6 +89,34 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
         await page.locator('#codes-bind-actions').getByRole('button',{name:'输入核对码',exact:true}).waitFor();
         assert.match(await page.locator('#codes-print-actions').getByRole('link',{name:'下载本批公开码'}).getAttribute('href'),/^\/api\/hope\/admin\/codes\/batch\/\d+\/print$/);
         await page.locator('#codes-report-export').getByRole('button',{name:'下载本筛选的 CSV',exact:true}).waitFor();
+        const figures=page.locator('#ops-codes-figures'), inventory=page.locator('#codes-list');
+        const configs=[
+          ['已发出','EVER_DELIVERED','曾实际交付',3],
+          ['已绑定','EVER_BOUND','曾核实绑定',2],
+          ['可推广','AVAILABLE','当前可推广',2],
+          ['已暂停','PAUSED','当前已暂停',0],
+          ['已作废','DISABLED','永久作废',0],
+          ['累计生成',null,'全部推广码',5],
+        ];
+        for(const [label,query,breadcrumb,total] of configs){
+          const tile=figures.getByRole('link').filter({has:page.getByText(label,{exact:true})});
+          assert.equal(await tile.locator('strong').innerText(), total+' 张');
+          const response=page.waitForResponse(r=>{
+            const url=new URL(r.url());
+            return r.ok() && url.pathname==='/api/hope/admin/codes' && url.searchParams.get('state')===query;
+          });
+          await tile.click();
+          const {items}=await (await response).json();
+          assert.equal(items.length,total, label+' count/list should use one fact');
+          await page.waitForFunction(scope=>document.getElementById('codes-scope').textContent===scope,breadcrumb);
+          await inventory.locator('table').waitFor();
+          await page.waitForFunction(n=>document.querySelectorAll('#codes-list tbody tr').length===n,total);
+          if(query==='EVER_DELIVERED'){
+            await inventory.getByText('模拟糖葫芦摊',{exact:true}).waitFor();
+            await inventory.getByText('模拟花摊',{exact:true}).waitFor();
+            await inventory.getByText('模拟未绑定摊位',{exact:true}).waitFor();
+          }
+        }
       }
       if(id==='payments'){
         const shortcut=page.locator('#ops-find-orders');
