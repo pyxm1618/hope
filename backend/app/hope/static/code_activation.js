@@ -107,6 +107,7 @@
       const r=await post(id,'apply',true), d=await r.json();
       if(!active(id))return;
       if(!r.ok)throw Error(d.detail||'申请暂未确认，请刷新状态。');
+      if(d.expires_at){armExpiry(Date.parse(d.expires_at));if(done)return;}
       short=d.short_code;reason='';showCode();$('status').textContent='请勿公开此码。';
     }catch(e){if(active(id))reason=e.message||'申请结果未确认，请先查询状态。';}
     finally{busy=false;if(!done&&!document.hidden)refresh();}

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
+from functools import lru_cache
 import io
 import logging
 import secrets
@@ -29,11 +31,13 @@ class _WeChatCredentialLogFilter(logging.Filter):
 logging.getLogger("httpx").addFilter(_WeChatCredentialLogFilter())
 
 
+@lru_cache(maxsize=24)
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     # Production image ships Noto CJK (Simplified Chinese face); PingFang
     # is the native fallback for offline previews on a Mac.
     for path,index in (("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",2),
-                       ("/System/Library/Fonts/PingFang.ttc",0)):
+                       ("/System/Library/Fonts/PingFang.ttc",0),
+                       *((str(f),0) for f in Path("/System/Library/AssetsV2/com_apple_MobileAsset_Font8").glob("*.asset/AssetData/PingFang.ttc"))):
         try:
             return ImageFont.truetype(path,size,index=index)
         except OSError:

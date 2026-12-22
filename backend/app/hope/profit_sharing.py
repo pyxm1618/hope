@@ -634,6 +634,12 @@ def execute_profit_share_job(
             )
             action_logs.append(("QUERY", res.http_status, res.raw_body))
             if res.http_status == 404 and str(res.data.get("code", "")).upper() == "RESOURCE_NOT_EXISTS":
+                if job.payload.get("reconcile_dispatched_hold"):
+                    # A post-hold recovery is not a new dispatch authority.
+                    # An absent record and aggregate balance do not identify
+                    # whether the original receiver was paid.
+                    return _retry_or_escalate_split(pg,job,snap,action_logs,
+                                                    "ORIGINAL_SPLIT_STILL_UNCONFIRMED",clock)
                 amt_res = pay_gw.query_profitsharing_amounts(transaction_id=snap["transaction_id"])
                 action_logs.append(("QUERY_AMOUNTS", amt_res.http_status, amt_res.raw_body))
                 if not _is_verified_unsplit_amount(amt_res, snap["transaction_id"]):
@@ -1116,7 +1122,8 @@ def _resume_split_after_hold_cleared(
         if intent["status"] == "PROCESSING" and not _has_open_financial_holds(conn, int(order["id"])):
             conn.execute("""UPDATE background_jobs SET status='PENDING',run_after=%s,
                 lease_owner='',lease_until=NULL,last_error='',updated_at=%s,
-                max_attempts=GREATEST(max_attempts, attempts+5)
+                max_attempts=GREATEST(max_attempts, attempts+5),
+                payload_json=payload_json||'{"reconcile_dispatched_hold":true}'::jsonb
                 WHERE job_type='PROFIT_SHARE' AND dedupe_key=%s AND status='PAUSED'
                 AND last_error='OPEN_APPEAL_OR_REFUND_HOLD'""",
                 (now, now, f"split:{order['out_trade_no']}"))
@@ -1347,7 +1354,8 @@ def apply_refund_fact_in_tx(
     # Strict lock order: orders -> refunds -> after_sales_appeals -> profit_sharing_intents -> background_jobs
     order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
     ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_id,)).fetchone()
-    assert order is not None and ref is not None
+    if not (order is not None and ref is not None):
+        raise RuntimeError("REFUND_ORDER_MISSING")
 
     norm_status = (wx_status or "PROCESSING").strip().upper()
     dedupe_key = f"refund:{ref['out_refund_no']}"
@@ -1437,7 +1445,8 @@ def apply_refund_fact_in_tx(
         return {"outcome": "MISMATCH", "reason": reason}
 
     if norm_status == "SUCCESS":
-        assert wx_refund_fen is not None
+        if not (wx_refund_fen is not None):
+            raise RuntimeError("REFUND_AMOUNT_MISSING")
         actual_int = int(wx_refund_fen)
         req_int = int(ref["requested_fen"])
 
@@ -1747,7 +1756,8 @@ def review_appeal_and_decide(
             (order_id_ref,),
         ).fetchone()
         ap = conn.execute("SELECT * FROM after_sales_appeals WHERE id = %s FOR UPDATE", (ap_meta["id"],)).fetchone()
-        assert order is not None and ap is not None
+        if not (order is not None and ap is not None):
+            raise RuntimeError("APPEAL_ORDER_MISSING")
 
         if decision == "APPROVE_REFUND":
             existing = conn.execute("SELECT * FROM refunds WHERE appeal_id=%s",(ap["id"],)).fetchone()
@@ -1828,7 +1838,8 @@ def review_appeal_and_decide(
             (order_id_ref,),
         ).fetchone()
         ap = conn.execute("SELECT * FROM after_sales_appeals WHERE appeal_no = %s FOR UPDATE", (appeal_no,)).fetchone()
-        assert order is not None and ap is not None
+        if not (order is not None and ap is not None):
+            raise RuntimeError("APPEAL_ORDER_MISSING")
 
         existing_ref = conn.execute("SELECT * FROM refunds WHERE appeal_id = %s", (ap["id"],)).fetchone()
         if existing_ref is not None:
@@ -1926,7 +1937,8 @@ def review_appeal_and_decide(
                 now2,
             ),
         ).fetchone()
-        assert ref_row is not None
+        if not (ref_row is not None):
+            raise RuntimeError("REFUND_INSERT_NO_RESULT")
 
         if refund_channel == "WECHAT_API":
             enqueue_job(
@@ -2203,7 +2215,8 @@ def _retry_refund_query(
             return {"outcome": "MISSING"}
         conn.execute("SELECT id FROM orders WHERE id = %s FOR UPDATE", (meta["order_id"],))
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (refund_id,)).fetchone()
-        assert ref is not None
+        if not (ref is not None):
+            raise RuntimeError("REFUND_RECORD_MISSING")
         if ref["status"] in ("SUCCESS", "MANUAL_COMPLETED", "CLOSED", "SHORT_REFUND_REVIEW", "ABNORMAL"):
             complete_job_in_tx(conn, job, now=now)
             return {"outcome": ref["status"]}
@@ -2519,7 +2532,8 @@ def complete_manual_offline_refund(
 
         order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (ref_meta["order_id"],)).fetchone()
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (ref_meta["id"],)).fetchone()
-        assert order is not None and ref is not None
+        if not (order is not None and ref is not None):
+            raise RuntimeError("REFUND_ORDER_MISSING")
 
         if ref["channel"] != "MANUAL_OFFLINE":
             raise HTTPException(400, "仅人工渠道退款单可执行线下结案")

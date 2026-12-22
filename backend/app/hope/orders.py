@@ -1214,7 +1214,8 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
             if exc.diag.constraint_name != "experiences_experience_no_key" or attempt == 3:
                 raise
 
-    assert exp is not None
+    if exp is None:
+        raise RuntimeError("EXPERIENCE_INSERT_NO_RESULT")
     exp_id = int(exp["id"])
 
     conn.execute(

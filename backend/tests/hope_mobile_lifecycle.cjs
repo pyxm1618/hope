@@ -133,8 +133,8 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await seller.locator('#apply').tap();await text(seller,'同意收款登记');
       assert.equal(mutations.length,0);
       await seller.locator('#agree').check();await seller.locator('#apply').tap();
-      await seller.locator('#status').getByText(/核对码：[A-Z0-9]{10}/).waitFor();
-      state.short=(await seller.locator('#status').innerText()).split('：').at(-1);
+      await seller.locator('#private-code').getByText(/核对码：[A-Z0-9]{10}/).waitFor();
+      state.short=(await seller.locator('#private-code').innerText()).split('：').at(-1);
       assert.equal(mutations.length,1);
       fs.writeFileSync(file,JSON.stringify(state));
     }else if(phase==='vendor-sale'){
@@ -349,7 +349,10 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       assert.equal(await buyer.evaluate(()=>window.velvetEvents.some(([,motion])=>motion==='open')),false);
       for(const val of [wish,old,initial])assert(!before.includes(val),'first stage does not render old text');
       await buyer.locator('#revisit-ans').fill('现在更珍惜那些周末');await tap(buyer,'拆开我的愿望');
-      for(const val of [wish,old,'现在更珍惜那些周末',blessing])await text(buyer,val);
+      for(const val of [wish,old,'现在更珍惜那些周末'])await text(buyer,val);
+      const blessingDisclosure=buyer.locator('details').filter({has:buyer.locator('summary',{hasText:'老周'})});
+      assert.equal(await blessingDisclosure.locator('p').isVisible(),false,'each free blessing starts closed');
+      await blessingDisclosure.locator('summary').click();await text(buyer,blessing);
       await j(buyer,'08').waitFor();
       assert.equal(await buyer.evaluate(()=>window.velvetEvents.some(([,motion])=>motion==='open')),!reduced);
       await captureMotion(buyer,'j-unlock-screen','open',[0,70,135,190,260,320,385,455,550]);

@@ -8,6 +8,12 @@
   let session = null, stopped=false, viewEpoch=0, routeKey='', giftReturn=null;
   const stale=()=>Object.assign(new Error(''),{name:'StalePage'});
   const field=(label,extra={})=>({label,...extra});
+  const pendingWrites=new Set();
+  async function withPending(key,label,fn){
+    if(pendingWrites.has(key))return;
+    pendingWrites.add(key);const pageAtStart=viewEpoch;mobile.wait(label);
+    try{return await fn();}finally{pendingWrites.delete(key);if(viewEpoch===pageAtStart)mobile.wait('');}
+  }
   const decide=async(title,note,action='确认')=>(await mobile.form(title,[],action,note))!==null;
   const monotonic=()=>globalThis.performance?.now?.() ?? NaN;
   const cashierDeadlines=new WeakMap();
@@ -726,9 +732,11 @@
       '确认寄出','寄出后不能修改。即使已经封好自己的愿望，填写期内也能单独寄出这张便笺。',friends.noteSpec(comp.display_name,item,openOwn));
     if(!values||!valid())return;const [body,sender]=values;
     try {
-      await api(`/api/hope/experiences/${item.experience_id}/notes`, 'POST', {
-        recipient_user_id: comp.user_id, sender_display_name: sender, body,
-      });
+      const result=await withPending('note:'+item.experience_id+':'+comp.user_id,'正在确认寄送…',()=>
+        api(`/api/hope/experiences/${item.experience_id}/notes`, 'POST', {
+          recipient_user_id: comp.user_id, sender_display_name: sender, body,
+        }));
+      if(!result)return;
       toast(`写给 ${comp.display_name} 的密封便笺已确认寄出！`);
     } catch (e) { toast(e.message); }
   }
@@ -897,9 +905,11 @@
             liveBox.replaceChildren(...live.items.map(s => {
               const row = document.createElement('div');
               row.className = 'notice-box';
-              row.innerHTML = `<strong>${esc(s.author_display_name)}（第 ${Number(s.author_seat)} 席）</strong>：「${esc(s.sentence)}」`;
+              const who=s.author_display_name, seatSuffix=Number.isInteger(s.author_seat)?'（第 '+s.author_seat+' 席）':'';
+              row.innerHTML = `<strong>${esc(who+seatSuffix)}</strong>：「${esc(s.sentence)}」`;
               const btn = document.createElement('button');
-              btn.className = 'btn small j-live-reply'; btn.textContent = `回应 ${s.author_display_name}（第 ${Number(s.author_seat)} 席）`;
+              btn.className = 'btn small j-live-reply'; btn.textContent = '回应 '+who;
+              btn.setAttribute('aria-description',who+seatSuffix);
               btn.onclick = liveReply(s,item.experience_id,true);
               row.append(btn);
               return row;
@@ -1204,7 +1214,7 @@
         velvet?.seal(root);
         window.HopeJMotion?.parcel(root,'seal');
       }
-      api('/api/hope/wishes/mine?experience_id='+expId).then(list=>{
+      const hydrate=()=>api('/api/hope/wishes/mine?experience_id='+expId).then(list=>{
         if(myEpoch!==studioEpoch||!studioSealed||$('view-studio').hidden||root?.dataset.jPage!=='06')return;
         const item=list.items.find(item=>item.experience_id===expId);
         if(!item)return;
@@ -1224,7 +1234,13 @@
           const invite=root.querySelector('[data-j-act="invite"]');
           invite.onclick=()=>loadSentSeats(expId);invite.hidden=false;
         }
-      }).catch(()=>{});
+      }).catch(()=>{
+        if(myEpoch!==studioEpoch || !studioSealed || !root?.isConnected || root.querySelector('[data-ticket-retry]'))return;
+        const retry=document.createElement('button');retry.type='button';retry.className='btn secondary';
+        retry.dataset.ticketRetry='1';retry.textContent='提醒和邀请信息未加载，重新获取';
+        retry.onclick=()=>{retry.remove();hydrate();};root.append(retry);
+      });
+      hydrate();
     }
   }
 
@@ -1608,13 +1624,14 @@
     const changedText=wishText.trim()!==seenText;
     if (!mySeat || !wishText.trim())return toast('请先写下要封存的愿望');
     const targets = wishText.trim() === seenText ? seenTargets : [];
-    if (!await decide('确认并封存',`确认封存：${wishText}\n开封日：${seenDate}\n可看这一句：${targets.map(t=>t.target_name).join('、') || '仅本人'}\n封存后不可修改。${changedText&&jStudio?.candidate?'\n本次手改不会沿用旧题。':''}`,'确认并封存')) return;
+    if (!await decide('确认并封存',`确认封存：${wishText}\n开封日：${seenDate}\n可看这一句：${targets.map(t=>t.target_name).join('、') || '仅本人'}\n封存后不可修改。${changedText&&seenTargets.length?'\n改稿后原分享与已收到的回应将失效，本次不再沿用。':''}${changedText&&jStudio?.candidate?'\n本次手改不会沿用旧题。':''}`,'确认并封存')) return;
     if(myEpoch!==studioEpoch||mySeat!==activeSeatId||studioSealed||guideBusy||seenVersion!==versionAtConfirmation)return;
     try {
-      const res = await api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
+      const res = await withPending('seal:'+mySeat,'正在确认封存…',()=>api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
         confirmed_explicitly: true, final_wish_override: wishText,
         expected_draft_version: seenVersion, expected_target_ids: targets.map(t=>t.target_user_id),
-      });
+      }));
+      if(!res)return;
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
       $('page-feedback').hidden=true;
       $('page-error').textContent='';
@@ -1825,7 +1842,7 @@
     showView('invite',token);
     if(window.HopeJAssets)await activateScreen('invite');
     $('invite-unbox').hidden=false;$('invite-detail').hidden=true;
-    $('btn-unbox-skip').onclick = async (event) => {
+    $('btn-unbox-skip').onclick = async () => {
       const epoch=viewEpoch;
       mobile.wait('正在核对邀请…');
       try {
@@ -1835,7 +1852,9 @@
         const claim=async (firstNote=false)=>{
           const values=await mobile.form('领取这份已付名额',[field('你的署名（可选）',{value:info.recipient_label,max:40})],'确认领取','不会收款。领取后该席位不能换人。');
           if(!values||epoch!==viewEpoch)return;
-          const reply=await api(path+'/claim','POST',{claimer_display_name:values[0]});
+          const reply=await withPending('claim:'+epoch,'正在确认领取…',()=>
+            api(path+'/claim','POST',{claimer_display_name:values[0]}));
+          if(!reply)return;
           toast('领取成功！');
           if(firstNote){
             // The invitation signature is only a display label. Compose an
@@ -1849,9 +1868,10 @@
           }
           if(epoch===viewEpoch)return openStudio(reply.seat_id,reply.experience_id);
         };
-        const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
+        friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
-        if(info.status==='CLAIMABLE' && event?.detail?.playParcel===true)window.HopeJMotion?.parcel(invitation,'invitation');
+        // User explicitly used the skip/open control. The parcel preview already
+        // played (or was skipped); do not start a second decorative animation.
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
   }
@@ -2438,8 +2458,15 @@
   });
 
   document.querySelectorAll('[data-nav]').forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const target = btn.getAttribute('data-nav');
+      if(!$('view-studio').hidden && studioReady && !studioSealed){
+        const before=studioEpoch;
+        const changed=$('draft-text').value.trim()!==seenText ||
+          Boolean((jStudio?.input||'').trim() || (jStudio?.feedback||'').trim());
+        if(changed && !await decide('离开编辑？','尚未保存的修改不会上传。你可以留在这里继续写。','舍弃未保存的修改并离开'))return;
+        if(before!==studioEpoch)return;
+      }
       if (target === 'checkout') loadCheckout();
       else if (target === 'home') loadHome();
       else if (target === 'orders') loadOrders();

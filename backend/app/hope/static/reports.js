@@ -141,11 +141,11 @@
     let snapshotQuery=new URLSearchParams();
     const enumText={PROCESSING:'处理中',VERIFY:'待核实',SETTLED:'已到账',CANCELLED:'已取消',NONE:'不计佣',UNPAID:'未支付',
       PAID:'已支付',REFUNDED:'已退款',CLOSED:'已关闭',ANOMALY_REVIEW:'待核实',PAYMENT:'支付',SPLIT:'分账',REFUND:'退款',
-      BOUND:'已绑定',UNBOUND:'未绑定',DISABLED:'已作废',PAUSED:'已暂停',DIRECT_SCAN:'摊位扫码',ORGANIC:'自然访问',SHARE:'分享',RENEWAL:'续购',H5:'微信 H5'};
+      REVOKED:'已撤销',EXPIRED:'已失效',UNUSED:'未使用',ACTIVE:'有效',VOID:'已作废',BOUND:'已绑定',UNBOUND:'未绑定',DISABLED:'已作废',PAUSED:'已暂停',DIRECT_SCAN:'摊位扫码',ORGANIC:'自然访问',SHARE:'分享',RENEWAL:'续购',H5:'微信 H5'};
     const presentation=vendor || Boolean(options.view);
     const viewLabel=(label,k)=>presentation && k.endsWith('_fen')?label.replace('（分）','')+'（元）':label;
     const viewValue=(k,v)=>{
-      if(v==null)return '待确认';
+      if(v==null)return ['conversion_rate','visitors','visits','converted_visits'].includes(k)?'样本不足，不披露':'待确认';
       if(presentation && k.endsWith('_fen'))return (Number(v)/100).toFixed(2);
       if(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k))return times.format(new Date(v))+'（北京时间）';
       return (presentation && enumText[v]) || String(v);
@@ -237,12 +237,12 @@
               const money=item[k]==null?'待核实':(requestedView==='funds' && k==='amount_fen'?(item.event_type==='PAYMENT'?'+ ':'− '):'')+'¥'+(Number(item[k])/100).toFixed(2);
               cell.textContent=money;
             } else if(options.view && k==='conversion_rate'){
-              cell.textContent=item[k]==null?'—':(100*Number(item[k])).toFixed(1)+'%';
+              cell.textContent=item[k]==null?'样本不足，不披露':(100*Number(item[k])).toFixed(1)+'%';
             } else if(options.view && enumText[item[k]]){
               const badge=node('span',enumText[item[k]]);
               if(['payout','payment','code_status'].includes(k))badge.className='obadge '+(['VERIFY','PROCESSING','ANOMALY_REVIEW','UNBOUND'].includes(item[k])?'pending':['NONE','CANCELLED','UNPAID','DISABLED','PAUSED'].includes(item[k])?'paused':'');
               cell.append(badge);
-            } else cell.textContent=item[k]===null?'待核':(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k)?times.format(new Date(item[k])):String(item[k]));
+            } else cell.textContent=item[k]===null?viewValue(k,null):(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k)?times.format(new Date(item[k])):String(item[k]));
             r.append(cell);
           }
           const actionsCell=node('td'), disclosure=hiddenCols.length?node('details'):null;

@@ -134,6 +134,7 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
     future=None
     next_sms=0.0
     failures=0
+    last_report=0.0
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
         while not stop.is_set():
             try:
@@ -159,6 +160,11 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
                     raise
                 stop.wait(min(30,2**(failures-1)))
                 continue
+            if time.monotonic()-last_report>=60 or failures:
+                # The log timestamp gives the latest successful real poll. A
+                # deployment alert can correlate a stale heartbeat with queue age.
+                logger.info("WORKER_POLL_OK")
+                last_report=time.monotonic()
             if failures:
                 logger.info("WORKER_DB_RECOVERED")
                 failures=0

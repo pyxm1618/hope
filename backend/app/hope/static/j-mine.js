@@ -231,7 +231,7 @@ window.HopeJMine = (() => {
       line('套餐',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
       line('填写截止',dateTime(o.write_deadline_at)),line('统一开封',date(o.unlock_date)+' 00:00'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
-      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,x.status+(x.resolution_note?' · '+x.resolution_note:'')))
+      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')))
     ],actions,'records j-customer-order',back);
   }
   function idDisclosure(ref,caption,cls,visible=''){

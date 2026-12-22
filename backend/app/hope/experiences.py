@@ -1458,7 +1458,7 @@ def list_live_shared_sentences_for_target(
                 SELECT id, responder_user_id, body_encrypted, created_at
                 FROM shared_responses
                 WHERE shared_sentence_id = %s AND status = 'ACTIVE'
-                ORDER BY created_at ASC, id ASC LIMIT 50
+                ORDER BY created_at ASC, id ASC LIMIT 51
                 """,
                 (r["id"],),
             ).fetchall()
@@ -1468,14 +1468,14 @@ def list_live_shared_sentences_for_target(
                     "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"shared_responses:{r['id']}:{rr['responder_user_id']}:body"),
                     "created_at": rr["created_at"].isoformat(),
                 }
-                for rr in resp_rows
+                for rr in resp_rows[:50]
             ]
             result.append(
                 {
                     "shared_sentence_id": int(r["id"]),
                     "author_display_name": r["author_name"] or "同伴", "author_seat": int(r["author_seat"]),
                     "sentence": sentence,
-                    "responses": responses,
+                    "responses": responses, "response_limit": 50, "additional_history": len(resp_rows)>50,
                 }
             )
         return result
@@ -1709,7 +1709,8 @@ def confirm_seal_wish(
                 if exc.diag.constraint_name != "sealed_wishes_ticket_no_key" or attempt == 3:
                     raise
 
-        assert sealed is not None
+        if sealed is None:
+            raise RuntimeError('SEALED_WISH_INSERT_NO_RESULT')
 
         return {
             "sealed_wish_id": int(sealed["id"]),

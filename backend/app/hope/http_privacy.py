@@ -53,7 +53,7 @@ class SafeHttpFormatter(logging.Formatter):
                     and type(ms) is int and 0 <= ms <= 3_600_000):
                 return f"{level} http.completed surface={group} status={status} elapsed_ms={ms}"
         if record.name == "hope.worker" and type(record.msg) is str and record.msg in {
-                "WORKER_DB_TRANSIENT","WORKER_DB_RETRIES_EXHAUSTED","WORKER_DB_RECOVERED","WORKER_SMS_ERROR"}:
+                "WORKER_POLL_OK","WORKER_DB_TRANSIENT","WORKER_DB_RETRIES_EXHAUSTED","WORKER_DB_RECOVERED","WORKER_SMS_ERROR"}:
             attempt=getattr(record,"hope_attempt",None)
             return f"{level} worker.{record.msg}" + (f" attempt={attempt}" if type(attempt) is int and 1<=attempt<=8 else "")
         if record.name == "hope.worker" and record.msg=="WORKER_JOB_ERROR":

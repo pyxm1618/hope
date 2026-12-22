@@ -99,7 +99,8 @@
       const myEpoch = epoch;
       btn.disabled = true;
       try { await action(); if (myEpoch === epoch) await refresh(); }
-      catch (err) { if (myEpoch === epoch) message(err.message); }
+      catch (err) { if (myEpoch === epoch){message(err.message);const note=document.createElement('small');
+        note.setAttribute?.('role','status');note.textContent=err.message;btn.after?.(note);} }
       finally { btn.disabled = false; }
     };
     return btn;
@@ -321,7 +322,11 @@
     const data = await api('/api/hope/admin/cash-flow?' + params);
     if (epoch !== myEpoch || !csrf || generation !== flowGeneration) return;
     if (data.day) $('cash-flow-day').value = data.day;
-    $('cash-flow-items').textContent = JSON.stringify(data, null, 2);
+    const types={payment:'渠道收款',refund:'退款',split:'已分佣金'};
+    const events=data.events.map(row=>[types[row.type]||'渠道事项',yuan(row.amount_fen),
+      localTime(row.event_at),'原单尾号 '+String(row.out_trade_no||'—').slice(-8)].join(' · '));
+    $('cash-flow-items').textContent = ['渠道收款 '+yuan(data.summary.payment.amount_fen)+' · 已分佣金 '+yuan(data.summary.split.amount_fen)
+      +' · 退款 '+yuan(data.summary.refund.amount_fen),'净流量 '+yuan(data.net_amount_fen),...events].join('\n');
     flowNext = data.next_offset;
     $('cash-flow-next').disabled = flowNext === null;
   }

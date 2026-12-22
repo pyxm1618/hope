@@ -69,7 +69,7 @@ async function render(cursor = 0) {
     const li = document.createElement("li");
     const title = document.createElement("p");
     const ev = row.evidence;
-    title.textContent = `#${row.id} ${types[row.event_kind]} / ${reasons[row.reason]} · ${row.present ? dispositions[row.status]+(row.status==="RESOLVED"?"（差异仍存在）":"") : "已无此差异"}` +
+    title.textContent = `#${row.id} ${types[row.event_kind]||'其他账单事项'} / ${reasons[row.reason]||'差异原因待核对'} · ${row.present ? dispositions[row.status]+(row.status==="RESOLVED"?"（差异仍存在）":"") : "已无此差异"}` +
       (ev.order_ref ? ` · 原单 ${ev.order_ref}` : "") + ` · 事件 ${row.event_key} · 检查 ${row.occurrences} 次` +
       (ev.bill_amount_fen !== undefined ? ` · 账单 ${ev.bill_amount_fen} 分` : "") +
       (ev.local_verified_fen != null ? ` · 本地已核 ${ev.local_verified_fen} 分` : "");
@@ -217,6 +217,7 @@ async function bootstrap(){
   try {
     const session = await api("/api/hope/admin/session");
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw Error("登录失效");
+    get("bill-mock").hidden=session.mock!==true;
     csrf = session.csrf_token;
     get("day").value = new Date(Date.now() + 8 * 3600 * 1000 - 24 * 3600 * 1000).toISOString().slice(0, 10);
     get("access").textContent = "运营会话已登录";

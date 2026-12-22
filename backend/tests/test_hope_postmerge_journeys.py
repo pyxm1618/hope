@@ -110,7 +110,7 @@ def test_private_deletion_and_participant_home_credentials():
                 (buyer["id"],now,now,now,other))
         site=cfg.public_base_url
         url=f"/api/hope/experiences/{eid}/return-card.png"
-        expected=render_share_card_qr_png(url=site+"/h5",header="HOPE Return Card",subtitle="Open My Wishes with your original WeChat")
+        expected=render_share_card_qr_png(url=site+"/h5",header="HOPE 回访凭证",subtitle="请用原微信进入「我的愿望」")
         with httpx.Client(base_url=site,follow_redirects=True,trust_env=False) as client:
             for who in ("privacy","claimed"):
                 _enter(client,"/h5","postmerge-"+who)

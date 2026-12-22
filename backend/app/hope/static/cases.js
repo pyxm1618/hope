@@ -306,6 +306,7 @@
       else {
         const s=await request(sessionPath);
         if(generation!==sessionEpoch||document.hidden)throw stale();
+        $('case-mock').hidden=s.mock!==true;
         csrf=staff?s.csrf_token:s.csrf;
         if(!csrf)throw Error('无法确认会话，请刷新。');
       }

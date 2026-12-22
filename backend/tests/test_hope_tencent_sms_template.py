@@ -73,6 +73,9 @@ def test_mock_reminder_still_records_the_internal_unlock_date():
     (200,{"SendStatusSet":[{"Code":"FailedOperation.TemplateIncorrectOrUnapproved","SerialNo":""}]},"FAILED",""),
     (200,{"SendStatusSet":[{"Code":"FailedOperation.TemplateIncorrectOrUnapproved","SerialNo":"original"}]},"UNKNOWN","original"),
     (200,{"SendStatusSet":[{"Code":"Ok","SerialNo":"accepted"}]},"SENT","accepted"),
+    (200,{"SendStatusSet":[{"Code":"Ok","SerialNo":"s"*192}]},"SENT","s"*192),
+    (200,{"SendStatusSet":[{"Code":"Ok","SerialNo":"s"*257}]},"UNKNOWN",""),
+    (200,{"SendStatusSet":[{"Code":"Ok","SerialNo":"bad original"}]},"UNKNOWN",""),
     (503,{"Error":{"Code":"InvalidParameterValue.IncorrectPhoneNumber"}},"UNKNOWN",""),
 ])
 def test_tencent_single_send_distinguishes_rejection_from_incomplete_response(tencent_wire,monkeypatch,http,result,expected,serial):

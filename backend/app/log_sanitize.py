@@ -25,8 +25,16 @@ def _redact(value):
 
 class _SecretRedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg=_redact(record.msg)
+        # Keep placeholders intact until logging has applied its native %-format.
+        # Otherwise redacting e.g. "openid=%s" erases one placeholder but leaves
+        # the producer's arguments, hiding the entire operational event.
         record.args=_redact(record.args)
+        if record.args:
+            rendered=record.getMessage()
+            record.args=()
+            record.msg=redact_secrets(rendered)
+        else:
+            record.msg=_redact(record.msg)
         for k,v in list(record.__dict__.items()):
             if k in ("msg","args","exc_info","exc_text"): continue
             if k.lower() in _SENSITIVE: record.__dict__[k]="***"

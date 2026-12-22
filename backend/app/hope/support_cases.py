@@ -104,9 +104,12 @@ def _submit(pg, clock, ref, role, user, req):
             closed_refund = conn.execute(
                 """SELECT 1 FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id
                    WHERE a.appeal_no=%s AND a.order_id=%s AND a.status='COMPLETED'
+                     AND r.order_id=a.order_id AND a.appellant_user_id=%s
                      AND r.channel='WECHAT_API' AND r.status='CLOSED'
+                     AND r.external_dispatched AND r.wx_refund_id<>''
+                     AND r.last_error='WX_REFUND_CLOSED' AND COALESCE(r.actual_refund_fen,0)=0
                      AND r.attribution_verified_at IS NOT NULL""",
-                (appeal_no, o["id"]),
+                (appeal_no, o["id"], int(user["uid"])),
             ).fetchone()
             retry_after_closed_refund = (
                 closed_refund is not None

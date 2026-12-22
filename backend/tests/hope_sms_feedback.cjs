@@ -8,7 +8,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE});
   try{
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-    const p=await ctx.newPage();p.setDefaultTimeout(20000);
+    const p=await ctx.newPage();await p.clock.install();p.setDefaultTimeout(20000);
     const errors=[],requests=[];p.on('pageerror',e=>errors.push(e.message));
     let subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
     let gate,notify;
@@ -45,7 +45,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     await archive.getByLabel('更多操作').click();
     await archive.getByRole('button',{name:'订阅开封短信'}).click();
     const phone=panel.getByLabel('本人手机号'),code=panel.getByLabel('验证码',{exact:true}),status=panel.getByRole('status');
-    const get=panel.getByRole('button',{name:'获取验证码'}),save=panel.getByRole('button',{name:'确认订阅'});
+    const get=panel.locator('.j-code-input button'),save=panel.getByRole('button',{name:'确认订阅'});
     await phone.fill('12000000000');
     // Native reportValidity may show Chromium's platform bubble. Dispatch the
     // button's native click without waiting for the automation mouse protocol.
@@ -74,6 +74,8 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     subscribed=false;await p.reload({waitUntil:'domcontentloaded'});await archive.getByLabel('更多操作').click();
     await archive.getByRole('button',{name:'订阅开封短信'}).click();
     await phone.fill('13800000000');await get.click();await code.waitFor();await code.fill('000004');
+    assert.ok(await get.isDisabled());assert.match(await get.textContent(),/秒后重发/);
+    await p.clock.fastForward(61000);assert.ok(await get.isEnabled());
     fetchError=502;let resume;
     gate=new Promise(r=>{resume=r;});const inFlight=new Promise(r=>{notify=r;});
     try{
