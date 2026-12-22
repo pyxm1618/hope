@@ -779,7 +779,7 @@
       new URL('/h5',location.origin).href);
     if(current&&panel==='arrival'&&current.is_unlocked&&current.has_unlockable_content){
       list.replaceChildren(j.arrival(current,{open:()=>loadUnlock(expId,current.sealed_wish_id),
-        share:current.can_save_return_card?()=>share(current,true):null,back:homeBack}));
+        share:current.can_share_reminder_card?()=>share(current,true):null,back:homeBack}));
       window.HopeJMotion?.parcel(list,'arrival');
       return;
     }
@@ -809,7 +809,7 @@
           <strong class="velvet-wish-date">开封日 ${esc(item.unlock_date)}</strong>
           <span class="small velvet-status">${item.is_unlocked ? '已到期 · 免费开封' : `还剩 ${esc(item.remaining_days)} 天`}</span>
         </div>
-        <div class="small muted velvet-wish-meta">我的愿望：${esc(({EDITING:'可继续写',EXPIRED:'未完成，已到截止',SEALED:'已封存',NONE:'仅收礼或便笺'})[item.my_wish_status]||item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(({ACTIVE:'已订阅',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待核对',CANCELLED:'已取消',NOT_SUBSCRIBED:'未订阅',SENT:'已发送',FAILED:'发送失败'})[item.sms_reminder_status]||item.sms_reminder_status)}</div>
+        <div class="small muted velvet-wish-meta">我的愿望：${esc(({EDITING:'可继续写',EXPIRED:'未完成，已到截止',SEALED:'已封存',NONE:'仅收礼或便笺'})[item.my_wish_status]||item.my_wish_status)} · 收到便笺 ${esc(item.received_notes_count)} · 礼物 ${esc(item.received_gifts_count)} · 朋友祝福 ${esc(item.blessing_count)} · 短信提醒 ${esc(({ACTIVE:'已订阅',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待核对',CANCELLED:'已取消',NOT_SUBSCRIBED:'未订阅',SENT:'已发送',FAILED:'发送失败',FAILED_FINAL:item.sms_reminder_terminal==='FAILED'?'发送失败，可用原微信打开':'未能确认送达，不会自动重发'})[item.sms_reminder_status]||'状态待确认')}</div>
       `;
       const actions = document.createElement('div');
       actions.className = 'row';
@@ -821,6 +821,8 @@
       if (item.can_save_return_card) {
         addCard('保存我的回访凭证','回访凭证 · '+item.unlock_date,
                 '/api/hope/experiences/'+item.experience_id+'/return-card.png');
+      }
+      if (item.can_share_reminder_card) {
         addCard('分享开封提醒卡','开封提醒 · '+item.unlock_date,'/api/hope/experiences/'+item.experience_id+'/return-card.png?reminder=true');
       }
       if (item.my_seat_id && item.my_wish_status === 'EDITING') {
@@ -973,9 +975,16 @@
     const url = new URL('/h5/share', location.origin).href;
     $('share-acquire-out').textContent = '复制无佣金分享链接：' + url;
   };
-  $('btn-renew-wish').onclick = () => { location.href = '/h5/renew'; };
+  const renewWish=()=>location.assign('/h5/renew');
+  $('btn-renew-wish').onclick = renewWish;
   $('btn-delete-mine').onclick = async () => {
-    if (!await decide('删除我的私密愿望','将删除你的愿望正文、草稿与问答记录，不能恢复。不影响他人已收到的独立内容与依法留存的交易记录。','确认删除')) return;
+    const impact=[
+      '这会处理你在所有订单里的私密内容，不限当前这笔，删除后不能恢复。',
+      '你的愿望、草稿和问答将删除。你送的还未绑定的已封礼物、尚未领取的便笺，以及尚未锁定的分享及其回应会撤回，即使你没有自己写过愿望也一样。',
+      '你的未发开封短信提醒将取消；已交给短信渠道的提醒可能仍会送达，无法撤回已发短信。',
+      '他人已收到的独立内容、已绑定的礼物与依法留存的交易记录不会因此删除。',
+    ].join('\n\n');
+    if (!await decide('删除我的私密愿望',impact,'确认删除')) return;
     try {
       clearPrivateStudioDom();
       const res = await api('/api/hope/privacy/delete-mine', 'POST', { impact_acknowledged: true });
@@ -2064,7 +2073,7 @@
         };
         const prior=$('j-unlock-screen')?.querySelector('.j-unlock-extra');
         if(prior)out.append(...prior.childNodes);
-        const screen=journey.reveal(w,items,{back:loadHome,restart:loadCheckout,history,outcome});
+        const screen=journey.reveal(w,items,{back:loadHome,restart:renewWish,history,outcome});
         if(w?.outcome){
           const p=document.createElement('p');p.className='j-private-text';
           p.textContent='上次记录：'+(({ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'})[w.outcome.outcome_status]||'')+
@@ -2084,29 +2093,48 @@
   // The same backend-eligible receipt can be opened from either buyer entry point.
   const buyerCasePath=o=>['PAID','ANOMALY_REVIEW','REFUNDED'].includes(o.pay_status)
     ?'/h5/cases?role=buyer&ref='+encodeURIComponent(o.out_trade_no):null;
-  async function loadOrders(orderNo='') {
-    showView('orders',orderNo);
+  async function loadOrders(orderNo='',before='',trail=[]) {
+    if(typeof orderNo!=='string')orderNo='';
+    showView('orders',orderNo,before,trail);
+    const visit=viewEpoch, current=()=>viewEpoch===visit&&!stopped&&!parked;
+    const list=$('orders-list'), backToList=()=>loadOrders('',before,trail);
     if(window.HopeJAssets)await activateScreen('orders');
-    const data = await api('/api/hope/orders/mine');
-    const list = $('orders-list');
+    if(!current())return;
+    const search=new URLSearchParams(orderNo?{order_no:orderNo}:before?{before}:{});
+    let data;
+    try { data=await api('/api/hope/orders/mine'+(search.size?'?'+search:'')); }
+    catch(err) {
+      if(!current())return;
+      list.textContent=err.message;
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='btn small';retry.textContent=orderNo&&err.status===404?'返回我的订单':'重新查询';
+      retry.onclick=orderNo&&err.status===404?backToList:()=>loadOrders(orderNo,before,trail);
+      list.append(retry);
+      return;
+    }
+    if(!current())return;
     const j=window.HopeJMine;
+    const pager={
+      previous:trail.length?()=>loadOrders('',trail[trail.length-1],trail.slice(0,-1)):null,
+      next:data.next_before?()=>loadOrders('',data.next_before,[...trail,before]):null,
+    };
     if(j){
       const o=orderNo?data.items.find(x=>x.out_trade_no===orderNo):null;
       if(orderNo&&!o){list.replaceChildren(j.sub('未找到此订单。'));return;}
-      if(!o){list.replaceChildren(j.orders(data.items,x=>loadOrders(x.out_trade_no),()=>loadHome(),data.recovery_evaluated_at,buyerCasePath));return;}
+      if(!o){list.replaceChildren(j.orders(data.items,x=>loadOrders(x.out_trade_no,before,trail),()=>loadHome(),data.recovery_evaluated_at,buyerCasePath,pager));return;}
       const cases=buyerCasePath(o);
-      list.replaceChildren(j.order(o,{back:()=>loadOrders(),
+      list.replaceChildren(j.order(o,{back:backToList,
         manage:o.experience_id&&o.seat_count>1?()=>loadSentSeats(o.experience_id):null,
         check:o.pay_status==='UNPAID'?async()=>{
           const result=await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no));
           if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');
-          else return loadOrders(o.out_trade_no);
+          else return loadOrders(o.out_trade_no,before,trail);
         }:null,
         requestFulfillment:o.may_request_late_fulfillment?async()=>{
           if(!await decide('申请补发这笔原单','仅当你仍希望使用原单、且没有另购时申请。需运营核实；不会再次扣款或延长原截止时间。'))return;
           await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no)+'/appeals','POST',
             {reason_code:'REQUEST_LATE_FULFILLMENT',reason_detail:'付款人申请在原期限内补发原单，请核实未重复购买。'});
-          return loadOrders(o.out_trade_no);
+          return loadOrders(o.out_trade_no,before,trail);
         }:null,
         appeal:cases?cases+'&mode=submit':null,progress:cases?cases+'&mode=progress':null}));return;
     }
@@ -2118,7 +2146,7 @@
       if(o.pay_status==='UNPAID'){
         const check=document.createElement('button');check.className='btn';check.textContent='只查询支付结果';
         check.onclick=async()=>{const result=await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no));
-          if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');else return loadOrders();};
+          if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');else return backToList();};
         card.append(check);
       }
       if (['PAID', 'ANOMALY_REVIEW', 'REFUNDED'].includes(o.pay_status)) {
@@ -2133,6 +2161,14 @@
       });
       return card;
     }));
+    if(pager.previous||pager.next){
+      const nav=document.createElement('nav');nav.className='j-pages';nav.setAttribute('aria-label','订单记录分页');
+      for(const [label,action] of [['上一页',pager.previous],['更早订单',pager.next]])if(action){
+        const button=document.createElement('button');button.type='button';button.className='btn small';
+        button.textContent=label;button.onclick=action;nav.append(button);
+      }
+      list.append(nav);
+    }
   }
 
   async function loadVendor(activateToken = '', offset = 0, period = 'today', panel='dashboard', caseRef='', payout='', custom=null) {

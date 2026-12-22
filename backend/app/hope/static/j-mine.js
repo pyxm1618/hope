@@ -38,7 +38,11 @@ window.HopeJMine = (() => {
     if(item.received_gifts_count)info.push(item.received_gifts_count+' 份礼物');
     if(!info.length)info.push(item.is_buyer?'自己购买':item.my_seat_id?'来自好友的邀请':'收礼或便笺');
     if(main){main.className='j-inline-link';main.append(icon('right'));}
-    const meta=({ACTIVE:'已订阅开封短信',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',FAILED:'短信发送失败',CANCELLED:'短信已取消'})[item.sms_reminder_status];
+    const meta=({ACTIVE:'已订阅开封短信',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',
+      FAILED:'短信发送失败',CANCELLED:'短信已取消',
+      FAILED_FINAL:item.sms_reminder_terminal==='FAILED'
+        ?'开封短信发送失败。仍可用原微信在「我的愿望」免费开封。'
+        :'未能确认开封短信送达，不会自动重发。仍可用原微信在「我的愿望」免费开封。'})[item.sms_reminder_status];
     const toggle=rest.length?node('summary','','⋯'):null;
     if(toggle)toggle.setAttribute('aria-label','更多操作');
     return slip(div('archive-row',icon(mark),node('span','',state),node('time','',when)),
@@ -135,9 +139,9 @@ window.HopeJMine = (() => {
     return screen(22,'开封提醒',lock(),[label('只在开封日提醒一次'),node('h3','',date(item.unlock_date),node('br'),'记得回来拆礼物。'),
       sub('只提醒你自己。号码不会给同伴或摊主。'),seam(),node('label','fieldline',node('span','','手机号'),phone),
       div('j-sms-code-block',div('fieldline',node('span','','验证码'),div('j-code-input',code,get)),note),
-      block('不留手机号也能打开',ticket?'保存封存纪念票。到那天，用原微信扫码进「我的愿望」就能找到。':'到那天，用原微信进「我的愿望」就能找到。'),
+      block('不留手机号也能打开',ticket?'保存回访凭证。到那天，用原微信扫码进「我的愿望」就能找到。':'到那天，用原微信进「我的愿望」就能找到。'),
       sub('可随时取消，拒绝订阅不影响开封。')],
-      [submit,ticket&&secondary('先保存纪念票',ticket)],'reminder j-sms-reminder',back);
+      [submit,ticket&&secondary('先保存回访凭证',ticket)],'reminder j-sms-reminder',back);
   }
   function outcome({w,unlockDate,save,back}) {
     let current=w.outcome?.outcome_status||'';
@@ -154,7 +158,7 @@ window.HopeJMine = (() => {
       sub('这次记录只留给自己。即使曾经分享过愿望，也不会自动发给朋友。')],
       [submit,secondary('再读一次',back)],'stationery j-outcome-form',back);
   }
-  function orders(items,detail,back,evaluatedAt,buyerCasePath) {
+  function orders(items,detail,back,evaluatedAt,buyerCasePath,pager={}) {
     const year=dateTime(evaluatedAt).slice(0,4);
     const eligible=items.map(o=>[o,buyerCasePath(o)]).filter(([,path])=>path);
     // This is only a chooser: no default order, submission or mutation on open.
@@ -175,7 +179,10 @@ window.HopeJMine = (() => {
     function closePicker(){chooser.hidden=true;chooser.replaceChildren();toggle.setAttribute('aria-expanded','false');toggle.focus();}
     if(toggle){toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',chooser.id);}
     chooser.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closePicker();}};
-    return screen(25,'我的订单',toggle,[chooser,div('list-title',node('h3','','最近的订单'),node('p','','只显示你付款的记录')),
+    const pages=pager.previous||pager.next?node('nav','j-pages',
+      pager.previous&&button('上一页',pager.previous,'btn small'),pager.next&&button('更早订单',pager.next,'btn small')):null;
+    if(pages)pages.setAttribute('aria-label','订单记录分页');
+    return screen(25,'我的订单',toggle,[chooser,div('list-title',node('h3','',pager.previous?'更早的订单':'最近的订单'),node('p','','只显示你付款的记录')),
       ...(items.length?items.map(o=>{
         const ref=String(o.out_trade_no);
         const toggle=node('summary','',node('b','',ref.length>14?ref.slice(0,2)+'…'+ref.slice(-8):ref),icon('right'));
@@ -195,7 +202,7 @@ window.HopeJMine = (() => {
           div('slipbottom',node('strong','',amount),button('查看详情',()=>detail(o),'j-purchase-detail','right')),
           node('p','explain',time,paid?'　·　':null,o.seat_count+' 人'));
       }):[slip(sub('暂无订单记录。'))]),
-      sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的愿望',back)],'free purchases',back);
+      pages,sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的愿望',back)],'free purchases',back);
   }
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);

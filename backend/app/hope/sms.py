@@ -691,7 +691,7 @@ class SmsReminderService:
                 )
             elif new_attempts >= MAX_SMS_SEND_ATTEMPTS:
                 finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=res.provider_msg_id,
-                       error=res.sanitized_meta[:300], purge_phone=True, attempts=new_attempts, clear_send_marker=True)
+                       error="REMINDER_SEND_FAILED", purge_phone=True, attempts=new_attempts, clear_send_marker=True)
             else:
                 finish(
                     "RETRY", status="ACTIVE", msg_id="", error=res.sanitized_meta[:300], purge_phone=False,

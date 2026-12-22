@@ -1842,17 +1842,27 @@ def require_participant_experience(conn, experience_id: int, user_id: int, *, op
     return row
 
 
-def can_save_return_card(conn, experience_id: int, user_id: int) -> bool:
-    """One ownership rule for the Home capability and the actual PNG route."""
-    return bool(conn.execute("""SELECT 1 WHERE
-      EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=%(exp)s AND n.status='BOUND'
-        AND (n.sender_user_id=%(uid)s OR n.recipient_user_id=%(uid)s))
-      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=%(exp)s AND g.body_encrypted<>''
-        AND (g.recipient_user_id=%(uid)s OR g.author_user_id=%(uid)s))
-      OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=%(exp)s AND w.owner_user_id=%(uid)s AND NOT w.deleted_by_owner)
-      OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=%(exp)s AND t.status='LOCKED'
-        AND (t.author_user_id=%(uid)s OR t.target_user_id=%(uid)s))
-      """,{"exp":experience_id,"uid":user_id}).fetchone())
+# Both the archive capability and actual PNG use these scoped facts. A
+# numbered commemorative ticket is separate and remains post-seal only.
+_RETURN_CARD_CONTENT = """(
+      EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND'
+        AND (n.sender_user_id=%(u)s OR n.recipient_user_id=%(u)s))
+      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.body_encrypted<>''
+        AND (g.recipient_user_id=%(u)s OR g.author_user_id=%(u)s))
+      OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=e.id AND w.owner_user_id=%(u)s AND NOT w.deleted_by_owner)
+      OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=e.id AND t.status='LOCKED'
+        AND (t.author_user_id=%(u)s OR t.target_user_id=%(u)s))
+)"""
+_RETURN_CARD_ACCESS = f"""(e.buyer_user_id=%(u)s
+      OR EXISTS(SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%(u)s AND s.status='CLAIMED')
+      OR {_RETURN_CARD_CONTENT})"""
+
+
+def can_save_return_card(conn, experience_id: int, user_id: int, *, reminder: bool = False) -> bool:
+    """A saved home entry does not confer permission to create reminder cards."""
+    access = _RETURN_CARD_CONTENT if reminder else _RETURN_CARD_ACCESS
+    return bool(conn.execute(f"SELECT 1 FROM experiences e WHERE e.id=%(exp)s AND {access}",
+                             {"exp":experience_id,"u":user_id}).fetchone())
 
 
 def list_my_wishes(
@@ -1865,7 +1875,7 @@ def list_my_wishes(
     with pg.transaction("api") as conn:
         member = {"u": user_id, "id": experience_id, "limit": limit+1, "offset": offset}
         exps = conn.execute(
-            """WITH reachable AS (
+            f"""WITH reachable AS (
                 SELECT id AS experience_id FROM experiences WHERE buyer_user_id=%(u)s
                 UNION SELECT experience_id FROM seats WHERE holder_user_id=%(u)s
                 UNION SELECT experience_id FROM sealed_notes WHERE (recipient_user_id=%(u)s OR sender_user_id=%(u)s) AND status='BOUND'
@@ -1883,17 +1893,16 @@ def list_my_wishes(
                 (SELECT count(*) FROM gifted_wishes g WHERE g.experience_id=e.id AND g.recipient_user_id=%(u)s AND g.body_encrypted<>'') AS gifts,
                 (SELECT count(*) FROM gifted_wishes g WHERE g.experience_id=e.id AND g.author_user_id=%(u)s AND g.body_encrypted<>'') AS sent_gifts,
                 (SELECT count(*) FROM shared_sentences ss WHERE ss.experience_id=e.id AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s) AND ss.status='LOCKED') AS locked,
-                (SELECT sub.status FROM sms_subscriptions sub WHERE sub.experience_id=e.id AND sub.user_id=%(u)s
-                   AND sub.purpose='UNLOCK_REMINDER' AND sub.unlock_date=e.unlock_date) AS reminder_status,
-                (SELECT (EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND'
-                        AND (n.sender_user_id=%(u)s OR n.recipient_user_id=%(u)s))
-                        OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.body_encrypted<>''
-                        AND (g.recipient_user_id=%(u)s OR g.author_user_id=%(u)s))
-                        OR (sw.id IS NOT NULL AND NOT sw.deleted_by_owner)
-                        OR EXISTS (SELECT 1 FROM shared_sentences ss WHERE ss.experience_id=e.id AND ss.status='LOCKED'
-                        AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s)))) AS return_card
+                sub.status AS reminder_status,
+                CASE WHEN sub.status='FAILED_FINAL' THEN CASE
+                    WHEN sub.last_error IN ('PROVIDER_REPORTED_FAIL','LATE_PROVIDER_REPORTED_FAIL','REMINDER_SEND_FAILED')
+                        THEN 'FAILED' ELSE 'UNCONFIRMED' END END AS reminder_terminal,
+                {_RETURN_CARD_ACCESS} AS return_card,
+                {_RETURN_CARD_CONTENT} AS reminder_card
               FROM page e LEFT JOIN seats s ON s.experience_id=e.id AND s.holder_user_id=%(u)s AND s.mode='SELF_WRITE'
               LEFT JOIN sealed_wishes sw ON sw.seat_id=s.id
+              LEFT JOIN sms_subscriptions sub ON sub.experience_id=e.id AND sub.user_id=%(u)s
+                  AND sub.purpose='UNLOCK_REMINDER' AND sub.unlock_date=e.unlock_date
               ORDER BY e.unlock_date DESC,e.created_at DESC,e.id DESC""",member
         ).fetchall()
         ids=[row["id"] for row in exps[:limit] if row["my_seat"] and now<row["write_deadline_at"]]
@@ -1945,7 +1954,9 @@ def list_my_wishes(
                     "authored_gifts_count": authored_gifts_count,
                     "locked_shares_count": locked_shares_count,
                     "can_save_return_card": exp["return_card"],
+                    "can_share_reminder_card": exp["reminder_card"],
                     "sms_reminder_status": exp["reminder_status"] or "NOT_SUBSCRIBED",
+                    "sms_reminder_terminal": exp["reminder_terminal"],
                     "companions_for_notes": companions.get(eid,[]),
                     "has_unlockable_content": bool(
                         (my_seal is not None and not my_seal["deleted_by_owner"])

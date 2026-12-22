@@ -793,8 +793,31 @@ def create_hope_app(
         return _json_no_store(result)
 
     @app.get("/api/hope/orders/mine")
-    def api_my_orders(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_my_orders(
+        before: str | None = Query(default=None,min_length=1,max_length=64),
+        order_no: str | None = Query(default=None,min_length=1,max_length=64),
+        user: dict[str, Any] = Depends(_current_user),
+    ) -> JSONResponse:
+        if before is not None and order_no is not None:
+            raise HTTPException(422,"订单分页和指定原单不能同时使用")
+        buyer = int(user["uid"])
+        page_size = 50
         with pg.transaction("api") as conn:
+            # The cursor uses an already visible order number, is anchored to
+            # this buyer, and is immutable even if newer orders are inserted.
+            conditions = ["o.buyer_user_id = %s"]
+            params: list[Any] = [buyer]
+            if before is not None:
+                anchor = conn.execute("""SELECT created_at,id FROM orders
+                    WHERE buyer_user_id=%s AND out_trade_no=%s""",(buyer,before)).fetchone()
+                if not anchor:
+                    raise HTTPException(404,"未找到分页对应的订单")
+                conditions.append("(o.created_at,o.id) < (%s,%s)")
+                params.extend((anchor["created_at"],anchor["id"]))
+            if order_no is not None:
+                conditions.append("o.out_trade_no=%s")
+                params.append(order_no)
+            params.append(1 if order_no is not None else page_size+1)
             rows = conn.execute(
                 """
                 SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
@@ -806,12 +829,15 @@ def create_hope_app(
                        e.id AS experience_id
                 FROM orders o
                 LEFT JOIN experiences e ON e.order_id = o.id
-                WHERE o.buyer_user_id = %s
+                WHERE """+" AND ".join(conditions)+"""
                 ORDER BY o.created_at DESC,o.id DESC
-                LIMIT 50
-                """,
-                (int(user["uid"]),),
+                LIMIT %s
+                """,tuple(params),
             ).fetchall()
+            if order_no is not None and not rows:
+                raise HTTPException(404,"未找到此订单")
+            next_before=rows[page_size-1]["out_trade_no"] if len(rows)>page_size else None
+            rows=rows[:page_size]
             appeals_by_order: dict[int, list[dict[str, Any]]] = {}
             if rows:
                 linked = conn.execute(
@@ -856,7 +882,7 @@ def create_hope_app(
                         ],
                     }
                 )
-        return _json_no_store({"items": items, "recovery_evaluated_at": evaluated.isoformat()})
+        return _json_no_store({"items": items, "next_before":next_before,"recovery_evaluated_at": evaluated.isoformat()})
 
     @app.get("/api/hope/orders/{out_trade_no}")
     def api_get_order(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1251,21 +1277,20 @@ def create_hope_app(
 
     @app.get("/api/hope/experiences/{experience_id}/return-card.png")
     def api_return_card(experience_id: int, reminder: bool = False, user: dict[str, Any] = Depends(_current_user)) -> Response:
-        from .clock import remaining_days_to_unlock
         from .experiences import can_save_return_card
 
         _budget_read(user["uid"],"card-render",45)
-        with pg.transaction("api") as conn:
-            if not can_save_return_card(conn,experience_id,int(user["uid"])):
-                raise HTTPException(404,"该微信没有可回访的凭证")
-            row=conn.execute("SELECT experience_no,unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()
         home = f"{cfg.public_base_url.rstrip('/')}/h5"
-        if reminder:
-            return Response(render_share_card_qr_png(url=home,header="HOPE Unlock Reminder",
-                subtitle=f"Unlock: {row['unlock_date'].isoformat()} 00:00 (Beijing)"),media_type="image/png",headers=SECURITY_HEADERS)
-        return Response(render_commemorative_ticket_png(ticket_no=row["experience_no"],unlock_date=row["unlock_date"].isoformat(),
-            remaining_days=max(0,remaining_days_to_unlock(row["unlock_date"],app_clock.now_utc())),
-            generated=True, home_url=f"{cfg.public_base_url.rstrip('/')}/h5"),media_type="image/png",headers=SECURITY_HEADERS)
+        with pg.transaction("api") as conn:
+            if not can_save_return_card(conn,experience_id,int(user["uid"]),reminder=reminder):
+                raise HTTPException(404,"该微信没有可回访的凭证")
+            day=conn.execute("SELECT unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()["unlock_date"] if reminder else None
+        if day is not None:
+            header, subtitle="HOPE Unlock Reminder",f"Unlock: {day.isoformat()} 00:00 (Beijing)"
+        else:
+            header, subtitle="HOPE Return Card","Open My Wishes with your original WeChat"
+        return Response(render_share_card_qr_png(url=home,header=header,subtitle=subtitle),
+                        media_type="image/png",headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/tickets/{sealed_wish_id}/png")
     def api_ticket_png(sealed_wish_id: int, user: dict[str, Any] = Depends(_current_user)) -> Response:
