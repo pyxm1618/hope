@@ -106,3 +106,10 @@ body:not([data-j-customer]) .j-sound {display:none}
 .hope-j .j-sound[data-sound=loading] svg {opacity:.45}
 .hope-j .j-sound[data-sound=error] svg {stroke-dasharray:2 2}
 .hope-j .j-sound:focus-visible {outline:2px solid currentColor;outline-offset:-4px}
+
+/* Keep the established base affordance for fallback actions only. Bespoke
+   J friend/studio dialogs and primary/secondary J buttons own their styling. */
+:is(#input-sheet:not(.j-friends-overlay,.j-guide-sheet), #share-card-modal:not(.j-friends-overlay),
+    .j-more, .j-unlock-extra) button.btn, #page-retry.btn {
+  border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer;
+}

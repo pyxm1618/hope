@@ -110,7 +110,12 @@
             block.scrollIntoView({block:'nearest'});
           };
           const inspect=document.createElement('button');inspect.type='button';inspect.textContent='查看摘要';inspect.onclick=()=>show(item);
-          cell.append(inspect,a);row.append(cell);body.append(row);
+          if(item.reason==='ORDER_CLOSE_REVIEW'){
+            a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
+              const result=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
+              alert(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+result.status);
+            });cell.append(inspect,retry);
+          }else cell.append(inspect,a);row.append(cell);body.append(row);
         }
         table.append(body);list.replaceChildren(table);
       }
@@ -121,6 +126,13 @@
       const info = document.createElement('p');
       info.textContent = `${ap.appeal_no} · ${ap.out_trade_no} · ${ap.status}\n${ap.reason_code}：${ap.reason_detail}`;
       card.append(info);
+      if(ap.reason_code==='REQUEST_LATE_FULFILLMENT' && ['SUBMITTED','UNDER_REVIEW'].includes(ap.status))
+        card.append(button('核实后补发原单',async()=>{
+          const note=prompt('请记录核实原买家申请、无重复订单的依据。不会延长原期限。');
+          if(!note?.trim())return;
+          await api('/api/hope/admin/appeals/'+encodeURIComponent(ap.appeal_no)+'/review','POST',
+            {decision:'FULFILL_ORIGINAL',resolution_note:note});
+        }));
       card.append(button('核准退款', async () => {
         const value = prompt('核准退款金额（整数分；以订单剩余可退额度为准）：');
         if (value === null) return;

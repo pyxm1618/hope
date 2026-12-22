@@ -78,7 +78,7 @@ from .experiences import (
     submit_free_blessing,
 )
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
-from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
+from .orders import retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
     complete_manual_offline_refund,
@@ -743,6 +743,9 @@ def create_hope_app(
                 """
                 SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
                        o.payer_total_fen,
+                       (o.pay_status='ANOMALY_REVIEW' AND o.channel_payment_verified
+                        AND o.anomaly_reason='PAYMENT_AFTER_LOCAL_CLOSE' AND NOT o.profit_sharing_enabled)
+                          AS may_request_late_fulfillment,
                        o.unlock_date, o.paid_at, o.write_deadline_at, o.created_at,
                        e.id AS experience_id
                 FROM orders o
@@ -777,6 +780,7 @@ def create_hope_app(
                         "paid_at": r["paid_at"].isoformat() if r["paid_at"] else None,
                         "write_deadline_at": r["write_deadline_at"].isoformat() if r["write_deadline_at"] else None,
                         "experience_id": int(r["experience_id"]) if r["experience_id"] else None,
+                        "may_request_late_fulfillment": bool(r["may_request_late_fulfillment"]),
                         "appeals": [
                             {
                                 "appeal_no": a["appeal_no"],
@@ -1514,6 +1518,10 @@ def create_hope_app(
                  AND resource_id=%s ORDER BY id DESC LIMIT 20""",(order["out_trade_no"],)).fetchall()
         return _json_no_store({"items":[dict(row["metadata_json"],checked_at=row["created_at"].isoformat())
                                         for row in rows]})
+
+    @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-close")
+    def api_admin_recheck_close(out_trade_no: str, admin: dict[str,Any]=Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(retry_failed_close_review(pg,pay_gw,cfg,app_clock,out_trade_no,str(admin["sub"])))
 
     @app.get("/api/hope/admin/financial-review-queue")
     def api_admin_financial_queue(start: date | None = None,end: date | None = None,

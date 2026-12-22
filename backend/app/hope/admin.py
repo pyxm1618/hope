@@ -285,6 +285,11 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             WHERE a.status IN ('SUBMITTED','UNDER_REVIEW') AND NOT EXISTS (
               SELECT 1 FROM support_cases c WHERE c.appeal_no=a.appeal_no AND c.status<>'CLOSED')
             UNION ALL
+            SELECT 'CLOSE:'||o.out_trade_no,'ORDER_CLOSE_REVIEW',o.out_trade_no,o.distributor_id,j.updated_at,j.status,'#admin-close-review'
+            FROM order_scope o JOIN orders live ON live.id=o.id JOIN background_jobs j
+              ON j.dedupe_key='order_expire:'||o.out_trade_no AND j.job_type='ORDER_EXPIRE_SYNC'
+            WHERE j.status='FAILED' AND live.pay_status='UNPAID'
+            UNION ALL
             SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
             UNION ALL

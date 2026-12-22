@@ -2046,6 +2046,12 @@
           if(result.pay_status==='UNPAID')toast('原单尚未确认付款，不会重新扣款');
           else return loadOrders(o.out_trade_no);
         }:null,
+        requestFulfillment:o.may_request_late_fulfillment?async()=>{
+          if(!await decide('申请补发这笔原单','仅当你仍希望使用原单、且没有另购时申请。需运营核实；不会再次扣款或延长原截止时间。'))return;
+          await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no)+'/appeals','POST',
+            {reason_code:'REQUEST_LATE_FULFILLMENT',reason_detail:'付款人申请在原期限内补发原单，请核实未重复购买。'});
+          return loadOrders(o.out_trade_no);
+        }:null,
         appeal:cases?cases+'&mode=submit':null,progress:cases?cases+'&mode=progress':null}));return;
     }
     if (!data.items.length) { list.textContent = '暂无订单记录。'; return; }

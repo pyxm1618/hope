@@ -59,13 +59,17 @@ def run_worker_cycle(
             elif job.job_type == "ORDER_EXPIRE_SYNC":
                 st = expire_and_close_order_job(pg, pay_gw, cfg, clock, out_trade_no=str(job.payload["out_trade_no"]))
                 if st in ("NOT_YET_EXPIRED", "CLOSE_RETRY"):
-                    reschedule_job(
+                    ok, exhausted = reschedule_job(
                         pg,
                         job,
                         run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
                         last_error=st,
-                        clock=clock,
+                        clock=clock, mark_needs_escalation_on_exhaust=True,
                     )
+                    if ok and exhausted:
+                        escalate_exhausted_job(pg,job_id=job.id,lease_version=job.lease_version,
+                            job_type=job.job_type,dedupe_key=job.dedupe_key,payload=job.payload,
+                            worker_id=worker_id,clock=clock,reason="ORDER_CLOSE_NEEDS_REVIEW")
                 else:
                     complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": st})

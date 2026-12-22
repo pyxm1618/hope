@@ -195,10 +195,11 @@ window.HopeJMine = (() => {
       }):[slip(sub('暂无订单记录。'))]),
       sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的愿望',back)],'free purchases',back);
   }
-  function order(o,{back,manage,check,appeal,progress}) {
+  function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);
     const reference=idDisclosure(ref,'订单编号','j-record-id');
     const actions=[manage&&primary('管理送出的 '+(o.seat_count-1)+' 份礼物',manage),check&&primary('只查询支付结果',check),
+      requestFulfillment&&primary('申请补发原单',requestFulfillment),
       (appeal||progress)&&div('j-customer-tools j-order-secondary',
         appeal&&link('有疑问，提交申诉',appeal,'secondary j-open-complaint','right'),
         progress&&link('申诉进度',progress,'secondary j-open-progress','right'))];

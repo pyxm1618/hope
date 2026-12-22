@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway, translate_wx_split_error
 from .financial_diagnostics import safe_financial_reason, split_log_json
-from .clock import Clock
+from .clock import Clock, is_unlock_date_valid_for_paid_at
 from .config import COMMISSION_RULE_VERSION, FIXED_COMMISSION_FEN, HopeSettings
 from .jobs import (
     ClaimedJob,
@@ -20,7 +20,8 @@ from .jobs import (
     pause_job_by_dedupe_key,
     reschedule_job_in_tx,
 )
-from .orders import compute_split_cap_check
+from . import unfreeze_evidence
+from .orders import _fulfill_verified_order, compute_split_cap_check
 from .pg import PgDatabase
 
 RETRYABLE_WX_CODES = {"ORDER_NOT_READY", "PROCESSING", "FREQUENCY_LIMITED", "SYSTEMERROR", "RATELIMIT_EXCEEDED"}
@@ -274,6 +275,7 @@ def apply_profit_share_fact_in_tx(
     action_logs: list[tuple[str, int, str]] | None = None,
     snap: dict[str, Any] | None = None,
     channel_event_at: datetime | None = None,
+    channel_details: dict | None = None,
 ) -> dict[str, Any]:
     """
     SINGLE shared transactional state machine for ALL profit-sharing external facts (R02 & R03):
@@ -331,6 +333,8 @@ def apply_profit_share_fact_in_tx(
             """,
             (wx_order_id, detail_id, now, channel_event_at, now, intent["id"]),
         )
+        if channel_details is not None:
+            unfreeze_evidence.capture(conn,order,intent,channel_details)
         booked = _reconcile_absorbed_commission_if_refund_completed(conn, order, now)
         if prev_status in ("CANCELLED", "PAUSED", "MANUAL_REVIEW") or booked > 0:
             conn.execute(
@@ -707,6 +711,7 @@ def execute_profit_share_job(
             job=job,
             action_logs=action_logs,
             snap=snap,
+            channel_details=res.data,
             channel_event_at=_receiver_event_time(res.data, detail_id, snap["receiver_openid"]) if outcome == "SUCCESS" else None,
         )
 
@@ -847,6 +852,7 @@ def execute_residual_unfreeze_job(
                        out_order_no=out_no, action=action, http_status=res.http_status,
                        response_body=res.raw_body, now=now)
         if merchant_outcome == "SUCCESS" and intent["unfreeze_out_order_no"] == out_no:
+            unfreeze_evidence.capture(conn,order,intent,res.data,residual=True)
             # Record real channel facts even when the lease has expired, but do
             # not regress a separately verified seller payout.
             conn.execute(
@@ -1010,6 +1016,13 @@ def submit_after_sales_appeal(
         if order["pay_status"] not in ("PAID", "ANOMALY_REVIEW", "REFUNDED"):
             raise HTTPException(400, "当前订单状态暂不支持售后申诉")
 
+        if reason_code == "REQUEST_LATE_FULFILLMENT":
+            if order["pay_status"] != "ANOMALY_REVIEW" or order["anomaly_reason"] != "PAYMENT_AFTER_LOCAL_CLOSE" or not order["channel_payment_verified"] or order["profit_sharing_enabled"]:
+                raise HTTPException(409, "此单不可申请补发；可提交普通售后核实")
+            prior = conn.execute("""SELECT * FROM after_sales_appeals WHERE order_id=%s
+                AND reason_code=%s AND status IN ('SUBMITTED','UNDER_REVIEW') ORDER BY id LIMIT 1""",
+                (order["id"],reason_code)).fetchone()
+            if prior: return _serialize_appeal(prior)
         paid_ref = order["paid_at"] or order["created_at"]
         exceeds_365 = (now - paid_ref) > timedelta(days=365)
         appeal_no = f"AP{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
@@ -1546,6 +1559,98 @@ def apply_refund_fact_in_tx(
     return {"outcome": next_st, "out_refund_no": ref["out_refund_no"]}
 
 
+def _approve_original_delivery(pg, cfg, clock, appeal_no, reviewer, note):
+    if not note.strip() or len(note) > 1000:
+        raise HTTPException(400, "请记录核实依据（1–1000 字）")
+    with pg.transaction("api") as conn:
+        meta = conn.execute(
+            """SELECT a.id,a.order_id,o.buyer_user_id FROM after_sales_appeals a
+            JOIN orders o ON o.id=a.order_id WHERE a.appeal_no=%s""",
+            (appeal_no,),
+        ).fetchone()
+        if not meta:
+            raise HTTPException(404, "原单申诉不存在")
+        conn.execute(
+            "SELECT id FROM users WHERE id=%s FOR NO KEY UPDATE",
+            (meta["buyer_user_id"],),
+        ).fetchone()
+        o = conn.execute(
+            "SELECT * FROM orders WHERE id=%s FOR UPDATE", (meta["order_id"],)
+        ).fetchone()
+        a = conn.execute(
+            "SELECT * FROM after_sales_appeals WHERE id=%s FOR UPDATE", (meta["id"],)
+        ).fetchone()
+        if (
+            o["payment_appid"] != cfg.wx_appid
+            or o["payment_mchid"] != cfg.wxpay_mchid
+            or a["appellant_user_id"] != o["buyer_user_id"]
+            or a["reason_code"] != "REQUEST_LATE_FULFILLMENT"
+        ):
+            raise HTTPException(409, "须有本商户原付款人明确申请补发")
+        if (
+            a["status"] == "COMPLETED"
+            and conn.execute(
+                """SELECT 1 FROM audit_events WHERE
+              event_type='LATE_ORIGINAL_FULFILLED' AND resource_type='APPEAL' AND resource_id=%s""",
+                (appeal_no,),
+            ).fetchone()
+        ):
+            return {"appeal": _serialize_appeal(a), "refund": None, "idempotent": True}
+        now = clock.now_utc()
+        if (
+            a["status"] not in ("SUBMITTED", "UNDER_REVIEW")
+            or o["pay_status"] != "ANOMALY_REVIEW"
+            or o["anomaly_reason"] != "PAYMENT_AFTER_LOCAL_CLOSE"
+            or not o["channel_payment_verified"]
+            or not o["paid_at"]
+            or not o["transaction_id"]
+            or o["write_deadline_at"] is not None
+            or not o["paid_at"] <= now < o["paid_at"] + timedelta(hours=24)
+            or not is_unlock_date_valid_for_paid_at(o["unlock_date"], o["paid_at"])
+            or o["profit_sharing_enabled"]
+            or o["promo_entitlement_id"] is not None
+            or o["commission_fen"]
+        ):
+            raise HTTPException(
+                409, "原单尚未核清、原期限无效或涉及推广，不可补发；请走售后核实"
+            )
+        # There is no replacement-order relationship in V1. Fail closed when
+        # this buyer has *any* other order, even with different options. New
+        # checkout serializes on the same buyer lock before inserting an order.
+        ambiguous = conn.execute(
+            """SELECT
+              EXISTS(SELECT 1 FROM orders WHERE buyer_user_id=%s AND id<>%s)
+              OR EXISTS(SELECT 1 FROM experiences WHERE order_id=%s)
+              OR EXISTS(SELECT 1 FROM refunds WHERE order_id=%s)
+              OR EXISTS(SELECT 1 FROM profit_sharing_intents WHERE order_id=%s)
+              OR EXISTS(SELECT 1 FROM after_sales_appeals WHERE order_id=%s AND id<>%s)
+              AS blocked""",
+            (o["buyer_user_id"], o["id"], o["id"], o["id"], o["id"], o["id"], a["id"]),
+        ).fetchone()
+        if ambiguous["blocked"]:
+            raise HTTPException(
+                409, "存在其他交易、交付或售后记录，不可补发；先核清款项"
+            )
+        _fulfill_verified_order(
+            conn, cfg, o, now, o["paid_at"], o["transaction_id"], o["payer_total_fen"]
+        )
+        updated = conn.execute(
+            """UPDATE after_sales_appeals SET status='COMPLETED',reviewer_id=%s,
+            resolution_note=%s,reviewed_at=%s,updated_at=%s WHERE id=%s RETURNING *""",
+            (reviewer, note.strip(), now, now, a["id"]),
+        ).fetchone()
+        conn.execute(
+            """INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+            VALUES('ADMIN',%s,'LATE_ORIGINAL_FULFILLED','APPEAL',%s,'Buyer requested original delivery; original payment deadline retained',%s)""",
+            (reviewer, appeal_no, now),
+        )
+        return {
+            "appeal": _serialize_appeal(updated),
+            "refund": None,
+            "idempotent": False,
+        }
+
+
 def review_appeal_and_decide(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -1569,6 +1674,9 @@ def review_appeal_and_decide(
     """
     now = clock.now_utc()
 
+    if decision == "FULFILL_ORIGINAL":
+        return _approve_original_delivery(pg,cfg,clock,appeal_no,reviewer_id,resolution_note)
+
     need_query_snap: dict[str, Any] | None = None
     with pg.transaction("api") as conn:
         ap_meta = conn.execute("SELECT id, order_id FROM after_sales_appeals WHERE appeal_no = %s", (appeal_no,)).fetchone()
@@ -1584,6 +1692,11 @@ def review_appeal_and_decide(
         ap = conn.execute("SELECT * FROM after_sales_appeals WHERE id = %s FOR UPDATE", (ap_meta["id"],)).fetchone()
         assert order is not None and ap is not None
 
+        if decision == "APPROVE_REFUND" and "PAYMENT_AFTER_LOCAL_CLOSE" in (order["anomaly_reason"] or "") and not (
+            order["channel_payment_verified"] and order["paid_at"] and order["transaction_id"] and
+            order["payment_appid"] == cfg.wx_appid and order["payment_mchid"] == cfg.wxpay_mchid
+        ):
+            raise HTTPException(409, "尚未确认本商户原单的渠道实付，不可核准退款")
         if intent and intent["status"] == "PENDING" and not intent["request_dispatched"] and decision == "APPROVE_REFUND":
             conn.execute(
                 "UPDATE profit_sharing_intents SET status = 'PAUSED', last_error = %s, updated_at = %s WHERE id = %s",
@@ -1644,6 +1757,7 @@ def review_appeal_and_decide(
                     detail_id=detail_id,
                     reason=reason,
                     now=now_q,
+                    channel_details=q_res.data,
                     channel_event_at=_receiver_event_time(q_res.data, detail_id, need_query_snap["receiver_openid"]) if outcome == "SUCCESS" else None,
                 )
         else:

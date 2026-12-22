@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from .clock import BJ_TZ, Clock
 from .pg import PgDatabase
+from . import unfreeze_evidence
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 8000
@@ -307,7 +308,8 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
     else:
         splits = conn.execute("""
             SELECT s.out_order_no, s.transaction_id, s.wx_order_id, s.wx_detail_id, s.receiver_type,
-                   s.receiver_openid, s.amount_fen, s.status, s.channel_event_at, o.out_trade_no, o.pay_status, o.amount_fen AS order_amount_fen
+                   s.receiver_openid, s.amount_fen, s.status, s.channel_event_at, s.merchant_unfreeze_proofs,
+                   s.unfreeze_out_order_no, s.unfreeze_executed, o.channel_payment_verified, o.out_trade_no, o.pay_status, o.amount_fen AS order_amount_fen
             FROM profit_sharing_intents s JOIN orders o ON o.id=s.order_id
             WHERE o.payment_mchid=%s AND o.payment_appid=%s AND
                 (s.out_order_no=ANY(%s) OR s.wx_detail_id=ANY(%s) OR s.transaction_id=ANY(%s) OR
@@ -325,6 +327,9 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
             official = bool(r.get("official_billing"))
             if event in {"SPLIT_RETURN", "SPLIT_UNFREEZE", "SPLIT_UNCONFIRMED"}:
                 # These rows are not receiver payouts. Recover separate facts from original channel queries.
+                if official and unfreeze_evidence.matches(r, local, mchid, appid):
+                    # Intentionally do NOT mark a personal payout as seen here.
+                    continue
                 if official:
                     evidence["bill_event"] = r["bill_event"]
                 add(event, key, "INSUFFICIENT_EVIDENCE", **evidence, order_ref=local["out_trade_no"] if local else None)

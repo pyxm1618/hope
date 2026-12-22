@@ -122,3 +122,7 @@
 .hope-j .j-guide-sheet:not(.j-friends-overlay) #sheet-submit {
   background:var(--wine);color:var(--ivory);border-color:var(--wine);
 }
+
+/* Without a wish card there is nothing to overlap. Leave room for the
+   rotated corner, including on small phones with a long first note. */
+.j-screen.revealed .bar + .note { margin-top: 20px; transform: none; }

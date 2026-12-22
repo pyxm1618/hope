@@ -99,7 +99,7 @@ async function localAlerts(cursor = 0) {
   const list = get("local-alert-list");
   if (cursor === 0) list.replaceChildren();
   get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + data.last_scan_at : "没有本地扫描记录";
-  const labels = {PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
+  const labels = {ORDER_CLOSE_REVIEW:"原单关单待核",PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
     SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
     DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
   for (const item of data.alerts) {
