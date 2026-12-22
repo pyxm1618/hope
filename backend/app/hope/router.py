@@ -463,6 +463,12 @@ def create_hope_app(
     def entry_vendor(mock_openid: str = Query(default="")) -> RedirectResponse:
         return _oauth_entry("ORGANIC", return_to="/h5/app?view=vendor", mock_openid=mock_openid if cfg.mock_mode else "")
 
+    @app.get("/h5/buy")
+    def entry_direct_buy(mock_openid: str = Query(default="")) -> RedirectResponse:
+        # A conscious switch from an unusable scan is a new organic visit, not
+        # a renewal. Resolve the same WeChat identity; do not edit the old order.
+        return _oauth_entry("ORGANIC", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
+
     @app.get("/h5/share")
     def entry_share(mock_openid: str = Query(default="")) -> RedirectResponse:
         return _oauth_entry("SHARE", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")

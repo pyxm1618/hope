@@ -369,3 +369,17 @@ def test_exports_use_chinese_font_with_real_glyphs_not_replacement_boxes():
     font=_load_font(26)
     glyphs=[bytes(font.getmask(ch)) for ch in "愿开封远付请你"]
     assert all(any(g) for g in glyphs) and len(set(glyphs))==len(glyphs)
+
+
+def test_invalid_and_used_scan_explicit_purchase_creates_only_organic_zero_commission():
+    from test_hope_h5_browser_smoke import local_browser_server
+    from tests.test_hope_m2_commerce import _seed_bound_vendor
+    with local_browser_server() as (clock,run):
+        state=run.app.state;code="ORG01_ABCDEFGHJK"
+        _seed_bound_vendor(state.hope_pg,state.hope_pay_gw,state.hope_cfg,clock,"test-organic-vendor",code)
+        run("hope_consensus_organic.cjs",HOPE_TEST_CODE=code)
+        with state.hope_pg.transaction() as c:
+            rows=c.execute("SELECT entry_source,commission_fen,buyer_user_id,distributor_id FROM orders ORDER BY id").fetchall()
+            assert [(r["entry_source"],r["commission_fen"]) for r in rows]==[("ORGANIC",0),("DIRECT_SCAN",300),("ORGANIC",0),("DIRECT_SCAN",300)]
+            assert rows[0]["buyer_user_id"]!=rows[1]["buyer_user_id"]==rows[2]["buyer_user_id"]
+            assert [r["distributor_id"] is not None for r in rows]==[False,True,False,True]

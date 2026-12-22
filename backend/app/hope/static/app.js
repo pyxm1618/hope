@@ -393,7 +393,7 @@
     }
 
     if (quote.entry_source==='DIRECT_SCAN' && ['INVALID','EXPIRED','CONSUMED'].includes(quote.promo_status)){
-      const buy=document.createElement('a');buy.href='/h5/renew';buy.textContent='改为直接购买（不归属摊主）';
+      const buy=document.createElement('a');buy.href='/h5/buy';buy.textContent='改为直接购买（不归属摊主）';
       banner.append(' ',buy);banner.hidden=false;
     }
     const tl = $('tier-list');
