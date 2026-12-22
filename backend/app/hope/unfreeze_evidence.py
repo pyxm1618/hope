@@ -84,6 +84,7 @@ def capture(conn, order, intent, data, *, residual=False):
         or not paid
         or type(d.get("amount")) is not int
         or not 0 < d["amount"] <= order["amount_fen"]
+        or (not residual and d["amount"] + others[0]["amount"] > order["amount_fen"])
     ):
         return
     lane = "residual" if residual else "split"
@@ -145,20 +146,29 @@ def matches(row, local, mchid, appid):
         for lane, p in proofs.items()
         if isinstance(p, dict) and p.get("detail") == target["detail"]
     ]
-    return (
-        len(candidates) == 1
-        and candidates[0][1] == target
-        and (
-            (
-                candidates[0][0] == "split"
-                and local["out_order_no"] == target["out"]
-                and local["wx_order_id"] == target["wx"]
-                and local["status"] == "SUCCESS"
-            )
-            or (
-                candidates[0][0] == "residual"
-                and local["unfreeze_executed"]
-                and local["unfreeze_out_order_no"] == target["out"]
-            )
+    if len(candidates) != 1:
+        return False
+    # CSV booking times carry whole seconds. The provider may return fractional
+    # finish_time; retain its full value at intake. Compare the same UTC second
+    # only when reconciling, never a +/- 1 second tolerance.
+    lane, fact = candidates[0]
+    observed = _utc_time(fact.get("at"))
+    if not observed:
+        return False
+    comparable = {
+        **fact,
+        "at": datetime.fromisoformat(observed).replace(microsecond=0).isoformat(),
+    }
+    return comparable == target and (
+        (
+            lane == "split"
+            and local["out_order_no"] == target["out"]
+            and local["wx_order_id"] == target["wx"]
+            and local["status"] == "SUCCESS"
+        )
+        or (
+            lane == "residual"
+            and local["unfreeze_executed"]
+            and local["unfreeze_out_order_no"] == target["out"]
         )
     )

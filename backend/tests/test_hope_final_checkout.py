@@ -85,7 +85,12 @@ def test_closed_payment_without_replacement_is_verified_but_not_fulfilled(fixtur
         pg,
         cfg,
         clock,
-        resource={"trade_state": "CLOSED", "out_trade_no": o["out_trade_no"]},
+        resource={
+            "appid": cfg.wx_appid,
+            "mchid": cfg.wxpay_mchid,
+            "trade_state": "CLOSED",
+            "out_trade_no": o["out_trade_no"],
+        },
     )
     verified = _wx_paid(o, cfg, b["openid"], clock.now_bj())
     for _ in range(2):
@@ -132,7 +137,15 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
     o = create()
     no = o["out_trade_no"]
     confirm_payment_from_wx_payload(
-        pg, cfg, clock, resource={"out_trade_no": no, "trade_state": "REVOKED"}
+        pg,
+        cfg,
+        clock,
+        resource={
+            "appid": cfg.wx_appid,
+            "mchid": cfg.wxpay_mchid,
+            "out_trade_no": no,
+            "trade_state": "REVOKED",
+        },
     )
     fact = _wx_paid(o, cfg, b["openid"], clock.now_bj())
     if block == "unverified":
@@ -253,7 +266,12 @@ def test_closed_scan_orders_never_automatically_issue_or_split(fixture, self_pur
         pg,
         cfg,
         clock,
-        resource={"out_trade_no": o["out_trade_no"], "trade_state": "CLOSED"},
+        resource={
+            "appid": cfg.wx_appid,
+            "mchid": cfg.wxpay_mchid,
+            "out_trade_no": o["out_trade_no"],
+            "trade_state": "CLOSED",
+        },
     )
     if not self_purchase:
         replacement = create(
@@ -373,7 +391,9 @@ def test_real_split_worker_proof_and_statement_matching_keep_payouts_separate(
         "amount": 691,
         "detail_id": "DL-B",
         "result": "SUCCESS",
-        "finish_time": at.isoformat(),
+        "finish_time": at.replace(microsecond=120000).isoformat(
+            timespec="milliseconds"
+        ),
     }
     data = {
         "transaction_id": tx,
@@ -452,6 +472,12 @@ def test_real_split_worker_proof_and_statement_matching_keep_payouts_separate(
             and s["amount_fen"] == 300
             and s["wx_detail_id"] == "DL-A"
         )
+        assert s["merchant_unfreeze_proofs"]["split"]["at"].endswith(".120000+00:00")
+        for delta in (-1, 1):
+            adjacent = {**u, "at": (at + timedelta(seconds=delta)).isoformat()}
+            assert ("SPLIT_UNFREEZE", "DL-B", "INSUFFICIENT_EVIDENCE") in compare(
+                [adjacent]
+            )
         assert seller["openid"] not in repr(s["merchant_unfreeze_proofs"])
         for field, value in {
             "transaction_id": "another",
@@ -466,6 +492,24 @@ def test_real_split_worker_proof_and_statement_matching_keep_payouts_separate(
             assert ("SPLIT_UNFREEZE", "DL-B", "INSUFFICIENT_EVIDENCE") in compare(
                 [altered]
             )
+        # Never infer a residual from the payout or save contradictory gross totals.
+        c.execute(
+            "UPDATE profit_sharing_intents SET merchant_unfreeze_proofs='{}'::jsonb WHERE id=%s",
+            (s["id"],),
+        )
+        for unproven in [
+            {**data, "state": "PROCESSING"},
+            {
+                **data,
+                "receivers": [personal, {**merchant, "amount": row["amount_fen"]}],
+            },
+        ]:
+            unfreeze_evidence.capture(c, row, intent(), unproven)
+            assert intent()["merchant_unfreeze_proofs"] == {}
+            assert ("SPLIT_UNFREEZE", "DL-B", "INSUFFICIENT_EVIDENCE") in compare(rows)
+            assert intent()["status"] == "SUCCESS"
+        unfreeze_evidence.capture(c, row, intent(), data)
+        assert compare(rows) == {}
         contradiction = deepcopy(data)
         contradiction["receivers"][1]["amount"] = 690
         unfreeze_evidence.capture(c, row, s, contradiction)
@@ -593,4 +637,309 @@ def test_residual_worker_does_not_count_unfreeze_as_commission(fixture, monkeypa
             i["status"] == "UNFROZEN"
             and i["unfreeze_executed"]
             and not i["receiver_success_at"]
+        )
+
+
+@pytest.mark.parametrize("path", ["resume", "expiry", "change", "buyer", "notice"])
+@pytest.mark.parametrize(
+    "identity", ["match", "no_app", "no_mch", "wrong_app", "wrong_mch"]
+)
+def test_close_evidence_requires_original_identity_in_every_path(
+    fixture, monkeypatch, path, identity
+):
+    from app.hope.auth import issue_promo_entitlement_for_scan
+    from app.hope.orders import expire_and_close_order_job, sync_order_with_wechat
+    from test_hope_review_regressions import _seed_vendor
+
+    pg, gw, cfg, clock, b, create = fixture
+    _seed_vendor(pg, gw, cfg, clock)
+    with pg.transaction() as c:
+        tok, *_ = issue_promo_entitlement_for_scan(
+            c,
+            buyer_user_id=b["id"],
+            buyer_openid=b["openid"],
+            promo_code="RV001_ABCDEFGHJK",
+            now=clock.now_utc(),
+        )
+    o = create(entry_source="DIRECT_SCAN", promo_entitlement_token=tok)
+    no = o["out_trade_no"]
+    data = {
+        "trade_state": "REVOKED" if path == "buyer" else "CLOSED",
+        "out_trade_no": no,
+        "mchid": cfg.wxpay_mchid,
+        "appid": cfg.wx_appid,
+    }
+    if identity == "no_app":
+        del data["appid"]
+    if identity == "no_mch":
+        del data["mchid"]
+    if identity == "wrong_app":
+        data["appid"] = "wx_other"
+    if identity == "wrong_mch":
+        data["mchid"] = "999"
+    monkeypatch.setattr(gw, "query_order", lambda **kw: PayResult(200, "", data))
+    monkeypatch.setattr(
+        gw,
+        "close_order",
+        lambda **kw: pytest.fail("ambiguous terminal query must not close"),
+    )
+    monkeypatch.setattr(
+        gw,
+        "create_miniprogram_payment",
+        lambda **kw: pytest.fail("terminal query must not prepay"),
+    )
+    if path == "resume":
+        with pg.transaction() as c:
+            c.execute(
+                "UPDATE orders SET pay_params_json=NULL,prepay_error='PROVIDER_ERROR' WHERE id=%s",
+                (o["order_id"],),
+            )
+
+    def go():
+        if path == "resume":
+            return create(entry_source="DIRECT_SCAN", promo_entitlement_token=tok)
+        if path == "change":
+            return create_order(
+                pg,
+                gw,
+                cfg,
+                clock,
+                buyer_user_id=b["id"],
+                buyer_openid=b["openid"],
+                seat_count=3,
+                unlock_date_str="2027-12-24",
+                checkout_intent="orig",
+                agreed_after_sales=True,
+                entry_source="DIRECT_SCAN",
+                promo_entitlement_token=tok,
+            )
+        if path == "expiry":
+            clock.advance(minutes=16)
+            return expire_and_close_order_job(pg, gw, cfg, clock, out_trade_no=no)
+        if path == "buyer":
+            return sync_order_with_wechat(pg, gw, cfg, clock, out_trade_no=no)
+        return confirm_payment_from_wx_payload(pg, cfg, clock, resource=data)
+
+    if path == "expiry":
+        assert go() == ("CLOSED" if identity == "match" else "CLOSE_RETRY")
+    elif identity != "match" or path == "change":
+        with pytest.raises(HTTPException):
+            go()
+    else:
+        assert go()["pay_status"] == "CLOSED"
+    with pg.transaction() as c:
+        row = c.execute(
+            "SELECT pay_status FROM orders WHERE id=%s", (o["order_id"],)
+        ).fetchone()
+        ent = c.execute(
+            "SELECT status,locked_order_id FROM promo_entitlements WHERE token=%s",
+            (tok,),
+        ).fetchone()
+        assert row["pay_status"] == ("CLOSED" if identity == "match" else "UNPAID")
+        assert ent["status"] == ("ACTIVE" if identity == "match" else "LOCKED")
+        assert ent["locked_order_id"] == (
+            None if identity == "match" else o["order_id"]
+        )
+
+
+@pytest.mark.parametrize("drift", ["config", "gateway"])
+def test_scope_drift_does_not_query_close_or_issue_cashier(fixture, monkeypatch, drift):
+    from dataclasses import replace
+    from app.hope.orders import (
+        expire_and_close_order_job,
+        sync_order_with_wechat,
+        retry_failed_close_review,
+    )
+
+    pg, gw, cfg, clock, b, create = fixture
+    o = create()
+    no = o["out_trade_no"]
+    with pg.transaction() as c:
+        c.execute(
+            "UPDATE orders SET pay_params_json=NULL,prepay_error='PROVIDER_ERROR' WHERE id=%s",
+            (o["order_id"],),
+        )
+    changed = replace(cfg.base, wxpay_mchid="999")
+    if drift == "config":
+        cfg = replace(cfg, base=changed)
+    else:
+        gw.settings = changed
+    for method in ("query_order", "close_order", "create_miniprogram_payment"):
+        monkeypatch.setattr(
+            gw,
+            method,
+            lambda **kw: pytest.fail(
+                "provider must not be contacted after scope drift"
+            ),
+        )
+    with pytest.raises(HTTPException):
+        sync_order_with_wechat(pg, gw, cfg, clock, out_trade_no=no)
+    for seats in [2, 3]:
+        with pytest.raises(HTTPException):
+            create_order(
+                pg,
+                gw,
+                cfg,
+                clock,
+                buyer_user_id=b["id"],
+                buyer_openid=b["openid"],
+                seat_count=seats,
+                unlock_date_str="2027-12-24",
+                checkout_intent="orig",
+                agreed_after_sales=True,
+                entry_source="ORGANIC",
+            )
+    clock.advance(minutes=16)
+    assert (
+        expire_and_close_order_job(pg, gw, cfg, clock, out_trade_no=no) == "CLOSE_RETRY"
+    )
+    with pg.transaction() as c:
+        c.execute(
+            "UPDATE background_jobs SET status='FAILED' WHERE job_type='ORDER_EXPIRE_SYNC'"
+        )
+    if drift == "config":
+        with pytest.raises(HTTPException):
+            retry_failed_close_review(pg, gw, cfg, clock, no, "test")
+    else:
+        assert (
+            retry_failed_close_review(pg, gw, cfg, clock, no, "test")["status"]
+            == "CLOSE_RETRY"
+        )
+    with pg.transaction() as c:
+        assert (
+            c.execute(
+                "SELECT pay_status FROM orders WHERE id=%s", (o["order_id"],)
+            ).fetchone()["pay_status"]
+            == "UNPAID"
+        )
+
+
+@pytest.mark.parametrize("case", ["legacy", "callback", "channel"])
+def test_retry_requires_original_full_prepay_contract(fixture, monkeypatch, case):
+    from dataclasses import replace
+
+    pg, gw, cfg, clock, b, _ = fixture
+
+    def send(**kw):
+        raise WeChatPayError(
+            "unavailable", status_code=503, raw_body="", retryable=True
+        )
+
+    monkeypatch.setattr(gw, "create_miniprogram_payment", send)
+
+    def create():
+        return create_order(
+            pg,
+            gw,
+            cfg,
+            clock,
+            buyer_user_id=b["id"],
+            buyer_openid=b["openid"],
+            seat_count=2,
+            unlock_date_str="2027-12-24",
+            checkout_intent="orig",
+            agreed_after_sales=True,
+            entry_source="ORGANIC",
+        )
+
+    with pytest.raises(HTTPException):
+        create()
+    if case == "legacy":
+        with pg.transaction() as c:
+            c.execute("UPDATE orders SET prepay_contract_sha256=NULL")
+    else:
+        base = (
+            replace(cfg.base, public_base_url="https://replacement.invalid")
+            if case == "callback"
+            else replace(
+                cfg.base, wx_channel="mini" if cfg.base.wx_channel == "h5" else "h5"
+            )
+        )
+        cfg = replace(cfg, base=base)
+        gw.settings = base
+    monkeypatch.setattr(
+        gw, "query_order", lambda **kw: PayResult(404, "", {"code": "ORDER_NOT_EXIST"})
+    )
+    monkeypatch.setattr(
+        gw,
+        "create_miniprogram_payment",
+        lambda **kw: pytest.fail("changed request must not be resent"),
+    )
+    with pytest.raises(HTTPException, match="完整下单参数"):
+        create()
+    with pg.transaction() as c:
+        assert list(c.execute("SELECT pay_status FROM orders").fetchone().values()) == [
+            "UNPAID"
+        ]
+
+
+@pytest.mark.parametrize("path", ["buyer", "resume", "expiry"])
+def test_wrong_scope_success_query_does_not_consume_promo(fixture, monkeypatch, path):
+    from app.hope.auth import issue_promo_entitlement_for_scan
+    from app.hope.orders import sync_order_with_wechat, expire_and_close_order_job
+    from test_hope_review_regressions import _seed_vendor
+
+    pg, gw, cfg, clock, b, create = fixture
+    _seed_vendor(pg, gw, cfg, clock)
+    with pg.transaction() as c:
+        tok, *_ = issue_promo_entitlement_for_scan(
+            c,
+            buyer_user_id=b["id"],
+            buyer_openid=b["openid"],
+            promo_code="RV001_ABCDEFGHJK",
+            now=clock.now_utc(),
+        )
+    o = create(entry_source="DIRECT_SCAN", promo_entitlement_token=tok)
+    no = o["out_trade_no"]
+    d = _wx_paid(o, cfg, b["openid"], clock.now_bj())
+    d["appid"] = "another_app"
+    monkeypatch.setattr(gw, "query_order", lambda **kw: PayResult(200, "", d))
+    monkeypatch.setattr(
+        gw,
+        "close_order",
+        lambda **kw: pytest.fail("wrong-scope receipt cannot prompt close"),
+    )
+    if path == "expiry":
+        clock.advance(minutes=16)
+        assert (
+            expire_and_close_order_job(pg, gw, cfg, clock, out_trade_no=no)
+            == "CLOSE_RETRY"
+        )
+    else:
+        with pytest.raises(HTTPException):
+            if path == "buyer":
+                sync_order_with_wechat(pg, gw, cfg, clock, out_trade_no=no)
+            else:
+                with pg.transaction() as c:
+                    c.execute(
+                        "UPDATE orders SET pay_params_json=NULL,prepay_error='PROVIDER_ERROR' WHERE id=%s",
+                        (o["order_id"],),
+                    )
+                create(entry_source="DIRECT_SCAN", promo_entitlement_token=tok)
+    with pg.transaction() as c:
+        assert (
+            c.execute(
+                "SELECT pay_status FROM orders WHERE id=%s", (o["order_id"],)
+            ).fetchone()["pay_status"]
+            == "UNPAID"
+        )
+        e = c.execute(
+            "SELECT status,locked_order_id FROM promo_entitlements WHERE token=%s",
+            (tok,),
+        ).fetchone()
+        assert e == {"status": "LOCKED", "locked_order_id": o["order_id"]}
+
+
+def test_development_mock_accepts_matching_empty_identity_but_live_cannot(fixture):
+    from dataclasses import replace
+    from app.hope.orders import _require_frozen_channel
+
+    pg, gw, cfg, clock, b, create = fixture
+    empty = {"payment_appid": "", "payment_mchid": ""}
+    settings = replace(cfg.base, wx_appid="", wxpay_mchid="", mock_mode=True)
+    gw.settings = settings
+    _require_frozen_channel(replace(cfg, base=settings), empty, gw)
+    with pytest.raises(HTTPException):
+        _require_frozen_channel(
+            replace(cfg, base=replace(settings, mock_mode=False)), empty, gw
         )

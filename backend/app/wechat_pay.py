@@ -233,7 +233,8 @@ class WeChatPayGateway:
 
     def query_order(self, *, out_trade_no: str) -> PayResult:
         if self.settings.mock_mode:
-            data = {"out_trade_no": out_trade_no, "trade_state": "NOTPAY", "mock": True}
+            data = {"out_trade_no":out_trade_no,"appid":self.settings.wx_appid,"mchid":self.settings.wxpay_mchid,
+                    "trade_state":"NOTPAY","mock":True}
             return PayResult(200, json.dumps(data, ensure_ascii=False), data)
 
         assert self._client is not None

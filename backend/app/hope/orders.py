@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from datetime import date, datetime, timedelta, timezone
@@ -48,12 +49,102 @@ def _parse_wx_rfc3339(raw: str | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _is_wx_close_confirmed(res: PayResult) -> bool:
-    """Only treat WeChat close_order as confirmed closed on HTTP 200/204 or explicit ORDER_CLOSED."""
-    if res.http_status in (200, 204):
-        return True
-    code = str(res.data.get("code", "")).upper() if isinstance(res.data, dict) else ""
-    return res.http_status == 400 and code == "ORDER_CLOSED"
+class OrderChannelScopeError(HTTPException):
+    """No channel mutation or local release is allowed for an unbound original."""
+
+    def __init__(self) -> None:
+        super().__init__(409, "渠道结果与原单商户、应用或单号不符，请保留原单人工核实")
+
+
+def _require_frozen_channel(cfg, order, gateway=None):
+    frozen = (order["payment_appid"], order["payment_mchid"])
+    if (not cfg.mock_mode and not all(frozen)) or frozen != (
+        cfg.wx_appid,
+        cfg.wxpay_mchid,
+    ):
+        raise OrderChannelScopeError()
+    if gateway is not None:
+        settings = gateway.settings
+        if (
+            frozen != (settings.wx_appid, settings.wxpay_mchid)
+            or cfg.mock_mode != settings.mock_mode
+        ):
+            raise OrderChannelScopeError()
+
+
+def _prepay_args(order):
+    return dict(
+        out_trade_no=order["out_trade_no"],
+        description=f"HOPE跨年愿望（{order['seat_count']}人份）",
+        amount_fen=order["amount_fen"],
+        payer_openid=order["buyer_openid"],
+        profit_sharing=order["profit_sharing_enabled"],
+        time_expire=_format_wx_rfc3339_bj(order["order_expires_at"]),
+    )
+
+
+def _prepay_contract(order, settings):
+    """Digest the exact business request, including fields injected by the SDK."""
+    contract = dict(
+        _prepay_args(order),
+        currency="CNY",
+        appid=settings.wx_appid,
+        mchid=settings.wxpay_mchid,
+        notify_url=settings.notify_url,
+        channel=settings.wx_channel,
+        mock=settings.mock_mode,
+    )
+    raw = json.dumps(
+        contract, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _require_original_prepay(order, cfg, gateway):
+    stored = order["prepay_contract_sha256"]
+    if (
+        not stored
+        or stored != _prepay_contract(order, cfg.base)
+        or stored != _prepay_contract(order, gateway.settings)
+    ):
+        raise HTTPException(409, "无法确认原单的完整下单参数，请先核对原单，勿重复付款")
+
+
+def _reject_contradicting_echo(data, order):
+    if not isinstance(data, dict):
+        raise OrderChannelScopeError()
+    for field, frozen in (
+        ("out_trade_no", "out_trade_no"),
+        ("appid", "payment_appid"),
+        ("mchid", "payment_mchid"),
+    ):
+        if field in data and data[field] != order[frozen]:
+            raise OrderChannelScopeError()
+
+
+def _assert_query_identity(data, order):
+    if (
+        data.get("out_trade_no") != order["out_trade_no"]
+        or data.get("appid") != order["payment_appid"]
+        or data.get("mchid") != order["payment_mchid"]
+    ):
+        raise OrderChannelScopeError()
+
+
+def _is_wx_close_confirmed(res: PayResult, order) -> bool:
+    """Close normally has no response body. Any contradicting echo invalidates it."""
+    if not isinstance(res.data, dict):
+        return False
+    names = {
+        "out_trade_no": "out_trade_no",
+        "appid": "payment_appid",
+        "mchid": "payment_mchid",
+    }
+    if any(k in res.data and res.data[k] != order[v] for k, v in names.items()):
+        return False
+    code = res.data.get("code")
+    return ((res.http_status in (200,204) and not code)
+            or (res.http_status==400 and code=="ORDER_CLOSED"))
 
 
 FIRST_CONFIRMATION_MAX_CLOCK_SKEW = timedelta(seconds=60)
@@ -348,10 +439,11 @@ def create_order(
         if synced["pay_status"] == "UNPAID":
             # Fix B01: ONLY close local order & release entitlement when WeChat confirms close!
             try:
+                _require_frozen_channel(cfg,need_close_prior,pay_gw)
                 close_res = pay_gw.close_order(out_trade_no=synced["out_trade_no"])
             except WeChatPayError:
                 raise HTTPException(502, "关闭原未付订单失败，原单结果未明，请勿重复支付") from None
-            if not _is_wx_close_confirmed(close_res):
+            if not _is_wx_close_confirmed(close_res,need_close_prior):
                 raise HTTPException(
                     502,
                     "微信关单未确认，原单保留待确认，请勿重复付款",
@@ -572,6 +664,11 @@ def create_order(
                 ),
             ).fetchone()
             assert order_row is not None
+            _require_frozen_channel(cfg,order_row,pay_gw)
+            order_row=conn.execute(
+                "UPDATE orders SET prepay_contract_sha256=%s WHERE id=%s RETURNING *",
+                (_prepay_contract(order_row,cfg.base),order_row["id"]),
+            ).fetchone()
             order_id = int(order_row["id"])
 
             if entitlement_id is not None:
@@ -620,38 +717,26 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
     """Retry the *same* merchant order and frozen payload, never open another order.
     A missing provider order permits this idempotent retry, not closure or release."""
     out = original["out_trade_no"]
-    if (
-        cfg.wx_appid != original["payment_appid"]
-        or cfg.wxpay_mchid != original["payment_mchid"]
-    ):
-        raise HTTPException(409, "原单支付账号已变化，请联系运营核实")
+    _require_frozen_channel(cfg,original,pay_gw)
     try:
         res = pay_gw.query_order(out_trade_no=out)
     except WeChatPayError:
         raise HTTPException(502, "原单结果未明，请稍后查看原单，勿重复付款") from None
     data = res.data if isinstance(res.data, dict) else {}
+    if res.http_status == 404:
+        _reject_contradicting_echo(data,original)
     state = (
         data.get("trade_state")
         if res.http_status == 200 and data.get("out_trade_no") == out
         else None
     )
+    if res.http_status == 200:
+        _assert_query_identity(data, original)
     if state in {"SUCCESS", "CLOSED", "REVOKED"}:
         confirm_payment_from_wx_payload(
             pg, cfg, clock, resource=data, source="ACTIVE_QUERY", pool_name="api"
         )
-    elif not (
-        (
-            state == "NOTPAY"
-            and (
-                cfg.mock_mode
-                or (
-                    data.get("mchid") == original["payment_mchid"]
-                    and data.get("appid") == original["payment_appid"]
-                )
-            )
-        )
-        or (res.http_status == 404 and data.get("code") == "ORDER_NOT_EXIST")
-    ):
+    elif not (state=="NOTPAY" or (res.http_status==404 and data.get("code")=="ORDER_NOT_EXIST")):
         raise HTTPException(502, "原单支付结果待核实，请暂勿重复付款")
     with pg.transaction("api") as conn:
         row = conn.execute(
@@ -676,6 +761,7 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
             ).fetchone()
         ):
             raise HTTPException(409, "原订单推广资格待核查，请勿重复付款")
+        _require_original_prepay(row,cfg,pay_gw)
         if row["prepay_error"] in ("", "PREPAY_RETRYING") and now < row[
             "updated_at"
         ] + timedelta(seconds=30):
@@ -689,15 +775,10 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
 
 def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
     out_trade_no = order["out_trade_no"]
+    _require_frozen_channel(cfg,order,pay_gw)
+    _require_original_prepay(order,cfg,pay_gw)
     try:
-        prepay_res = pay_gw.create_miniprogram_payment(
-            out_trade_no=out_trade_no,
-            description=f"HOPE跨年愿望（{order['seat_count']}人份）",
-            amount_fen=order["amount_fen"],
-            payer_openid=order["buyer_openid"],
-            profit_sharing=order["profit_sharing_enabled"],
-            time_expire=_format_wx_rfc3339_bj(order["order_expires_at"]),
-        )
+        prepay_res = pay_gw.create_miniprogram_payment(**_prepay_args(order))
     except WeChatPayError as exc:
         safe_code = json.loads(split_log_json(exc.raw_body)).get(
             "code", "PROVIDER_ERROR"
@@ -753,7 +834,8 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[st
         "order_expires_at": row["order_expires_at"].isoformat() if row.get("order_expires_at") else None,
         "paid_at": row["paid_at"].isoformat() if row.get("paid_at") else None,
         "write_deadline_at": row["write_deadline_at"].isoformat() if row.get("write_deadline_at") else None,
-        "pay_params": pay_params if row["pay_status"] == "UNPAID" else None,
+        "pay_params": pay_params if (row["pay_status"]=="UNPAID" and row["payment_appid"]==cfg.wx_appid
+                                      and row["payment_mchid"]==cfg.wxpay_mchid) else None,
         "mock": cfg.mock_mode,
         "anomaly_reason": row.get("anomaly_reason", ""),
     }
@@ -824,11 +906,14 @@ def confirm_payment_from_wx_payload(
 
         if trade_state != "SUCCESS":
             if trade_state in ("CLOSED", "REVOKED") and order["pay_status"] == "UNPAID":
+                _require_frozen_channel(cfg,order)
+                _assert_query_identity(resource,order)
                 conn.execute(
                     "UPDATE orders SET pay_status = 'CLOSED', updated_at = %s WHERE id = %s",
                     (now, order["id"]),
                 )
                 _release_entitlement_if_valid(conn, order["promo_entitlement_id"], int(order["id"]), now)
+                return {"out_trade_no":out_trade_no,"pay_status":"CLOSED","trade_state":trade_state}
             return {"out_trade_no": out_trade_no, "pay_status": order["pay_status"], "trade_state": trade_state}
 
         # Fix B04: strict mandatory field presence & exact match against frozen order snapshot
@@ -1138,9 +1223,15 @@ def sync_order_with_wechat(
         ):
             return _serialize_order_checkout(order, cfg)
 
+    _require_frozen_channel(cfg,order,pay_gw)
     res = pay_gw.query_order(out_trade_no=out_trade_no)
-    if res.http_status in (200, 201) and isinstance(res.data, dict):
+    if res.http_status == 404:
+        _reject_contradicting_echo(res.data,order)
+    if res.http_status in (200, 201):
+        if not isinstance(res.data,dict):
+            raise OrderChannelScopeError()
         state = str(res.data.get("trade_state", "")).upper()
+        _assert_query_identity(res.data,order)
         if state in ("SUCCESS", "CLOSED", "REVOKED") and res.data.get("out_trade_no") == out_trade_no:
             confirm_payment_from_wx_payload(
                 pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name="api"
@@ -1165,23 +1256,27 @@ def expire_and_close_order_job(
     WeChat explicitly confirms close (HTTP 200/204 or ORDER_CLOSED).
     If query/close fails or returns 5xx -> return CLOSE_RETRY so job retries and order stays UNPAID!
     """
-    synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no)
+    try:
+        synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no)
+    except OrderChannelScopeError:
+        return "CLOSE_RETRY"
     if synced["pay_status"] != "UNPAID":
         return synced["pay_status"]
 
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
-        row = conn.execute("SELECT id, order_expires_at, pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+        row = conn.execute("SELECT id, out_trade_no, payment_appid, payment_mchid, order_expires_at, pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         if not row or row["pay_status"] != "UNPAID":
             return row["pay_status"] if row else "MISSING"
         if row["order_expires_at"] > now:
             return "NOT_YET_EXPIRED"
 
     try:
+        _require_frozen_channel(cfg,row,pay_gw)
         close_res = pay_gw.close_order(out_trade_no=out_trade_no)
-    except WeChatPayError:
+    except (WeChatPayError,OrderChannelScopeError):
         return "CLOSE_RETRY"
-    if not _is_wx_close_confirmed(close_res):
+    if not _is_wx_close_confirmed(close_res,row):
         return "CLOSE_RETRY"
 
     now2 = clock.now_utc()
