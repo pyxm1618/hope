@@ -288,7 +288,7 @@ class SmsReminderService:
 
     def request_verification_code(self, *, user_id: int, phone: str, experience_id: int | None = None) -> dict[str, Any]:
         if not self.cfg.sms_verify_day_budget:
-            raise HTTPException(503, "验证码服务暂未开放，可以不订阅短信")
+            raise HTTPException(503, "验证码服务暂未开放，可以不订阅短信",headers={"X-Hope-Error":"SMS_UNAVAILABLE"})
         if experience_id is None and not self.cfg.mock_mode:
             raise HTTPException(400, "请先选择要订阅的体验")
         try:
@@ -306,7 +306,7 @@ class SmsReminderService:
             if experience_id is not None:
                 exp = require_participant_experience(conn, experience_id, user_id)
                 if is_unlocked(exp["unlock_date"], now):
-                    raise HTTPException(400, "已到开封日，无须订阅短信")
+                    raise HTTPException(400, "已到开封日，无须订阅短信",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
                 if not is_within_write_window(exp["paid_at"], now) and not _user_has_unlockable_content(conn,experience_id,user_id):
                     raise HTTPException(409,"暂无待开封内容，无需发送验证码")
             # Reserve a daily slot in the same transaction as the verification, BEFORE provider I/O.
@@ -320,7 +320,7 @@ class SmsReminderService:
                   (user_id, phone_candidates, day_start, day_start + timedelta(days=1))).fetchone()
             if (counts["total"] >= self.cfg.sms_verify_day_budget or counts["per_user"] >= self.cfg.sms_verify_user_day_limit
                     or counts["per_phone"] >= self.cfg.sms_verify_phone_day_limit):
-                raise HTTPException(429, "今日验证码发送额度已用完；无需短信也可使用")
+                raise HTTPException(429, "今日验证码发送额度已用完；无需短信也可使用",headers={"X-Hope-Error":"SMS_DAILY_LIMIT"})
             # Fix I05: atomic per-user AND per-phone advisory locks (sorted to prevent deadlock!)
             lk1, lk2 = sorted((_advisory_key("sms_u", str(user_id)), _advisory_key("sms_p", phone)))
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (lk1,))
@@ -390,11 +390,12 @@ class SmsReminderService:
 
         # Verify code with committed attempt tracking (so failed attempts don't roll back!)
         wrong_code_error: str | None = None
+        code_locked=False
         result_data: dict[str, Any] | None = None
         with self.pg.transaction("api") as conn:
             exp = require_participant_experience(conn, experience_id, user_id)
             if is_unlocked(exp["unlock_date"], now):
-                raise HTTPException(400, "已到开封日，可直接打开查看，无须订阅过期短信")
+                raise HTTPException(400, "已到开封日，可直接打开查看，无须订阅过期短信",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
 
             if not is_within_write_window(exp["paid_at"], now) and not _user_has_unlockable_content(conn,experience_id,user_id):
                 raise HTTPException(409,"暂无待开封内容，不会用掉验证码或保存手机号")
@@ -404,7 +405,7 @@ class SmsReminderService:
                 (experience_id,user_id,exp["unlock_date"])).fetchone()
             if prior and (prior["status"] in {"SENT","SENDING","UNKNOWN_PENDING_QUERY"}
                           or (prior["status"]=="CANCELLED" and prior["send_started_at"] is not None)):
-                raise HTTPException(409,"原开封短信已发送或结果待核，不会重复订阅；验证码未使用")
+                raise HTTPException(409,"原开封短信已发送或结果待核，不会重复订阅；验证码未使用",headers={"X-Hope-Error":"SMS_FINAL_OR_INFLIGHT"})
             same_active_phone=bool(prior and prior["status"]=="ACTIVE" and prior["phone_hash"] in phone_candidates)
             ver = conn.execute(
                 """
@@ -424,6 +425,7 @@ class SmsReminderService:
                     return {"subscription_id":int(prior["id"]),"status":"ACTIVE","unlock_date":prior["unlock_date"].isoformat(),"idempotent":True}
                 raise HTTPException(400,"验证码错误或已过期")
             if int(ver["attempts"]) >= MAX_VERIFY_ATTEMPTS:
+                code_locked=True
                 wrong_code_error = "验证码错误次数过多，请重新获取验证码"
             elif not self.cipher.verify_code_hash(code, f"smsv:{user_id}:{ver['phone_hash']}", ver["code_hash"]):
                 new_att = int(ver["attempts"]) + 1
@@ -435,6 +437,7 @@ class SmsReminderService:
                     """,
                     (new_att, ver["id"]),
                 )
+                code_locked=new_att>=MAX_VERIFY_ATTEMPTS
                 wrong_code_error = "验证码错误" if new_att < MAX_VERIFY_ATTEMPTS else "验证码错误次数过多，请重新获取验证码"
             else:
                 phone_enc = self.cipher.encrypt_text(phone, aad=f"sms_subscriptions:{experience_id}:{user_id}:phone")
@@ -470,7 +473,7 @@ class SmsReminderService:
                 if sub is None:
                     # Another authenticated device/worker finalized the row after
                     # lookup. The rejected attempt must not consume an OTP.
-                    raise HTTPException(409,"原短信状态已变化，不会重复订阅；验证码未使用")
+                    raise HTTPException(409,"原短信状态已变化，不会重复订阅；验证码未使用",headers={"X-Hope-Error":"SMS_FINAL_OR_INFLIGHT"})
                 conn.execute("UPDATE sms_verifications SET verified_at=%s WHERE id=%s",(now,ver["id"]))
                 result_data = {
                     "subscription_id": int(sub["id"]),
@@ -479,7 +482,7 @@ class SmsReminderService:
                 }
 
         if wrong_code_error is not None:
-            raise HTTPException(400, wrong_code_error)
+            raise HTTPException(400, wrong_code_error,headers={"X-Hope-Error":"SMS_CODE_LOCKED" if code_locked else "SMS_CODE_INCORRECT"})
         assert result_data is not None
         return result_data
 

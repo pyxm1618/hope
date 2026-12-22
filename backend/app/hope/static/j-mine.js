@@ -80,10 +80,12 @@ window.HopeJMine = (() => {
       try{await save(currentPhone,code.value);phone.value='';code.value='';currentPhone='';}
       catch(err){
         if(!note.isConnected||err?.name==='StalePage')return;
-        if(err?.status===400&&err.message==='已到开封日，可直接打开查看，无须订阅过期短信'){
+        if(err?.reason==='SMS_OPEN_NOW'){
           verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
-        }else if(err?.status===400&&err.message==='验证码错误次数过多，请重新获取验证码'){
+        }else if(err?.reason==='SMS_CODE_LOCKED'){
           currentPhone='';code.value='';code.hidden=true;status('验证码未通过，原码已不能使用。请手动获取新码。');
+        }else if(err?.reason==='SMS_FINAL_OR_INFLIGHT'){
+          verifyFromArchive=true;status('原提醒已经发送或仍待确认，不会重复订阅，也未使用验证码。请返回「我的愿望」查看。');
         }else if(err?.status===400){
           status('验证码未通过。请核对最新短信；如果已经过期，请重新获取验证码。');
         }else{
@@ -112,16 +114,16 @@ window.HopeJMine = (() => {
         }
       }catch(err){
         if(!note.isConnected||edit!==phoneEdit||phone.value!==number||err?.name==='StalePage')return;
-        if(err?.status===429&&err.message==='今日验证码发送额度已用完；无需短信也可使用')status('今日验证码请求已达限额。不订阅也能按时开封。');
+        if(err?.reason==='SMS_DAILY_LIMIT')status('今日验证码请求已达限额。不订阅也能按时开封。');
         else if(err?.status===429)status('验证码请求已受限，请稍后再试。不订阅也能开封。');
-        else if(err?.status===400&&err.message==='已到开封日，无须订阅短信'){
+        else if(err?.reason==='SMS_OPEN_NOW'){
           verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
         }
         else if(err?.status===400){
           currentPhone='';code.hidden=true;status('未发送验证码。请核对本人 11 位中国大陆手机号。');
         }else if(err?.status===403||err?.status===404){
           verifyFromArchive=true;status('当前不能为这份愿望订阅提醒，请返回「我的愿望」核对。');
-        }else if(err?.status===503&&err.message==='验证码服务暂未开放，可以不订阅短信'){
+        }else if(err?.reason==='SMS_UNAVAILABLE'){
           status('暂时无法获取验证码。不订阅也能按时开封。');
         }else{
           currentPhone=number;code.value='';code.hidden=false;
