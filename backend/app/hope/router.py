@@ -81,7 +81,7 @@ from .experiences import (
     submit_free_blessing,
 )
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
-from .orders import prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
+from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
     complete_manual_offline_refund,
@@ -739,9 +739,12 @@ def create_hope_app(
         )
         return _json_no_store(data)
 
-    def _with_cashier_window(order: dict[str, Any]) -> dict[str, Any]:
-        # The business Clock, not the phone or the HTTP server's wall clock, owns
-        # this deadline. These fields do not change order state or payment terms.
+    def _with_cashier_window(order: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+        # All customer responses recheck the original order before exposing
+        # cached cashier parameters. Already recorded payment is not undone.
+        if order["pay_status"] == "UNPAID":
+            order = buyer_checkout_view(pg,pay_gw,cfg,app_clock,out_trade_no=order["out_trade_no"],
+                buyer_user_id=int(user["uid"]),buyer_openid=str(user["openid"]))
         seen = app_clock.now_utc()
         expiry = order.get("order_expires_at")
         ms = max(0, int((datetime.fromisoformat(expiry) - seen).total_seconds() * 1000)) if expiry else 0
@@ -750,8 +753,8 @@ def create_hope_app(
                 "cashier_ttl_ms": ms if eligible else 0,
                 "prepay_retry_available": ms>0 and order.get("prepay_stage") in {"PREPARING","CHECK_ORIGINAL"}}
 
-    def _prepay_response(order):
-        instrumented=_with_cashier_window(order)
+    def _prepay_response(order,user):
+        instrumented=_with_cashier_window(order,user)
         return _json_no_store(instrumented, status_code=202 if instrumented["prepay_retry_available"] else 200)
 
     @app.post("/api/hope/orders")
@@ -774,19 +777,19 @@ def create_hope_app(
             quote_day=req.quote_day,
             terms_version=req.terms_version or "",
         )
-        return _prepay_response(data)
+        return _prepay_response(data,user)
 
     @app.post("/api/hope/orders/{out_trade_no}/prepare")
     def api_prepare_original(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         _budget_read(user["uid"],"order-status",60)
         return _prepay_response(prepare_existing_order(pg,pay_gw,cfg,app_clock,out_trade_no=out_trade_no,
-            buyer_user_id=int(user["uid"]),buyer_openid=str(user["openid"])))
+            buyer_user_id=int(user["uid"]),buyer_openid=str(user["openid"])),user)
 
     @app.get("/api/hope/checkout/intents/{checkout_intent}")
     def api_recover_checkout(checkout_intent: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         result = recover_checkout_intent(pg, cfg, buyer_user_id=int(user["uid"]), checkout_intent=checkout_intent)
         if result["order"] is not None:
-            result["order"] = _with_cashier_window(result["order"])
+            result["order"] = _with_cashier_window(result["order"],user)
         return _json_no_store(result)
 
     @app.get("/api/hope/orders/mine")
@@ -871,7 +874,7 @@ def create_hope_app(
             )
         except WeChatPayError:
             raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
-        return _json_no_store(_with_cashier_window(data))
+        return _json_no_store(_with_cashier_window(data,user))
 
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:

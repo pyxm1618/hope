@@ -138,7 +138,7 @@
           if(input)await change('pause',{reason:input[0],pause_scope:'NEW_ORDERS_ONLY'});
         }));
         binding.append(button('风险暂停（含原单）',async()=>{
-          const input=await collect('风险暂停（阻止新订单及原单未准备支付）',[['暂停原因','']],'确认风险暂停');
+          const input=await collect('风险暂停（阻止新订单及原单继续支付）',[['暂停原因','']],'确认风险暂停');
           if(input)await change('pause',{reason:input[0],pause_scope:'HOLD_EXISTING'});
         }));
         binding.append(button('永久作废',async()=>{

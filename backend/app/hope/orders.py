@@ -713,6 +713,65 @@ def create_order(
     return _send_frozen_prepay(pg, pay_gw, cfg, clock, order_row)
 
 
+def _original_prepay_gate(conn, row, clock: Clock) -> tuple[datetime, str | None]:
+    """Caller locks the order; obtain code -> qualification -> receiver before reading time."""
+    qualification_id = row["promo_entitlement_id"]
+    if qualification_id is not None:
+        conn.execute("""SELECT p.id FROM promo_codes p JOIN promo_entitlements e ON e.promo_code_id=p.id
+            WHERE e.id=%s FOR UPDATE OF p""", (qualification_id,)).fetchone()
+        conn.execute("SELECT id FROM promo_entitlements WHERE id=%s FOR UPDATE", (qualification_id,)).fetchone()
+        conn.execute("""SELECT d.id FROM distributors d JOIN promo_entitlements e ON e.distributor_id=d.id
+            WHERE e.id=%s FOR SHARE OF d""", (qualification_id,)).fetchone()
+    now = clock.now_utc()
+    if row["order_expires_at"] <= now:
+        return now, "EXPIRED"
+    if row["anomaly_reason"]:
+        return now, "REVIEW_ONLY"
+    if qualification_id is not None:
+        if not conn.execute(
+            """SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
+            JOIN distributors d ON d.id=e.distributor_id
+            WHERE e.id=%(qualification)s AND e.status='LOCKED' AND e.locked_order_id=%(order)s
+            AND e.entry_type='DIRECT_SCAN' AND e.buyer_user_id=%(buyer_id)s AND e.buyer_openid=%(buyer)s
+            AND p.code=e.promo_code AND p.code=%(code)s AND p.status='BOUND'
+            AND (p.inventory_batch_id IS NULL OR p.delivered_at IS NOT NULL)
+            AND (p.expires_at IS NULL OR p.expires_at>%(now)s)
+            AND p.distributor_id=e.distributor_id AND e.distributor_id=%(seller_id)s
+            AND d.openid=e.distributor_openid AND p.distributor_openid=e.distributor_openid
+            AND e.distributor_openid=%(seller)s AND d.status='ACTIVE'
+            AND d.receiver_added AND d.identity_verified
+            AND (p.paused_at IS NULL OR EXISTS (
+                SELECT 1 FROM audit_events a WHERE a.event_type='CODE_PAUSE'
+                AND a.actor_type='ADMIN' AND a.resource_type='PROMO_CODE' AND a.resource_id=p.code
+                AND a.created_at=p.paused_at
+                AND a.metadata_json->>'version'=p.inventory_version::text
+                AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'))
+            """,
+            {"qualification":row["promo_entitlement_id"],"order":row["id"],"buyer_id":row["buyer_user_id"],
+             "buyer":row["buyer_openid"],"code":row["promo_code"],"now":now,
+             "seller_id":row["distributor_id"],"seller":row["distributor_openid"]},
+        ).fetchone():
+            return now, "REVIEW_ONLY"
+    return now, None
+
+
+def buyer_checkout_view(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, buyer_openid):
+    """Fresh, owned payment projection. Never changes or closes the original order."""
+    with pg.transaction("api") as conn:
+        row = conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
+            AND buyer_openid=%s FOR UPDATE""", (out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+        if not row:
+            raise HTTPException(404,"找不到该笔原订单")
+        if row["pay_status"] != "UNPAID":
+            return _serialize_order_checkout(row, cfg)
+        try:
+            _require_frozen_channel(cfg,row,pay_gw)
+        except OrderChannelScopeError:
+            return _serialize_order_checkout(row,cfg,blocked_stage="REVIEW_ONLY")
+        _, blocked = _original_prepay_gate(conn,row,clock)
+        return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
+
+
 def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
     """Retry the *same* merchant order and frozen payload, never open another order.
     A missing provider order permits this idempotent retry, not closure or release."""
@@ -742,42 +801,13 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
         row = conn.execute(
             "SELECT * FROM orders WHERE id=%s FOR UPDATE", (original["id"],)
         ).fetchone()
-        now = clock.now_utc()
-        if (
-            row["pay_status"] != "UNPAID"
-            or row["pay_params_json"]
-            or row["order_expires_at"] <= now
-        ):
+        if row["pay_status"] != "UNPAID":
             return _serialize_order_checkout(row, cfg)
-        if row["promo_entitlement_id"] is not None:
-            # Serialize with pause/revoke (code row before qualification). An
-            # existing checkout keeps its exact original beneficiary and terms.
-            conn.execute("""SELECT p.id FROM promo_codes p JOIN promo_entitlements e ON e.promo_code_id=p.id
-                WHERE e.id=%s FOR UPDATE OF p""", (row["promo_entitlement_id"],)).fetchone()
-            if row["anomaly_reason"] or not conn.execute(
-                """SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
-                JOIN distributors d ON d.id=e.distributor_id
-                WHERE e.id=%(qualification)s AND e.status='LOCKED' AND e.locked_order_id=%(order)s
-                AND e.entry_type='DIRECT_SCAN' AND e.buyer_user_id=%(buyer_id)s AND e.buyer_openid=%(buyer)s
-                AND p.code=e.promo_code AND p.code=%(code)s AND p.status='BOUND'
-                AND (p.inventory_batch_id IS NULL OR p.delivered_at IS NOT NULL)
-                AND (p.expires_at IS NULL OR p.expires_at>%(now)s)
-                AND p.distributor_id=e.distributor_id AND e.distributor_id=%(seller_id)s
-                AND d.openid=e.distributor_openid AND p.distributor_openid=e.distributor_openid
-                AND e.distributor_openid=%(seller)s AND d.status='ACTIVE'
-                AND d.receiver_added AND d.identity_verified
-                AND (p.paused_at IS NULL OR EXISTS (
-                    SELECT 1 FROM audit_events a WHERE a.event_type='CODE_PAUSE'
-                    AND a.actor_type='ADMIN' AND a.resource_type='PROMO_CODE' AND a.resource_id=p.code
-                    AND a.created_at=p.paused_at
-                    AND a.metadata_json->>'version'=p.inventory_version::text
-                    AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'))
-                FOR UPDATE OF e""",
-                {"qualification":row["promo_entitlement_id"],"order":row["id"],"buyer_id":row["buyer_user_id"],
-                 "buyer":row["buyer_openid"],"code":row["promo_code"],"now":now,
-                 "seller_id":row["distributor_id"],"seller":row["distributor_openid"]},
-            ).fetchone():
-                raise HTTPException(409, "原订单推广资格待核查，请勿重复付款")
+        now, blocked = _original_prepay_gate(conn,row,clock)
+        if blocked == "REVIEW_ONLY":
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+        if blocked or row["pay_params_json"]:
+            return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
         _require_original_prepay(row,cfg,pay_gw)
         if row["prepay_error"] in ("", "PREPAY_RETRYING") and now < row[
             "updated_at"
@@ -794,13 +824,17 @@ def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_i
     """Explicit recovery only: existing owner, frozen payment request, no new order."""
     with pg.transaction("api") as conn:
         row=conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
-                         AND buyer_openid=%s""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+                         AND buyer_openid=%s FOR UPDATE""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
         if not row:
             raise HTTPException(404,"找不到该笔原订单")
         _require_frozen_channel(cfg,row,pay_gw)
-        now=clock.now_utc()
-        if row["pay_status"]!="UNPAID" or row["pay_params_json"] or row["order_expires_at"]<=now:
+        if row["pay_status"]!="UNPAID":
             return _serialize_order_checkout(row,cfg)
+        now, blocked = _original_prepay_gate(conn,row,clock)
+        if blocked == "REVIEW_ONLY":
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+        if blocked or row["pay_params_json"]:
+            return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
         if row["prepay_error"] in ("", "PREPAY_RETRYING") and now<row["updated_at"]+timedelta(seconds=30):
             return _serialize_order_checkout(row,cfg)
     return _resume_missing_prepay(pg,pay_gw,cfg,clock,row)
@@ -808,8 +842,19 @@ def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_i
 
 def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
     out_trade_no = order["out_trade_no"]
-    _require_frozen_channel(cfg,order,pay_gw)
-    _require_original_prepay(order,cfg,pay_gw)
+    # The order/prepay reservation has committed. Recheck just before handing
+    # its exact data to WeChat, without holding any database lock over network I/O.
+    with pg.transaction("api") as conn:
+        order = conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(order["id"],)).fetchone()
+        _require_frozen_channel(cfg,order,pay_gw)
+        if order["pay_status"] != "UNPAID":
+            return _serialize_order_checkout(order,cfg)
+        _, blocked = _original_prepay_gate(conn,order,clock)
+        if blocked == "REVIEW_ONLY":
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+        if blocked or order["pay_params_json"]:
+            return _serialize_order_checkout(order,cfg,blocked_stage=blocked)
+        _require_original_prepay(order,cfg,pay_gw)
     try:
         prepay_res = pay_gw.create_miniprogram_payment(**_prepay_args(order))
     except WeChatPayError as exc:
@@ -850,8 +895,8 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
     return _serialize_order_checkout(updated, cfg)
 
 
-def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[str, Any]:
-    pay_params = row.get("pay_params_json")
+def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked_stage: str | None = None) -> dict[str, Any]:
+    pay_params = row.get("pay_params_json") if not blocked_stage else None
     if isinstance(pay_params, str):
         pay_params = json.loads(pay_params)
     return {
@@ -867,8 +912,8 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[st
         "order_expires_at": row["order_expires_at"].isoformat() if row.get("order_expires_at") else None,
         "paid_at": row["paid_at"].isoformat() if row.get("paid_at") else None,
         "write_deadline_at": row["write_deadline_at"].isoformat() if row.get("write_deadline_at") else None,
-        "prepay_stage": ("PREPARING" if not pay_params and row["prepay_error"] in ("","PREPAY_RETRYING")
-                         else "CHECK_ORIGINAL" if not pay_params else "READY") if row["pay_status"]=="UNPAID" else None,
+        "prepay_stage": (blocked_stage or ("PREPARING" if not pay_params and row["prepay_error"] in ("","PREPAY_RETRYING")
+                         else "CHECK_ORIGINAL" if not pay_params else "READY")) if row["pay_status"]=="UNPAID" else None,
         "pay_params": pay_params if (row["pay_status"]=="UNPAID" and row["payment_appid"]==cfg.wx_appid
                                       and row["payment_mchid"]==cfg.wxpay_mchid) else None,
         "mock": cfg.mock_mode,

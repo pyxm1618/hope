@@ -1,5 +1,8 @@
 """Synthetic channel and real HTTP checks for the final five-item audit."""
 from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -390,8 +393,13 @@ def test_tradeable_legacy_code_is_not_recorded_as_delivered_but_unissued_batch_c
         assert not scan(old)[0]["has_promo_entitlement"]
 
 
-@pytest.mark.parametrize("stop", ["normal", "unknown", "risk", "risk_after_normal", "revoked", "expired", "code_expired", "receiver", "rebound", "unlocked", "merchant", "local_review"])
-def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, monkeypatch, stop):
+@pytest.mark.parametrize(("stop","already_ready"),[
+    ("normal",False),("unknown",False),("risk",False),("risk_after_normal",False),("revoked",False),
+    ("expired",False),("code_expired",False),("receiver",False),("rebound",False),("unlocked",False),
+    ("merchant",False),("local_review",False),("order_wait_cross",False),("code_wait_cross",False),
+    ("normal",True),("risk",True),("revoked",True),("unknown",True),("expired",True),
+])
+def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, monkeypatch, stop, already_ready):
     from app.hope.config import AFTER_SALES_TERMS_VERSION
 
     pg, gw, cfg, clock, buyer, _ = fixture
@@ -399,15 +407,20 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
     base = cfg.public_base_url
     sent, requested = [], []
     mock_prepay = gw.create_miniprogram_payment
+    query_started, let_query_return = Event(), Event()
+    waiting = stop in ("order_wait_cross","code_wait_cross")
 
     def prep(**kw):
         sent.append(kw)
-        if len(sent) == 1:
+        if len(sent) == 1 and not already_ready:
             raise WeChatPayError("synthetic unavailable", status_code=503, raw_body="", retryable=True)
         return mock_prepay(**kw)
 
     def look(**kw):
         requested.append(kw)
+        if waiting:
+            query_started.set()
+            assert let_query_return.wait(5)
         return PayResult(404, "", {"code":"ORDER_NOT_EXIST"})
 
     monkeypatch.setattr(gw, "create_miniprogram_payment", prep)
@@ -450,12 +463,15 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         choices={"quote_day":request_date,"seat_count":2,"unlock_date":"2027-12-24","checkout_intent":"same-frozen-locked",
                  "terms_version":AFTER_SALES_TERMS_VERSION,"agreed_after_sales":True}
         first=buying.post("/api/hope/orders",headers=bh,json=choices)
-        assert first.status_code==502 and len(sent)==1, first.text
+        assert first.status_code==(200 if already_ready else 502) and len(sent)==1, first.text
+        first_params=first.json().get("pay_params")
+        assert bool(first_params)==already_ready
         no=sent[0]["out_trade_no"]
         prepare=f"/api/hope/orders/{no}/prepare"
         with pg.transaction() as c:
             frozen=c.execute("""SELECT o.id,o.commission_fen,o.receiver_snapshot_json,o.prepay_contract_sha256,
-                e.locked_order_id,e.status FROM orders o JOIN promo_entitlements e ON e.id=o.promo_entitlement_id
+                o.amount_fen,o.order_expires_at,e.locked_order_id,e.status
+                FROM orders o JOIN promo_entitlements e ON e.id=o.promo_entitlement_id
                 WHERE o.out_trade_no=%s""", (no,)).fetchone()
             assert frozen["status"]=="LOCKED" and frozen["commission_fen"]==300
             assert frozen["locked_order_id"]==frozen["id"] and frozen["prepay_contract_sha256"]
@@ -497,25 +513,87 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         assert visitor.post(prepare,headers=vh,json={}).status_code==404
         newcomer=visitor.post("/api/hope/orders",headers=vh,json={**choices,"checkout_intent":"new-locked-must-not-start"})
         assert newcomer.status_code in (400,409) and len(sent)==1 and not requested
-        resumed=buying.post(prepare,headers=bh,json={})
-        if stop=="normal":
-            assert resumed.status_code==200 and resumed.json()["pay_params"],resumed.text
-            assert resumed.json()["out_trade_no"]==no and resumed.json()["commission_fen"]==300
-            assert sent==[sent[0],sent[0]] and requested==[{"out_trade_no":no}]
-            repeat=buying.post(prepare,headers=bh,json={})
-            assert repeat.status_code==200 and repeat.json()["pay_params"]==resumed.json()["pay_params"]
-            assert sent==[sent[0],sent[0]] and requested==[{"out_trade_no":no}]
-        elif stop=="expired":
-            assert not resumed.json().get("pay_params") and len(sent)==1 and not requested
+        if waiting:
+            deadline=frozen["order_expires_at"]
+            if stop=="code_wait_cross":
+                deadline=clock.now_utc()+timedelta(seconds=2)
+                with pg.transaction() as c:
+                    c.execute("UPDATE promo_codes SET expires_at=%s WHERE code=%s",(deadline,code))
+            clock.set(deadline-timedelta(seconds=1))
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending=pool.submit(buying.post,prepare,headers=bh,json={})
+                try:
+                    assert query_started.wait(5)
+                    with pg.transaction() as blocker:
+                        blocker.execute("SELECT id FROM promo_codes WHERE code=%s FOR UPDATE",(code,))
+                        let_query_return.set()
+                        limit=time.monotonic()+4
+                        with pg.transaction() as observer:
+                            while True:
+                                observer.execute("SELECT pg_stat_clear_snapshot()")
+                                blocked=observer.execute("""SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                                    WHERE wait_event_type='Lock' AND query LIKE 'SELECT p.id FROM promo_codes p JOIN promo_entitlements e%') AS waiting""").fetchone()
+                                if blocked["waiting"]:
+                                    break
+                                assert time.monotonic()<limit, "the actual request did not wait on the code row"
+                                time.sleep(0.02)
+                        clock.set(deadline+timedelta(seconds=1))
+                finally:
+                    let_query_return.set()
+                resumed=pending.result(timeout=6)
+            assert requested==[{"out_trade_no":no}] and len(sent)==1
+            assert resumed.status_code==(409 if stop=="code_wait_cross" else 200), resumed.text
+            assert not resumed.json().get("pay_params")
+            if stop=="order_wait_cross":
+                assert resumed.json()["prepay_stage"]=="EXPIRED" and not resumed.json()["cashier_eligible"]
         else:
-            assert resumed.status_code==409 and len(sent)==1, resumed.text
+            resumed=buying.post(prepare,headers=bh,json={})
+            if stop=="normal":
+                assert resumed.status_code==200 and resumed.json()["pay_params"],resumed.text
+                assert resumed.json()["out_trade_no"]==no and resumed.json()["commission_fen"]==300
+                wanted=[sent[0]] if already_ready else [sent[0],sent[0]]
+                assert sent==wanted and requested==([] if already_ready else [{"out_trade_no":no}])
+                repeat=buying.post(prepare,headers=bh,json={})
+                assert repeat.status_code==200 and repeat.json()["pay_params"]==resumed.json()["pay_params"]
+                assert sent==wanted and requested==([] if already_ready else [{"out_trade_no":no}])
+            elif stop=="expired":
+                assert resumed.status_code==200 and resumed.json()["prepay_stage"]=="EXPIRED"
+                assert not resumed.json()["pay_params"] and len(sent)==1 and not requested
+            else:
+                assert resumed.status_code==409 and len(sent)==1, resumed.text
+
+        provider_paid=already_ready and stop=="risk"
+        if already_ready:
+            read=buying.get(f"/api/hope/orders/{no}")
+            recover=buying.get("/api/hope/checkout/intents/"+choices["checkout_intent"])
+            assert read.status_code==200 and recover.status_code==200
+            views=[read.json(),recover.json()["order"]]
+            if stop!="expired":
+                duplicate=buying.post("/api/hope/orders",headers=bh,json=choices)
+                assert duplicate.status_code==200, duplicate.text
+                views.append(duplicate.json())
+            for view in views:
+                assert view["out_trade_no"]==no and view["pay_status"]=="UNPAID"
+                if stop=="normal":
+                    assert view["pay_params"]==first_params and view["cashier_eligible"] and view["prepay_stage"]=="READY"
+                else:
+                    assert not view["pay_params"] and not view["cashier_eligible"] and not view["prepay_retry_available"]
+                    expected="EXPIRED" if stop=="expired" else "REVIEW_ONLY"
+                    assert view["prepay_stage"]==expected
+            assert len(sent)==1
+        if provider_paid:
+            proof=_wx_paid({"out_trade_no":no,"amount_fen":frozen["amount_fen"]},cfg,buyer["openid"],clock.now_bj())
+            monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(200,"",proof))
+            read=buying.get(f"/api/hope/orders/{no}")
+            assert read.status_code==200 and read.json()["pay_status"]=="PAID" and not read.json()["pay_params"]
+            assert len(sent)==1
 
     with pg.transaction() as c:
         rows=c.execute("SELECT id,out_trade_no,commission_fen,receiver_snapshot_json,prepay_contract_sha256,pay_status FROM orders").fetchall()
         assert len(rows)==1 and rows[0]=={
             "id":frozen["id"],"out_trade_no":no,"commission_fen":300,"receiver_snapshot_json":frozen["receiver_snapshot_json"],
-            "prepay_contract_sha256":frozen["prepay_contract_sha256"],"pay_status":"UNPAID"}
-        assert not c.execute("SELECT id FROM experiences").fetchall()
+            "prepay_contract_sha256":frozen["prepay_contract_sha256"],"pay_status":"PAID" if provider_paid else "UNPAID"}
+        assert bool(c.execute("SELECT id FROM experiences").fetchall())==provider_paid
 
 
 def test_unbound_modern_pause_report_count_matches_operational_pause_list(fixture):

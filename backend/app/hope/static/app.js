@@ -665,6 +665,10 @@
       notice.textContent=checked.pay_status==='UNPAID'
         ?checked.prepay_stage==='PREPARING'?'原单正在准备收银台。请稍后只查询原单，不会另外下单。':'暂时没有收到明确结果。可以先回到订单，稍后查原单，已扣款无需再付。'
         :'支付结果正在确认。只查原单不会扣款；若想继续原笔支付，请先核对。';
+      if(checked.pay_status==='UNPAID' && checked.prepay_stage==='REVIEW_ONLY')
+        notice.textContent='原订单暂停继续支付。如已扣款，请只查询原单，不要重复付款。';
+      if(checked.pay_status==='UNPAID' && checked.prepay_stage==='EXPIRED')
+        notice.textContent='原订单已超过支付时限，请只查询原单；已扣款无需再付。';
       action('只查询原单',async()=>{const res=await api('/api/hope/orders/'+encodeURIComponent(checked.out_trade_no));if(['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW'].includes(res.pay_status))saveCheckoutDraft(null);renderPayment(box,res);});
       const description=checked.out_trade_no+' · '+checked.seat_count+' 人 · '+fenToYuan(checked.amount_fen)+' · 开封日 '+checked.unlock_date;
       const details=document.createElement('p');details.textContent='待核原单：'+description;box.append(details);
