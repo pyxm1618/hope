@@ -579,56 +579,52 @@ class AIGuideService:
         retryable: bool = False,
         conn: Any = None,
     ) -> dict[str, Any]:
-        """
-        Fixes B09, I04 & I06:
-        - Reuses active DB connection if provided (zero nested pool checkout!).
-        - Re-verifies BOTH not sealed AND still within 24h write window before returning preserved_input!
-        """
-        now_chk = self.clock.now_utc()
+        """Re-read the authorized current draft, never return a stale AI request snapshot."""
 
-        def _check(c: Any) -> tuple[str, int, bool]:
-            if c.execute("SELECT 1 FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone():
+        def _check(c: Any) -> dict[str, Any]:
+            seat = c.execute(
+                "SELECT experience_id, holder_user_id, mode, status FROM seats WHERE id=%s FOR UPDATE",
+                (seat_id,),
+            ).fetchone()
+            if not seat or seat["holder_user_id"] != user_id or seat["mode"] != "SELF_WRITE" or seat["status"] != "CLAIMED":
+                raise HTTPException(403, "无权操作该席位")
+            if c.execute("SELECT 1 FROM sealed_wishes WHERE seat_id=%s", (seat_id,)).fetchone():
                 raise HTTPException(409, "愿望已封存，不可再查看原稿或继续 AI 引导")
-            dr = c.execute("SELECT status, experience_id, draft_version, current_wish_encrypted FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
-            if dr is not None:
-                if dr["status"] != "EDITING" or int(dr["draft_version"]) != expected_draft_version:
-                    raise HTTPException(409, "愿望草稿已封存或过期")
-                exp_row = c.execute("SELECT paid_at FROM experiences WHERE id = %s", (dr["experience_id"],)).fetchone()
-                if exp_row is None or not is_within_write_window(exp_row["paid_at"], now_chk):
-                    raise HTTPException(403, "24 小时填写期已结束，无法继续查看或编辑草稿")
-            else:
-                seat_row = c.execute("SELECT experience_id FROM seats WHERE id = %s", (seat_id,)).fetchone()
-                if seat_row:
-                    exp_row = c.execute("SELECT paid_at FROM experiences WHERE id = %s", (seat_row["experience_id"],)).fetchone()
-                    if exp_row is None or not is_within_write_window(exp_row["paid_at"], now_chk):
-                        raise HTTPException(403, "24 小时填写期已结束")
-
-            if dr is None:
+            dr = c.execute(
+                """SELECT status, experience_id, owner_user_id, draft_version, current_wish_encrypted
+                   FROM wish_drafts WHERE seat_id=%s FOR UPDATE""", (seat_id,),
+            ).fetchone()
+            if not dr or dr["owner_user_id"] != user_id or dr["experience_id"] != seat["experience_id"]:
                 raise HTTPException(409, "草稿已变更，请重新打开")
-            step = c.execute("SELECT COALESCE(MAX(step_no),0) AS n FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["n"]
-            budget = c.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+            if dr["status"] != "EDITING" or int(dr["draft_version"]) != expected_draft_version:
+                raise HTTPException(409, "愿望草稿已封存或过期")
+            exp = c.execute("SELECT paid_at FROM experiences WHERE id=%s", (seat["experience_id"],)).fetchone()
+            if not exp or not is_within_write_window(exp["paid_at"], self.clock.now_utc()):
+                raise HTTPException(403, "24 小时填写期已结束，无法继续查看或编辑草稿")
+            budget = c.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id=%s", (seat_id,)).fetchone()
             available = not budget or budget["guide_attempts"] < MAX_GUIDE_ATTEMPTS
-            return self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")), step, available
+            step = c.execute("SELECT COALESCE(MAX(step_no),0) AS n FROM ai_turns WHERE seat_id=%s", (seat_id,)).fetchone()["n"]
+            return {
+                "type": "fallback_handwritten",
+                "guide_step": step,
+                "guide_available": available,
+                "retryable": available and retryable,
+                "error_code": error_code,
+                "message": message,
+                "preserved_input": orig_plain,
+                "current_wish": self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")),
+                "draft_version": expected_draft_version,
+                "can_handwrite": True,
+                "followup_count": followup_count,
+            }
 
         if conn is not None:
-            current_wish, step, available = _check(conn)
-        else:
-            with self.pg.transaction("api") as c:
-                current_wish, step, available = _check(c)
-
-        return {
-            "type": "fallback_handwritten",
-            "guide_step": step,
-            "guide_available": available,
-            "retryable": available and retryable,
-            "error_code": error_code,
-            "message": message,
-            "preserved_input": orig_plain,
-            "current_wish": current_wish,
-            "draft_version": expected_draft_version,
-            "can_handwrite": True,
-            "followup_count": followup_count,
-        }
+            # Only submit_turn supplies this connection, after acquiring the
+            # same privacy barrier and seat lock. Never borrow a second pool slot.
+            return _check(conn)
+        with self.pg.transaction("api") as c:
+            _acquire_user_privacy_barrier(c, user_id)
+            return _check(c)
 
     def submit_turn(
         self,
@@ -969,12 +965,14 @@ class AIGuideService:
 
         with self.pg.transaction("api") as conn:
             _acquire_user_privacy_barrier(conn,user_id)
-            conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (seat_id,))
+            seat = conn.execute("SELECT holder_user_id,status,mode,experience_id FROM seats WHERE id=%s FOR UPDATE", (seat_id,)).fetchone()
+            if not seat or seat["holder_user_id"] != user_id or seat["status"] != "CLAIMED" or seat["mode"] != "SELF_WRITE" or seat["experience_id"] != exp_id:
+                raise HTTPException(403, "无权操作该席位")
             self._require_fencing_token(conn, seat_id, token)
             exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (exp_id,)).fetchone()
             draft = conn.execute("SELECT * FROM wish_drafts WHERE id = %s FOR UPDATE", (draft_id,)).fetchone()
-            assert exp is not None and draft is not None
-            if draft["status"] != "EDITING" or not is_within_write_window(exp["paid_at"], now2):
+            if (not exp or not draft or draft["seat_id"] != seat_id or draft["owner_user_id"] != user_id or
+                draft["status"] != "EDITING" or not is_within_write_window(exp["paid_at"], self.clock.now_utc())):
                 raise HTTPException(409, "愿望已封存或超过填写期限，已拒绝晚到的 AI 结果")
 
             existing_ai = conn.execute(

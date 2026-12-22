@@ -1460,3 +1460,50 @@ def test_ai_after_privacy_delete_never_returns_or_rewrites_old_content(fixture, 
             (seat,),
         ).fetchone()
         assert draft == {"status": "EXPIRED_PURGED", "current_wish_encrypted": ""}
+
+
+@pytest.mark.parametrize("transition", ["holder-changed", "seat-expired"])
+def test_ai_fallback_requires_the_current_claim_when_channel_result_is_late(fixture, transition):
+    from app.hope.ai_guide import AIGuideService, AIProviderError, MockAIGuideProvider
+    from app.hope.experiences import confirm_claim_invite, create_self_write_invite, get_or_init_draft
+
+    pg, gw, cfg, clock, buyer, create = fixture
+    paid = confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(create(), cfg, buyer["openid"], clock.now_bj())
+    )
+    with pg.transaction() as conn:
+        seat_id = conn.execute(
+            "SELECT id FROM seats WHERE experience_id=%s AND role='COMPANION'",
+            (paid["experience_id"],),
+        ).fetchone()["id"]
+        old, new = [
+            resolve_or_create_user(conn, cfg, openid=name, now=clock.now_utc())["id"]
+            for name in ("initial-synthetic-companion", "later-synthetic-companion")
+        ]
+    cipher = cfg.build_cipher()
+    invite = create_self_write_invite(
+        pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=seat_id, sender_display_name="合成赠送者"
+    )
+    confirm_claim_invite(pg, cipher, clock, token=invite["token"], claimer_user_id=old)
+    draft = get_or_init_draft(pg, cipher, clock, user_id=old, seat_id=seat_id)
+
+    class TransitioningProvider(MockAIGuideProvider):
+        def next_step(self, **kwargs):
+            # Model the late return using a synthetic seat transition without changing
+            # the stored draft; fallback must respect the current claim independently.
+            with pg.transaction() as conn:
+                if transition == "holder-changed":
+                    conn.execute("UPDATE seats SET holder_user_id=%s WHERE id=%s", (new, seat_id))
+                else:
+                    conn.execute("UPDATE seats SET status='EXPIRED' WHERE id=%s", (seat_id,))
+            raise AIProviderError("MODEL_UNAVAILABLE", "synthetic unavailable", retryable=False)
+
+    service = AIGuideService(pg, cipher, cfg, clock, provider=TransitioningProvider())
+    with pytest.raises(HTTPException) as prevented:
+        service.submit_turn(user_id=old, seat_id=seat_id, request_id="late-fallback",
+                            user_input="合成草稿内容", observed_draft_version=draft["draft_version"], observed_step=0)
+    assert prevented.value.status_code == 403
+    assert "合成草稿内容" not in str(prevented.value.detail)
+    with pg.transaction() as conn:
+        retained = conn.execute("SELECT owner_user_id,draft_version,status FROM wish_drafts WHERE seat_id=%s", (seat_id,)).fetchone()
+        assert retained["owner_user_id"] == old and retained["status"] == "EDITING"

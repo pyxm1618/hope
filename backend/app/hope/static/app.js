@@ -2163,6 +2163,8 @@
     vendorLive?.stop();
     const page=vendorPage;
     const j=window.HopeJMine;
+    const previousFocus=document.activeElement;
+    let filterFocus=page.live.contains(previousFocus)?previousFocus.dataset.vendorFocus:null;
     page.selectedPeriod=period;
     const move=(target='dashboard',next=0,range=page.selectedPeriod,ref='',state=payout,dates=custom)=>{
       if(stopped||page!==vendorPage||session?.user_id!==owner||$('view-vendor').hidden)return;
@@ -2211,6 +2213,10 @@
           const update=page.live.querySelector('.j-vendor-update');
           if(update)update.textContent='北京时间 '+j.dateTime(d.observed_at,true)+' 更新';
           page.live.inert=false;page.live.removeAttribute('aria-busy');page.status.textContent='';page.status.hidden=true;
+          if(filterFocus && [previousFocus,document.body,document.documentElement].includes(document.activeElement)){
+            Array.from(page.live.querySelectorAll('[data-vendor-focus]')).find(control=>control.dataset.vendorFocus===filterFocus)?.focus({preventScroll:true});
+          }
+          filterFocus=null;
           if(page.period&&!page.period.childElementCount)mountVendorPeriod(page,box);
           return;
         }
