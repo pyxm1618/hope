@@ -4,6 +4,8 @@ import logging
 import os
 import secrets
 import signal
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -36,6 +38,7 @@ def run_worker_cycle(
     *,
     worker_id: str = "",
     limit: int = 5,
+    include_sms: bool = True,
 ) -> dict[str, Any]:
     """
     Fix I04:
@@ -110,8 +113,29 @@ def run_worker_cycle(
                 )
             processed.append({"job_id": job.id, "type": job.job_type, "error": "WORKER_JOB_ERROR"})
 
-    sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit)
+    sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit) if include_sms else []
     return {"jobs": processed, "sms": sms_results}
+
+
+def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=lambda:None):
+    """One bounded SMS task at a time, without blocking subsequent financial polls."""
+    future=None
+    next_sms=0.0
+    with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
+        while not stop.is_set():
+            cleanup()
+            if future is not None and future.done():
+                try:
+                    future.result()
+                except Exception:
+                    logger.warning("WORKER_SMS_ERROR")
+                future=None
+                next_sms=time.monotonic()+2
+            if future is None and not stop.is_set() and time.monotonic()>=next_sms:
+                future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
+            res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+            if not res["jobs"]:
+                stop.wait(2.0)
 
 
 def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> None:
@@ -137,34 +161,32 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
     sms_svc = SmsReminderService(pg, cipher, cfg, clock)
 
     next_cleanup = 0.0
-    stop = False
+    stop = Event()
 
     def _handle_signal(_sig: int, _frame: Any) -> None:
-        nonlocal stop
-        stop = True
+        stop.set()
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
     worker_id=f"hope-{os.getpid()}-{secrets.token_hex(4)}"
     logger.info("HOPE background worker started")
+    def cleanup():
+        nonlocal next_cleanup
+        if time.monotonic() >= next_cleanup:
+            with pg.transaction("worker") as c:
+                now=clock.now_utc()
+                for table,key in (("oauth_nonces","nonce"),("hope_h5_sessions","session_ref")):
+                    # Bounded chunks; nonce retention exceeds the cookie validity.
+                    cutoff = datetime.now(timezone.utc) if table=="hope_h5_sessions" else now
+                    c.execute(f"""DELETE FROM {table} WHERE {key} IN (
+                        SELECT {key} FROM {table} WHERE expires_at<%s
+                        ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (cutoff,))
+                c.execute("""DELETE FROM hope_high_cost_windows WHERE (user_id,operation) IN
+                  (SELECT user_id,operation FROM hope_high_cost_windows WHERE starts_at < %s
+                   ORDER BY starts_at LIMIT 200 FOR UPDATE SKIP LOCKED)""",(now-timedelta(days=1),))
+            next_cleanup=time.monotonic()+60
     try:
-        while not stop:
-            if time.monotonic() >= next_cleanup:
-                with pg.transaction("worker") as c:
-                    now=clock.now_utc()
-                    for table,key in (("oauth_nonces","nonce"),("hope_h5_sessions","session_ref")):
-                        # Bounded chunks; nonce retention exceeds the cookie validity.
-                        cutoff = datetime.now(timezone.utc) if table=="hope_h5_sessions" else now
-                        c.execute(f"""DELETE FROM {table} WHERE {key} IN (
-                            SELECT {key} FROM {table} WHERE expires_at<%s
-                            ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (cutoff,))
-                    c.execute("""DELETE FROM hope_high_cost_windows WHERE (user_id,operation) IN
-                      (SELECT user_id,operation FROM hope_high_cost_windows WHERE starts_at < %s
-                       LIMIT 200 FOR UPDATE SKIP LOCKED)""",(now-timedelta(days=1),))
-                next_cleanup=time.monotonic()+60
-            res = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock, worker_id=worker_id)
-            if not res["jobs"] and not res["sms"]:
-                time.sleep(2.0)
+        run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,stop=stop,cleanup=cleanup)
     finally:
         pg.close()
         logger.info("HOPE background worker stopped")

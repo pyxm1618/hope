@@ -47,6 +47,16 @@ services:
         format: raw
     command: [python, -m, app.hope.release, worker]
     restart: on-failure:3
+    stop_grace_period: 35s
+  alerts:
+    <<: *runtime
+    profiles: [alerts]
+    env_file:
+      - path: "${HOPE_RUNTIME_WORKER_ENV_FILE:?choose private worker env file}"
+        format: raw
+    command: [python, -m, app.hope.release, alerts]
+    restart: on-failure:3
+    stop_grace_period: 35s
   migrate:
     <<: *runtime
     profiles: [migration]

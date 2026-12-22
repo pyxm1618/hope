@@ -563,14 +563,18 @@ def execute_profit_share_job(
 
         if not in_flight:
             if intent["status"] == "PAUSED" or order["pay_status"] != "PAID":
-                conn.execute(
-                    """
-                    UPDATE background_jobs
-                    SET status = 'PAUSED', lease_until = NULL, updated_at = %s
-                    WHERE id = %s AND lease_version = %s
-                    """,
-                    (now, job.id, job.lease_version),
-                )
+                paused = conn.execute(
+                    """UPDATE background_jobs
+                       SET status='PAUSED',lease_until=NULL,last_error='SPLIT_ORDER_AWAITING_REVIEW',updated_at=%s
+                       WHERE id=%s AND status='RUNNING' AND lease_version=%s AND lease_owner=%s AND lease_until>%s""",
+                    (now, job.id, job.lease_version, job.lease_owner, now),
+                ).rowcount
+                if not paused:
+                    return {"outcome":"STALE_LEASE"}
+                if intent["status"] == "PENDING":
+                    conn.execute("""UPDATE profit_sharing_intents SET status='PAUSED',
+                         last_error='SPLIT_ORDER_AWAITING_REVIEW',updated_at=%s WHERE id=%s""",
+                        (now,intent["id"]))
                 return {"outcome": "PAUSED"}
 
             if now < intent["eligible_at"]:
@@ -1936,9 +1940,22 @@ def execute_refund_job(
     now = clock.now_utc()
     cfg = cfg or pg.settings
 
-    def defer_for_unfreeze(conn: Any, order_id: int) -> dict[str, Any]:
+    def defer_for_unfreeze(conn: Any, refund: dict[str, Any]) -> dict[str, Any]:
         checked_at = clock.now_utc()
         error = "REFUND_WAITING_FOR_UNFREEZE"
+        if refund["external_dispatched"] or refund["attribution_verified_at"] or refund["wx_refund_id"]:
+            # Do not route a possibly-sent refund back to the never-sent
+            # resume button. Preserve the original reservation, query only.
+            if not complete_job_in_tx(conn,job,now=checked_at):
+                return {"outcome":"STALE_LEASE"}
+            conn.execute("""UPDATE refunds SET status='UNKNOWN_PENDING_QUERY',last_error=%s,
+                              updated_at=%s WHERE id=%s""",(error,checked_at,refund_pk))
+            _schedule_slow_refund_reconcile(conn,refund_id=refund_pk,
+                out_refund_no=refund["out_refund_no"],now=checked_at)
+            conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                 VALUES('WORKER',%s,'REFUND_UNFREEZE_QUERY_ONLY','REFUND',%s,%s,%s)""",
+                 (job.lease_owner,refund["out_refund_no"],error,checked_at))
+            return {"outcome":"WAITING_FOR_UNFREEZE_QUERY_ONLY"}
         ok, exhausted = reschedule_job_in_tx(
             conn, job, run_after=checked_at + timedelta(seconds=_backoff_seconds(job.attempts)),
             last_error=error, now=checked_at,
@@ -1981,7 +1998,7 @@ def execute_refund_job(
         expired = now - order["paid_at"] > timedelta(days=365)
         if expired and ref["status"]=="PENDING" and not ref["external_dispatched"] and not ref["wx_refund_id"] and not ref["attribution_verified_at"]:
             if _refund_blocked_by_unfreeze(conn,int(order["id"])):
-                return defer_for_unfreeze(conn,int(order["id"]))
+                return defer_for_unfreeze(conn,ref)
             # This exact refund was provably never sent. Keep its approval,
             # reservation and identifier; only change how operations settle it.
             conn.execute("UPDATE refunds SET channel='MANUAL_OFFLINE',last_error='',updated_at=%s WHERE id=%s",(now,ref["id"]))
@@ -2013,7 +2030,7 @@ def execute_refund_job(
         }
         if not already_dispatched:
             if _refund_blocked_by_unfreeze(conn, int(order["id"])):
-                return defer_for_unfreeze(conn, int(order["id"]))
+                return defer_for_unfreeze(conn,ref)
             conn.execute(
                 "UPDATE refunds SET external_dispatched = TRUE, status = 'PROCESSING', updated_at = %s WHERE id = %s",
                 (now, ref["id"]),
@@ -2038,8 +2055,6 @@ def execute_refund_job(
                     except HTTPException:
                         fail_job_in_tx(conn,job,last_error="REFUND_ORIGINAL_UNVERIFIED",now=clock.now_utc())
                         return {"outcome":"MANUAL_REVIEW"}
-                    if clock.now_utc() - original["paid_at"] > timedelta(days=365):
-                        return {"outcome":"REFUND_WINDOW_EXPIRED_QUERY_ONLY"}
                     fresh = conn.execute("SELECT * FROM refunds WHERE id=%s FOR UPDATE", (refund_pk,)).fetchone()
                     lease = conn.execute("SELECT * FROM background_jobs WHERE id=%s FOR UPDATE", (job.id,)).fetchone()
                     if (not lease or lease["status"] != "RUNNING" or int(lease["lease_version"]) != job.lease_version
@@ -2049,8 +2064,21 @@ def execute_refund_job(
                         if fresh and fresh["status"] in ("SUCCESS","CLOSED","MANUAL_COMPLETED","SHORT_REFUND_REVIEW"):
                             complete_job_in_tx(conn, job, now=clock.now_utc())
                         return {"outcome": "REFUND_CHANGED_DURING_QUERY"}
+                    checked_at=clock.now_utc()
+                    if checked_at - original["paid_at"] > timedelta(days=365):
+                        # A query crossed the channel time limit. Keep the exact
+                        # reservation and original number, and settle this lease
+                        # into reconciliation without ever sending another refund.
+                        reason="REFUND_WINDOW_EXPIRED_QUERY_ONLY"
+                        ok, _ = _reschedule_refund_job_in_tx(conn,job,fresh,reason=reason,
+                            now=checked_at,delay_seconds=_backoff_seconds(job.attempts))
+                        if not ok:
+                            return {"outcome":"STALE_LEASE"}
+                        conn.execute("""UPDATE refunds SET status='UNKNOWN_PENDING_QUERY',last_error=%s,
+                                          updated_at=%s WHERE id=%s""",(reason,checked_at,refund_pk))
+                        return {"outcome":reason}
                     if _refund_blocked_by_unfreeze(conn, snap["order_id"]):
-                        return defer_for_unfreeze(conn, snap["order_id"])
+                        return defer_for_unfreeze(conn,fresh)
             res = pay_gw.create_refund(
                 out_refund_no=snap["out_refund_no"],
                 refund_fen=snap["requested_fen"],
@@ -2396,7 +2424,9 @@ def complete_manual_offline_refund(
                 "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
                 (now, ref["appeal_id"]),
             )
-        _resume_split_after_hold_cleared(conn, order, cfg, now)
+        fresh=conn.execute("SELECT * FROM orders WHERE id=%s",(order["id"],)).fetchone()
+        if fresh["pay_status"]!="ANOMALY_REVIEW":
+            _resume_split_after_hold_cleared(conn, fresh, cfg, now)
         conn.execute(
             """
             INSERT INTO audit_events (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)

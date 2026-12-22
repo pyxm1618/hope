@@ -199,12 +199,28 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
     if block == "refund":
         with pytest.raises(HTTPException, match="售后"):
             appeal("REFUND")
-        decide(ap, "REJECT")
-        ref = decide(appeal("REFUND"), "APPROVE_REFUND")["refund"]
-        assert ref["out_refund_no"]
+        # Represent a separately imported pending financial reservation. Leave
+        # the actual delivery appeal SUBMITTED so its status check cannot hide
+        # a broken refund mutual exclusion. No second appeal can satisfy it.
+        with pg.transaction() as c:
+            c.execute("""INSERT INTO refunds(out_refund_no,order_id,requested_fen,requested_at,created_at,updated_at)
+                      VALUES('FIXTURE-ORIGINAL-REFUND',%s,300,%s,%s,%s)""",
+                      (o["order_id"],clock.now_utc(),clock.now_utc(),clock.now_utc()))
+            assert c.execute("SELECT status FROM after_sales_appeals WHERE appeal_no=%s",(ap,)).fetchone()["status"] == "SUBMITTED"
     if block != "none":
-        with pytest.raises(HTTPException):
+        def state():
+            with pg.transaction() as c:
+                return (
+                    c.execute("SELECT pay_status,channel_payment_verified,write_deadline_at FROM orders ORDER BY id").fetchall(),
+                    c.execute("SELECT appeal_no,status FROM after_sales_appeals ORDER BY id").fetchall(),
+                    c.execute("SELECT out_refund_no,requested_fen,status,external_dispatched FROM refunds ORDER BY id").fetchall(),
+                    c.execute("SELECT dedupe_key,status FROM background_jobs ORDER BY id").fetchall(),
+                )
+        before=state()
+        message="存在其他交易、交付或售后记录" if block in {"refund","duplicate"} else None
+        with pytest.raises(HTTPException, match=message) as halted:
             decide(ap, "FULFILL_ORIGINAL")
+        assert halted.value.status_code==409 and state()==before
         with pg.transaction() as c:
             assert not c.execute(
                 "SELECT id FROM experiences WHERE order_id=%s", (o["order_id"],)
@@ -346,6 +362,9 @@ def test_expiry_unknown_is_actionable_and_admin_only_rechecks_original(
     assert retry() == "CLOSE_RETRY" and active()
     monkeypatch.setattr(gw, "close_order", lambda **kw: PayResult(204, "", {}))
     assert retry() == "CLOSED" and not active()
+    with pg.transaction() as c:
+        assert c.execute("SELECT status,needs_escalation FROM background_jobs WHERE dedupe_key=%s",
+                         ("order_expire:"+o["out_trade_no"],)).fetchone()=={"status":"SUCCEEDED","needs_escalation":False}
 
 
 def test_real_split_worker_proof_and_statement_matching_keep_payouts_separate(

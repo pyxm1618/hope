@@ -668,6 +668,15 @@
       action('只查询原单',async()=>{const res=await api('/api/hope/orders/'+encodeURIComponent(checked.out_trade_no));if(['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW'].includes(res.pay_status))saveCheckoutDraft(null);renderPayment(box,res);});
       const description=checked.out_trade_no+' · '+checked.seat_count+' 人 · '+fenToYuan(checked.amount_fen)+' · 开封日 '+checked.unlock_date;
       const details=document.createElement('p');details.textContent='待核原单：'+description;box.append(details);
+      if(checked.prepay_retry_available===true)action('重新准备这笔原单',async()=>{
+        const res=await api('/api/hope/orders/'+encodeURIComponent(checked.out_trade_no)+'/prepare','POST',{});
+        if(res.out_trade_no!==checked.out_trade_no || !sameOrderChoice(res,{seats:checked.seat_count,amount:checked.amount_fen,date:checked.unlock_date,entry:checked.entry_source})){
+          throw Error('原订单信息有变化，请重新核对，不会发起支付。');
+        }
+        if(['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW'].includes(res.pay_status))saveCheckoutDraft(null);
+        // Preparation never opens WeChat Pay; the explicit continuation below is still required.
+        renderPayment(box,res);
+      });
       if(usablePayOrder(checked))action('继续这笔原单支付',async()=>{
         if(!await decide('只继续这笔原单',description+'。不会按当前页面的其他人数或日期新建订单。','继续原单'))return;
         const path='/api/hope/orders/'+encodeURIComponent(checked.out_trade_no);
@@ -839,7 +848,8 @@
           item.companions_for_notes.forEach(c => {
             const opt = document.createElement('option');
             opt.value = String(c.user_id);
-            opt.textContent = c.display_name;
+            const duplicate=item.companions_for_notes.some(other=>other.user_id!==c.user_id&&other.display_name===c.display_name);
+            opt.textContent = c.display_name+(duplicate?'（第 '+c.seat_index+' 席）':'');
             compSelect.append(opt);
           });
           actions.append(compSelect);
@@ -849,7 +859,8 @@
         bNote.className = 'btn small'; bNote.textContent = '给同伴寄密封便笺';
         bNote.onclick = async () => {
           const chosenId = compSelect ? Number(compSelect.value) : item.companions_for_notes[0].user_id;
-          const comp = item.companions_for_notes.find(c => c.user_id === chosenId) || item.companions_for_notes[0];
+          const comp = item.companions_for_notes.find(c => c.user_id === chosenId);
+          if(!comp)return toast('同伴列表已更新，请重新选择。');
           await writeCompanionNote(item,comp);
         };
         actions.append(bNote);

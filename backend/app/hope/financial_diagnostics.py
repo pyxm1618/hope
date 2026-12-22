@@ -17,6 +17,9 @@ REASONS = frozenset("""
     REFUND_WAITING_FOR_UNFREEZE REFUND_PROCESSING_POLL CAP_OR_RULE_VIOLATION
     REFUND_PENDING REVIEW_FREEZE UNFREEZE_QUERY_ONLY UNFREEZE_CHANNEL_RESULT_UNKNOWN
     RECEIVER_CLOSED_ORDER_PROCESSING UNKNOWN_ORDER_STATE REFUND_ORIGINAL_UNVERIFIED
+    SPLIT_ORDER_AWAITING_REVIEW VERIFIED_WX_CLOSED REFUND_WINDOW_EXPIRED_QUERY_ONLY
+    GATE_STATUS_PENDING GATE_STATUS_PROCESSING GATE_STATUS_PAUSED GATE_STATUS_UNFREEZING
+    RECEIVER_REAL_NAME_NOT_VERIFIED RECEIVER_RECEIPT_LIMIT NO_RELATION
 """.split())
 
 
@@ -38,8 +41,10 @@ def split_log_json(raw: str) -> str:
         value = {}
     safe = {}
     for k in ("code", "state"):
-        if isinstance(value.get(k), str) and value[k] in REASONS:
-            safe[k] = value[k]
+        if isinstance(value.get(k), str):
+            normalized = "SYSTEM_ERROR" if value[k] == "SYSTEMERROR" else value[k]
+            if normalized in REASONS:
+                safe[k] = normalized
     amt = value.get("unsplit_amount")
     if type(amt) is int and 0 <= amt <= 10**12:
         safe["unsplit_amount"] = amt

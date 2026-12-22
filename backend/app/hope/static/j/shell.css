@@ -1,4 +1,10 @@
 /* Product shell. The review toolbar, gallery, pager and sample actions are deliberately absent. */
+:root {
+  --hope-safe-top:env(safe-area-inset-top,0px);
+  --hope-safe-bottom:env(safe-area-inset-bottom,0px);
+  --hope-safe-left:env(safe-area-inset-left,0px);
+  --hope-safe-right:env(safe-area-inset-right,0px);
+}
 body.hope-j{background:#4a101d}
 .hope-j .shell{max-width:438px;margin:auto;padding:0;container-type:inline-size}
 .hope-j #page-views{margin:0;padding:0}
@@ -6,7 +12,7 @@ body.hope-j{background:#4a101d}
 .hope-j .topbar{margin:0}
 /* Short-lived receipts must leave the main action legible after a save or seal. */
 .hope-j .toast {
-  top:calc(56px + env(safe-area-inset-top));bottom:auto;margin:0;
+  top:calc(56px + var(--hope-safe-top));bottom:auto;margin:0;
   max-width:min(350px,calc(100% - 40px));overflow-wrap:anywhere;
   background:#521323;color:#fff8ea;border:1px solid #cea671;
   box-shadow:0 3px 12px #35061736;text-align:center;
@@ -47,7 +53,7 @@ body.hope-j{background:#4a101d}
 .hope-j #page-views{min-height:max(820px,calc(100svh - 60px))}
 .hope-j .view[aria-busy="true"]{min-height:max(820px,calc(100svh - 60px));background:linear-gradient(135deg,#762539,#4a101d)}
 .hope-j .view[aria-busy="true"] > *{visibility:hidden}
-.hope-j #page-wait{position:fixed;z-index:9;inset:12px auto auto 50%;transform:translateX(-50%);border-radius:8px;text-align:center;width:max-content;max-width:90vw}
+.hope-j #page-wait{position:fixed;z-index:9;inset:calc(12px + var(--hope-safe-top)) auto auto 50%;transform:translateX(-50%);border-radius:8px;text-align:center;width:max-content;max-width:90vw}
 
 .hope-j #pay-result .j-pending-actions {
   display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:0 14px;margin-top:8px;
@@ -111,8 +117,12 @@ body:not([data-j-customer]) .j-sound {display:none}
 /* Keep the established base affordance for fallback actions only. Bespoke
    J friend/studio dialogs and primary/secondary J buttons own their styling. */
 :is(#input-sheet:not(.j-friends-overlay,.j-guide-sheet), #share-card-modal:not(.j-friends-overlay),
-    .j-more, .j-unlock-extra) button.btn, #page-retry.btn {
-  border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer;
+    .j-more, .j-unlock-extra, .j-live-shares, nav[aria-label="愿望记录分页"],
+    .j-vendor-recovery) button.btn, #page-retry.btn {
+  border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer; font:revert-layer;
+}
+.hope-j #input-sheet:not(.j-friends-overlay,.j-guide-sheet) .row > button.btn {
+  width:auto;flex:1;min-height:44px;
 }
 
 /* A failed/restoring authorization check is a visible surface, never bare ink
@@ -126,8 +136,15 @@ body:not([data-j-customer]) .j-sound {display:none}
   color: #50282a;
 }
 .j-case-gate button { background: #6c1f2c; color: #fff2dc; border-radius: .4rem; padding: .5rem .75rem; }
-.j-screen .actions { padding-bottom: env(safe-area-inset-bottom); }
+/* A screen enters the display inset once. Inline navigation owns the lower
+   edge in the app; a standalone card or modal owns its own lower edge. */
+.j-screen { padding-top:var(--hope-safe-top); }
+.j-standalone .j-screen .actions, dialog .j-screen .actions { padding-bottom:var(--hope-safe-bottom); }
+.hope-j .j-navigation { padding-bottom:max(6px,var(--hope-safe-bottom)); }
+.hope-j .j-navigation .nav { padding-bottom:4px; }
 .j-screen .bar {
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
+  padding-left: var(--hope-safe-left);
+  padding-right: var(--hope-safe-right);
 }
+
+#mobile-route-focus { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }

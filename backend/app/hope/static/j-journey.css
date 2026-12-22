@@ -18,6 +18,9 @@
 /* The official handwritten reveal has no invented comparison or staff line. */
 .j-screen .memory.personal{min-height:500px;justify-content:center;padding-block:58px}
 .j-screen .memory.personal h3{margin-top:30px}
+/* Keep the tilted first note on the paper without crossing the last line of
+   long handwritten text, regardless of the optional history disclosure. */
+.j-screen.revealed .memory.personal:has(+ .note){padding-bottom:120px}
 
 /* Do not shrink the QR's crop when a real ticket number wraps on 320px. */
 .j-screen .stub > div:first-child{min-width:0;overflow-wrap:anywhere}

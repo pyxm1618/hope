@@ -41,9 +41,9 @@
     row.append(node('span',name),node('b',value));
     return row;
   }
-  function card(title, children, extra) {
+  function card(title, children, ...extras) {
     const card=node('div',undefined,'op-card'), heading=node('h3',title);
-    if(extra) heading.append(extra);
+    heading.append(...extras.filter(Boolean));
     card.append(heading,...children);
     return card;
   }
@@ -197,7 +197,7 @@
     box.replaceChildren(card('原单归属',[
       line('原单号',item.order_no),
       line('来源与推广码',(labels[item.source]||item.source||'—')+' · '+(item.code||'—')),
-      line('应分佣金',money(item.expected_fen)),
+      line(item.payment==='ANOMALY_REVIEW'&&item.paid_verified===false?'佣金报价快照（未核实，不计应付）':'应分佣金',money(item.expected_fen)),
     ]),card('支付与到账',[
       line('付款成功时间',time(item.paid_at)),
       line('分账状态与接收时间',(labels[item.payout]||item.payout||'—')+' · '+time(item.split_at)),
@@ -385,9 +385,9 @@
   });
   $('ops-summary-query').onsubmit=e=>{
     e.preventDefault();
-    // Keep unrelated in-flight reports and their controls; only release
-    // the summary snapshot from the UI cache and fetch the requested dates.
-    scalars.delete('orders');
+    // Refresh both data sources and all parameterized summary snapshots,
+    // without invalidating the unrelated usage panel or its controls.
+    for(const key of scalars.keys())if(/^(orders|vendors)(?:\?|$)/.test(key))scalars.delete(key);
     loaded.delete('summary');$('ops-summary-shops').replaceChildren();
     load('summary',true);
   };

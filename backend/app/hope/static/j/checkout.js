@@ -41,7 +41,7 @@ window.HopeJCheckout=(()=>{
     $('j-checkout-source').textContent=mock?'模拟环境，不会实际扣款':'微信安全支付';
     $('j-confirm').disabled=$('btn-pay').disabled;redraw();
   }
-  function select(n){if(!terms||$('checkout-controls').disabled)return;
+  function select(n){if(!terms||$('checkout-controls').disabled||party===n)return;
     if(!terms.tiers.some(t=>t.seat_count===Math.max(2,n)))return;
     const previous=one('[data-party][aria-pressed=true]');
     party=n;selectTier(Math.max(2,n));redraw();

@@ -65,6 +65,7 @@ def _order_base(paid_verified_sql: str) -> str:
       o.amount_fen,o.payer_total_fen AS customer_fen,s.out_order_no AS split_no,
       s.wx_detail_id AS receiver_detail_no,s.channel_event_at AS split_at,s.receiver_success_at,
       s.status AS raw_split_status,s.amount_fen AS actual_split_raw,s.unfreeze_executed,
+      o.channel_payment_verified,
       o.absorbed_commission_fen AS absorbed_fen,
       {paid_verified_sql} AS paid_verified,
       {ORDER_CASH_ONLY} AS cash_only, o.promo_entitlement_detached,
@@ -454,7 +455,10 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             raise HTTPException(422,"匹配超过 20000 行，请缩小日期或筛选后生成快照；不会截断")
         sort = ({"paid_count":"paid_count DESC,","gross":"gross_fen DESC,","verify":"verify_fen DESC,"}.get(q.sort,"")
                 if view in ("codes","vendors") else "")
-        rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields)))+
+        # Presentation facts supplement admin JSON only; exported amount columns
+        # and all eligibility/commission sums keep their original definitions.
+        presentation=("channel_payment_verified", "paid_verified") if view=="orders" and user is None else ()
+        rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday
         blob=jsonable_encoder({"basis":"该订单全周期（含跨日）；原日期仅作记录" if lifetime else "北京时间；同一快照中的汇总、分页与导出一致",

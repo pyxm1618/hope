@@ -49,8 +49,9 @@ class PgDatabase:
         if not settings.mock_mode and clock is not None and clock.is_fixed:
             raise ValueError("生产模式禁止注入固定测试时钟")
 
-        if role not in {"api","worker","migration","both"}:
+        if role not in {"api","worker","alerts","migration","both"}:
             raise ValueError("unrecognized HOPE pool role")
+        self._base_pool = "worker" if role in {"worker","alerts"} else "api"
         self.settings = settings
         self.clock = clock or Clock()
         self.api_pool: ConnectionPool | None = None
@@ -62,14 +63,15 @@ class PgDatabase:
             pool_callbacks = {"configure": _configure_live_connection,
                               "check": ConnectionPool.check_connection}
         try:
-            self.api_pool = ConnectionPool(
-                conninfo=settings.database_url,
-                min_size=settings.api_pool_min,
-                max_size=settings.api_pool_max,
-                kwargs={"row_factory": dict_row, "autocommit": False},
-                open=True,
-                **pool_callbacks,
-            )
+            if role in {"api","migration","both"}:
+                self.api_pool = ConnectionPool(
+                    conninfo=settings.database_url,
+                    min_size=1 if role=="migration" else settings.api_pool_min,
+                    max_size=1 if role=="migration" else settings.api_pool_max,
+                    kwargs={"row_factory": dict_row, "autocommit": False},
+                    open=True,
+                    **pool_callbacks,
+                )
             if role in {"api","both"}:
                 self.notify_pool = ConnectionPool(
                     conninfo=settings.database_url,
@@ -79,11 +81,11 @@ class PgDatabase:
                     open=True,
                     **pool_callbacks,
                 )
-            if role in {"worker","both"}:
+            if role in {"worker","alerts","both"}:
                 self.worker_pool = ConnectionPool(
                     conninfo=settings.database_url,
                     min_size=1,
-                    max_size=settings.worker_pool_max,
+                    max_size=1 if role=="alerts" else settings.worker_pool_max,
                     kwargs={"row_factory": dict_row, "autocommit": False},
                     open=True,
                     **pool_callbacks,
@@ -137,7 +139,7 @@ class PgDatabase:
             raise RuntimeError(f"No SQL migration files found in {mdir}")
 
         applied_now: list[str] = []
-        with self.transaction("api") as conn:
+        with self.transaction(self._base_pool) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (INIT_LOCK_ID,))
             # Check existing identity_realm BEFORE applying any new migration to a mismatched database!
             has_realm = conn.execute("SELECT to_regclass('identity_realm') AS t").fetchone()["t"] is not None
@@ -177,7 +179,7 @@ class PgDatabase:
     def verify_identity_realm(self, *, allow_initialize: bool = True) -> None:
         expected = self.settings.realm_key
         now = self.clock.now_utc()
-        with self.transaction("api") as conn:
+        with self.transaction(self._base_pool) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (INIT_LOCK_ID,))
             has_realm = conn.execute("SELECT to_regclass('identity_realm') AS t").fetchone()["t"] is not None
             if not has_realm:

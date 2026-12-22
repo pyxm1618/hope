@@ -1653,9 +1653,8 @@ def confirm_seal_wish(
 
         orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or wish_text
         ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")) if wish_text == cur_saved else ""
-        ai_assisted = draft["mode"] == "AI_GUIDED" and bool(
-            ai_analysis or any(t["role"] in ("AI_ASK", "AI_DRAFT", "AI_REDRAFT") and t["content"] for t in qa_history)
-            or (wish_text == cur_saved and draft["ai_candidate_encrypted"])
+        ai_assisted = any(t["role"] in ("AI_ASK", "AI_DRAFT", "AI_TONE_REWRITE") and t["content"] for t in qa_history) or (
+            draft["mode"] == "AI_GUIDED" and bool(ai_analysis or (wish_text == cur_saved and draft["ai_candidate_encrypted"]))
         )
 
         ticket_no = _gen_ticket_no(now)

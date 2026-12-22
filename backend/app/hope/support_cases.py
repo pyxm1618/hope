@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .profit_sharing import OPEN_APPEAL_STATUSES, _compute_committed_refund_fen, submit_after_sales_appeal
+from .profit_sharing import _compute_committed_refund_fen, submit_after_sales_appeal
 
 Status = Literal["SUBMITTED", "IN_REVIEW", "WAITING_EXTERNAL", "CLOSED"]
 
@@ -115,10 +115,9 @@ def _submit(pg, clock, ref, role, user, req):
         if row and row["status"] != "CLOSED" and not retry_after_closed_refund:
             return _serialize(conn, row)
         if role == "BUYER" and (not appeal_no or retry_after_closed_refund):
-            active = conn.execute("""SELECT appeal_no FROM after_sales_appeals
-                WHERE order_id=%s AND appellant_user_id=%s AND status=ANY(%s)
-                ORDER BY id DESC LIMIT 1""", (o["id"], int(user["uid"]), list(OPEN_APPEAL_STATUSES))).fetchone()
-            appeal_no = active["appeal_no"] if active else submit_after_sales_appeal(
+            # The common routine reuses a live receipt only for compatible case
+            # types. A refund/support case cannot attach itself to a delivery election.
+            appeal_no = submit_after_sales_appeal(
                 pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=int(user["uid"]),
                 reason_code=req.reason, reason_detail=message, existing_conn=conn,
             )["appeal_no"]

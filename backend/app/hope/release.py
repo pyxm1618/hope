@@ -13,7 +13,7 @@ COMMANDS = {"check", "database", "migrate", "api", "worker", "alerts"}
 
 
 def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False) -> None:
-    """Inspect only the target schema's version/realm. A new schema must really be empty."""
+    """Inspect release scope and actual runtime table privileges without modifying the target."""
     import psycopg
     from .pg import MIGRATIONS_DIR
 
@@ -53,6 +53,28 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
             raise RuntimeError("unknown or discontinuous migration history")
         if (not migration or post_migration) and existing != packaged:
             raise RuntimeError("run matching migrator before bringing up the application")
+        if not migration:
+            verify_runtime_table_privileges(conn, role="worker" if expected_role.endswith("_worker") else "api")
+
+
+def verify_runtime_table_privileges(conn, *, role: str) -> None:
+    expected = {
+        "api": {
+            "gift_claim_confirmation_windows": ("SELECT","INSERT","UPDATE"),
+            "hope_h5_sessions": ("SELECT","INSERT","UPDATE","DELETE"),
+            "hope_high_cost_windows": ("SELECT","INSERT","UPDATE"),
+        },
+        "worker": {
+            "hope_h5_sessions": ("SELECT","DELETE"),
+            "hope_high_cost_windows": ("SELECT","DELETE"),
+        },
+    }[role]
+    for table, privileges in expected.items():
+        for privilege in privileges:
+            has=conn.execute("SELECT has_table_privilege(current_user,to_regclass(%s),%s)",
+                             ("public."+table,privilege)).fetchone()[0]
+            if has is not True:
+                raise RuntimeError("runtime table privilege missing")
 
 
 def planned_role(role: str) -> str:

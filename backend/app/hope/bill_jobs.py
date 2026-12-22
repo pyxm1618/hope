@@ -46,7 +46,7 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock) -> int:
     now = clock.now_utc()
     # These are observations of existing facts, not requests to query or move funds.
     observed = conn.execute("""
-        WITH scoped AS (SELECT id,out_trade_no,pay_status,first_confirmed_at FROM orders
+        WITH scoped AS (SELECT id,out_trade_no,pay_status,first_confirmed_at,amount_fen FROM orders
                         WHERE payment_mchid=%s AND payment_appid=%s),
         observations AS (
           SELECT 'PAYMENT_REVIEW' AS signal, o.out_trade_no AS order_ref, o.pay_status AS local_state
@@ -63,7 +63,12 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock) -> int:
           SELECT CASE WHEN s.status IN ('FAILED','MANUAL_REVIEW','UNFROZEN') THEN 'SPLIT_REVIEW' ELSE 'SPLIT_STALE' END,
                  o.out_trade_no,s.status
           FROM scoped o JOIN profit_sharing_intents s ON s.order_id=o.id
-          WHERE s.status IN ('FAILED','MANUAL_REVIEW','UNFROZEN')
+          WHERE s.status IN ('FAILED','MANUAL_REVIEW')
+             OR (s.status='UNFROZEN' AND NOT (o.pay_status='REFUNDED' AND s.unfreeze_executed
+                  AND s.receiver_success_at IS NULL AND o.amount_fen <= COALESCE((
+                    SELECT sum(r.actual_refund_fen) FROM refunds r WHERE r.order_id=o.id AND (
+                      (r.status='SUCCESS' AND r.attribution_verified_at<=%s)
+                      OR (r.status='MANUAL_COMPLETED' AND r.succeeded_at<=%s))),0)))
              OR (s.status IN ('PENDING','PROCESSING','PAUSED','UNFREEZING') AND s.eligible_at <= %s)
           UNION ALL
           SELECT 'REFUND_REVIEW',o.out_trade_no,r.status FROM scoped o JOIN refunds r ON r.order_id=o.id
@@ -75,7 +80,7 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock) -> int:
         )
         SELECT signal,order_ref AS event_key,order_ref,string_agg(DISTINCT local_state,',' ORDER BY local_state) AS local_state
         FROM observations GROUP BY signal,order_ref
-        """, (mchid, appid, now - timedelta(minutes=3), now - timedelta(days=1))).fetchall()
+        """, (mchid, appid, now, now, now - timedelta(minutes=3), now - timedelta(days=1))).fetchall()
     # Use the day's checked rows to clear only this source's disappearing observations.
     with conn.cursor() as cur:
         if observed:

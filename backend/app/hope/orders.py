@@ -773,6 +773,22 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
     return _send_frozen_prepay(pg, pay_gw, cfg, clock, row)
 
 
+def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, buyer_openid):
+    """Explicit recovery only: existing owner, frozen payment request, no new order."""
+    with pg.transaction("api") as conn:
+        row=conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
+                         AND buyer_openid=%s""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+        if not row:
+            raise HTTPException(404,"找不到该笔原订单")
+        _require_frozen_channel(cfg,row,pay_gw)
+        now=clock.now_utc()
+        if row["pay_status"]!="UNPAID" or row["pay_params_json"] or row["order_expires_at"]<=now:
+            return _serialize_order_checkout(row,cfg)
+        if row["prepay_error"] in ("", "PREPAY_RETRYING") and now<row["updated_at"]+timedelta(seconds=30):
+            return _serialize_order_checkout(row,cfg)
+    return _resume_missing_prepay(pg,pay_gw,cfg,clock,row)
+
+
 def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
     out_trade_no = order["out_trade_no"]
     _require_frozen_channel(cfg,order,pay_gw)
@@ -1211,8 +1227,9 @@ def sync_order_with_wechat(
     *,
     out_trade_no: str,
     check_quarantined_payment: bool = False,
+    pool_name: str = "api",
 ) -> dict[str, Any]:
-    with pg.transaction("api") as conn:
+    with pg.transaction(pool_name) as conn:
         order = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         if order is None:
             raise HTTPException(404, "订单不存在")
@@ -1236,10 +1253,10 @@ def sync_order_with_wechat(
         _assert_query_identity(res.data,order)
         if state in ("SUCCESS", "CLOSED", "REVOKED") and res.data.get("out_trade_no") == out_trade_no:
             confirm_payment_from_wx_payload(
-                pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name="api"
+                pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name=pool_name
             )
 
-    with pg.transaction("api") as conn:
+    with pg.transaction(pool_name) as conn:
         refreshed = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         assert refreshed is not None
         return _serialize_order_checkout(refreshed, cfg)
@@ -1260,7 +1277,7 @@ def expire_and_close_order_job(
     If query/close fails or returns 5xx -> return CLOSE_RETRY so job retries and order stays UNPAID!
     """
     try:
-        synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no)
+        synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no,pool_name=pool_name)
     except OrderChannelScopeError:
         return "CLOSE_RETRY"
     if synced["pay_status"] != "UNPAID":
@@ -1294,6 +1311,55 @@ def expire_and_close_order_job(
             return "CLOSED"
         return row["pay_status"] if row else "MISSING"
 
+def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
+    """Explicit operator backfill of payment *proof*, with no new financial action."""
+    facts=("out_trade_no","payment_appid","payment_mchid","buyer_openid","transaction_id",
+           "paid_at","amount_fen","payer_total_fen","currency")
+    with pg.transaction("api") as conn:
+        order=conn.execute("SELECT * FROM orders WHERE out_trade_no=%s",(out_trade_no,)).fetchone()
+        if not order:
+            raise HTTPException(404,"找不到原订单")
+        _require_frozen_channel(cfg,order,pay_gw)
+        if order["pay_status"]!="PAID":
+            raise HTTPException(409,"不属于历史已付原单的核对范围")
+        if order["channel_payment_verified"]:
+            return {"status":"ALREADY_VERIFIED"}
+        if not order["transaction_id"] or not order["buyer_openid"] or not order["paid_at"]:
+            raise HTTPException(409,"缺少可复核的原交易记录，保持待核，不可退款")
+        snapshot=tuple(order[key] for key in facts)
+    try:
+        res=pay_gw.query_order(out_trade_no=out_trade_no)
+    except WeChatPayError:
+        raise HTTPException(409,"暂未核实原交易，保持待核，不可退款") from None
+    data=res.data
+    if res.http_status!=200 or not isinstance(data,dict) or data.get("trade_state")!="SUCCESS":
+        raise HTTPException(409,"暂未核实原交易，保持待核，不可退款")
+    _assert_query_identity(data,order)
+    amount=data.get("amount") if isinstance(data.get("amount"),dict) else {}
+    payer=data.get("payer") if isinstance(data.get("payer"),dict) else {}
+    paid=_parse_wx_rfc3339(data.get("success_time"))
+    gross,customer=amount.get("total"),amount.get("payer_total")
+    if (data.get("transaction_id")!=order["transaction_id"] or payer.get("openid")!=order["buyer_openid"]
+        or paid!=order["paid_at"] or amount.get("currency")!=order["currency"] or order["currency"]!="CNY"
+        or type(gross) is not int or gross!=order["amount_fen"] or type(customer) is not int or not 0<=customer<=gross
+        or (order["payer_total_fen"] is not None and customer!=order["payer_total_fen"])):
+        raise HTTPException(409,"渠道实付凭证与历史原单不一致，保持待核，不可退款")
+    with pg.transaction("api") as conn:
+        current=conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(order["id"],)).fetchone()
+        if not current or current["pay_status"]!="PAID" or tuple(current[key] for key in facts)!=snapshot:
+            raise HTTPException(409,"原单状态已变更，请重新核实")
+        if current["channel_payment_verified"]:
+            return {"status":"ALREADY_VERIFIED"}
+        now=clock.now_utc()
+        conn.execute("""UPDATE orders SET channel_payment_verified=TRUE,payer_total_fen=%s,
+            first_confirmed_at=COALESCE(first_confirmed_at,%s),updated_at=%s WHERE id=%s""",
+            (customer,now,now,current["id"]))
+        conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+            VALUES('ADMIN',%s,'HISTORICAL_ORIGINAL_PAYMENT_VERIFIED','ORDER',%s,'MATCHED_ORIGINAL_CHANNEL_PROOF',%s)""",
+            (operator_id,out_trade_no,now))
+        return {"status":"VERIFIED_ORIGINAL"}
+
+
 def retry_failed_close_review(pg, pay_gw, cfg, clock, out_trade_no, operator_id):
     """Only the existing, expired merchant order: no manual force-close or unlock."""
     with pg.transaction("api") as conn:
@@ -1307,17 +1373,29 @@ def retry_failed_close_review(pg, pay_gw, cfg, clock, out_trade_no, operator_id)
         ).fetchone()
         if not row:
             raise HTTPException(409, "原单不在本商户的关单待核队列")
-        if row["pay_status"] != "UNPAID":
-            return {"status": row["pay_status"]}
         conn.execute(
             """INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
             VALUES ('ADMIN',%s,'ORDER_CLOSE_RECHECK','ORDER',%s,'Recheck original channel order only',%s)""",
             (operator_id, out_trade_no, clock.now_utc()),
         )
     try:
-        result = expire_and_close_order_job(
+        result = (row["pay_status"] if row["pay_status"]!="UNPAID" else expire_and_close_order_job(
             pg, pay_gw, cfg, clock, out_trade_no=out_trade_no, pool_name="api"
-        )
+        ))
     except WeChatPayError:
         result = "CLOSE_RETRY"
+    if result in {"CLOSED","PAID","REFUNDED"}:
+        with pg.transaction("api") as conn:
+            current=conn.execute("""SELECT pay_status,channel_payment_verified FROM orders WHERE out_trade_no=%s
+               AND payment_mchid=%s AND payment_appid=%s FOR UPDATE""",
+                (out_trade_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
+            if current and (current["pay_status"]=="CLOSED" or
+                    (current["pay_status"] in {"PAID","REFUNDED"} and current["channel_payment_verified"])):
+                if conn.execute("""UPDATE background_jobs SET status='SUCCEEDED',needs_escalation=FALSE,
+                      lease_until=NULL,last_error='',updated_at=%s WHERE dedupe_key=%s
+                      AND job_type='ORDER_EXPIRE_SYNC' AND status='FAILED'""",
+                    (clock.now_utc(),"order_expire:"+out_trade_no)).rowcount:
+                    conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                        VALUES('ADMIN',%s,'ORDER_CLOSE_RECONCILED','ORDER',%s,%s,%s)""",
+                        (operator_id,out_trade_no,current["pay_status"],clock.now_utc()))
     return {"status":result}

@@ -74,6 +74,7 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
           assert(alternative);
           await picker.selectOption(alternative.value);
           await section.getByRole('heading',{name:new RegExp(alternative.label.split(' · ')[0])}).waitFor();
+          await section.getByRole('link',{name:/历次用码/}).waitFor();
         }
         if(id==='payments')await page.locator('#ops-payment-detail').getByText('原单归属',{exact:true}).waitFor();
       }
@@ -139,7 +140,27 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
       }
       console.log('PASS',id);
     }
-    await page.locator('#operations aside a[href="#ops-payments"]').click();
+    await page.locator('#operations aside a[href="#ops-summary"]').click();
+    await initial.waitFor({state:'visible'});
+    const timeFold=await editFilters(initial), dateForm=timeFold.locator('form');
+    await dateForm.locator('[name=start]').fill('2026-12-24');
+    await dateForm.locator('[name=end]').fill('2026-12-25');
+    await dateForm.locator('[name=begin_clock]').fill('20:30');
+    await dateForm.locator('[name=finish_clock]').fill('00:15');
+    async function resubmitRange(){
+      const responses=['orders','vendors'].map(view=>page.waitForResponse(r=>{
+        const u=new URL(r.url());return r.ok()&&u.pathname.endsWith('/reports/'+view)&&u.searchParams.has('from_time');
+      }));
+      await dateForm.getByRole('button',{name:'查询',exact:true}).click();
+      await Promise.all(responses);await dateForm.waitFor({state:'hidden'});
+    }
+    await resubmitRange();await editFilters(initial);await resubmitRange(); // same parameters must refresh both views
+    const drillTime=page.waitForResponse(r=>{
+      const u=new URL(r.url());return r.ok()&&u.pathname.endsWith('/reports/orders')&&u.searchParams.get('from_time')==='2026-12-24T20:30';
+    });
+    await page.locator('#ops-summary-figures').getByRole('link',{name:/顾客实付/}).click();
+    const drilled=new URL((await drillTime).url());assert.equal(drilled.searchParams.get('to_time'),'2026-12-25T00:15');
+    await page.locator('#ops-report-payments thead').getByText('顾客金额（元）',{exact:true}).waitFor();
     await page.locator('[data-panel=ops-payments]').getByRole('button',{name:'跨日流水',exact:true}).first().click();
     await page.locator('[data-panel=ops-ledger] #ops-report-ledger').getByText('该订单全周期（含跨日）',{exact:false}).first().waitFor({timeout:9000});
     await page.locator('[data-panel=ops-ledger]').getByRole('link',{name:'核对微信账单',exact:false}).click();
