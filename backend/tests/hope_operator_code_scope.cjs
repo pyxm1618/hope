@@ -8,7 +8,8 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE||undefined,args:['--disable-dev-shm-usage']});
   try{
-    const page=await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+    const operator=await browser.newContext({viewport:{width:1440,height:1000},locale:'zh-CN',timezoneId:'Asia/Shanghai'});
+    const page=await operator.newPage();
     page.setDefaultTimeout(8000);
     const errors=[], requests=[];
     page.on('pageerror',e=>errors.push(e.message));
@@ -137,6 +138,24 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
     const refund=open.locator('#admin-refunds .subcard').filter({hasText:process.env.HOPE_QUEUE_REFUND});
     assert.match(await refund.innerText(),/等待处理.*¥4\.20.*11:00（北京时间）/);
     assert.doesNotMatch(await refund.innerText(),/PENDING|420 分|T03:00:00/);
+    const action='只核实历史原单实付';
+    // Two authorized operator tabs rendered the same not-yet-verified order.
+    // The second action exercises the original idempotent server response.
+    const staleTab=await page.context().newPage();
+    await staleTab.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    await staleTab.goto(origin+'/h5/admin#ops-cases');
+    await staleTab.locator('#ops-refunds-tools > summary').click();
+    const staleRefund=staleTab.locator('#admin-refunds .subcard').filter({hasText:process.env.HOPE_QUEUE_REFUND});
+    await staleRefund.getByRole('button',{name:action,exact:true}).waitFor();
+    for(const [tab,card,fact,line] of [[page,refund,'VERIFIED_ORIGINAL','实付核对：实付已核实。此操作不发送退款。'],
+      [staleTab,staleRefund,'ALREADY_VERIFIED','实付核对：实付此前已核实，无需重复查询。此操作不发送退款。']]){
+      const proof=tab.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&
+        new URL(r.url()).pathname.endsWith('/verify-original-payment'));
+      await card.getByRole('button',{name:action,exact:true}).click();
+      assert.equal((await (await proof).json()).status,fact);
+      await tab.locator('#admin-message').getByText(line,{exact:true}).waitFor();
+    }
+    await staleTab.close();
     assert.deepEqual(errors,[]);
 
     const seller=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN',timezoneId:'Asia/Shanghai'});

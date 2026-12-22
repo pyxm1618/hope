@@ -27,14 +27,16 @@ def test_real_operator_j_workbench(monkeypatch):
 
 
 @pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="set HOPE_BROWSER_SMOKE=1 to use Chromium")
-def test_real_operator_code_inventory_scope_and_trade_period():
+def test_real_operator_code_inventory_scope_and_trade_period(monkeypatch):
     from datetime import datetime, timedelta
 
     from app.hope.auth import issue_promo_entitlement_for_scan, resolve_or_create_user
     from app.hope.clock import BJ_TZ
     from app.hope.codes_ops import apply, change_code, confirm, make_batch
     from app.hope.orders import confirm_payment_from_wx_payload, create_order
-    from app.hope.profit_sharing import review_appeal_and_decide, submit_after_sales_appeal
+    from app.hope.jobs import claim_due_jobs
+    from app.hope.profit_sharing import execute_refund_job, review_appeal_and_decide, submit_after_sales_appeal
+    from app.wechat_pay import PayResult
 
     with local_browser_server() as (clock, run_case):
         clock.set(datetime(2026,12,25,11,tzinfo=BJ_TZ))
@@ -83,8 +85,32 @@ def test_real_operator_code_inventory_scope_and_trade_period():
                     reason_code="DUPLICATE_CHARGE",reason_detail="模拟退款原因")
         result=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=approved["appeal_no"],reviewer_id="fixture",
                     decision="APPROVE_REFUND",approved_refund_fen=420)
+        refund_no=result["refund"]["out_refund_no"]
+        with pg.transaction() as c:
+            c.execute("UPDATE orders SET channel_payment_verified=FALSE,first_confirmed_at=NULL WHERE id=%s",
+                      (refundable["order_id"],))
+        writes,queries=[],[]
+        def stop_money(**kw):
+            writes.append(kw)
+            pytest.fail("the original-payment proof flow must not call the refund gateway")
+        monkeypatch.setattr(gw,"create_refund",stop_money)
+        monkeypatch.setattr(gw,"query_refund",stop_money)
+        job=claim_due_jobs(pg,job_types=["REFUND_EXECUTE"],worker_id="fixture",clock=clock)[0]
+        assert execute_refund_job(pg,gw,clock,job,cfg=cfg)["outcome"]=="MANUAL_REVIEW"
+        def query_original(*,out_trade_no):
+            queries.append(out_trade_no)
+            assert out_trade_no==refundable["out_trade_no"]
+            return PayResult(200,"",fixture._wx_paid_payload(refundable,cfg,"scope-fixture-refund",clock.now_bj()))
+        monkeypatch.setattr(gw,"query_order",query_original)
         run_case("hope_operator_code_scope.cjs", HOPE_OPS_PASS=cfg.admin_password,
                  HOPE_CODES_VERIFIED=verified_ref,HOPE_CODES_ANOMALY=anomaly_ref,
-                 HOPE_QUEUE_APPEAL=pending_appeal["appeal_no"],HOPE_QUEUE_REFUND=result["refund"]["out_refund_no"],
+                 HOPE_QUEUE_APPEAL=pending_appeal["appeal_no"],HOPE_QUEUE_REFUND=refund_no,
                  HOPE_CODES_A=code, HOPE_CODES_B1=b["items"][0]["code"], HOPE_CODES_B2=b["items"][1]["code"],
                  HOPE_CODES_VENDOR=str(vendor), HOPE_CODES_BATCH_A=str(a["batch_id"]))
+        assert queries==[refundable["out_trade_no"]] and writes==[]
+        with pg.transaction() as c:
+            assert c.execute("""SELECT o.channel_payment_verified,r.requested_fen,r.external_dispatched,r.status,f.status AS job_status
+                FROM refunds r JOIN orders o ON o.id=r.order_id
+                JOIN background_jobs f ON f.dedupe_key='refund:'||r.out_refund_no WHERE r.out_refund_no=%s""",
+                (refund_no,)).fetchone()=={"channel_payment_verified":True,"requested_fen":420,
+                    "external_dispatched":False,"status":"PENDING","job_status":"FAILED"}
