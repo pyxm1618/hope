@@ -590,3 +590,7 @@
 .j-screen .j-qr-blessing img,.j-screen .j-qr-blessing img.sample{
   inset:0;width:82px;height:82px;
 }
+
+.workspace .tag.j-tag-neutral,.vlist .tag.j-tag-neutral { color:#66555b; background:#eee6e7; }
+.vlist .tag.j-tag-warn { color:#89501e; background:#faecd5; }
+.j-vendor-filters { display:flex;gap:.25rem;flex-wrap:wrap;justify-content:flex-end; }

@@ -4,7 +4,7 @@
   const api = (...args) => window.HopeAdmin.api(...args);
   const status = msg => { get('codes-status').textContent = msg; };
   const clear = () => { get('codes-private').value = ''; get('codes-secret').hidden = true; };
-  let offset=0, epoch=0, requestId=null, count=0, selected=null;
+  let inventoryFilters={},offset=0, epoch=0, requestId=null, count=0, selected=null;
   function button(title, callback) {
     const b = document.createElement('button');
     b.type='button'; b.textContent=title;
@@ -13,7 +13,9 @@
   }
   async function load() {
     const e=++epoch;
-    const {items}=await api('/api/hope/admin/codes?limit=30&offset='+offset);
+    const query=new URLSearchParams({limit:30,offset});
+    for(const key of ['batch','batch_id','code','vendor_id','state'])if(inventoryFilters[key])query.set(key,inventoryFilters[key]);
+    const {items}=await api('/api/hope/admin/codes?'+query);
     if(e!==epoch || !window.HopeAdmin.isSignedIn()) return;
     count=items.length;
     const table=document.createElement('table'), head=document.createElement('thead'), header=document.createElement('tr'), body=document.createElement('tbody');
@@ -121,6 +123,7 @@
     get('codes-prev').disabled=offset===0;get('codes-next').disabled=count!==30;
   }
   const refresh=()=>load().catch(e=>status(e.message));
+  document.addEventListener('hope:code-scope',e=>{inventoryFilters=e.detail||{};offset=0;selected=null;clear();refresh();});
   get('codes-hide-secret').onclick=clear;
   get('codes-refresh').onclick=refresh;
   get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);refresh();};

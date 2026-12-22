@@ -24,7 +24,7 @@ from . import unfreeze_evidence
 from .orders import _fulfill_verified_order, compute_split_cap_check
 from .pg import PgDatabase
 
-RETRYABLE_WX_CODES = {"ORDER_NOT_READY", "PROCESSING", "FREQUENCY_LIMITED", "SYSTEMERROR", "RATELIMIT_EXCEEDED"}
+RETRYABLE_WX_CODES = {"ORDER_NOT_READY", "PROCESSING", "FREQUENCY_LIMITED", "SYSTEM_ERROR", "SYSTEMERROR", "RATELIMIT_EXCEEDED"}
 OPEN_APPEAL_STATUSES = ("SUBMITTED", "UNDER_REVIEW", "APPROVED_REFUND", "MANUAL_CHANNEL_REQUIRED")
 
 
@@ -999,6 +999,10 @@ def submit_after_sales_appeal(
     evidence: list[str] | None = None,
     existing_conn: Any = None,
 ) -> dict[str, Any]:
+    if evidence is not None and (len(evidence) > 8 or any(not isinstance(x,str) or len(x)>500 for x in evidence)):
+        raise HTTPException(422, "证据最多 8 条，每条最多 500 字")
+    reason_code = reason_code.strip()[:40] or "OTHER"
+    late_delivery = reason_code == "REQUEST_LATE_FULFILLMENT"
     now = clock.now_utc()
     reason_detail = reason_detail.strip()
     if not reason_detail:
@@ -1019,10 +1023,23 @@ def submit_after_sales_appeal(
         if reason_code == "REQUEST_LATE_FULFILLMENT":
             if order["pay_status"] != "ANOMALY_REVIEW" or order["anomaly_reason"] != "PAYMENT_AFTER_LOCAL_CLOSE" or not order["channel_payment_verified"] or order["profit_sharing_enabled"]:
                 raise HTTPException(409, "此单不可申请补发；可提交普通售后核实")
-            prior = conn.execute("""SELECT * FROM after_sales_appeals WHERE order_id=%s
-                AND reason_code=%s AND status IN ('SUBMITTED','UNDER_REVIEW') ORDER BY id LIMIT 1""",
-                (order["id"],reason_code)).fetchone()
-            if prior: return _serialize_appeal(prior)
+        # Order lock serializes direct/standard/concurrent submissions. A pending
+        # delivery election is never overwritten by a proposed refund (or vice versa).
+        existing = conn.execute(
+            """SELECT * FROM after_sales_appeals WHERE order_id=%s
+               AND status IN ('SUBMITTED','UNDER_REVIEW') ORDER BY id LIMIT 1""",
+            (order["id"],),
+        ).fetchone()
+        if existing:
+            existing_delivery = existing["reason_code"] == "REQUEST_LATE_FULFILLMENT"
+            if existing_delivery != late_delivery:
+                raise HTTPException(409,"已有售后在处理中；请在原工单继续，不要重复申请")
+            return _serialize_appeal(existing)
+        recent = conn.execute("""SELECT count(*) AS n FROM after_sales_appeals
+                               WHERE order_id=%s AND created_at>%s""",
+                              (order["id"], now-timedelta(hours=24))).fetchone()["n"]
+        if recent >= 5:
+            raise HTTPException(429,"这笔订单今日已提交多次售后，请通过原工单继续沟通")
         paid_ref = order["paid_at"] or order["created_at"]
         exceeds_365 = (now - paid_ref) > timedelta(days=365)
         appeal_no = f"AP{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
@@ -1499,7 +1516,9 @@ def apply_refund_fact_in_tx(
                 "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
                 (now, ref["appeal_id"]),
             )
-        _resume_split_after_hold_cleared(conn, order, cfg, now)
+        authoritative = conn.execute("SELECT * FROM orders WHERE id=%s",(order["id"],)).fetchone()
+        if authoritative["pay_status"] != "ANOMALY_REVIEW":
+            _resume_split_after_hold_cleared(conn, authoritative, cfg, now)
         return {"outcome": "SUCCESS", "out_refund_no": ref["out_refund_no"], "actual_refund_fen": actual_int}
 
     if norm_status == "CLOSED":
@@ -1651,6 +1670,20 @@ def _approve_original_delivery(pg, cfg, clock, appeal_no, reviewer, note):
         }
 
 
+def _require_original_paid_order(order, cfg, pay_gw=None):
+    if not order["channel_payment_verified"] or order["paid_at"] is None:
+        raise HTTPException(409,"尚未确认原单实付，请先核对订单，不可执行退款")
+    if order["anomaly_reason"] == "REFUND_FACT_OVERCOMMITTED_MANUAL_REVIEW":
+        raise HTTPException(409,"该单资金凭证冲突，不可继续退款")
+    remit = (order["payment_appid"],order["payment_mchid"])
+    if remit != (cfg.wx_appid,cfg.wxpay_mchid) or (not cfg.mock_mode and not all(remit)):
+        raise HTTPException(409,"原付款商户未匹配，不可执行退款")
+    if pay_gw is not None:
+        live = pay_gw.settings
+        if remit != (live.wx_appid,live.wxpay_mchid) or live.mock_mode != cfg.mock_mode:
+            raise HTTPException(409,"原付款商户未匹配，不可执行退款")
+
+
 def review_appeal_and_decide(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -1692,11 +1725,11 @@ def review_appeal_and_decide(
         ap = conn.execute("SELECT * FROM after_sales_appeals WHERE id = %s FOR UPDATE", (ap_meta["id"],)).fetchone()
         assert order is not None and ap is not None
 
-        if decision == "APPROVE_REFUND" and "PAYMENT_AFTER_LOCAL_CLOSE" in (order["anomaly_reason"] or "") and not (
-            order["channel_payment_verified"] and order["paid_at"] and order["transaction_id"] and
-            order["payment_appid"] == cfg.wx_appid and order["payment_mchid"] == cfg.wxpay_mchid
-        ):
-            raise HTTPException(409, "尚未确认本商户原单的渠道实付，不可核准退款")
+        if decision == "APPROVE_REFUND":
+            existing = conn.execute("SELECT * FROM refunds WHERE appeal_id=%s",(ap["id"],)).fetchone()
+            if existing:
+                return {"appeal":_serialize_appeal(ap),"refund":_serialize_refund(existing),"idempotent":True}
+            _require_original_paid_order(order,cfg,pay_gw)
         if intent and intent["status"] == "PENDING" and not intent["request_dispatched"] and decision == "APPROVE_REFUND":
             conn.execute(
                 "UPDATE profit_sharing_intents SET status = 'PAUSED', last_error = %s, updated_at = %s WHERE id = %s",
@@ -1797,6 +1830,7 @@ def review_appeal_and_decide(
         if decision != "APPROVE_REFUND":
             raise HTTPException(400, "decision 仅支持 APPROVE_REFUND 或 REJECT")
 
+        _require_original_paid_order(order,cfg,pay_gw)
         if _unfreeze_pending(intent):
             raise HTTPException(409, "剩余资金解冻已进入渠道核查，结果未确认前不可核准退款")
 
@@ -1897,6 +1931,7 @@ def execute_refund_job(
 ) -> dict[str, Any]:
     refund_pk = int(job.payload["refund_id"])
     now = clock.now_utc()
+    cfg = cfg or pg.settings
 
     def defer_for_unfreeze(conn: Any, order_id: int) -> dict[str, Any]:
         checked_at = clock.now_utc()
@@ -1907,10 +1942,12 @@ def execute_refund_job(
         )
         if ok and exhausted:
             conn.execute(
+                "UPDATE refunds SET last_error=%s,updated_at=%s WHERE id=%s", (error,checked_at,refund_pk))
+            conn.execute(
                 """INSERT INTO audit_events
                     (actor_type, actor_id, event_type, resource_type, resource_id, reason, created_at)
-                    VALUES ('WORKER', %s, 'REFUND_UNFREEZE_MANUAL_REVIEW', 'ORDER', %s, %s, %s)""",
-                (job.lease_owner, str(order_id), error, checked_at),
+                    VALUES ('WORKER', %s, 'REFUND_UNFREEZE_MANUAL_REVIEW', 'REFUND', %s, %s, %s)""",
+                (job.lease_owner, str(refund_pk), error, checked_at),
             )
         return {"outcome": "STALE_LEASE" if not ok else ("MANUAL_REVIEW" if exhausted else "WAITING_FOR_UNFREEZE")}
 
@@ -1932,11 +1969,31 @@ def execute_refund_job(
         if ref["status"] in ("SUCCESS", "CLOSED", "SHORT_REFUND_REVIEW", "MANUAL_COMPLETED"):
             complete_job_in_tx(conn, job, now=now)
             return {"outcome": ref["status"]}
+        try:
+            _require_original_paid_order(order,cfg,pay_gw)
+        except HTTPException:
+            fail_job_in_tx(conn,job,last_error="REFUND_ORIGINAL_UNVERIFIED",now=now)
+            conn.execute("UPDATE refunds SET last_error='REFUND_ORIGINAL_UNVERIFIED',updated_at=%s WHERE id=%s",(now,ref["id"]))
+            return {"outcome":"MANUAL_REVIEW"}
+        expired = now - order["paid_at"] > timedelta(days=365)
+        if expired and ref["status"]=="PENDING" and not ref["external_dispatched"] and not ref["wx_refund_id"] and not ref["attribution_verified_at"]:
+            if _refund_blocked_by_unfreeze(conn,int(order["id"])):
+                return defer_for_unfreeze(conn,int(order["id"]))
+            # This exact refund was provably never sent. Keep its approval,
+            # reservation and identifier; only change how operations settle it.
+            conn.execute("UPDATE refunds SET channel='MANUAL_OFFLINE',last_error='',updated_at=%s WHERE id=%s",(now,ref["id"]))
+            conn.execute("""UPDATE after_sales_appeals SET status='MANUAL_CHANNEL_REQUIRED',
+                          exceeds_365_days=TRUE, updated_at=%s WHERE id=%s""",(now,ref["appeal_id"]))
+            conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                             VALUES('WORKER',%s,'UNSENT_REFUND_OFFLINE_HANDOFF','REFUND',%s,'CHANNEL_TIME_LIMIT',%s)""",
+                         (job.lease_owner,ref["out_refund_no"],now))
+            complete_job_in_tx(conn,job,now=now)
+            return {"outcome":"MANUAL_CHANNEL_REQUIRED"}
         # Delayed reconciliation stays read-only. Initial execution retries only an
         # unacknowledged, identical request after an authoritative absence result.
         already_dispatched = bool(
             job.job_type == "REFUND_RECONCILE_SLOW"
-            or ref["external_dispatched"]
+            or ref["external_dispatched"] or bool(ref["wx_refund_id"] or ref["attribution_verified_at"])
             or ref["status"] in ("PROCESSING", "UNKNOWN_PENDING_QUERY")
         )
         snap = {
@@ -1948,6 +2005,7 @@ def execute_refund_job(
             "total_fen": int(order["amount_fen"]),
             "requested_fen": int(ref["requested_fen"]),
             "already_dispatched": already_dispatched,
+            "expired": expired,
             "provider_acknowledged": bool(ref["wx_refund_id"] or ref["attribution_verified_at"]),
         }
         if not already_dispatched:
@@ -1964,14 +2022,21 @@ def execute_refund_job(
         # Only a definitive provider not-found may replay the identical immutable
         # request. An ambiguous error, timeout or malformed 404 remains query-only.
         if not snap["already_dispatched"] or (
-            res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS"
+            not snap["expired"] and res.http_status == 404 and res.data.get("code") == "RESOURCE_NOT_EXISTS"
             and not snap["provider_acknowledged"] and job.job_type != "REFUND_RECONCILE_SLOW"
         ):
             if snap["already_dispatched"]:
                 # The query could have overlapped a callback or lease handoff.
                 # Use global order -> refund -> job order; never reopen a terminal.
                 with pg.transaction("worker") as conn:
-                    conn.execute("SELECT id FROM orders WHERE id=%s FOR UPDATE", (snap["order_id"],))
+                    original = conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE", (snap["order_id"],)).fetchone()
+                    try:
+                        _require_original_paid_order(original,cfg,pay_gw)
+                    except HTTPException:
+                        fail_job_in_tx(conn,job,last_error="REFUND_ORIGINAL_UNVERIFIED",now=clock.now_utc())
+                        return {"outcome":"MANUAL_REVIEW"}
+                    if clock.now_utc() - original["paid_at"] > timedelta(days=365):
+                        return {"outcome":"REFUND_WINDOW_EXPIRED_QUERY_ONLY"}
                     fresh = conn.execute("SELECT * FROM refunds WHERE id=%s FOR UPDATE", (refund_pk,)).fetchone()
                     lease = conn.execute("SELECT * FROM background_jobs WHERE id=%s FOR UPDATE", (job.id,)).fetchone()
                     if (not lease or lease["status"] != "RUNNING" or int(lease["lease_version"]) != job.lease_version
@@ -2049,6 +2114,30 @@ def _retry_refund_query(
         return {"outcome": "UNKNOWN_PENDING_QUERY" if exhausted else "RETRY", "error": reason}
 
 
+def resume_unfreeze_waiting_refund(pg,pay_gw,cfg,clock,*,out_refund_no,operator_id):
+    """Requeue only a specifically exhausted, unshipped refund after its hold clears."""
+    now = clock.now_utc()
+    with pg.transaction("api") as c:
+        m = c.execute("SELECT order_id FROM refunds WHERE out_refund_no=%s",(out_refund_no,)).fetchone()
+        if not m:
+            raise HTTPException(404,"退款单不存在")
+        order = c.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(m["order_id"],)).fetchone()
+        refund = c.execute("SELECT * FROM refunds WHERE out_refund_no=%s FOR UPDATE",(out_refund_no,)).fetchone()
+        _require_original_paid_order(order,cfg,pay_gw)
+        if (refund["channel"],refund["status"],refund["last_error"]) != ("WECHAT_API","PENDING","REFUND_WAITING_FOR_UNFREEZE") or refund["external_dispatched"] or refund["wx_refund_id"] or refund["attribution_verified_at"]:
+            raise HTTPException(409,"该退款不是尚未外发的解冻待办；只能查原退款单")
+        if _refund_blocked_by_unfreeze(c,int(order["id"])):
+            raise HTTPException(409,"渠道解冻仍待核实，继续保留原核准额度")
+        enqueue_job(c,job_type="REFUND_EXECUTE",dedupe_key="refund:"+out_refund_no,
+                    payload={"refund_id":int(refund["id"]),"out_refund_no":out_refund_no},
+                    run_after=now,now=now,allow_reopen_failed=True,extend_attempts_on_resume=3)
+        c.execute("UPDATE refunds SET last_error='',updated_at=%s WHERE id=%s",(now,refund["id"]))
+        c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                     VALUES('ADMIN',%s,'RESUME_UNUSED_REFUND','REFUND',%s,'VERIFIED_UNFREEZE_HOLD_CLEARED',%s)""",
+                  (operator_id,out_refund_no,now))
+        return {"outcome":"QUEUED_ORIGINAL_REFUND"}
+
+
 def reconcile_refund_now(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -2060,11 +2149,14 @@ def reconcile_refund_now(
 ) -> dict[str, Any]:
     """Fix R05: Actionable admin/operator query reconciliation for UNKNOWN_PENDING_QUERY / slow refunds."""
     with pg.transaction("api") as conn:
-        ref = conn.execute("SELECT id, channel, status FROM refunds WHERE out_refund_no = %s", (out_refund_no,)).fetchone()
+        ref = conn.execute("SELECT r.id,r.channel,r.status,r.external_dispatched,o.payment_appid,o.payment_mchid,o.channel_payment_verified,o.paid_at,o.anomaly_reason FROM refunds r JOIN orders o ON o.id=r.order_id WHERE r.out_refund_no = %s", (out_refund_no,)).fetchone()
         if ref is None:
             raise HTTPException(404, "退款单不存在")
         if ref["channel"] != "WECHAT_API":
             raise HTTPException(400, "非微信通道退款单，无需微信查单对账")
+        _require_original_paid_order(ref,cfg,pay_gw)
+        if not ref["external_dispatched"]:
+            raise HTTPException(409,"该退款尚未发送，无需查微信")
         refund_id = int(ref["id"])
 
     try:
@@ -2178,6 +2270,9 @@ def complete_manual_offline_refund(
             if int(ref["actual_refund_fen"] or 0) == int(actual_refund_fen) and ref["manual_voucher"] == voucher:
                 return _serialize_refund(ref)
             raise HTTPException(409, "该人工退款单已结案，禁止改写已完成记录")
+        _require_original_paid_order(order,cfg or pg.settings)
+        if _refund_blocked_by_unfreeze(conn,int(order["id"])):
+            raise HTTPException(409,"未确认原单解冻终态，不可录入线下退款")
         if int(actual_refund_fen) != int(ref["requested_fen"]):
             raise HTTPException(
                 400,

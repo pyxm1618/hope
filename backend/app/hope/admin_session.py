@@ -146,7 +146,7 @@ class AdminSessions:
             raise _fail(429, "管理员登录失败次数过多，请稍后再试", **{"Retry-After": str(LOGIN_WINDOW_SECONDS)})
         if not matches:
             raise _fail(401, "管理员密码错误")
-        response = JSONResponse(self.public({"csrf_token": csrf, "expires_at": expires_at}), headers=SECURITY_HEADERS)
+        response = JSONResponse({**self.public({"csrf_token": csrf, "expires_at": expires_at}),"mock":self.cfg.mock_mode}, headers=SECURITY_HEADERS)
         response.set_cookie(
             self.cookie_name, token, max_age=ADMIN_SESSION_SECONDS, httponly=True,
             secure=self.secure, samesite="strict", path="/",

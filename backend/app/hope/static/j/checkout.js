@@ -20,7 +20,7 @@ window.HopeJCheckout=(()=>{
     if(focus && next!=='result'){const h=one(next==='front'?'#j-headline':'#j-order h2');h.tabIndex=-1;h.focus({preventScroll:true});window.scrollTo(0,0);}
   }
   function reset(){
-    dismiss();terms=tier=selectTier=null;subpage('front',false);
+    dismiss();terms=tier=selectTier=null;subpage('front',false);orderNotice('');
     $('j-confirm').disabled=true;$('pay-result').replaceChildren();$('agree-terms').checked=false;
     for(const b of many('[data-party]'))b.disabled=true;
   }
@@ -71,10 +71,14 @@ window.HopeJCheckout=(()=>{
   };
   $('j-back-order').onclick=$('j-edit-order').onclick=()=>{if(!$('checkout-controls').disabled){$('agree-terms').checked=false;subpage('front');}};
   $('unlock-date').addEventListener('change',redraw);
+  function orderNotice(value){
+    const notice=$('j-order-notice');notice.textContent=value;notice.hidden=!value;
+  }
   function payment(box,checked,goOrders){
     const pending=!['PAID','REFUNDED','CLOSED'].includes(checked.pay_status);
+    const recovery=checked.pay_status==='RECOVERY';
     const title=pending?'支付结果':checked.pay_status==='PAID'?'付款已确认':'原单状态';
-    const headline=checked.pay_status==='ANOMALY_REVIEW'?'这笔付款需要核实。':pending?'正在确认这笔付款。':checked.pay_status==='PAID'?'这份礼物，已准备好。':'已查到这笔原单。';
+    const headline=recovery?'先核对原结账记录。':checked.pay_status==='ANOMALY_REVIEW'?'这笔付款需要核实。':pending?'正在确认这笔付款。':checked.pay_status==='PAID'?'这份礼物，已准备好。':'已查到这笔原单。';
     const el=document.createElement('article');el.className='j-screen additional status';
     if(pending)el.dataset.jPage='29';
     el.innerHTML='<header class="bar"><button type="button" class="back"><i data-icon="back"></i>返回</button><h2></h2><span></span></header><div class="paper"><div class="ornament"></div><div class="impression"><i></i></div><h3></h3><div class="explain order-detail"></div><div class="seam"><i data-icon="floret"></i></div><div class="explain receipt-message"></div></div><footer class="actions"></footer>';
@@ -82,12 +86,12 @@ window.HopeJCheckout=(()=>{
     item('.back').onclick=()=>{subpage('front');};item('h2').textContent=title;
     item('.ornament').textContent=pending?'请勿重复支付':'微信支付回执';
     item('.impression i').dataset.icon=pending?'clock2':'gift';item('h3').textContent=headline;
-    const summary=checked.seat_count+' 人 · ¥'+fd(checked.amount_fen);
+    const summary=recovery?'':checked.seat_count+' 人 · ¥'+fd(checked.amount_fen);
     const orderDetail=item('.order-detail');
     orderDetail.textContent=pending?summary:'订单 '+checked.out_trade_no+' · '+summary;
     const footer=item('.actions'), msg=item('.receipt-message');
     const secondary=document.createElement('div');secondary.className='j-pending-actions';
-    if(pending){
+    if(pending && checked.out_trade_no){
       const ref=String(checked.out_trade_no||'');
       const disclosure=document.createElement('details'), toggle=document.createElement('summary');
       const field=document.createElement('label'), full=document.createElement('input');
@@ -108,7 +112,7 @@ window.HopeJCheckout=(()=>{
       orders.innerHTML='回到我的订单<i data-icon="arrow" aria-hidden="true"></i>';
       orders.onclick=goOrders;footer.append(orders);
     }
-    let first=!pending;
+    let first=recovery||!pending;
     for(const n of Array.from(box.children)){
       if(n.tagName==='BUTTON'){
         n.className=first?'primary':'secondary';first=false;
@@ -119,6 +123,7 @@ window.HopeJCheckout=(()=>{
     }
     if(pending&&secondary.children.length)footer.append(secondary);
     box.replaceChildren(el);subpage('result');
+    const heading=item('h2');heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);
   }
-  return {reset,quote,redraw,payment,dismiss,subpage};
+  return {reset,quote,redraw,payment,dismiss,subpage,orderNotice};
 })();

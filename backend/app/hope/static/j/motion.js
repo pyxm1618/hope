@@ -167,13 +167,12 @@ window.HopeJMotion=(()=>{
     if(b&&event.isTrusted&&!b.disabled)picked();
   },true);
   function tier(previous,next){
-    if(!previous||!next||previous===next)return;
+    if(!previous||!next)return;
     picked();
     if(!allowed())return;
     const art=next.querySelector('.art');
     if(!art?.animate)return;
     const delta=previous.getBoundingClientRect().left-next.getBoundingClientRect().left;
-    if(!delta)return;
     flight?.cancel();
     try{
       flight=art.animate([

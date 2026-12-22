@@ -30,7 +30,7 @@ window.HopeJMine = (() => {
   }
   function archiveCard(item,main,rest) {
     const [state,mark]=item.wish_opened?['已开封','bookmark']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
-      :({SEALED:['已封存','key'],EDITING:['待填写','pen'],EXPIRED:['未完成，已到截止','clock2'],NONE:['收到的礼物与便笺','mail']})[item.my_wish_status]||['愿望记录','mail'];
+      :({SEALED:['已封存','key'],DELETED:['已删除','mail'],EDITING:['待填写','pen'],EXPIRED:['未完成，已到截止','clock2'],NONE:['收到的礼物与便笺','mail']})[item.my_wish_status]||['愿望记录','mail'];
     const when=item.my_wish_status==='EDITING'?dateTime(item.write_deadline_at).slice(5)+' 截止':date(item.unlock_date)+(item.is_unlocked?'':' 开封');
     const info=[];
     if(item.blessing_count)info.push('收到 '+item.blessing_count+' 份祝福');
@@ -221,11 +221,12 @@ window.HopeJMine = (() => {
   }
   const vendorRange=d=>d.period_start?(d.period_start===d.period_end?date(d.period_start).slice(5):date(d.period_start).slice(5)+'–'+date(d.period_end).slice(5)):'累计';
   const vendorUpdated=d=>node('p','explain j-vendor-update','北京时间 '+dateTime(d.observed_at,true)+' 更新');
-  function vendorDashboard(d,{period,selectPeriod,showOrders,refresh,back}) {
+  function vendorDashboard(d,{period,selectPeriod,showOrders,dates,refresh,back}) {
     const s=d.summary, available=d.promo_codes.some(q=>q.code);
     const filters=div('period',...Object.entries({today:'今天',yesterday:'昨天',week:'近 7 天',all:'累计'}).map(([k,t])=>{
       const b=button(t,()=>selectPeriod(k));b.setAttribute('aria-pressed',String(period===k));return b;
     }));
+    if(dates)filters.append(button('自选时段',dates));
     if(d.period_start)filters.append(node('b','',vendorRange(d)));
     const metric=(t,x)=>node('p','',t,node('b','',x));
     const tiles=d.promo_codes.map(q=>{
@@ -244,13 +245,14 @@ window.HopeJMine = (() => {
       return slip(a);
     });
     return screen(34,d.vendor_name,button('刷新',refresh),[filters,
-      slip(div('vstatus','佣金已到账',tag(available?'可推广':'不可推广')),node('strong','money',money(s.settled_commission_fen)),
+      sub('摊主编号 '+d.vendor_id+' · 有效扫码 '+(d.valid_scans??'—')+' 次'),
+      slip(div('vstatus','佣金已到账',node('span','tag '+(available?'':'j-tag-neutral'),available?'可推广':'不可推广')),node('strong','money',money(s.settled_commission_fen)),
         div('twins',metric('处理中',money(s.processing_commission_fen)),metric('待核实',money(s.pending_verify_fen)),metric('本期实际到账',money(s.arrived_in_period_fen)))),
       slip(div('twins',metric('成交',s.eligible_orders+' 笔'),s.order_total_fen==null?null:metric('订单金额',money(s.order_total_fen))),
         aside('看明细',showOrders)),
       ...tiles,vendorUpdated(d)],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
   }
-  function vendorOrders(d,{back,problem,selectPeriod,next,prev}) {
+  function vendorOrders(d,{back,problem,selectPeriod,selectPayout,dates,next,prev}) {
     const filters=node('select','j-period-filter',node('option','','筛选'));
     filters.setAttribute('aria-label','筛选付款时间');
     filters.firstElementChild.value='';filters.firstElementChild.disabled=true;
@@ -258,6 +260,12 @@ window.HopeJMine = (() => {
       const opt=node('option','',name);opt.value=value;filters.append(opt);
     }
     filters.value='';filters.onchange=()=>{if(filters.value)selectPeriod(filters.value);};
+    const states=node('select','j-payout-filter');states.setAttribute('aria-label','筛选佣金状态');
+    for(const [value,name] of Object.entries({'':'全部佣金状态',SETTLED:'已到账',PROCESSING:'处理中',VERIFY:'待核实',CANCELLED:'佣金已取消',NONE:'不计佣'})){
+      const option=node('option','',name);option.value=value;option.selected=value===(d.payout||'');states.append(option);
+    }
+    states.onchange=()=>selectPayout?.(states.value);
+    const picker=div('j-vendor-filters',filters,states,dates&&button('自选时段',dates));
     const items=d.orders.map(o=>{
       const pending=o.payout_status==='待核实';
       const ref=String(o.order_ref||o.case_ref||'');
@@ -270,15 +278,15 @@ window.HopeJMine = (() => {
         div('j-order-tools',node('label','','完整查询编号',full),
           o.refund_fen>0&&node('p','j-refund-context','历史佣金记录按实际到账情况保留。'),
           !pending&&link('反馈或查看工单','/h5/cases?role=vendor&ref='+encodeURIComponent(o.case_ref),'','right')));
-      const state=pending?button(o.payout_status,()=>problem(o),'tag','right'):tag(o.payout_status);
+      const state=button(o.payout_status,()=>problem(o),'tag '+(pending?'j-tag-warn':o.payout_status==='已到账'?'':'j-tag-neutral'),'right');
       if(pending)state.setAttribute('aria-label','查看待核实佣金');
       return slip(div('vstatus j-order-status',actions,state),
         line(dateTime(o.paid_at,true),o.customer_amount_fen!=null?'实付 '+money(o.customer_amount_fen):'订单原价 '+money(o.order_amount_fen)),
-        line(o.receiver_success_at?dateTime(o.receiver_success_at,true):'到账待确认','佣金 '+money(o.commission_fen)),
+        line(o.receiver_success_at?dateTime(o.receiver_success_at,true):['佣金已取消','不计佣'].includes(o.payout_status)?'无到账':o.payout_status==='处理中'?'分账处理中':'到账待确认','佣金 '+money(o.commission_fen)),
         o.refund_fen>0&&sub('已退款 '+money(o.refund_fen)));
     });
-    return screen(35,'推广订单',filters,[div('list-title',node('h3','',d.vendor_name),node('p','',vendorRange(d)+'　按顾客支付时间倒序')),
-      ...(items.length?items:[slip(sub('此时段暂无推广成交；本期实际到账可能来自更早的订单。'))]),
+    return screen(35,'推广订单',picker,[div('list-title',node('h3','',d.vendor_name),node('p','',vendorRange(d)+'　按顾客支付时间倒序')),
+      ...(items.length?items:[slip(sub(d.has_sales===false?'当前已绑定，尚无推广成交。':'此筛选暂无记录；本期到账可能来自更早的订单。'))]),
       sub('合计到账 '+money(d.summary.settled_commission_fen)+'。按顾客支付日期统计。'),vendorUpdated(d),
       div('j-pages',prev&&aside('上一页',prev),next&&aside('下一页',next))],[primary('回到我的摊位',back)],'free vendor vlist',back);
   }

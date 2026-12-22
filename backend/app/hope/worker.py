@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import signal
 import time
 from datetime import timedelta
@@ -33,7 +34,7 @@ def run_worker_cycle(
     cfg: HopeSettings,
     clock: Clock,
     *,
-    worker_id: str = "hope-worker-1",
+    worker_id: str = "",
     limit: int = 5,
 ) -> dict[str, Any]:
     """
@@ -43,6 +44,7 @@ def run_worker_cycle(
     - When reschedule_job reports exhausted=True on an unhandled exception, escalates the
       financial record via escalate_exhausted_job so nothing is stranded in PROCESSING!
     """
+    worker_id = worker_id or f"hope-{os.getpid()}"
     processed: list[dict[str, Any]] = []
     for _ in range(max(1, limit)):
         claimed = claim_due_jobs(pg, worker_id=worker_id, clock=clock, lease_seconds=60, limit=1)
@@ -129,11 +131,12 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
             raise RuntimeError("Worker preflight blocked")
         check_database(cfg, migration=False, expected_role=planned_role("worker"))
     clock = Clock()
-    pg = PgDatabase(cfg, clock=clock, run_migrations=run_migrations)
+    pg = PgDatabase(cfg,clock=clock,run_migrations=run_migrations,role="worker")
     cipher = cfg.build_cipher()
     pay_gw = WeChatPayGateway(cfg.base)
     sms_svc = SmsReminderService(pg, cipher, cfg, clock)
 
+    next_cleanup = 0.0
     stop = False
 
     def _handle_signal(_sig: int, _frame: Any) -> None:
@@ -142,10 +145,23 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
+    worker_id=f"hope-{os.getpid()}-{secrets.token_hex(4)}"
     logger.info("HOPE background worker started")
     try:
         while not stop:
-            res = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock)
+            if time.monotonic() >= next_cleanup:
+                with pg.transaction("worker") as c:
+                    now=clock.now_utc()
+                    for table,key in (("oauth_nonces","nonce"),("hope_h5_sessions","session_ref")):
+                        # Bounded chunks; nonce retention exceeds the cookie validity.
+                        c.execute(f"""DELETE FROM {table} WHERE {key} IN (
+                            SELECT {key} FROM {table} WHERE expires_at<%s
+                            ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (now,))
+                    c.execute("""DELETE FROM hope_high_cost_windows WHERE (user_id,operation) IN
+                      (SELECT user_id,operation FROM hope_high_cost_windows WHERE starts_at < %s
+                       LIMIT 200 FOR UPDATE SKIP LOCKED)""",(now-timedelta(days=1),))
+                next_cleanup=time.monotonic()+60
+            res = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock, worker_id=worker_id)
             if not res["jobs"] and not res["sms"]:
                 time.sleep(2.0)
     finally:

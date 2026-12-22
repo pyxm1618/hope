@@ -43,11 +43,14 @@ class PgDatabase:
         *,
         run_migrations: bool = True,
         migrations_dir: Path | None = None,
+        role: str = "both",
     ) -> None:
         validate_hope_settings(settings)
         if not settings.mock_mode and clock is not None and clock.is_fixed:
             raise ValueError("生产模式禁止注入固定测试时钟")
 
+        if role not in {"api","worker","migration","both"}:
+            raise ValueError("unrecognized HOPE pool role")
         self.settings = settings
         self.clock = clock or Clock()
         self.api_pool: ConnectionPool | None = None
@@ -67,22 +70,24 @@ class PgDatabase:
                 open=True,
                 **pool_callbacks,
             )
-            self.notify_pool = ConnectionPool(
-                conninfo=settings.database_url,
-                min_size=1,
-                max_size=settings.notify_pool_max,
-                kwargs={"row_factory": dict_row, "autocommit": False},
-                open=True,
-                **pool_callbacks,
-            )
-            self.worker_pool = ConnectionPool(
-                conninfo=settings.database_url,
-                min_size=1,
-                max_size=settings.worker_pool_max,
-                kwargs={"row_factory": dict_row, "autocommit": False},
-                open=True,
-                **pool_callbacks,
-            )
+            if role in {"api","both"}:
+                self.notify_pool = ConnectionPool(
+                    conninfo=settings.database_url,
+                    min_size=1,
+                    max_size=settings.notify_pool_max,
+                    kwargs={"row_factory": dict_row, "autocommit": False},
+                    open=True,
+                    **pool_callbacks,
+                )
+            if role in {"worker","both"}:
+                self.worker_pool = ConnectionPool(
+                    conninfo=settings.database_url,
+                    min_size=1,
+                    max_size=settings.worker_pool_max,
+                    kwargs={"row_factory": dict_row, "autocommit": False},
+                    open=True,
+                    **pool_callbacks,
+                )
             if run_migrations:
                 self.migrate(migrations_dir=migrations_dir)
             # ALWAYS verify identity realm, even when run_migrations=False!

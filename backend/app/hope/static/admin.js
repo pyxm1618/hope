@@ -162,7 +162,13 @@
         + (ref.next_query_at ? `低频任务 ${ref.slow_job_status}，下次：${ref.next_query_at}。` : '')
         + (ref.last_error ? `\n${ref.last_error}` : '');
       card.append(info);
-      if (ref.channel === 'WECHAT_API') card.append(button('仅查询原单并对账', async () => {
+      if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.status === 'PENDING') {
+        card.append(button('核准恢复原未发送退款', async () => {
+          if (!confirm('确认复核解冻后恢复同一笔原退款？不会增加金额。')) return;
+          const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
+          message('原退款已重新排队：' + out.outcome);
+        }));
+      } else if (ref.channel === 'WECHAT_API') card.append(button('仅查询原单并对账', async () => {
         const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/reconcile`, 'POST', {});
         message('原退款单查询结果：' + out.outcome);
       }));
@@ -179,6 +185,7 @@
   function acceptAdminSession(data) {
     if (typeof data.csrf_token !== 'string' || !data.csrf_token) throw new Error('无法确认管理会话');
     csrf = data.csrf_token;
+    if($('admin-synthetic'))$('admin-synthetic').hidden=!data.mock;
     epoch += 1;
     $('admin-password').value = '';
     $('admin-login').hidden = true; $('admin-actions').hidden = false; $('admin-workspace').hidden = false;
@@ -230,10 +237,19 @@
     ledgerNext=null; ledgerOffset=0;
     csrf = ''; epoch += 1;
     $('admin-password').value = ''; $('admin-refund-no').value = '';
+    if($('admin-synthetic'))$('admin-synthetic').hidden=true;
     ['admin-refunds', 'admin-appeals', 'admin-ledger','admin-metrics','admin-work-items'].forEach(id => $(id)?.replaceChildren());
     $('admin-login').hidden = false; $('admin-actions').hidden = true; $('admin-workspace').hidden = true;
     announceSession(false);
   }
+  function openLedger(offset){
+    if (!csrf || parked) return;
+    ledgerOffset=offset;
+    refresh().catch(e=>message(e.message));
+  }
+  $('ledger-day').onchange=()=>openLedger(0);
+  $('previous-exceptions').onclick=()=>openLedger(Math.max(0,ledgerOffset-50));
+  $('next-exceptions').onclick=()=>{if(ledgerNext!==null)openLedger(ledgerNext);};
   $('admin-logout').onclick = async () => {
     const control = $('admin-logout');
     if (control.disabled) return;

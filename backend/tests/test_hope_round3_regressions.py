@@ -105,7 +105,15 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
 
 
             ap1 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o1["out_trade_no"], appellant_user_id=b["id"], reason_code="P1", reason_detail="部分退 500")
-            ap2 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o1["out_trade_no"], appellant_user_id=b["id"], reason_code="P2", reason_detail="另一个申诉")
+            duplicate = submit_after_sales_appeal(pg, clock, order_out_trade_no=o1["out_trade_no"], appellant_user_id=b["id"], reason_code="P2", reason_detail="另一个申诉")
+            assert duplicate["appeal_no"]==ap1["appeal_no"]
+            # Old installs may contain multiple open appeals. Keep I07 tested
+            # without requesting a duplicate through the newly guarded entry.
+            with pg.transaction("api") as c:
+                ap2 = c.execute("""INSERT INTO after_sales_appeals(appeal_no,order_id,appellant_user_id,
+                        reason_code,reason_detail,status,created_at,updated_at)
+                        VALUES('historical_second',%s,%s,'P2','历史申诉','SUBMITTED',%s,%s) RETURNING appeal_no""",
+                        (o1["order_id"],b["id"],clock.now_utc(),clock.now_utc())).fetchone()
 
             # I07: Rejecting ap2 while ap1 is still SUBMITTED MUST keep split PAUSED!
             review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="REJECT", resolution_note="无效")
@@ -230,6 +238,12 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
 
             # C04: Because the 1000-fen short/unknown refund retains its reservation, another appeal CANNOT over-refund 1000 fen!
             ap_over = submit_after_sales_appeal(pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=b["id"], reason_code="OVER", reason_detail="重复申请")
+            assert ap_over["appeal_no"]==ap_unk["appeal_no"]
+            with pg.transaction("api") as c:
+                ap_over=c.execute("""INSERT INTO after_sales_appeals(appeal_no,order_id,appellant_user_id,
+                        reason_code,reason_detail,status,created_at,updated_at)
+                        VALUES('historical_over',%s,%s,'OVER','历史重复申请','SUBMITTED',%s,%s) RETURNING appeal_no""",
+                        (o2["order_id"],b["id"],clock.now_utc(),clock.now_utc())).fetchone()
             with pytest.raises(HTTPException) as ei_over:
                 review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_over["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
             assert ei_over.value.status_code == 400

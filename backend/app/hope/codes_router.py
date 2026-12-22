@@ -1,5 +1,6 @@
 """HTTP adapter for inventory and two-party seller activation."""
 from datetime import datetime
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
@@ -43,9 +44,12 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
         return JSONResponse(jsonable_encoder(data),headers={"Cache-Control":"no-store"})
 
     @app.get("/api/hope/admin/codes")
-    def listing(batch_id: int | None = None, offset: int = Query(0,ge=0), limit: int = Query(50,ge=1,le=200),
-                admin=Depends(admin_dep)):
-        return result({"items":codes_ops.inventory(pg,clock,batch_id=batch_id,offset=offset,limit=limit)})
+    def listing(batch_id:int|None=Query(None,ge=1),offset:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=200),
+                state:Literal["AVAILABLE","PAUSED","BOUND","DISABLED","DELIVERED","CREATED"]|None=None,
+                code:str|None=Query(None,max_length=64),batch:str|None=Query(None,max_length=60),
+                vendor_id:int|None=Query(None,ge=1),admin=Depends(admin_dep)):
+        return result({"items":codes_ops.inventory(pg,clock,batch_id=batch_id,offset=offset,limit=limit,
+                                                  state=state,code=code,batch=batch,vendor_id=vendor_id)})
 
     @app.post("/api/hope/admin/codes")
     def batching(req: Batch, admin=Depends(admin_dep)):

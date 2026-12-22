@@ -197,6 +197,9 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
     if block == "expired":
         clock.advance(hours=24)
     if block == "refund":
+        with pytest.raises(HTTPException, match="售后"):
+            appeal("REFUND")
+        decide(ap, "REJECT")
         ref = decide(appeal("REFUND"), "APPROVE_REFUND")["refund"]
         assert ref["out_refund_no"]
     if block != "none":
@@ -943,3 +946,128 @@ def test_development_mock_accepts_matching_empty_identity_but_live_cannot(fixtur
         _require_frozen_channel(
             replace(cfg, base=replace(settings, mock_mode=False)), empty, gw
         )
+
+
+def test_unverified_paid_anomaly_cannot_schedule_provider_refund(fixture):
+    from app.hope.profit_sharing import (
+        review_appeal_and_decide,
+        submit_after_sales_appeal,
+    )
+
+    pg, gw, cfg, clock, b, create = fixture
+    o = create()
+    p = _wx_paid(o, cfg, b["openid"], clock.now_bj())
+    p["payer"] = {"openid": "different-fixture-buyer"}
+    confirm_payment_from_wx_payload(pg, cfg, clock, resource=p)
+
+    def appeal(evidence=None):
+        return submit_after_sales_appeal(
+            pg,
+            clock,
+            order_out_trade_no=o["out_trade_no"],
+            appellant_user_id=b["id"],
+            reason_code="OTHER",
+            reason_detail="核实",
+            evidence=evidence,
+        )
+
+    for evidence in (["a"] * 9, ["a" * 501]):
+        with pytest.raises(HTTPException) as too_large:
+            appeal(evidence)
+        assert too_large.value.status_code == 422
+    ap = appeal()
+    assert appeal(["补充资料"])["appeal_no"] == ap["appeal_no"]
+    with pytest.raises(HTTPException, match="实付"):
+        review_appeal_and_decide(
+            pg,
+            gw,
+            cfg,
+            clock,
+            appeal_no=ap["appeal_no"],
+            reviewer_id="admin",
+            decision="APPROVE_REFUND",
+        )
+    with pg.transaction() as c:
+        assert (
+            c.execute("SELECT COUNT(*) AS n FROM after_sales_appeals").fetchone()["n"]
+            == 1
+        )
+        assert not c.execute("SELECT id FROM refunds").fetchone()
+
+
+def test_gift_code_attempt_limit_is_committed_and_redisplay_stays_authorized(fixture):
+    from app.hope.experiences import (
+        seal_gifted_wish,
+        apply_for_gift_claim,
+        confirm_gift_claim,
+    )
+
+    pg, gw, cfg, clock, b, create = fixture
+    o = create()
+    result = confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(o, cfg, b["openid"], clock.now_bj())
+    )
+    with pg.transaction() as c:
+        recipient = resolve_or_create_user(
+            c, cfg, openid="gift-code-recipient", now=clock.now_utc()
+        )
+        seat = c.execute(
+            "SELECT id FROM seats WHERE experience_id=%s AND role='COMPANION'",
+            (result["experience_id"],),
+        ).fetchone()
+    gift = seal_gifted_wish(
+        pg,
+        cfg.build_cipher(),
+        clock,
+        buyer_user_id=b["id"],
+        seat_id=seat["id"],
+        author_display_name="我",
+        recipient_label="朋友",
+        buyer_private_memo="",
+        body="测试礼物",
+    )
+
+    def apply():
+        return apply_for_gift_claim(
+            pg, clock, card_token=gift["card_token"], applicant_user_id=recipient["id"]
+        )
+
+    def verify(receipt, code):
+        return confirm_gift_claim(
+            pg,
+            clock,
+            buyer_user_id=b["id"],
+            claim_request_id=receipt["claim_request_id"],
+            verify_code=code,
+        )
+
+    first = apply()
+    assert apply()["verify_code"] == first["verify_code"]
+    with pg.transaction() as c:
+        raw = c.execute(
+            "SELECT verify_code,verify_code_encrypted FROM gift_claim_requests"
+        ).fetchone()
+        assert raw["verify_code"].startswith("v1:")
+        assert (
+            first["verify_code"] != raw["verify_code"]
+            and first["verify_code"] != raw["verify_code_encrypted"]
+        )
+    for n in range(1, 6):
+        with pytest.raises(HTTPException) as denied:
+            verify(first, "wrong")
+        assert denied.value.status_code == (400 if n < 5 else 429)
+    with pg.transaction() as c:
+        r = c.execute(
+            "SELECT status,failed_attempts,verify_code,verify_code_encrypted FROM gift_claim_requests"
+        ).fetchone()
+        assert r == {
+            "status": "INVALIDATED",
+            "failed_attempts": 5,
+            "verify_code": "",
+            "verify_code_encrypted": "",
+        }
+    with pytest.raises(HTTPException):
+        verify(first, first["verify_code"])
+    second = apply()
+    assert second["claim_request_id"] != first["claim_request_id"]
+    assert verify(second, second["verify_code"])["recipient_user_id"] == recipient["id"]

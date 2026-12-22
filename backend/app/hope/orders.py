@@ -406,9 +406,9 @@ def create_order(
         # Existing settled/prepay recovery returns above. Every HTTP creation,
         # including commits after lock contention, requires current disclosure.
         if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
-            raise HTTPException(409, "保存及退出说明已更新，请重新确认")
+            raise HTTPException(409, "保存及退出说明已更新，请重新确认",headers={"X-Hope-Error":"CHECKOUT_TERMS_CHANGED"})
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
-            raise HTTPException(409, "报价日期已变更，请重新确认日期及售价")
+            raise HTTPException(409, "报价日期已变更，请重新确认日期及售价",headers={"X-Hope-Error":"CHECKOUT_QUOTE_CHANGED"})
         min_d, max_d, _, spans_midnight = checkout_unlock_date_window(at, pay_window_minutes=cfg.order_expire_minutes)
         if unlock_date < min_d or unlock_date > max_d:
             if spans_midnight:
@@ -834,6 +834,8 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[st
         "order_expires_at": row["order_expires_at"].isoformat() if row.get("order_expires_at") else None,
         "paid_at": row["paid_at"].isoformat() if row.get("paid_at") else None,
         "write_deadline_at": row["write_deadline_at"].isoformat() if row.get("write_deadline_at") else None,
+        "prepay_stage": ("PREPARING" if not pay_params and row["prepay_error"] in ("","PREPAY_RETRYING")
+                         else "CHECK_ORIGINAL" if not pay_params else "READY") if row["pay_status"]=="UNPAID" else None,
         "pay_params": pay_params if (row["pay_status"]=="UNPAID" and row["payment_appid"]==cfg.wx_appid
                                       and row["payment_mchid"]==cfg.wxpay_mchid) else None,
         "mock": cfg.mock_mode,

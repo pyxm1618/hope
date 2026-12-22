@@ -9,7 +9,7 @@ import sys
 from .live_preflight import emit_checks, inspect
 
 APP_ROOT = Path(__file__).resolve().parents[2]
-COMMANDS = {"check", "database", "migrate", "api", "worker"}
+COMMANDS = {"check", "database", "migrate", "api", "worker", "alerts"}
 
 
 def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False) -> None:
@@ -68,12 +68,12 @@ def run(command: str) -> int:
     if command == "check":
         return 0
     gate = {"database": "HOPE_LIVE_ALLOW_DB_CHECK", "migrate": "HOPE_LIVE_ALLOW_MIGRATE",
-            "api": "HOPE_LIVE_ALLOW_API", "worker": "HOPE_LIVE_ALLOW_WORKER"}[command]
+            "api": "HOPE_LIVE_ALLOW_API", "worker": "HOPE_LIVE_ALLOW_WORKER", "alerts":"HOPE_LIVE_ALLOW_ALERTS"}[command]
     if os.getenv(gate) != "1":
         print(f"{gate}: BLOCKED", flush=True)
         return 2
 
-    role = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else command
+    role = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else "worker" if command=="alerts" else command
     try:
         if command == "database" and role == "migrate":
             raise ValueError("database check expects a runtime role")
@@ -92,7 +92,7 @@ def run(command: str) -> int:
             return 0
         if command == "migrate":
             from .pg import PgDatabase
-            pg = PgDatabase(cfg)
+            pg = PgDatabase(cfg,role="migration")
             try:
                 check_database(cfg, migration=True, expected_role=expected_role, post_migration=True)
             finally:
@@ -110,6 +110,11 @@ def run(command: str) -> int:
             server = uvicorn.Server(config)
             server.run()
             return 0 if server.started else 2
+        if command=="alerts":
+            phase="ALERTS"
+            from .alerts_worker import main
+            main(cfg=cfg)
+            return 0
         phase = "WORKER"
         from .worker import main
         main(cfg=cfg, run_migrations=False)

@@ -228,7 +228,7 @@ def main() -> None:
     clock = Clock()
     if args.bill_day and not 1 <= (clock.today_bj() - args.bill_day).days <= 89:
         cli.error("选择已结束且在 89 天内的北京时间账日")
-    pg = PgDatabase(cfg, clock=clock, run_migrations=False)
+    pg = PgDatabase(cfg,clock=clock,run_migrations=False,role="worker")
     try:
         print(run_local_daily_check(pg, cfg, clock))
         if args.fetch_wechat:

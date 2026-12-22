@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import csv
 import io
+import re
+import unicodedata
 import zipfile
 from typing import Iterable
 
@@ -43,15 +46,29 @@ def render_qr_png(url: str, label: str) -> bytes:
     return buf.getvalue()
 
 
+def _sheet_cell(value: str) -> str:
+    # CSV quoting preserves commas and newlines; neutralize leading formula operators.
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t","\r","\n")) else value
+
+
 def build_qr_zip(items: Iterable[tuple[str, str, str]]) -> bytes:
-    """将一批 (label, code, url) 打包成 ZIP 字节流，附带 CSV 清单。"""
     buf = io.BytesIO()
-    csv_lines = ["label,code,url"]
+    manifest=io.StringIO(newline="")
+    rows=csv.writer(manifest)
+    rows.writerow(("label","code","url"))
+    used=set()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for label, code, url in items:
-            safe_label = label or code
-            png_bytes = render_qr_png(url=url, label=safe_label)
-            zf.writestr(f"{safe_label}.png", png_bytes)
-            csv_lines.append(f"{safe_label},{code},{url}")
-        zf.writestr("codes_manifest.csv", "\n".join(csv_lines).encode("utf-8-sig"))
+            label=label or code
+            name=re.sub(r"[^A-Za-z0-9_-]+","_",unicodedata.normalize("NFKC",label)).strip("_-")[:80]
+            name = name or re.sub(r"[^A-Za-z0-9_-]+","_",code)[:80] or "qr"
+            member=name+".png"
+            while member.casefold() in used:
+                member=name+"_"+str(len(used)+1)+".png"
+                if member.casefold() in used:
+                    name+="_"
+            used.add(member.casefold())
+            zf.writestr(member,render_qr_png(url=url,label=label))
+            rows.writerow(tuple(map(_sheet_cell,(label,code,url))))
+        zf.writestr("codes_manifest.csv",manifest.getvalue().encode("utf-8-sig"))
     return buf.getvalue()

@@ -85,8 +85,8 @@
     field('批次','batch');field('批次编号','batch_id','number');field('推广码','code');if(!vendor) field('摊主编号','vendor_id','number');
     field('来源','source','',[['','不限'],['DIRECT_SCAN','推广扫码'],['ORGANIC','自然'],['SHARE','分享'],['RENEWAL','续购']]);
     field('套餐人数','seats','number');
-    field('支付状态','payment','',[['','不限'],...['PAID','REFUNDED','UNPAID','CLOSED','ANOMALY_REVIEW'].map(k=>[k,k])]);
-    field('分账状态','payout','',[['','不限'],...['PROCESSING','VERIFY','SETTLED','CANCELLED','NONE'].map(k=>[k,k])]);
+    field('支付状态','payment','',[['','不限'],...Object.entries({PAID:'已支付',REFUNDED:'已退款',UNPAID:'待支付',CLOSED:'已关闭',ANOMALY_REVIEW:'付款待核实'})]);
+    field('分账状态','payout','',[['','不限'],...Object.entries({PROCESSING:'处理中',VERIFY:'待核实',SETTLED:'已到账',CANCELLED:'佣金已取消',NONE:'不计佣'})]);
     field('事件类型','event','',[['','不限'],['PAYMENT','支付'],['SPLIT','分账'],['REFUND','退款']]);
     field('仅待核日期（流水）','undated','checkbox').value='true';
     const search = field(vendor?'工单关联编号':'原单、摊主查询编号或外部编号','search');
@@ -113,6 +113,7 @@
     const detail=node('div'); detail.setAttribute('role','status'); details.append(detail);
     function renderChecks(items) {
       detail.replaceChildren();
+      if(items.length)detail.scrollIntoView?.({block:'nearest'});
       if(!items.length){detail.textContent='尚无原单核对记录。';return;}
       const reasons={ORDER_NUMBER:'订单号不符',MERCHANT_APP:'商户或应用不符',TRANSACTION:'交易编号不符',
         TOTAL:'订单金额不符',PAYER:'付款身份不符',CURRENCY:'币种不符或缺失',SUCCESS_TIME:'成功时间不符或缺失',

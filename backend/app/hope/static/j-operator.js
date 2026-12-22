@@ -54,6 +54,7 @@
   }
   function openReport(target,filters) {
     drill={key:target,filters};
+    if(target==='codes')document.dispatchEvent(new CustomEvent('hope:code-scope',{detail:filters}));
     const hash='#ops-'+target;
     if(location.hash===hash)navigate();
     else location.hash=hash;
@@ -111,8 +112,11 @@
     const c=metrics?.funnel?.promo_codes;
     if(!c) return;
     const values=[['累计生成',c.generated,'已生成，不等于发出'],['已发出',c.delivered,'登记实际交付'],
-      ['已绑定',c.ever_bound,'历史已绑定'],['可推广',c.available,'永久作废 '+count(c.disabled)]];
-    stats('codes',values.map(([label,v,desc])=>[label,v==null?'—':v+' 张',desc,'codes']));
+      ['已绑定',c.ever_bound,'历史已绑定'],['可推广',c.available,'永久作废 '+count(c.disabled)],['已暂停',c.paused,'需要运营复核']];
+    stats('codes',values.map(([label,v,desc],i)=>[label,v==null?'—':v+' 张',desc,'codes']));
+    $('ops-codes-figures').querySelectorAll('a').forEach((anchor,i)=>anchor.onclick=e=>{
+      e.preventDefault();openReport('codes',{state:[null,'DELIVERED','BOUND','AVAILABLE','PAUSED'][i]});
+    });
     $('ops-code-meter').replaceChildren(...values.map(([label,n],i)=>meter(label,n,c.generated,'',i===3?'safe':'')),
       node('p','创建和重复印刷不增加实际交付数。','op-hint'));
   }
@@ -123,6 +127,8 @@
       ['成功退款',money(s.refund_fen),'仅成功退款','ledger'],
       ['应分佣金',money(s.expected_fen),'按服务端核验规则汇总','payments'],
       ['参考余额',money(s.reference_balance_fen),'订单额扣退款和应分','ledger'],
+      ['非推广确认支付',count(s.non_promo_count)+' 笔','自然、分享等非推广来源','payments'],
+      ['付款待核',count(s.anomaly_count)+' 笔','未作正常履约或到账确认','payments'],
     ]);
     const split=node('div',undefined,'op-split'),track=node('div',undefined,'track'), fill=node('b');
     split.append(node('strong',money(s.settled_fen)),document.createTextNode('已到账'),node('span',money(s.verify_fen)+' 待核实'));
@@ -133,6 +139,11 @@
     checks.append(node('span','未核实事项'),link('cases','查看待处理'));
     $('ops-commission').replaceChildren(split,track,line('处理中',money(s.processing_fen)),checks,
       node('p','到账以指定收款人接收成功为准。参考余额未扣其他成本。','op-hint'));
+    const scope=Object.fromEntries(Object.entries(data.filters||{}).filter(([k,v])=>v&&
+      ['start','end','from_time','to_time','vendor_id','batch','batch_id','code'].includes(k)));
+    $('ops-summary-figures').querySelectorAll('a').forEach(a=>a.onclick=e=>{
+      e.preventDefault();openReport(a.hash.slice(5),scope);
+    });
     when('summary',data);
   }
   function renderShops(data) {
@@ -148,12 +159,22 @@
       ['已到账',total('settled_fen')==null?'—':money(total('settled_fen')),'待核实 '+money(s.verify_fen),'ledger'],
     ]);
     const detail=$('ops-shop-detail');
-    detail.replaceChildren(...data.items.slice(0,2).map(r=>card(r.vendor_name+' · '+r.vendor_id,[
+    const select=node('select');select.setAttribute('aria-label','选择摊位详情');
+    for(const r of data.items){const opt=node('option',r.vendor_name+' · '+r.vendor_id);opt.value=r.vendor_id;select.append(opt);}
+    const current=node('div');
+    detail.replaceChildren(select,current);
+    const selected=()=>{
+      const r=data.items.find(item=>String(item.vendor_id)===String(select.value));
+      if(!r)return current.replaceChildren();
+      current.replaceChildren(card(r.vendor_name+' · '+r.vendor_id,[
+      line('位置',(r.locations||[]).join('、')||'—'),line('批次',(r.batches||[]).join('、')||'—'),
       line('成交笔数',r.paid_count+' 笔'),
       line('成交额',money(r.gross_fen)),
       line('已到账',money(r.settled_fen)),
       line('待核实',money(r.verify_fen)),
-    ],link('payments','按摊位查单',{vendor_id:r.vendor_id}))));
+    ],link('payments','按摊位查单',{vendor_id:r.vendor_id}),link('codes','历次用码',{vendor_id:r.vendor_id})));
+    };
+    select.onchange=selected;selected();
     detail.hidden=!detail.childElementCount;
     when('shops',data);
     if(!$('ops-summary-shops').childElementCount && !('vendor_id' in (data.filters||{}) && data.filters.vendor_id!=null)) {
@@ -272,7 +293,11 @@
     }
     if(loaded.has(key) || !['summary','usage'].includes(key))return;
     loaded.add(key);
-    const range=key==='summary'?new URLSearchParams([...new FormData($('ops-summary-query'))].filter(([,value])=>value)):'';
+    const range=key==='summary'?new URLSearchParams([...new FormData($('ops-summary-query'))].filter(([,value])=>value)):new URLSearchParams();
+    const begin=range.get('begin_clock'),end=range.get('finish_clock');
+    if(range.has('start')&&begin)range.set('from_time',range.get('start')+'T'+begin+':00+08:00');
+    if(range.has('end')&&end)range.set('to_time',range.get('end')+'T'+end+':00+08:00');
+    range.delete('begin_clock');range.delete('finish_clock');
     const reply=key==='summary'?scopedReport('orders',range):scopedReport('usage');
     const selection=key==='summary'?++summaryGeneration:0;
     const active=()=>version===session && (key!=='summary'||selection===summaryGeneration) && window.HopeAdmin.isSignedIn();
@@ -341,11 +366,18 @@
     }
     navigate();
   });
+  document.querySelectorAll('[data-summary-range]').forEach(button=>button.onclick=()=>{
+    const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const dayAgo=n=>new Date(Date.parse(today+'T00:00:00Z')-Number(n)*86400000).toISOString().slice(0,10);
+    const form=$('ops-summary-query'),days=Number(button.dataset.summaryRange);
+    form.elements.start.value=dayAgo(days);form.elements.end.value=days===1?dayAgo(1):today;
+    form.elements.begin_clock.value=form.elements.finish_clock.value='';form.requestSubmit();
+  });
   $('ops-summary-query').onsubmit=e=>{
     e.preventDefault();
     // Keep unrelated in-flight reports and their controls; only release
     // the summary snapshot from the UI cache and fetch the requested dates.
-    for(const key of scalars.keys())if(key!=='orders')scalars.delete(key);
+    scalars.delete('orders');
     loaded.delete('summary');$('ops-summary-shops').replaceChildren();
     load('summary',true);
   };

@@ -12,7 +12,7 @@
 
   <header class="op-site">
     <a href="/h5/admin" class="brand">HOPE</a>
-    <h1>运营工作台</h1>
+    <h1>运营工作台</h1><p id="admin-synthetic" role="status" hidden>模拟数据，不是真实资金或用户记录。</p>
     <div id="admin-actions" hidden>
       <button id="admin-refresh" type="button">刷新</button>
       <button id="admin-logout" type="button">退出并清空页面</button>
@@ -46,6 +46,12 @@
           <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与范围 <span class="op-filter-description">全站</span></summary><form id="ops-summary-query" class="op-filters op-range">
             <label>开始日 <input type="date" name="start"></label>
             <label>结束日（含） <input type="date" name="end"></label>
+            <label>开始时刻（北京时间） <input type="time" name="begin_clock"></label>
+            <label>结束时刻（北京时间） <input type="time" name="finish_clock"></label>
+            <label>摊主编号 <input type="number" min="1" name="vendor_id"></label>
+            <label>批次 <input name="batch" maxlength="60"></label>
+            <button type="button" data-summary-range="0">今天</button><button type="button" data-summary-range="1">昨天</button>
+            <button type="button" data-summary-range="6">近 7 天</button>
             <button type="submit">查询</button>
           </form></details><time id="ops-summary-time">北京时间</time></div>
           <div class="op-stats" id="ops-summary-figures"></div><div class="duo"><section class="op-card"><h3>推广码去向<a href="#ops-codes">管理推广码 ›</a></h3><div id="ops-code-meter"></div></section><section class="op-card"><h3>佣金进度<a href="#ops-ledger">查看流水 ›</a></h3><div id="ops-commission"></div></section></div><section class="op-card"><h3>摊位表现<a href="#ops-shops">查看全部 ›</a></h3><div id="ops-summary-shops"></div><p class="op-hint">摊位数据按有效推广访问统计。参考余额不包含手续费及其他运营成本。</p></section>

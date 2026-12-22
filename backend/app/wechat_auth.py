@@ -84,7 +84,7 @@ async def code2session(
         "grant_type": "authorization_code",
     }
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, trust_env=False, follow_redirects=False) as client:
             resp = await client.get(url, params=params)
             resp.raise_for_status()
             data = resp.json()

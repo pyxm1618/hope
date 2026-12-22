@@ -59,17 +59,26 @@ def make_batch(pg, clock, *, request_id, name, location, prefix, count, actor):
         return {"batch_id":batch_id,"items":rows}
 
 
-def inventory(pg, clock, *, batch_id, offset, limit):
+def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vendor_id=None, batch=None):
     with pg.transaction("api") as conn:
-        return conn.execute("""SELECT p.code,p.label,p.batch_name,p.inventory_batch_id AS batch_id,
+        return conn.execute("""WITH inventory AS (SELECT p.code,p.label,p.batch_name,p.inventory_batch_id AS batch_id,
             p.delivered_at,p.delivery_name,p.delivery_note,p.inventory_version AS version,
-            p.bound_at,p.paused_at,p.status,
+            p.bound_at,p.paused_at,p.status,p.distributor_id,
+            CASE WHEN p.status='DISABLED' THEN 'DISABLED' WHEN p.paused_at IS NOT NULL THEN 'PAUSED'
+                 WHEN p.status='BOUND' THEN 'BOUND' WHEN p.delivered_at IS NOT NULL THEN 'DELIVERED' ELSE 'CREATED' END AS stage,
+            p.id,
             (p.status='BOUND' AND p.paused_at IS NULL AND d.receiver_added AND d.identity_verified AND d.status='ACTIVE'
-                AND (p.expires_at IS NULL OR p.expires_at>%s)
+                AND (p.expires_at IS NULL OR p.expires_at>%(now)s)
                 AND (p.inventory_batch_id IS NULL OR p.delivered_at IS NOT NULL)) IS TRUE AS available
             FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
-            WHERE (%s::bigint IS NULL OR p.inventory_batch_id=%s) ORDER BY p.id DESC LIMIT %s OFFSET %s""",
-            (clock.now_utc(),batch_id,batch_id,limit,offset)).fetchall()
+            WHERE (%(batch_id)s::bigint IS NULL OR p.inventory_batch_id=%(batch_id)s)
+              AND (%(batch)s::text IS NULL OR p.batch_name=%(batch)s)
+              AND (%(code)s::text IS NULL OR p.code=%(code)s)
+              AND (%(vendor)s::bigint IS NULL OR p.distributor_id=%(vendor)s))
+            SELECT * FROM inventory WHERE (%(state)s::text IS NULL OR stage=%(state)s
+              OR (%(state)s='AVAILABLE' AND available))
+             ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s""",
+            {"batch_id":batch_id,"batch":batch,"code":code,"vendor":vendor_id,"state":state,"now":clock.now_utc(),"limit":limit,"offset":offset}).fetchall()
 
 
 def change_code(pg, clock, *, code, version, action, actor, reason="", name="", note="", delivered_at=None):
@@ -219,6 +228,8 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
         if (not a or a["state"]!="REGISTERING" or a["registration_attempt"]!=attempt
                 or a["retired_at"] or c["status"]!="UNBOUND" or c["paused_at"]
                 or c["inventory_version"]!=version or (c["expires_at"] and c["expires_at"]<=now)):
+            _audit(conn,now,actor,"CODE_RECEIVER_RESULT_AFTER_CHANGE",code,
+                   application=candidate["id"], verified_registration=success)
             return {"code":code,"state":"REVIEW"}
         if not success:
             conn.execute("UPDATE code_activation_applications SET state='UNKNOWN' WHERE id=%s",(candidate["id"],))
@@ -226,7 +237,7 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
             return {"code":code,"state":"UNKNOWN"}
         d = conn.execute("""INSERT INTO distributors(user_id,openid,display_name,identity_verified,
             receiver_added,receiver_verified_at,created_at,updated_at) VALUES (%s,%s,%s,TRUE,TRUE,%s,%s,%s)
-            ON CONFLICT(openid) DO UPDATE SET identity_verified=TRUE,receiver_added=TRUE,
+            ON CONFLICT(openid) DO UPDATE SET identity_verified=TRUE,receiver_added=TRUE,display_name=EXCLUDED.display_name,
             receiver_verified_at=EXCLUDED.receiver_verified_at,updated_at=EXCLUDED.updated_at
              WHERE distributors.status='ACTIVE' RETURNING id,status""",
             (candidate["user_id"],candidate["openid"],c["delivery_name"],now,now,now)).fetchone()

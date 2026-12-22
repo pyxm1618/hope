@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from .clock import BJ_TZ, Clock, is_within_write_window
 from .config import KIMI_CN_BASE, MAX_GUIDE_ATTEMPTS, HopeSettings
 from .crypto import FieldCipher
-from .experiences import _draft_aad, answered_pairs, guide_turn_role, invalidate_active_shares_in_tx
+from .experiences import _acquire_user_privacy_barrier, _draft_aad, answered_pairs, guide_turn_role, invalidate_active_shares_in_tx
 from .pg import PgDatabase
 
 SYSTEM_PROMPT_GUIDE = """你陪一个人写下一句他愿意封存的愿望。只给可推翻的试写，永远不能替人确认。
@@ -459,6 +459,7 @@ class AIGuideService:
     ) -> str | None:
         """Lock order is seat -> draft -> seat budget -> day budget; no network inside the transaction."""
         with self.pg.transaction("api") as conn:
+            _acquire_user_privacy_barrier(conn,user_id)
             seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
             draft = conn.execute("SELECT * FROM wish_drafts WHERE id = %s FOR UPDATE", (draft_id,)).fetchone()
             if seat is None or seat["holder_user_id"] != user_id or seat["status"] != "CLAIMED" or seat["mode"] != "SELF_WRITE":
@@ -655,6 +656,7 @@ class AIGuideService:
         now = self.clock.now_utc()
 
         with self.pg.transaction("api") as conn:
+            _acquire_user_privacy_barrier(conn,user_id)
             seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (seat_id,)).fetchone()
             if seat is None or seat["holder_user_id"] != user_id or seat["mode"] != "SELF_WRITE" or seat["status"] != "CLAIMED":
                 raise HTTPException(403, "无权使用该席位的 AI 引导")
@@ -961,6 +963,7 @@ class AIGuideService:
         now2 = self.clock.now_utc()
 
         with self.pg.transaction("api") as conn:
+            _acquire_user_privacy_barrier(conn,user_id)
             conn.execute("SELECT id FROM seats WHERE id = %s FOR UPDATE", (seat_id,))
             self._require_fencing_token(conn, seat_id, token)
             exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (exp_id,)).fetchone()
@@ -1147,6 +1150,7 @@ class AIGuideService:
         tone_req_key = f"tone:{request_id}"
 
         with self.pg.transaction("api") as conn:
+            _acquire_user_privacy_barrier(conn,user_id)
             seat = conn.execute("SELECT * FROM seats WHERE id = %s", (seat_id,)).fetchone()
             if seat is None or seat["holder_user_id"] != user_id:
                 raise HTTPException(403, "无权操作该席位")

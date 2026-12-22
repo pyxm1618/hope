@@ -32,7 +32,8 @@
     ++revision;done=true;clearTimeout(timer);short='';stall='';csrf='';token='';clearStorage();clearPrivate();
     $('apply').hidden=true;$('retry').hidden=true;$('status').textContent=msg;
     if(changed)$('signin').hidden=true;
-    $('activation-back').textContent='前往摊主工作台';
+    $('activation-back').replaceChildren('前往摊主工作台');
+    const mark=document.createElement('i');mark.dataset.icon='right';mark.setAttribute('aria-hidden','true');$('activation-back').append(mark);
   }
   async function session(id){
     const r=await fetch('/api/hope/session',{cache:'no-store',credentials:'same-origin'});

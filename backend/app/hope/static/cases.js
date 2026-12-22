@@ -8,7 +8,7 @@
     const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/j-operator.css';document.head.append(style);
     document.body.classList.add('op-detail');
   } else if(j) {
-    const styles=['j/velvet-j.css','j/suite.css','j-mine.css'];
+    const styles=['j/suite.css','j-mine.css'];
     if(role==='buyer'&&ref){
       document.body.setAttribute('data-j-customer','');styles.push('j/motion.css');
     }
@@ -261,7 +261,9 @@
       if(restoring){ready=true;$('case-gate').hidden=true;main.hidden=false;main.inert=false;}
     } catch (e) {
       if(e.name==='StalePage'||locked||id!==epoch)return;
-      if(restoring)mask(e.message,true);else $('notice').textContent=e.message;
+      if(restoring)mask(staff?'暂时无法核对运营会话。请重试；如已退出请从运营后台重新登录。':
+        vendor?'暂时无法核对摊主会话。请重试，或返回摊主工作台。':'暂时无法核对工单。请重试，或从自己的订单重新进入。',true);
+      else $('notice').textContent=e.status===403?'当前身份不能查看这份工单。':'暂时无法加载工单，请重试。';
     }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
