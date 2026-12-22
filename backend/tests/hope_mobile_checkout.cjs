@@ -70,6 +70,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    release();await finished(p);
    await p.locator('#pay-result').getByText(/已停止支付/).waitFor();
    assert.equal(created,0,'never charge without unchanged consent');
+   await p.getByRole('button',{name:'返回结账核对',exact:true}).tap();
    // Real mock charge commits, then the mobile client loses the acknowledgement.
    await p.route('**/api/hope/mock/pay-success/*',async r=>{const paid=await r.fetch();assert(paid.ok());await r.abort('failed');},{times:1});
    await pay(p);await finished(p);assert.equal(created,1);
@@ -89,6 +90,18 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await review.route('**/api/hope/orders/LOCAL-REVIEW-1',r=>r.fulfill({json:held}));
    const priorCreated=created;await pay(review);await review.locator('#pay-result').getByText(/付款记录待核实/).waitFor();
    assert.equal(created,priorCreated);assert.equal(await action(review,'另买一份（新订单）').count(),0);
+   // A risk-held, previously prepared original exposes only its read path.
+   const heldBuyer=await enter('test-ready-risk-hold',true);
+   const risk={...held,out_trade_no:'LOCAL-HOLD-2',pay_status:'UNPAID',prepay_stage:'REVIEW_ONLY',
+     cashier_eligible:false,cashier_ttl_ms:0,prepay_retry_available:false,pay_params:null};
+   await heldBuyer.route('**/api/hope/orders/mine',r=>r.fulfill({json:{items:[risk]}}));
+   await heldBuyer.route('**/api/hope/orders/LOCAL-HOLD-2',r=>r.fulfill({json:risk}));
+   const beforeRisk=created;
+   await pay(heldBuyer);await heldBuyer.locator('#pay-result').getByText(/原订单暂停继续支付/).waitFor();
+   assert.equal(created,beforeRisk);assert.equal(await heldBuyer.evaluate(()=>window.bridgeCalls),0);
+   assert.equal(await action(heldBuyer,'继续这笔原单支付').count(),0);
+   assert.equal(await action(heldBuyer,'重新准备这笔原单').count(),0);
+   assert.equal(await action(heldBuyer,'只查询原单').count(),1);
    // Terminal states with leftover synthetic pay params must never call the bridge, even in the presence of one.
    for(const state of ['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW','EXPIRED_UNPAID','INCOMPLETE_UNPAID']){
      const probe=await enter('test-terminal-'+state,true,-365*day);

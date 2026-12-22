@@ -17,7 +17,7 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
-    <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" type="button">刷新当前页</button></aside>
+    <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
     <aside id="session-stop" class="card" hidden><h2>请重新确认微信身份</h2><p id="session-message"></p><a id="session-reenter" href="/h5">用原微信重新进入</a></aside>
     <main id="page-views">
 
@@ -98,6 +98,7 @@
           </div>
         </div>
         <footer class="actions">
+          <p id="j-order-notice" class="explain" role="status" aria-live="polite" hidden></p>
           <label class="consent"><input type="checkbox" id="agree-terms">我已确认金额、开封日及以上规则</label>
           <label class="consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>
           <button class="primary" id="btn-pay" disabled>微信支付 ¥<span data-price>—</span><i data-icon="arrow"></i></button>
@@ -316,7 +317,8 @@
       </div>
     </section>
         </main>
-        <details id="j-navigation" class="j-navigation" hidden>
+        <div id="mobile-route-focus" role="heading" aria-level="1" tabindex="-1"></div>
+    <details id="j-navigation" class="j-navigation" hidden>
           <summary>更多入口</summary>
     <header class="topbar">
       <button id="mobile-back" class="back-btn" type="button" hidden aria-label="返回上一页">‹ 返回</button><span class="velvet-mark" aria-hidden="true">✿ <span>HOPE</span></span>
@@ -336,6 +338,7 @@
         <dialog id="share-card-modal" aria-labelledby="share-card-title" hidden>
           <h3 id="share-card-title">专属卡片</h3>
           <p id="share-card-meta"></p>
+          <p id="share-card-wechat-tip" hidden>在微信内可点右上角「发送给朋友」私发；也可复制链接。请勿发到朋友圈。</p>
           <div class="velvet-invite-fresh" id="velvet-invite-fresh" hidden><span aria-hidden="true">✿</span> 邀请卡已生成，尚未发送</div>
           <img id="share-card-qr" class="qr-img" width="220" height="220" alt="分享卡片二维码" />
           <p id="share-card-url" class="mono small"></p>
@@ -351,6 +354,7 @@
     <script defer src="/h5/static/velvet-motion.js"></script>
     <script defer src="/h5/static/j/icons.js"></script>
     <script defer src="/h5/static/j/load.js"></script>
+    <script defer src="/h5/static/j/native-share.js"></script>
     <script defer src="/h5/static/app.js"></script>
 </body>
 </html>

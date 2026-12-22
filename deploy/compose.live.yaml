@@ -33,7 +33,12 @@ services:
       - path: "${HOPE_RUNTIME_API_ENV_FILE:?choose private API env file}"
         format: raw
     command: [python, -m, app.hope.release, api]
-    restart: "no"
+    restart: on-failure:3
+    healthcheck:
+      test: [CMD, python, -c, "import os, urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:'+os.environ.get('PORT','8000')+'/healthz',timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
   worker:
     <<: *runtime
     profiles: [workers]
@@ -41,7 +46,17 @@ services:
       - path: "${HOPE_RUNTIME_WORKER_ENV_FILE:?choose private worker env file}"
         format: raw
     command: [python, -m, app.hope.release, worker]
-    restart: "no"
+    restart: on-failure:3
+    stop_grace_period: 35s
+  alerts:
+    <<: *runtime
+    profiles: [alerts]
+    env_file:
+      - path: "${HOPE_RUNTIME_WORKER_ENV_FILE:?choose private worker env file}"
+        format: raw
+    command: [python, -m, app.hope.release, alerts]
+    restart: on-failure:3
+    stop_grace_period: 35s
   migrate:
     <<: *runtime
     profiles: [migration]

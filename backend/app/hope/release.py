@@ -9,11 +9,12 @@ import sys
 from .live_preflight import emit_checks, inspect
 
 APP_ROOT = Path(__file__).resolve().parents[2]
-COMMANDS = {"check", "database", "migrate", "api", "worker"}
+COMMANDS = {"check", "database", "migrate", "api", "worker", "alerts"}
 
 
-def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False) -> None:
-    """Inspect only the target schema's version/realm. A new schema must really be empty."""
+def check_database(cfg, *, migration: bool, expected_role: str, post_migration: bool = False,
+                   runtime_profile: str | None = None) -> None:
+    """Inspect release scope and actual runtime table privileges without modifying the target."""
     import psycopg
     from .pg import MIGRATIONS_DIR
 
@@ -22,11 +23,11 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
         raise RuntimeError("migration bundle required")
     with psycopg.connect(cfg.database_url, connect_timeout=5) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        search_path, username, can_create, powerful = conn.execute("""
-            SELECT current_schema(), current_user, has_schema_privilege(current_user, 'public', 'CREATE'),
+        search_path, username, login_role, can_create, powerful = conn.execute("""
+            SELECT current_schema(), current_user, session_user, has_schema_privilege(current_user, 'public', 'CREATE'),
                    (SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_catalog.pg_roles WHERE rolname=current_user)
         """).fetchone()
-        if search_path != "public" or username != expected_role or powerful is not False or can_create != migration:
+        if search_path != "public" or username != expected_role or login_role != expected_role or powerful is not False or can_create != migration:
             raise RuntimeError("database role or default schema not valid for this release operation")
         conn.execute("SET LOCAL search_path = public")
         row = conn.execute("""SELECT current_setting('server_version_num')::int, pg_is_in_recovery(),
@@ -53,6 +54,52 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
             raise RuntimeError("unknown or discontinuous migration history")
         if (not migration or post_migration) and existing != packaged:
             raise RuntimeError("run matching migrator before bringing up the application")
+        if not migration:
+            login_profile = "worker" if expected_role.endswith("_worker") else "api"
+            if runtime_profile is not None and (runtime_profile != "alerts" or login_profile != "worker"):
+                raise RuntimeError("invalid runtime privilege profile")
+            verify_runtime_table_privileges(conn, role=runtime_profile or login_profile)
+
+
+def verify_runtime_table_privileges(conn, *, role: str) -> None:
+    if role == "alerts":
+        from .alerts_permissions import ALERT_SCAN_COLUMNS, ALERT_SEQUENCE
+
+        for table, permissions in ALERT_SCAN_COLUMNS.items():
+            for permission, columns in permissions.items():
+                if not conn.execute("""SELECT bool_and(has_column_privilege(current_user,to_regclass(%s),col,%s))
+                        FROM unnest(%s::text[]) AS fields(col)""",
+                        ("public."+table,permission,list(columns))).fetchone()[0]:
+                    raise RuntimeError("runtime alert scan column privilege missing")
+        if not conn.execute("SELECT has_sequence_privilege(current_user,to_regclass(%s),'USAGE')",
+                            ("public."+ALERT_SEQUENCE,)).fetchone()[0]:
+            raise RuntimeError("runtime alert scan sequence privilege missing")
+        return
+
+    from .worker_cleanup import CLEANUP_TARGETS
+
+    expected = {
+        "api": {
+            "gift_claim_confirmation_windows": ("SELECT","INSERT","UPDATE"),
+            "hope_h5_sessions": ("SELECT","INSERT","UPDATE","DELETE"),
+            "hope_high_cost_windows": ("SELECT","INSERT","UPDATE"),
+        },
+        "worker": {table: ("SELECT","DELETE") for table, _, _ in CLEANUP_TARGETS},
+    }[role]
+    for table, privileges in expected.items():
+        for privilege in privileges:
+            has=conn.execute("SELECT has_table_privilege(current_user,to_regclass(%s),%s)",
+                             ("public."+table,privilege)).fetchone()[0]
+            if has is not True:
+                raise RuntimeError("runtime table privilege missing")
+    if role=="worker":
+        # PostgreSQL requires UPDATE on at least one column for SELECT FOR
+        # UPDATE. Require the documented, narrowly scoped expiry-column grant.
+        for table, _, column in CLEANUP_TARGETS:
+            has=conn.execute("SELECT has_column_privilege(current_user,to_regclass(%s),%s,'UPDATE')",
+                ("public."+table,column)).fetchone()[0]
+            if has is not True:
+                raise RuntimeError("runtime cleanup column privilege missing")
 
 
 def planned_role(role: str) -> str:
@@ -68,12 +115,13 @@ def run(command: str) -> int:
     if command == "check":
         return 0
     gate = {"database": "HOPE_LIVE_ALLOW_DB_CHECK", "migrate": "HOPE_LIVE_ALLOW_MIGRATE",
-            "api": "HOPE_LIVE_ALLOW_API", "worker": "HOPE_LIVE_ALLOW_WORKER"}[command]
+            "api": "HOPE_LIVE_ALLOW_API", "worker": "HOPE_LIVE_ALLOW_WORKER", "alerts":"HOPE_LIVE_ALLOW_ALERTS"}[command]
     if os.getenv(gate) != "1":
         print(f"{gate}: BLOCKED", flush=True)
         return 2
 
-    role = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else command
+    profile = os.getenv("HOPE_LIVE_DB_CHECK_ROLE", "api") if command == "database" else command
+    role = "worker" if profile == "alerts" else profile
     try:
         if command == "database" and role == "migrate":
             raise ValueError("database check expects a runtime role")
@@ -86,13 +134,14 @@ def run(command: str) -> int:
     try:
         from .config import load_hope_settings
         cfg = load_hope_settings()
-        check_database(cfg, migration=command == "migrate", expected_role=expected_role)
+        check_database(cfg, migration=command == "migrate", expected_role=expected_role,
+                       runtime_profile="alerts" if profile == "alerts" else None)
         if command == "database":
             print("DATABASE: OK", flush=True)
             return 0
         if command == "migrate":
             from .pg import PgDatabase
-            pg = PgDatabase(cfg)
+            pg = PgDatabase(cfg,role="migration")
             try:
                 check_database(cfg, migration=True, expected_role=expected_role, post_migration=True)
             finally:
@@ -110,6 +159,11 @@ def run(command: str) -> int:
             server = uvicorn.Server(config)
             server.run()
             return 0 if server.started else 2
+        if command=="alerts":
+            phase="ALERTS"
+            from .alerts_worker import main
+            main(cfg=cfg)
+            return 0
         phase = "WORKER"
         from .worker import main
         main(cfg=cfg, run_migrations=False)

@@ -108,14 +108,14 @@ window.HopeJJourney = (() => {
       lines('j-idea','我的想法','一句话，几个词，都可以',p.input,3)+
       button('inspire','还没想好，给我一点灵感','help','star')+seam()+
       '<p class="privacy">'+icon('key')+'选择 AI 帮忙时，Kimi 会收到相关问答。别写真实姓名、住址或联系方式；自己写不会发送给模型。</p>'+
-      status(p)+deadline(p))+
+      status(p)+phrases(p)+deadline(p))+
       actions(primary('ask','陪我想一想'),primary('hand','自己写'),secondary('finish','先试写一句'),secondary('keep','就用这句话')),h);
     if(p.busy)busy(screen);
     if(h.ask||p.busy)screen?.querySelector('.actions [data-j-act="hand"]')?.setAttribute('hidden','');
     return screen;
   };
   const questioning = (p,h) => {
-    const free=!p.options.length||!!p.input.trim();
+    const free=!p.options.length || (p.selectedAnswer==null && !!p.input.trim());
     const screen=section('studio','04','questioning',
       bar('写下心愿',button('hand','自己写'))+
       paper('question',ornament('想清楚一点')+
@@ -123,7 +123,7 @@ window.HopeJJourney = (() => {
       (isMusical(p.previous)||isMusical(p.question)?icon('music'):'')+
       '<h3 class="j-private-text">'+clauses(p.question)+'</h3>'+
       '<fieldset class="answers"><legend class="sr">选择或写下你的回答</legend>'+
-      p.options.map((option,i)=>'<label><input type="radio" name="j-answer" value="'+i+'"><span>'+e(option)+'</span></label>').join('')+
+      p.options.map((option,i)=>'<label><input type="radio" name="j-answer" value="'+i+'"'+(p.selectedAnswer===String(i)?' checked':'')+'><span>'+e(option)+'</span></label>').join('')+
       (p.options.length?button('other','写下其他答案','','pen'):'')+
       '<div class="j-other-answer"'+(free?'':' hidden')+'>'+lines('j-followup','我的回答','用自己的话说就好',p.input,2)+'</div></fieldset>'+
       status(p)+deadline(p)+phrases(p))+

@@ -66,7 +66,16 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
         await form.waitFor({state:'hidden'});
         assert.match(await fold.locator('summary').first().innerText(),/2026\.12\.24 — 12\.25/);
         if(id==='ledger')await page.locator('#ops-ledger-figures').getByText('¥49.00',{exact:true}).waitFor();
-        if(id==='shops')await page.locator('#ops-shop-detail').getByText('模拟糖葫芦摊',{exact:false}).waitFor();
+        if(id==='shops'){
+          const section=page.locator('#ops-shop-detail'), picker=section.getByLabel('选择摊位详情');
+          await section.getByRole('heading',{name:/模拟糖葫芦摊/}).waitFor();
+          const options=await picker.locator('option').evaluateAll(values=>values.map(o=>({value:o.value,label:o.textContent})));
+          const alternative=options.find(x=>!x.label.includes('模拟糖葫芦摊'));
+          assert(alternative);
+          await picker.selectOption(alternative.value);
+          await section.getByRole('heading',{name:new RegExp(alternative.label.split(' · ')[0])}).waitFor();
+          await section.getByRole('link',{name:/历次用码/}).waitFor();
+        }
         if(id==='payments')await page.locator('#ops-payment-detail').getByText('原单归属',{exact:true}).waitFor();
       }
       if(id==='codes'){
@@ -80,6 +89,34 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
         await page.locator('#codes-bind-actions').getByRole('button',{name:'输入核对码',exact:true}).waitFor();
         assert.match(await page.locator('#codes-print-actions').getByRole('link',{name:'下载本批公开码'}).getAttribute('href'),/^\/api\/hope\/admin\/codes\/batch\/\d+\/print$/);
         await page.locator('#codes-report-export').getByRole('button',{name:'下载本筛选的 CSV',exact:true}).waitFor();
+        const figures=page.locator('#ops-codes-figures'), inventory=page.locator('#codes-list');
+        const configs=[
+          ['已发出','EVER_DELIVERED','曾实际交付',3],
+          ['已绑定','EVER_BOUND','曾核实绑定',2],
+          ['可推广','AVAILABLE','当前可推广',2],
+          ['已暂停','PAUSED','当前已暂停',0],
+          ['已作废','DISABLED','永久作废',0],
+          ['累计生成',null,'全部推广码',5],
+        ];
+        for(const [label,query,breadcrumb,total] of configs){
+          const tile=figures.getByRole('link').filter({has:page.getByText(label,{exact:true})});
+          assert.equal(await tile.locator('strong').innerText(), total+' 张');
+          const response=page.waitForResponse(r=>{
+            const url=new URL(r.url());
+            return r.ok() && url.pathname==='/api/hope/admin/codes' && url.searchParams.get('state')===query;
+          });
+          await tile.click();
+          const {items}=await (await response).json();
+          assert.equal(items.length,total, label+' count/list should use one fact');
+          await page.waitForFunction(scope=>document.getElementById('codes-scope').textContent===scope,breadcrumb);
+          await inventory.locator('table').waitFor();
+          await page.waitForFunction(n=>document.querySelectorAll('#codes-list tbody tr').length===n,total);
+          if(query==='EVER_DELIVERED'){
+            await inventory.getByText('模拟糖葫芦摊',{exact:true}).waitFor();
+            await inventory.getByText('模拟花摊',{exact:true}).waitFor();
+            await inventory.getByText('模拟未绑定摊位',{exact:true}).waitFor();
+          }
+        }
       }
       if(id==='payments'){
         const shortcut=page.locator('#ops-find-orders');
@@ -131,7 +168,27 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
       }
       console.log('PASS',id);
     }
-    await page.locator('#operations aside a[href="#ops-payments"]').click();
+    await page.locator('#operations aside a[href="#ops-summary"]').click();
+    await initial.waitFor({state:'visible'});
+    const timeFold=await editFilters(initial), dateForm=timeFold.locator('form');
+    await dateForm.locator('[name=start]').fill('2026-12-24');
+    await dateForm.locator('[name=end]').fill('2026-12-25');
+    await dateForm.locator('[name=begin_clock]').fill('20:30');
+    await dateForm.locator('[name=finish_clock]').fill('00:15');
+    async function resubmitRange(){
+      const responses=['orders','vendors'].map(view=>page.waitForResponse(r=>{
+        const u=new URL(r.url());return r.ok()&&u.pathname.endsWith('/reports/'+view)&&u.searchParams.has('from_time');
+      }));
+      await dateForm.getByRole('button',{name:'查询',exact:true}).click();
+      await Promise.all(responses);await dateForm.waitFor({state:'hidden'});
+    }
+    await resubmitRange();await editFilters(initial);await resubmitRange(); // same parameters must refresh both views
+    const drillTime=page.waitForResponse(r=>{
+      const u=new URL(r.url());return r.ok()&&u.pathname.endsWith('/reports/orders')&&u.searchParams.get('from_time')==='2026-12-24T20:30';
+    });
+    await page.locator('#ops-summary-figures').getByRole('link',{name:/顾客实付/}).click();
+    const drilled=new URL((await drillTime).url());assert.equal(drilled.searchParams.get('to_time'),'2026-12-25T00:15');
+    await page.locator('#ops-report-payments thead').getByText('顾客金额（元）',{exact:true}).waitFor();
     await page.locator('[data-panel=ops-payments]').getByRole('button',{name:'跨日流水',exact:true}).first().click();
     await page.locator('[data-panel=ops-ledger] #ops-report-ledger').getByText('该订单全周期（含跨日）',{exact:false}).first().waitFor({timeout:9000});
     await page.locator('[data-panel=ops-ledger]').getByRole('link',{name:'核对微信账单',exact:false}).click();
@@ -140,6 +197,95 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
     await page.locator('body.op-detail #cases').waitFor({timeout:9000});
     await page.goto(origin+'/h5/admin#ops-cases');
     await page.locator('#operations').waitFor();
+    await page.locator('#operations aside a[href="#ops-codes"]').click();
+    const cards=page.locator('#ops-codes-figures'), list=page.locator('#codes-list');
+    const tile=name=>cards.getByRole('link').filter({has:page.getByText(name,{exact:true})});
+    const control=label=>page.locator('#codes-bind-actions').getByRole('button',{name:label,exact:true});
+    const done=page.locator('#codes-status');
+    await tile('已发出').click();
+    const selectC=list.getByRole('row').filter({hasText:'模拟未绑定摊位'}).getByRole('button',{name:/选择推广码/});
+    await selectC.click();
+    const selectedCode=(await selectC.getAttribute('aria-label')).replace('选择推广码 ','');
+    await control('签发／重发私密邀请').click();
+    await page.locator('#codes-secret').waitFor();
+    const invite=await page.locator('#codes-private').inputValue();
+    assert.ok(invite.length>20,'private invite is shown to its selected code operator');
+    await page.locator('#codes-refresh').click();
+    await page.waitForFunction(code=>document.querySelector('#codes-list button[aria-pressed=true]')?.getAttribute('aria-label')==='选择推广码 '+code,selectedCode);
+    assert.equal(await page.locator('#codes-private').inputValue(),invite);
+    assert.equal(await page.locator('#codes-scope').innerText(),'曾实际交付');
+
+    let failNextMetrics=true;
+    await page.route('**/api/hope/admin/codes/metrics',r=>{
+      if(failNextMetrics){failNextMetrics=false;return r.fulfill({status:503,json:{detail:'模拟读失败'}});}
+      return r.continue();
+    });
+    await control('仅暂停新订单').click();
+    let dialog=page.getByRole('dialog',{name:/暂停推广码/});
+    await dialog.getByLabel('暂停原因').fill('合成暂停验证');
+    const committed=page.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname.endsWith('/pause'));
+    await dialog.getByRole('button',{name:'确认暂停'}).click();await committed;
+    await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='true');
+    assert.match(await done.innerText(),/已记录操作。名单和统计未更新/);
+    assert.equal(await tile('已暂停').locator('strong').innerText(),'0 张');
+    assert.equal(await page.locator('#codes-scope').innerText(),'曾实际交付');
+    assert.equal(await page.locator('#codes-bind-actions').evaluate(e=>e.inert),true);
+    await page.locator('#codes-refresh').click();
+    await control('恢复').waitFor();
+    await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='false');
+    assert.equal(await tile('已暂停').locator('strong').innerText(),'1 张');
+    assert.equal(await selectC.getAttribute('aria-pressed'),'true');
+    await control('恢复').click();
+    dialog=page.getByRole('dialog',{name:'恢复推广码'});
+    await dialog.getByLabel('运营复核凭证编号').fill('synthetic-recheck');
+    await dialog.getByRole('button',{name:'确认恢复'}).click();
+    await control('仅暂停新订单').waitFor();
+    assert.equal(await tile('已暂停').locator('strong').innerText(),'0 张');
+
+    // A failed drill may not give the previous rows the new scope label.
+    failNextMetrics=true;
+    await tile('已绑定').click();
+    await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='true');
+    assert.equal(await page.locator('#codes-scope').innerText(),'曾实际交付');
+    assert.equal(await list.locator('tbody tr').count(),3);
+    let fullMetricsReads=0, extraCodeTotalsReads=0;
+    const unexpected=()=>{extraCodeTotalsReads++;};
+    const global=()=>{fullMetricsReads++;};
+    page.on('request',r=>{
+      const path=new URL(r.url()).pathname;
+      if(path==='/api/hope/admin/metrics')global();
+      if(path==='/api/hope/admin/codes/metrics')unexpected();
+    });
+    await page.locator('#admin-refresh').click();
+    await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='false'
+      && document.getElementById('codes-scope').textContent==='曾核实绑定');
+    assert.equal(await list.locator('tbody tr').count(),2);
+    assert.equal(fullMetricsReads,1);
+    assert.equal(extraCodeTotalsReads,0,'toolbar refresh reuses its already-requested totals');
+    await tile('已发出').click();
+    await selectC.click();
+    const creation=page.locator('#codes-operations').getByText('生成一批码',{exact:true});
+    await creation.click();
+    const createForm=page.locator('#codes-create');
+    await createForm.locator('[name=name]').fill('同页刷新测试');
+    await createForm.locator('[name=location]').fill('测试地点');
+    await createForm.locator('[name=prefix]').fill('COUNT');
+    await createForm.getByRole('button',{name:'批量生成'}).click();
+    await page.waitForFunction(()=>document.querySelector('#codes-status').textContent==='已批量生成推广码');
+    assert.equal(await tile('累计生成').locator('strong').innerText(),'6 张');
+    assert.equal(await tile('已发出').locator('strong').innerText(),'3 张');
+    assert.equal(await page.locator('#codes-scope').innerText(),'曾实际交付');
+    assert.equal(await selectC.getAttribute('aria-pressed'),'true');
+    await tile('累计生成').click();
+    await list.getByRole('row').filter({hasText:/COUNT/}).getByRole('button',{name:/选择推广码/}).click();
+    await control('登记／更正交付').click();
+    dialog=page.getByRole('dialog',{name:'登记实际交付'});
+    await dialog.getByLabel('接收人').fill('同页测试摊位');
+    await dialog.getByLabel('实际交付时间（北京时间）').fill('2026-12-24T21:00');
+    await dialog.getByRole('button',{name:'确认交付'}).click();
+    await list.getByText('同页测试摊位',{exact:true}).waitFor();
+    assert.equal(await tile('已发出').locator('strong').innerText(),'4 张');
+    console.log('PASS same-operator code refresh, read failure, action retention, explicit retry and invite context');
     await page.locator('#admin-logout').click();
     await page.locator('#admin-workspace').waitFor({state:'hidden'});
     assert.equal(await page.locator('#admin-work-items').innerText(),'');

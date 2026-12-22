@@ -41,8 +41,10 @@
 #view-home .j-screen,#view-orders .j-screen,#view-vendor .j-screen { grid-column:1/-1; }
 .j-vendor-report,.j-vendor-status { background:#fff0dc; color:#5d2830; padding:12px 24px; }
 .j-vendor-report > summary { cursor:pointer; }
-.j-screen .j-period-filter { background:transparent; border:0; width:auto; min-height:44px; color:var(--ivory); margin:0; padding:0; }
-.j-screen .j-period-filter option { background:var(--wine); color:var(--ivory); }
+.j-vendor-recovery:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; padding:0 24px 14px; background:#fff0dc; }
+.j-vendor-recovery > button { min-height:44px; }
+.j-screen :is(.j-period-filter,.j-payout-filter) { background:transparent; border:0; width:auto; min-height:44px; color:var(--ivory); margin:0; padding:0; }
+.j-screen :is(.j-period-filter,.j-payout-filter) option { background:var(--wine); color:var(--ivory); }
 .j-screen .j-case-item { display:grid; gap:14px; }
 .j-screen .j-case-item + .j-case-item { margin-top:24px; padding-top:24px; border-top:1px dashed #c29366; }
 #cases > .j-case-item .events .info p { white-space:pre-line; }

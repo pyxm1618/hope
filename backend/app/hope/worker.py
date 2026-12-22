@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import signal
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import time
 from datetime import timedelta
 from typing import Any
@@ -17,6 +20,7 @@ from .orders import expire_and_close_order_job
 from .pg import PgDatabase
 from .profit_sharing import execute_profit_share_job, execute_refund_job, execute_residual_unfreeze_job
 from .sms import SmsReminderService
+from .worker_cleanup import cleanup_worker_cycle
 
 logger = logging.getLogger("hope.worker")
 
@@ -33,8 +37,9 @@ def run_worker_cycle(
     cfg: HopeSettings,
     clock: Clock,
     *,
-    worker_id: str = "hope-worker-1",
+    worker_id: str = "",
     limit: int = 5,
+    include_sms: bool = True,
 ) -> dict[str, Any]:
     """
     Fix I04:
@@ -43,6 +48,7 @@ def run_worker_cycle(
     - When reschedule_job reports exhausted=True on an unhandled exception, escalates the
       financial record via escalate_exhausted_job so nothing is stranded in PROCESSING!
     """
+    worker_id = worker_id or f"hope-{os.getpid()}"
     processed: list[dict[str, Any]] = []
     for _ in range(max(1, limit)):
         claimed = claim_due_jobs(pg, worker_id=worker_id, clock=clock, lease_seconds=60, limit=1)
@@ -59,13 +65,17 @@ def run_worker_cycle(
             elif job.job_type == "ORDER_EXPIRE_SYNC":
                 st = expire_and_close_order_job(pg, pay_gw, cfg, clock, out_trade_no=str(job.payload["out_trade_no"]))
                 if st in ("NOT_YET_EXPIRED", "CLOSE_RETRY"):
-                    reschedule_job(
+                    ok, exhausted = reschedule_job(
                         pg,
                         job,
                         run_after=clock.now_utc() + timedelta(seconds=_worker_backoff_seconds(job.attempts)),
                         last_error=st,
-                        clock=clock,
+                        clock=clock, mark_needs_escalation_on_exhaust=True,
                     )
+                    if ok and exhausted:
+                        escalate_exhausted_job(pg,job_id=job.id,lease_version=job.lease_version,
+                            job_type=job.job_type,dedupe_key=job.dedupe_key,payload=job.payload,
+                            worker_id=worker_id,clock=clock,reason="ORDER_CLOSE_NEEDS_REVIEW")
                 else:
                     complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": st})
@@ -104,8 +114,29 @@ def run_worker_cycle(
                 )
             processed.append({"job_id": job.id, "type": job.job_type, "error": "WORKER_JOB_ERROR"})
 
-    sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit)
+    sms_results = sms_svc.dispatch_due_reminders(worker_id=worker_id, limit=limit) if include_sms else []
     return {"jobs": processed, "sms": sms_results}
+
+
+def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=lambda:None):
+    """One bounded SMS task at a time, without blocking subsequent financial polls."""
+    future=None
+    next_sms=0.0
+    with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
+        while not stop.is_set():
+            cleanup()
+            if future is not None and future.done():
+                try:
+                    future.result()
+                except Exception:
+                    logger.warning("WORKER_SMS_ERROR")
+                future=None
+                next_sms=time.monotonic()+2
+            if future is None and not stop.is_set() and time.monotonic()>=next_sms:
+                future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
+            res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+            if not res["jobs"]:
+                stop.wait(2.0)
 
 
 def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> None:
@@ -125,25 +156,28 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
             raise RuntimeError("Worker preflight blocked")
         check_database(cfg, migration=False, expected_role=planned_role("worker"))
     clock = Clock()
-    pg = PgDatabase(cfg, clock=clock, run_migrations=run_migrations)
+    pg = PgDatabase(cfg,clock=clock,run_migrations=run_migrations,role="worker")
     cipher = cfg.build_cipher()
     pay_gw = WeChatPayGateway(cfg.base)
     sms_svc = SmsReminderService(pg, cipher, cfg, clock)
 
-    stop = False
+    next_cleanup = 0.0
+    stop = Event()
 
     def _handle_signal(_sig: int, _frame: Any) -> None:
-        nonlocal stop
-        stop = True
+        stop.set()
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
+    worker_id=f"hope-{os.getpid()}-{secrets.token_hex(4)}"
     logger.info("HOPE background worker started")
+    def cleanup():
+        nonlocal next_cleanup
+        if time.monotonic() >= next_cleanup:
+            cleanup_worker_cycle(pg,clock)
+            next_cleanup=time.monotonic()+60
     try:
-        while not stop:
-            res = run_worker_cycle(pg, pay_gw, sms_svc, cfg, clock)
-            if not res["jobs"] and not res["sms"]:
-                time.sleep(2.0)
+        run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,stop=stop,cleanup=cleanup)
     finally:
         pg.close()
         logger.info("HOPE background worker stopped")

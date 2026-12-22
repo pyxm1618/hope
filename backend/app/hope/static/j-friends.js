@@ -29,7 +29,7 @@ window.HopeJFriends=(()=>{
     const b=document.createElement('button'); b.type='button';b.className=css;
     b.textContent=text;if(mark)b.insertAdjacentHTML('beforeend',icon(mark));b.onclick=action;return b;
   }
-  function screen({id,style,heading,side='',body,main,alt,onBack}){
+  function screen({id,style,heading,side='',body,main,alt,onBack,showSound=true}){
     const page=document.createElement('article');page.className='j-screen additional j-friends '+style;
     page.dataset.jPage=id;
     const top=document.createElement('header');top.className='bar';
@@ -38,7 +38,7 @@ window.HopeJFriends=(()=>{
     if(onBack)top.firstChild.insertAdjacentHTML('afterbegin',icon('back'));
     top.insertAdjacentHTML('beforeend','<h2>'+e(heading)+'</h2>'+side);
     if(!side){
-      const audio=(id==='13'||id==='20')&&window.HopeJSound?.button(true);
+      const audio=showSound&&(id==='13'||id==='20')&&window.HopeJSound?.button(true);
       top.append(audio||document.createElement('span'));
     }
     page.append(top);
@@ -54,7 +54,7 @@ window.HopeJFriends=(()=>{
     const page=screen(spec);target.replaceChildren(page);target.hidden=false;return page;
   }
   function status({id,heading,label,mark,message,body,note,main,alt}){
-    return {id,heading,style:'status',onBack:alt?.[1],main,alt,
+    return {id,heading,style:'status',showSound:false,onBack:alt?.[1],main,alt,
       body:ornament(label)+'<div class="impression">'+icon(mark)+'</div>'+title(message)+explain(body)+seam+explain(note)};
   }
   function form(titleText,fields,submit,desc,spec,commit){
@@ -290,6 +290,10 @@ window.HopeJFriends=(()=>{
     page.querySelector('.coded').prepend(square);
     const paper=page.querySelector('.paper');
     paper.append($('share-card-title'),$('share-card-meta'));
+    const nativeTip=$('share-card-wechat-tip');
+    if(meta.id==='11'){
+      nativeTip.classList.add('explain');paper.append(nativeTip);
+    }
     const foot=page.querySelector('.actions'),fresh=$('velvet-invite-fresh');
     foot.append(fresh);
     const details=document.createElement('details'),summary=document.createElement('summary');
@@ -322,6 +326,7 @@ window.HopeJFriends=(()=>{
     retained.find(n=>n.matches('p.muted'))?.setAttribute('hidden','');
     return ()=>{
       dlg.append(...retained);page.remove();dlg.classList.remove('j-friends-overlay');
+      nativeTip.classList.remove('explain');
       $('share-card-title').classList.remove('j-friends-vhide');$('share-card-meta').hidden=false;
       $('share-card-qr').classList.remove('sample');
       copyArrow.remove();copy.classList.remove('primary');close.classList.remove('secondary');
@@ -340,9 +345,10 @@ window.HopeJFriends=(()=>{
       '</h3><p>共同开封日　'+e(date(data.unlock_date))+'</p>'+gift+'</div>';
   }
   function sentItem(s){
-    const em=s.gift?'gift':s.is_used?'quill':'mail';
-    const kind=s.gift?'我替你许':s.active_invite_token||s.is_used?'请你写':'待选择';
-    const detail=s.gift?(s.gift.is_bound?'已核对收件人':'礼物已封好，等待绑定'):
+    const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;
+    const em=s.gift||withdrawn?'gift':s.mode==='SELF_WRITE'&&s.is_used?'quill':'mail';
+    const kind=s.gift||withdrawn?'我替你许':s.active_invite_token||s.mode==='SELF_WRITE'&&s.is_used?'请你写':'待选择';
+    const detail=withdrawn?'礼物已撤回，不再可领取':s.gift?(s.gift.is_bound?'已核对收件人':'礼物已封好，等待绑定'):
       s.is_used?(s.sent_own_note?'已寄一张密封便笺':'对方已领取'):s.write_window_ended?'填写期已结束':s.active_invite_token?(s.invite_has_note?'已附一张密封便笺':'私人邀请已生成'):'还没送出';
     return stamp(em)+'<h4>给 <b>'+e(s.display_label)+'</b></h4><p>'+e(kind+'　·　'+s.usage_status)+'</p>'+
       '<div class="slipbottom"><span>'+e(detail)+'</span></div>'+

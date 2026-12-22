@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .clock import BJ_TZ, Clock
+from .code_inventory_facts import PAUSED_CODE_SQL, sellable_code_sql
 from .pg import PgDatabase
 
 NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -58,13 +59,14 @@ def _order_base(paid_verified_sql: str) -> str:
     return f"""
     SELECT o.id,o.out_trade_no AS order_no,o.payment_channel AS channel,o.transaction_id,
       o.distributor_id AS vendor_id, COALESCE(p.batch_name,'') AS batch,
-      (to_jsonb(p)->>'inventory_batch_id')::bigint AS batch_id, o.promo_code AS code,
-      to_jsonb(o)->>'vendor_case_ref' AS case_ref,
+      p.inventory_batch_id AS batch_id, o.promo_code AS code,
+      o.vendor_case_ref::text AS case_ref,
       o.entry_source AS source,o.seat_count AS seats,o.pay_status AS payment,o.anomaly_reason,
       o.paid_at,o.created_at, o.first_confirmed_at,
       o.amount_fen,o.payer_total_fen AS customer_fen,s.out_order_no AS split_no,
       s.wx_detail_id AS receiver_detail_no,s.channel_event_at AS split_at,s.receiver_success_at,
       s.status AS raw_split_status,s.amount_fen AS actual_split_raw,s.unfreeze_executed,
+      o.channel_payment_verified,
       o.absorbed_commission_fen AS absorbed_fen,
       {paid_verified_sql} AS paid_verified,
       {ORDER_CASH_ONLY} AS cash_only, o.promo_entitlement_detached,
@@ -157,7 +159,7 @@ def _scope(q: ReportQuery, params: dict, conn, user) -> str:
 
 
 CODE_SCOPE = {
-    "batch": "p.batch_name", "batch_id": "(to_jsonb(p)->>'inventory_batch_id')::bigint",
+    "batch": "p.batch_name", "batch_id": "p.inventory_batch_id",
     "vendor_id": "p.distributor_id", "code": "p.code",
 }
 
@@ -168,14 +170,16 @@ def _code_predicate(p):
 
 CODES_ROWS = """
     SELECT 'C:'||p.code AS row_id,p.code,p.label,p.batch_name AS batch,
-      (to_jsonb(p)->>'inventory_batch_id')::bigint AS batch_id,p.distributor_id AS vendor_id,d.display_name AS vendor_name,
-      (to_jsonb(p)->>'delivered_at')::timestamptz AS delivered_at,p.bound_at,p.created_at AS moment,
+      p.inventory_batch_id AS batch_id,p.distributor_id AS vendor_id,d.display_name AS vendor_name,
+      p.delivered_at AS delivered_at,p.bound_at,p.created_at AS moment,
+      p.delivery_note,COALESCE(cb.location,'') AS store_location,
       CASE WHEN p.status='DISABLED' THEN 'REVOKED'
-           WHEN to_jsonb(p)->>'paused_at' IS NOT NULL THEN 'PAUSED'
+           WHEN p.paused_at IS NOT NULL THEN 'PAUSED'
            WHEN p.expires_at<=%(asof)s THEN 'EXPIRED'
            ELSE p.status END AS code_status,
       v.visits,v.visitors,v.converted_visits,o.paid_count,o.gross_fen,o.expected_fen,o.settled_fen,o.processing_fen,o.verify_fen
     FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
+    LEFT JOIN code_batches cb ON cb.id=p.inventory_batch_id
     CROSS JOIN LATERAL (
        SELECT count(*) AS visits,count(DISTINCT e.buyer_user_id) AS visitors,
           count(*) FILTER (WHERE EXISTS (
@@ -214,19 +218,17 @@ def _promotion_totals(conn, p, q):
           AND e.buyer_openid<>e.distributor_openid AND """+vendor_filter,p).fetchone()
     codes = conn.execute("""
        SELECT count(*) AS generated,
-          count(*) FILTER(WHERE bound_at<=%(asof)s) AS historically_bound,
-          count(*) FILTER(WHERE (to_jsonb(p)->>'delivered_at')::timestamptz<=%(asof)s) AS historically_delivered,
-          count(*) FILTER(WHERE (to_jsonb(p)->>'delivered_at')::timestamptz >= %(from)s
-                 AND (to_jsonb(p)->>'delivered_at')::timestamptz < %(until)s
-                 AND (to_jsonb(p)->>'delivered_at')::timestamptz<=%(asof)s) AS period_delivered,
-          count(*) FILTER(WHERE to_jsonb(p)->>'paused_at' IS NOT NULL AND status='BOUND') AS paused,
-          count(*) FILTER(WHERE bound_at >= %(from)s AND bound_at < %(until)s AND bound_at<=%(asof)s) AS period_bound,
-          count(*) FILTER(WHERE status='BOUND' AND p.delivered_at<=%(asof)s AND bound_at<=%(asof)s
-                 AND p.paused_at IS NULL AND (p.expires_at IS NULL OR p.expires_at>%(asof)s)
-                 AND EXISTS (SELECT 1 FROM distributors d WHERE d.id=p.distributor_id
-                     AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added)) AS available,
-          count(*) FILTER(WHERE status='DISABLED') AS disabled
-       FROM promo_codes p WHERE p.created_at<=%(asof)s AND """+vendor_filter,p).fetchone()
+          count(*) FILTER(WHERE p.bound_at<=%(asof)s) AS historically_bound,
+          count(*) FILTER(WHERE p.delivered_at<=%(asof)s) AS historically_delivered,
+          count(*) FILTER(WHERE p.delivered_at >= %(from)s
+                 AND p.delivered_at < %(until)s
+                 AND p.delivered_at<=%(asof)s) AS period_delivered,
+          count(*) FILTER(WHERE """ + PAUSED_CODE_SQL + """) AS paused,
+          count(*) FILTER(WHERE p.bound_at >= %(from)s AND p.bound_at < %(until)s AND p.bound_at<=%(asof)s) AS period_bound,
+          count(*) FILTER(WHERE """ + sellable_code_sql(snapshot=True) + """) AS available,
+          count(*) FILTER(WHERE p.status='DISABLED') AS disabled
+       FROM promo_codes p LEFT JOIN distributors d ON d.id=p.distributor_id
+       WHERE p.created_at<=%(asof)s AND """+vendor_filter,p).fetchone()
     return {**scans,**codes,"conversion_rate": round(scans["converted_visits"]/scans["visits"],4)
             if scans["visits"] else None}
 
@@ -377,6 +379,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             fields=("order_no","case_ref","channel","batch","batch_id","vendor_id","code","source","seats","payment","payout","paid_at","amount_fen",
                 "customer_fen","refund_fen","expected_fen","split_at","transaction_id","split_no","receiver_detail_no","anomaly_reason")
             summary="""count(*) FILTER(WHERE paid_verified) AS paid_count, count(*) FILTER(WHERE payment='ANOMALY_REVIEW') AS anomaly_count,
+                count(*) FILTER(WHERE paid_verified AND source<>'DIRECT_SCAN') AS non_promo_count,
                 COALESCE(sum(amount_fen) FILTER(WHERE paid_verified),0) AS gross_fen,
                 COALESCE(sum(customer_fen) FILTER(WHERE paid_verified),0) AS known_customer_fen,
                 count(*) FILTER(WHERE paid_verified AND customer_fen IS NULL) AS unknown_customer_count,
@@ -400,7 +403,9 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             # An operator may see historical performance for each original vendor;
             # deduplicate people across that vendor's rotated codes.
             source=f"""WITH c AS ({code_source}), grouped AS (
-              SELECT vendor_id,vendor_name,array_agg(code) AS codes,max(moment) AS moment,
+              SELECT vendor_id,vendor_name,array_agg(code ORDER BY moment DESC) AS codes,max(moment) AS moment,
+                ARRAY_AGG(DISTINCT batch) FILTER(WHERE batch<>'') AS batches,
+                ARRAY_AGG(DISTINCT store_location) FILTER(WHERE store_location<>'') AS locations,
                 sum(visits) AS visits,sum(converted_visits) AS converted_visits,
                 sum(paid_count) AS paid_count,sum(gross_fen) AS gross_fen,sum(expected_fen) AS expected_fen,
                 sum(settled_fen) AS settled_fen,sum(processing_fen) AS processing_fen,sum(verify_fen) AS verify_fen
@@ -413,7 +418,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                   AND e.created_at >= %(from)s AND e.created_at < %(until)s AND e.created_at<=%(asof)s
               ) v"""
             fields=("vendor_id","vendor_name","visits","visitors","converted_visits","conversion_rate","paid_count",
-                    "gross_fen","expected_fen","settled_fen","processing_fen","verify_fen")
+                    "gross_fen","expected_fen","settled_fen","processing_fen","verify_fen","batches","locations")
             summary="COALESCE(sum(gross_fen),0) AS gross_fen,COALESCE(sum(verify_fen),0) AS verify_fen"
             window="TRUE"
         else:
@@ -449,7 +454,10 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
             raise HTTPException(422,"匹配超过 20000 行，请缩小日期或筛选后生成快照；不会截断")
         sort = ({"paid_count":"paid_count DESC,","gross":"gross_fen DESC,","verify":"verify_fen DESC,"}.get(q.sort,"")
                 if view in ("codes","vendors") else "")
-        rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields)))+
+        # Only expose the confirmation boolean on the seller's own row; do not
+        # add channel identifiers/evidence or change CSV/commission accounting.
+        presentation = (("paid_verified",) if user else ("channel_payment_verified", "paid_verified")) if view=="orders" else ()
+        rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday
         blob=jsonable_encoder({"basis":"该订单全周期（含跨日）；原日期仅作记录" if lifetime else "北京时间；同一快照中的汇总、分页与导出一致",
@@ -464,6 +472,11 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
         # no reusable token. Do not consume or evict a pagination snapshot.
         if export:
             return _snapshot_reply(c,q,view,user,actor,token,blob,0,True,p["asof"])
+    with pg.transaction("api") as c:
+        # The immutable read snapshot was completed above. Lifecycle writes use
+        # their own short transaction and serialize only within their slot pool.
+        c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                  ("hope:snapshot:vendor" if user else "hope:snapshot:project",))
         # The two DB constraints bound both pool and individual occupancy,
         # including concurrent writers on different API replicas.
         first, last, per_principal = (33, 96, 4) if user else (1, 32, 16)

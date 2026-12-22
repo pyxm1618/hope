@@ -8,7 +8,7 @@
     const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/j-operator.css';document.head.append(style);
     document.body.classList.add('op-detail');
   } else if(j) {
-    const styles=['j/velvet-j.css','j/suite.css','j-mine.css'];
+    const styles=['j/suite.css','j-mine.css'];
     if(role==='buyer'&&ref){
       document.body.setAttribute('data-j-customer','');styles.push('j/motion.css');
     }
@@ -121,7 +121,7 @@
       }
       screen=j.screen(vendor?36:27,vendor?'推广订单反馈':'订单申诉',null,[
         reference,j.node('h3','','发生了什么？'),form,
-        j.sub('会附上当前订单编号。请勿填写密码、验证码、银行卡号或愿望内容。'),j.hint('提交后可在原订单里跟进。'),notice],
+        j.sub(vendor?'会附上这笔推广订单的查询编号。请勿填写密码、验证码、银行卡号或愿望内容。':'会附上当前订单编号。请勿填写密码、验证码、银行卡号或愿望内容。'),j.hint('提交后可在原订单里跟进。'),notice],
         [submit,j.secondary(vendor?'查看处理进度':'再查一次原单',vendor?progress:backToOrder)],vendor?'records':'records j-customer-complaint',backToOrder);
       cards.hidden=true;refresh.hidden=true;
     } else {
@@ -207,7 +207,21 @@
       if ([401,403].includes(r.status)) {
         lock();throw stale();
       }
-      throw Error([401,403].includes(r.status) ? '会话失效或无权查看。请回工作台重新进入。' : '操作未完成，请核对订单或说明后重试。');
+      const byStatus={400:'当前订单状态或填写内容不符合要求，请核对后重试。',
+        404:'找不到这笔订单或工单，请从原订单重新进入。',
+        409:'这笔工单的状态有变化，请刷新或查看已有处理进度，不要重复提交。',
+        422:'请检查填写内容与长度后再提交。',
+        429:'提交过于频繁，请稍后重试，或在已有工单继续沟通。'};
+      const data=await r.json().catch(()=>null);
+      if(generation!==sessionEpoch)throw stale();
+      const publicDetail={
+        400:['当前订单不支持提交','请填写申诉说明'],
+        404:['找不到该订单','找不到该工单'],
+        409:['已有售后在处理中；请在原工单继续，不要重复申请'],
+        429:['这笔订单今日已提交多次售后，请通过原工单继续沟通'],
+      };
+      const safe=publicDetail[r.status]?.includes(data?.detail)?data.detail:byStatus[r.status];
+      throw Object.assign(Error(safe||'暂时无法处理工单，请稍后重试。'),{status:r.status});
     }
     const data=await r.json();
     if(!body && csrf)await verify();
@@ -261,7 +275,9 @@
       if(restoring){ready=true;$('case-gate').hidden=true;main.hidden=false;main.inert=false;}
     } catch (e) {
       if(e.name==='StalePage'||locked||id!==epoch)return;
-      if(restoring)mask(e.message,true);else $('notice').textContent=e.message;
+      if(restoring)mask(staff?'暂时无法核对运营会话。请重试；如已退出请从运营后台重新登录。':
+        vendor?'暂时无法核对摊主会话。请重试，或返回摊主工作台。':'暂时无法核对工单。请重试，或从自己的订单重新进入。',true);
+      else $('notice').textContent=e.status?e.message:'暂时无法加载工单，请重试。';
     }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';

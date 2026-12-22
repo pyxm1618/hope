@@ -210,7 +210,7 @@ class JsapiTicketCache:
                     raise JsapiTicketError("WX_UPSTREAM_UNAVAILABLE")
 
             try:
-                with httpx.Client(timeout=6.0) as client:
+                with httpx.Client(timeout=6.0, trust_env=False, follow_redirects=False) as client:
                     tok_resp = client.get(
                         "https://api.weixin.qq.com/cgi-bin/token",
                         params={

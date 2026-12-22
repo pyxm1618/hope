@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from ..qr_gen import build_qr_zip
 from .clock import BJ_TZ, Clock
+from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings
 from .pg import PgDatabase
 
@@ -119,7 +120,7 @@ def disable_promo_code(pg: PgDatabase, clock: Clock, *, code: str, reason: str, 
 
 
 def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0, limit: int = 50,
-                         clock: Clock | None = None, period: str = "today") -> dict[str, Any]:
+                         clock: Clock | None = None, period: str = "today",start_on:date|None=None,end_on:date|None=None,payout:str|None=None) -> dict[str, Any]:
     # Shared order projection: dashboard and detailed reports use exactly the
     # same independently evidenced commission, refund and payout definitions.
     from .reporting import ORDER_BASE
@@ -128,6 +129,10 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
     today = now.astimezone(BJ_TZ).date()
     last = today - timedelta(days=1 if period == "yesterday" else 0)
     first = date.min if period == "all" else last - timedelta(days=6 if period == "week" else 0)
+    if period=="custom":
+        if not start_on or not end_on or start_on>end_on or end_on>today or (end_on-start_on).days>365:
+            raise HTTPException(422,"请选择有效的开始、结束日（最长366天，不晚于今天）")
+        first,last=start_on,end_on
     start = datetime.combine(first, time.min, tzinfo=BJ_TZ) if period != "all" else datetime(1970,1,1,tzinfo=BJ_TZ)
     end = datetime.combine(last+timedelta(days=1), time.min, tzinfo=BJ_TZ)
     with pg.transaction("api") as conn:
@@ -135,13 +140,15 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
         dist = conn.execute("SELECT * FROM distributors WHERE openid=%s", (vendor_openid,)).fetchone()
         if not dist or not dist["identity_verified"]:
             raise HTTPException(404, "当前微信尚未绑定摊主身份")
-        codes = conn.execute("""SELECT code,label,status,paused_at,
-            (status='BOUND' AND paused_at IS NULL AND (expires_at IS NULL OR expires_at>%s)
-             AND delivered_at IS NOT NULL) AS enabled FROM promo_codes
-             WHERE distributor_id=%s ORDER BY id DESC""", (now,dist["id"])).fetchall()
-        p = {"asof":now,"vendor":dist["id"],"from":start,"to":end,"limit":limit,"offset":offset}
+        codes = conn.execute("""SELECT p.code,p.label,p.status,p.paused_at,
+            """ + sellable_code_sql() + """ AS enabled FROM promo_codes p
+            JOIN distributors d ON d.id=p.distributor_id
+            WHERE p.distributor_id=%(vendor)s ORDER BY p.id DESC""",
+            {"now": now, "vendor": dist["id"]}).fetchall()
+        p = {"asof":now,"vendor":dist["id"],"from":start,"to":end,"limit":limit,"offset":offset,"payout":payout}
         cte = "WITH b AS ("+ORDER_BASE+"), v AS (SELECT * FROM b WHERE vendor_id=%(vendor)s AND paid_verified AND vendor_attributable AND first_confirmed_at<=%(asof)s), period AS (SELECT * FROM v WHERE paid_at >= %(from)s AND paid_at < %(to)s)"
         stats = conn.execute(cte+""" SELECT count(*) AS eligible_orders,
+            count(*) FILTER (WHERE %(payout)s::text IS NULL OR payout=%(payout)s) AS filtered_orders,
             COALESCE(sum(expected_fen),0) AS expected_fen,
             COALESCE(sum(amount_fen),0) AS order_total_fen,
             COALESCE(sum(expected_fen) FILTER (WHERE payout='SETTLED'),0) AS settled_commission_fen,
@@ -151,19 +158,25 @@ def get_vendor_dashboard(pg: PgDatabase, *, vendor_openid: str, offset: int = 0,
             (SELECT COALESCE(sum(expected_fen),0) FROM v WHERE payout='SETTLED'
                AND split_at >= %(from)s AND split_at < %(to)s AND split_at<=%(asof)s) AS arrived_in_period_fen
             FROM period""", p).fetchone()
+        valid_scans=conn.execute("""SELECT count(*) AS n FROM promo_entitlements e
+            JOIN promo_codes p ON p.id=e.promo_code_id
+            WHERE p.distributor_id=%s AND e.buyer_openid<>e.distributor_openid AND e.created_at>=%s AND e.created_at<%s""",(dist["id"],start,end)).fetchone()["n"]
+        total_sales=conn.execute(cte+""" SELECT EXISTS (SELECT 1 FROM v) AS any_sale""",p).fetchone()["any_sale"]
         rows = conn.execute(cte+""" SELECT order_no,case_ref,seats,amount_fen,expected_fen,paid_at,payout,split_at,refund_fen
-                FROM period ORDER BY paid_at DESC,id DESC LIMIT %(limit)s OFFSET %(offset)s""", p).fetchall()
+                FROM period WHERE (%(payout)s::text IS NULL OR payout=%(payout)s)
+                 ORDER BY paid_at DESC,id DESC LIMIT %(limit)s OFFSET %(offset)s""", p).fetchall()
         labels={"SETTLED":"已到账","PROCESSING":"处理中","VERIFY":"待核实","CANCELLED":"佣金已取消","NONE":"不计佣"}
         return {"vendor_id":int(dist["id"]),"vendor_name":dist["display_name"],"commission_rule":"每笔合资格直接新购固定佣金 ¥3.00",
-                "receiver_added":bool(dist["receiver_added"]),"period":period,
+                "receiver_added":bool(dist["receiver_added"]),"period":period,"payout":payout,"has_sales":total_sales,
+                "valid_scans":int(valid_scans),
                 "period_start":first.isoformat() if period!="all" else None,"period_end":last.isoformat(),
-                "promo_codes":[{"code":r["code"] if r["enabled"] and dist["status"]=="ACTIVE" and dist["receiver_added"] else None,
+                "promo_codes":[{"code":r["code"] if r["enabled"] else None,
                    "label":r["label"],"status":"PAUSED" if r["paused_at"] and r["status"]=="BOUND" else r["status"]} for r in codes],
                 "summary":{k:int(v) for k,v in stats.items()},
-                "next_offset":offset+limit if offset+limit<stats["eligible_orders"] else None,
+                "next_offset":offset+limit if offset+limit<stats["filtered_orders"] else None,
                 "orders":[{"order_ref":r["case_ref"],"case_ref":r["case_ref"],"seat_count":r["seats"],
                     "order_amount_fen":r["amount_fen"],"commission_fen":r["expected_fen"],"refund_fen":r["refund_fen"],
-                    "payout_status":labels[r["payout"]],"paid_at":r["paid_at"].isoformat(),
+                    "payout_status":labels[r["payout"]],"payout":r["payout"],"paid_at":r["paid_at"].isoformat(),
                     "receiver_success_at":r["split_at"].isoformat() if r["split_at"] else None} for r in rows]}
 
 def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, day: date | None = None, offset: int = 0) -> dict[str, Any]:
@@ -236,7 +249,10 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
                 END AS review_status
             FROM order_reconciliation
             WHERE pay_status='ANOMALY_REVIEW' OR (pay_status='PAID' AND NOT has_experience)
-                OR expected_split_fen<>actual_split_fen OR split_status IN ('FAILED','MANUAL_REVIEW')
+                OR (expected_split_fen<>actual_split_fen AND NOT
+                      (pay_status='REFUNDED' AND split_status='UNFROZEN' AND unfreeze_executed
+                       AND actual_split_fen=0 AND refund_settled_fen>0))
+                OR split_status IN ('FAILED','MANUAL_REVIEW')
                 OR refund_needs_review OR refund_in_progress OR appeal_needs_review
             ORDER BY id LIMIT 51 OFFSET %(offset)s""", args).fetchall()
         conn.execute(
@@ -285,6 +301,18 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             WHERE a.status IN ('SUBMITTED','UNDER_REVIEW') AND NOT EXISTS (
               SELECT 1 FROM support_cases c WHERE c.appeal_no=a.appeal_no AND c.status<>'CLOSED')
             UNION ALL
+            SELECT 'CLOSE:'||o.out_trade_no,'ORDER_CLOSE_REVIEW',o.out_trade_no,o.distributor_id,j.updated_at,j.status,'#admin-close-review'
+            FROM order_scope o JOIN orders live ON live.id=o.id JOIN background_jobs j
+              ON j.dedupe_key='order_expire:'||o.out_trade_no AND j.job_type='ORDER_EXPIRE_SYNC'
+            WHERE j.status='FAILED' AND live.pay_status='UNPAID'
+            UNION ALL
+            SELECT 'UNFREEZE:'||o.out_trade_no,'REFUND',o.out_trade_no,o.distributor_id,j.updated_at,
+                   'UNFREEZE_QUERY_ONLY','#admin-work-items'
+            FROM profit_sharing_intents p JOIN order_scope o ON o.id=p.order_id
+            JOIN background_jobs j ON j.dedupe_key='split_unfreeze:'||o.out_trade_no
+            WHERE p.unfreeze_out_order_no IS NOT NULL AND NOT p.unfreeze_executed
+            AND p.unfreeze_channel_closed_at IS NULL AND j.job_type='PROFIT_SHARE_UNFREEZE' AND j.status='FAILED'
+            UNION ALL
             SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
             UNION ALL
@@ -305,11 +333,18 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         refunds = conn.execute(
             """
             SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
-                   r.status, r.last_error, r.updated_at, o.out_trade_no,
+                   r.status, r.last_error, r.updated_at, o.out_trade_no, o.channel_payment_verified,
+                   r.external_dispatched AS can_query_original,
+                   (r.channel='WECHAT_API' AND r.status='PENDING' AND NOT r.external_dispatched
+                    AND r.wx_refund_id='' AND r.attribution_verified_at IS NULL AND initial.status='FAILED'
+                    AND initial.last_error=r.last_error
+                    AND r.last_error IN ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED')) IS TRUE AS needs_original_resume,
                    ap.appeal_no, slow.status AS slow_job_status, slow.run_after AS next_query_at,
                    slow.attempts AS query_attempts, slow.max_attempts AS max_query_attempts
             FROM refunds r JOIN orders o ON o.id = r.order_id
             LEFT JOIN after_sales_appeals ap ON ap.id = r.appeal_id
+            LEFT JOIN background_jobs initial ON initial.dedupe_key='refund:' || r.out_refund_no
+                 AND initial.job_type='REFUND_EXECUTE'
             LEFT JOIN background_jobs slow ON slow.dedupe_key = 'refund_slow:' || r.out_refund_no
             WHERE r.status NOT IN ('SUCCESS', 'MANUAL_COMPLETED')
             """+shared+"""
@@ -321,7 +356,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         ).fetchall()
         appeals = conn.execute(
             """
-            SELECT ap.appeal_no, ap.status, ap.reason_code, ap.reason_detail,
+            SELECT ap.appeal_no, ap.status, ap.reason_code, ap.reason_detail, ap.created_at,
                    ap.exceeds_365_days, o.out_trade_no, o.amount_fen
             FROM after_sales_appeals ap JOIN orders o ON o.id = ap.order_id
             WHERE ap.status IN ('SUBMITTED', 'UNDER_REVIEW')
@@ -341,29 +376,23 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
                     "updated_at": row["updated_at"].isoformat(),
                     "next_query_at": row["next_query_at"].isoformat() if row["next_query_at"] else None,
                     "manual_check_required": row["status"] in ('ABNORMAL', 'SHORT_REFUND_REVIEW', 'CLOSED')
-                    or row["slow_job_status"] == 'FAILED',
+                    or row["slow_job_status"] == 'FAILED'
+                    or row["last_error"] in ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED','HISTORICAL_REFUND_RESUME_REVIEW'),
                 }
                 for row in refunds
             ],
-            "appeals": [dict(row) for row in appeals],
+            "appeals": [dict(row,created_at=row["created_at"].isoformat()) for row in appeals],
         }
 
 
-def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, Any]:
+def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None, *, inventory_filters=None) -> dict[str, Any]:
     """Privacy-preserving operational metrics (Docs/README.md §4): ZERO wish body text!"""
+    from .code_inventory_facts import inventory_totals
     from .reporting import ORDER_CONFIRMED_CASH, ORDER_VENDOR_ATTRIBUTABLE, project_usage_for_connection
 
     asof = (clock or Clock()).now_utc()
     with pg.transaction("api") as conn:
-        codes = conn.execute("""SELECT count(*) AS generated,
-            count(*) FILTER (WHERE p.delivered_at IS NOT NULL) AS delivered,
-            count(*) FILTER (WHERE p.bound_at IS NOT NULL) AS ever_bound,
-            count(*) FILTER (WHERE p.status='BOUND' AND p.delivered_at IS NOT NULL AND p.paused_at IS NULL
-              AND (p.expires_at IS NULL OR p.expires_at>%s) AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added) AS available,
-            count(*) FILTER (WHERE p.status='BOUND') AS active_bound,
-            count(*) FILTER (WHERE p.status='UNBOUND') AS unbound,
-            count(*) FILTER (WHERE p.status='DISABLED') AS disabled FROM promo_codes p
-              LEFT JOIN distributors d ON d.id=p.distributor_id""",(asof,)).fetchone()
+        codes = inventory_totals(conn, asof, **(inventory_filters or {}))
         converted = conn.execute(f"""SELECT count(*) AS n FROM promo_entitlements e
             JOIN orders o ON o.id=e.consumed_order_id
             WHERE {ORDER_VENDOR_ATTRIBUTABLE} AND o.first_confirmed_at<=%s""", (asof,)).fetchone()["n"]
@@ -391,6 +420,7 @@ def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None) -> dict[str, 
         ).fetchone()
         assert ai_cost is not None
         return {
+            "as_of": asof.isoformat(),
             "funnel": {
                 "promo_scans": scans, "qualified_scan_paid_orders": int(converted),
                 "qualified_conversion_rate": round(converted / scans, 4) if scans else None,

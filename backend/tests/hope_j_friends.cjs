@@ -524,6 +524,11 @@ try{
   const read=card.getByRole('button',{name:'查看同伴分享',exact:true});
   await read.click();
   const reply=card.getByRole('button',{name:'回应 小林',exact:true});
+  assert.equal(await reply.evaluate(btn=>{
+    const css=getComputedStyle(btn);
+    return parseFloat(css.borderTopWidth)>=1&&parseFloat(css.paddingLeft)>=8&&
+      css.backgroundColor!=='rgba(0, 0, 0, 0)'&&btn.getBoundingClientRect().height>=44;
+  }),true);
   await reply.click();
   const response=p.locator('[data-j-page="18"]:visible'),body=response.locator('textarea');
   assert.equal(await response.locator('h3').innerText(),'毕业前，我想在台上\n唱完自己写的那首歌。');

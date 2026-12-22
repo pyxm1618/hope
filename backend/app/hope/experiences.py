@@ -437,6 +437,7 @@ def confirm_claim_invite(
         if inv_meta is None:
             raise HTTPException(404, "邀请卡不存在或已失效（未扣费）")
 
+        _serialize_submission(conn, f"experience_seat:{inv_meta['experience_id']}", claimer_user_id)
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (inv_meta["seat_id"],)).fetchone()
         inv = conn.execute("SELECT * FROM seat_invites WHERE id = %s FOR UPDATE", (inv_meta["id"],)).fetchone()
         assert seat is not None and inv is not None
@@ -544,6 +545,7 @@ def send_sealed_note(
         raise HTTPException(400, "不能给自己寄密封便笺")
 
     with pg.transaction("api") as conn:
+        _serialize_submission(conn, f"sealed_note:{experience_id}:{recipient_user_id}",sender_user_id)
         exp = _require_experience(conn, experience_id)
         _check_write_window(exp, now)
 
@@ -736,7 +738,7 @@ def reissue_gift_card(
         conn.execute(
             """
             UPDATE gift_claim_requests
-            SET status = 'INVALIDATED', updated_at = %s
+            SET status = 'INVALIDATED', verify_code='', verify_code_encrypted='', updated_at = %s
             WHERE gifted_wish_id = %s AND status = 'PENDING'
             """,
             (now, gift_id),
@@ -790,6 +792,7 @@ def apply_for_gift_claim(
     applicant_user_id: int,
     applicant_display_name: str = "",
 ) -> dict[str, Any]:
+    cipher = pg.settings.build_cipher()
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         _serialize_submission(conn, "gift_claim", applicant_user_id)
@@ -819,10 +822,11 @@ def apply_for_gift_claim(
             raise HTTPException(409, "你在本单中已占有一份愿望名额，每人每单只能占一份")
 
         token = card_token.strip()
-        req = conn.execute("""SELECT id, verify_code, expires_at FROM gift_claim_requests
+        req = conn.execute("""SELECT id, verify_code_encrypted, expires_at FROM gift_claim_requests
             WHERE gifted_wish_id=%s AND card_token=%s AND applicant_user_id=%s
               AND status='PENDING' AND expires_at>%s ORDER BY id LIMIT 1""",
             (gift["id"], token, applicant_user_id, now)).fetchone()
+        salt = f"gift-verify:{gift['id']}:{applicant_user_id}:{token}"
         if req is None:
             since = now - timedelta(hours=24)
             recent = conn.execute("""SELECT
@@ -832,20 +836,21 @@ def apply_for_gift_claim(
             if recent["by_user"] >= 10 or recent["by_gift"] >= 20:
                 raise HTTPException(429, "今天的礼物认领申请较多，请稍后再试")
             expires_at = min(now + timedelta(hours=24), gift["active_card_expires_at"] or now + timedelta(hours=24))
+            code = _gen_verify_code()
             req = conn.execute("""
                 INSERT INTO gift_claim_requests (
                     gifted_wish_id, card_token, applicant_user_id, applicant_display_name,
-                    verify_code, status, expires_at, created_at, updated_at
+                    verify_code, verify_code_encrypted, status, expires_at, created_at, updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, 'PENDING', %s, %s, %s)
-                RETURNING id, verify_code, expires_at
+                VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', %s, %s, %s)
+                RETURNING id, verify_code_encrypted, expires_at
                 """, (gift["id"], token, applicant_user_id, applicant_display_name.strip()[:40] or "收件人",
-                      _gen_verify_code(), expires_at, now, now)).fetchone()
+                      cipher.hash_code(code,salt), cipher.encrypt_text(code,aad=salt), expires_at, now, now)).fetchone()
         assert req is not None
         return {
             "claim_request_id": int(req["id"]),
             "gift_id": int(gift["id"]),
-            "verify_code": req["verify_code"],
+            "verify_code": cipher.decrypt_text(req["verify_code_encrypted"], aad=salt),
             "expires_at": req["expires_at"].isoformat(),
             "notice": "请将此 6 位核对短码告诉赠送人，赠送人确认后即完成绑定。",
         }
@@ -859,6 +864,14 @@ def confirm_gift_claim(
     claim_request_id: int,
     verify_code: str,
 ) -> dict[str, Any]:
+    result = _confirm_gift_claim(pg, clock, buyer_user_id=buyer_user_id,
+                                 claim_request_id=claim_request_id, verify_code=verify_code)
+    if isinstance(result, HTTPException):
+        raise result
+    return result
+
+
+def _confirm_gift_claim(pg, clock, *, buyer_user_id, claim_request_id, verify_code):
     """
     Fixes B07:
     - Strict lock order: seats -> gifted_wishes -> gift_claim_requests (FOR UPDATE)!
@@ -866,11 +879,12 @@ def confirm_gift_claim(
       AND card_token matches gift.active_card_token (invalidated claims can NEVER bind!).
     - Enforces one-person-one-seat-per-experience by checking & binding seats.holder_user_id atomically!
     """
+    cipher = pg.settings.build_cipher()
     now = clock.now_utc()
     with pg.transaction("api") as conn:
         meta = conn.execute(
             """
-            SELECT r.id AS req_id, r.gifted_wish_id, g.seat_id, g.experience_id
+            SELECT r.id AS req_id, r.gifted_wish_id, g.seat_id, g.experience_id, r.applicant_user_id
             FROM gift_claim_requests r
             JOIN gifted_wishes g ON g.id = r.gifted_wish_id
             WHERE r.id = %s
@@ -880,6 +894,7 @@ def confirm_gift_claim(
         if meta is None:
             raise HTTPException(404, "领取申请不存在")
 
+        _serialize_submission(conn, f"experience_seat:{meta['experience_id']}", meta["applicant_user_id"])
         # Strict lock order: seats (all seats of this experience or target seat) -> gifted_wishes -> gift_claim_requests
         seat = conn.execute("SELECT * FROM seats WHERE id = %s FOR UPDATE", (meta["seat_id"],)).fetchone()
         gift = conn.execute("SELECT * FROM gifted_wishes WHERE id = %s FOR UPDATE", (meta["gifted_wish_id"],)).fetchone()
@@ -893,13 +908,37 @@ def confirm_gift_claim(
         if req["status"] != "PENDING":
             raise HTTPException(409, "该领取申请已作废或失效，请让对方使用最新礼物卡重新申请")
         if not gift["active_card_token"] or req["card_token"] != gift["active_card_token"]:
-            conn.execute("UPDATE gift_claim_requests SET status = 'INVALIDATED', updated_at = %s WHERE id = %s", (now, req["id"]))
-            raise HTTPException(409, "该申请对应的旧礼物卡已失效，请让对方用最新卡片重新申请")
+            conn.execute("UPDATE gift_claim_requests SET status = 'INVALIDATED', verify_code='', verify_code_encrypted='', updated_at = %s WHERE id = %s", (now, req["id"]))
+            return HTTPException(409, "该申请对应的旧礼物卡已失效，请让对方用最新卡片重新申请")
         if req["expires_at"] <= now:
-            conn.execute("UPDATE gift_claim_requests SET status = 'EXPIRED', updated_at = %s WHERE id = %s", (now, req["id"]))
-            raise HTTPException(410, "该领取申请已过期，请让对方重新申请")
-        if not secrets.compare_digest(str(req["verify_code"]), verify_code.strip()):
-            raise HTTPException(400, "核对短码不匹配，请与收件人重新核对")
+            conn.execute("UPDATE gift_claim_requests SET status = 'EXPIRED', verify_code='', verify_code_encrypted='', updated_at = %s WHERE id = %s", (now, req["id"]))
+            return HTTPException(410, "该领取申请已过期，请让对方重新申请")
+        window = conn.execute(
+            """INSERT INTO gift_claim_confirmation_windows (author_user_id, starts_at, used)
+            VALUES (%s,%s,1) ON CONFLICT (author_user_id) DO UPDATE
+            SET starts_at = CASE WHEN gift_claim_confirmation_windows.starts_at <= EXCLUDED.starts_at - interval '1 hour'
+                                 THEN EXCLUDED.starts_at ELSE gift_claim_confirmation_windows.starts_at END,
+                used = CASE WHEN gift_claim_confirmation_windows.starts_at <= EXCLUDED.starts_at - interval '1 hour'
+                            THEN 1 ELSE gift_claim_confirmation_windows.used+1 END
+            WHERE gift_claim_confirmation_windows.used<40 OR
+                  gift_claim_confirmation_windows.starts_at<=EXCLUDED.starts_at - interval '1 hour'
+            RETURNING used""", (buyer_user_id, now),
+        ).fetchone()
+        if not window:
+            return HTTPException(429, "核对次数较多，请稍后再试")
+        salt = f"gift-verify:{gift['id']}:{req['applicant_user_id']}:{req['card_token']}"
+        if not cipher.verify_code_hash(verify_code, salt, req["verify_code"]):
+            tries = req["failed_attempts"] + 1
+            locked = tries >= 5
+            conn.execute(
+                """UPDATE gift_claim_requests SET failed_attempts=%s, updated_at=%s,
+                   status=CASE WHEN %s THEN 'INVALIDATED' ELSE status END,
+                   verify_code=CASE WHEN %s THEN '' ELSE verify_code END,
+                   verify_code_encrypted=CASE WHEN %s THEN '' ELSE verify_code_encrypted END
+                   WHERE id=%s""", (tries, now, locked, locked, locked, req["id"]),
+            )
+            return HTTPException(429 if locked else 400, "短码已失效，请收件人重新申请" if locked
+                                 else "核对短码不匹配，请与收件人重新核对")
 
         # Enforce one person = at most ONE seat/gift per experience!
         existing_holder = conn.execute(
@@ -935,13 +974,13 @@ def confirm_gift_claim(
             (req["applicant_user_id"], now, now, gift["id"]),
         )
         conn.execute(
-            "UPDATE gift_claim_requests SET status = 'CONFIRMED', confirmed_at = %s, updated_at = %s WHERE id = %s",
+            "UPDATE gift_claim_requests SET status = 'CONFIRMED', verify_code='', verify_code_encrypted='', confirmed_at = %s, updated_at = %s WHERE id = %s",
             (now, now, req["id"]),
         )
         conn.execute(
             """
             UPDATE gift_claim_requests
-            SET status = 'INVALIDATED', updated_at = %s
+            SET status = 'INVALIDATED', verify_code='', verify_code_encrypted='', updated_at = %s
             WHERE gifted_wish_id = %s AND id <> %s AND status = 'PENDING'
             """,
             (now, gift["id"], req["id"]),
@@ -1614,7 +1653,9 @@ def confirm_seal_wish(
 
         orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or wish_text
         ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")) if wish_text == cur_saved else ""
-        ai_assisted = draft["mode"] == "AI_GUIDED" and bool(qa_history or ai_analysis)
+        ai_assisted = any(t["role"] in ("AI_ASK", "AI_DRAFT", "AI_TONE_REWRITE") and t["content"] for t in qa_history) or (
+            draft["mode"] == "AI_GUIDED" and bool(ai_analysis or (wish_text == cur_saved and draft["ai_candidate_encrypted"]))
+        )
 
         ticket_no = _gen_ticket_no(now)
         blessing_token = "bls_" + secrets.token_urlsafe(20)
@@ -1789,7 +1830,7 @@ def require_participant_experience(conn, experience_id: int, user_id: int, *, op
                     AND n.status='BOUND' AND n.sender_user_id=%(u)s)
                   OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.author_user_id=%(u)s)
                   """ if opening else ""
-    row = conn.execute("""SELECT e.id,e.unlock_date FROM experiences e WHERE e.id=%(e)s
+    row = conn.execute("""SELECT e.id,e.unlock_date,e.paid_at FROM experiences e WHERE e.id=%(e)s
            AND (e.buyer_user_id=%(u)s
              OR EXISTS (SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%(u)s)
              OR EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id
@@ -1806,7 +1847,7 @@ def can_save_return_card(conn, experience_id: int, user_id: int) -> bool:
     return bool(conn.execute("""SELECT 1 WHERE
       EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=%(exp)s AND n.status='BOUND'
         AND (n.sender_user_id=%(uid)s OR n.recipient_user_id=%(uid)s))
-      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=%(exp)s
+      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=%(exp)s AND g.body_encrypted<>''
         AND (g.recipient_user_id=%(uid)s OR g.author_user_id=%(uid)s))
       OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=%(exp)s AND w.owner_user_id=%(uid)s AND NOT w.deleted_by_owner)
       OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=%(exp)s AND t.status='LOCKED'
@@ -1818,118 +1859,66 @@ def list_my_wishes(
     pg: PgDatabase,
     clock: Clock,
     *,
-    user_id: int,
+    user_id: int, offset: int = 0, limit: int = 40, experience_id: int | None = None,
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        exp_ids_rows = conn.execute(
-            """
-            SELECT DISTINCT experience_id FROM (
-                SELECT id AS experience_id FROM experiences WHERE buyer_user_id = %s
-                UNION
-                SELECT experience_id FROM seats WHERE holder_user_id = %s
-                UNION
-                SELECT experience_id FROM sealed_notes WHERE (recipient_user_id = %s OR sender_user_id = %s) AND status = 'BOUND'
-                UNION
-                SELECT experience_id FROM gifted_wishes WHERE recipient_user_id = %s OR author_user_id = %s
-                UNION
-                SELECT experience_id FROM shared_sentences WHERE (target_user_id = %s OR author_user_id = %s) AND status IN ('ACTIVE', 'LOCKED')
-                UNION
-                SELECT experience_id FROM free_blessings WHERE recipient_user_id = %s
-            ) t
-            """,
-            (user_id, user_id, user_id, user_id, user_id, user_id, user_id, user_id, user_id),
-        ).fetchall()
-        exp_ids = [int(r["experience_id"]) for r in exp_ids_rows]
-        if not exp_ids:
-            return {"items": []}
-
+        member = {"u": user_id, "id": experience_id, "limit": limit+1, "offset": offset}
         exps = conn.execute(
-            "SELECT * FROM experiences WHERE id = ANY(%s) ORDER BY unlock_date ASC, created_at DESC",
-            (exp_ids,),
+            """WITH reachable AS (
+                SELECT id AS experience_id FROM experiences WHERE buyer_user_id=%(u)s
+                UNION SELECT experience_id FROM seats WHERE holder_user_id=%(u)s
+                UNION SELECT experience_id FROM sealed_notes WHERE (recipient_user_id=%(u)s OR sender_user_id=%(u)s) AND status='BOUND'
+                UNION SELECT experience_id FROM gifted_wishes WHERE (recipient_user_id=%(u)s OR author_user_id=%(u)s) AND body_encrypted<>''
+                UNION SELECT experience_id FROM shared_sentences WHERE (target_user_id=%(u)s OR author_user_id=%(u)s) AND status IN ('ACTIVE','LOCKED')
+                UNION SELECT experience_id FROM free_blessings WHERE recipient_user_id=%(u)s
+            ), page AS (
+                SELECT e.* FROM experiences e JOIN reachable r ON r.experience_id=e.id
+                WHERE %(id)s::bigint IS NULL OR e.id=%(id)s
+                ORDER BY e.unlock_date DESC,e.created_at DESC,e.id DESC LIMIT %(limit)s OFFSET %(offset)s
+            ) SELECT e.*,s.id AS my_seat, sw.id AS my_seal, sw.deleted_by_owner,sw.ticket_no,sw.blessing_card_token,
+                EXISTS(SELECT 1 FROM wish_openings w WHERE w.sealed_wish_id=sw.id AND w.owner_user_id=%(u)s) AS wish_opened,
+                (SELECT count(*) FROM free_blessings fb WHERE fb.sealed_wish_id=sw.id AND NOT sw.deleted_by_owner) AS blessings,
+                (SELECT count(*) FROM sealed_notes n WHERE n.experience_id=e.id AND n.recipient_user_id=%(u)s AND n.status='BOUND') AS notes,
+                (SELECT count(*) FROM gifted_wishes g WHERE g.experience_id=e.id AND g.recipient_user_id=%(u)s AND g.body_encrypted<>'') AS gifts,
+                (SELECT count(*) FROM gifted_wishes g WHERE g.experience_id=e.id AND g.author_user_id=%(u)s AND g.body_encrypted<>'') AS sent_gifts,
+                (SELECT count(*) FROM shared_sentences ss WHERE ss.experience_id=e.id AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s) AND ss.status='LOCKED') AS locked,
+                (SELECT sub.status FROM sms_subscriptions sub WHERE sub.experience_id=e.id AND sub.user_id=%(u)s
+                   AND sub.purpose='UNLOCK_REMINDER' AND sub.unlock_date=e.unlock_date) AS reminder_status,
+                (SELECT (EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND'
+                        AND (n.sender_user_id=%(u)s OR n.recipient_user_id=%(u)s))
+                        OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.body_encrypted<>''
+                        AND (g.recipient_user_id=%(u)s OR g.author_user_id=%(u)s))
+                        OR (sw.id IS NOT NULL AND NOT sw.deleted_by_owner)
+                        OR EXISTS (SELECT 1 FROM shared_sentences ss WHERE ss.experience_id=e.id AND ss.status='LOCKED'
+                        AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s)))) AS return_card
+              FROM page e LEFT JOIN seats s ON s.experience_id=e.id AND s.holder_user_id=%(u)s AND s.mode='SELF_WRITE'
+              LEFT JOIN sealed_wishes sw ON sw.seat_id=s.id
+              ORDER BY e.unlock_date DESC,e.created_at DESC,e.id DESC""",member
         ).fetchall()
+        ids=[row["id"] for row in exps[:limit] if row["my_seat"] and now<row["write_deadline_at"]]
+        comp_rows=conn.execute("""SELECT experience_id,holder_user_id,seat_index,role,holder_display_name FROM seats
+             WHERE experience_id=ANY(%s) AND mode='SELF_WRITE' AND status='CLAIMED'
+                 AND holder_user_id<>%s ORDER BY experience_id,seat_index""",(ids,user_id)).fetchall() if ids else []
+        companions={}
+        for row in comp_rows:
+            companions.setdefault(row["experience_id"],[]).append({
+                "user_id":int(row["holder_user_id"]),"seat_index":int(row["seat_index"]),
+                "display_name":row["holder_display_name"] or ("发起人" if row["role"]=="BUYER" else f"同伴 {row['seat_index']}"),
+            })
 
         items: list[dict[str, Any]] = []
-        for exp in exps:
+        for exp in exps[:limit]:
             eid = int(exp["id"])
             unlocked = is_unlocked(exp["unlock_date"], now)
             write_active = is_within_write_window(exp["paid_at"], now)
-
-            my_seat = conn.execute(
-                "SELECT * FROM seats WHERE experience_id = %s AND holder_user_id = %s AND mode = 'SELF_WRITE'",
-                (eid, user_id),
-            ).fetchone()
-            my_seal = None
-            blessing_count = 0
-            if my_seat is not None:
-                my_seal = conn.execute(
-                    """SELECT sw.*, EXISTS (SELECT 1 FROM wish_openings wo
-                        WHERE wo.sealed_wish_id=sw.id AND wo.owner_user_id=sw.owner_user_id) AS wish_opened
-                        FROM sealed_wishes sw WHERE sw.seat_id = %s AND NOT sw.deleted_by_owner""",
-                    (my_seat["id"],),
-                ).fetchone()
-                if my_seal is not None:
-                    blessing_count = int(
-                        conn.execute(
-                            "SELECT COUNT(*) AS c FROM free_blessings WHERE sealed_wish_id = %s",
-                            (my_seal["id"],),
-                        ).fetchone()["c"]
-                    )
-
-            received_notes_count = int(
-                conn.execute(
-                    "SELECT COUNT(*) AS c FROM sealed_notes WHERE experience_id = %s AND recipient_user_id = %s AND status = 'BOUND'",
-                    (eid, user_id),
-                ).fetchone()["c"]
-            )
-            received_gifts_count = int(
-                conn.execute(
-                    "SELECT COUNT(*) AS c FROM gifted_wishes WHERE experience_id = %s AND recipient_user_id = %s",
-                    (eid, user_id),
-                ).fetchone()["c"]
-            )
-            authored_gifts_count = int(
-                conn.execute(
-                    "SELECT COUNT(*) AS c FROM gifted_wishes WHERE experience_id = %s AND author_user_id = %s",
-                    (eid, user_id),
-                ).fetchone()["c"]
-            )
-            locked_shares_count = int(
-                conn.execute(
-                    "SELECT COUNT(*) AS c FROM shared_sentences WHERE experience_id = %s AND (target_user_id = %s OR author_user_id = %s) AND status = 'LOCKED'",
-                    (eid, user_id, user_id),
-                ).fetchone()["c"]
-            )
-
-            sms_sub = conn.execute(
-                """
-                SELECT status FROM sms_subscriptions
-                WHERE experience_id = %s AND user_id = %s AND purpose = 'UNLOCK_REMINDER' AND unlock_date = %s
-                """,
-                (eid, user_id, exp["unlock_date"]),
-            ).fetchone()
-
-            companions_for_notes = []
-            if my_seat is not None and write_active:
-                comp_rows = conn.execute(
-                    """
-                    SELECT holder_user_id, seat_index, role, holder_display_name
-                    FROM seats
-                    WHERE experience_id = %s AND mode = 'SELF_WRITE' AND status = 'CLAIMED'
-                      AND holder_user_id IS NOT NULL AND holder_user_id <> %s
-                    ORDER BY seat_index ASC
-                    """,
-                    (eid, user_id),
-                ).fetchall()
-                companions_for_notes = [
-                    {
-                        "user_id": int(c["holder_user_id"]),
-                        "seat_index": int(c["seat_index"]),
-                        "display_name": c["holder_display_name"] or ("发起人" if c["role"] == "BUYER" else f"同伴 {c['seat_index']}"),
-                    }
-                    for c in comp_rows
-                ]
-
+            my_seat = exp["my_seat"]
+            my_seal = exp if exp["my_seal"] is not None else None
+            blessing_count=exp["blessings"]
+            received_notes_count=exp["notes"]
+            received_gifts_count=exp["gifts"]
+            authored_gifts_count=exp["sent_gifts"]
+            locked_shares_count=exp["locked"]
             items.append(
                 {
                     "experience_id": eid,
@@ -1940,26 +1929,26 @@ def list_my_wishes(
                     "remaining_days": remaining_days_to_unlock(exp["unlock_date"], now),
                     "write_deadline_at": exp["write_deadline_at"].isoformat(),
                     "write_window_active": write_active,
-                    "my_seat_id": int(my_seat["id"]) if my_seat else None,
+                    "my_seat_id": int(my_seat) if my_seat else None,
                     "my_wish_status": (
-                        "SEALED"
+                        ("DELETED" if my_seal["deleted_by_owner"] else "SEALED")
                         if my_seal is not None
                         else ("EDITING" if (my_seat is not None and write_active) else ("EXPIRED" if my_seat is not None else "NONE"))
                     ),
-                    "sealed_wish_id": int(my_seal["id"]) if my_seal else None,
-                    "wish_opened": bool(my_seal and my_seal["wish_opened"]),
-                    "ticket_no": my_seal["ticket_no"] if my_seal else None,
-                    "blessing_card_token": my_seal["blessing_card_token"] if (my_seal and not unlocked) else None,
+                    "sealed_wish_id": int(my_seal["my_seal"]) if my_seal and not my_seal["deleted_by_owner"] else None,
+                    "wish_opened": bool(my_seal and not my_seal["deleted_by_owner"] and my_seal["wish_opened"]),
+                    "ticket_no": my_seal["ticket_no"] if my_seal and not my_seal["deleted_by_owner"] else None,
+                    "blessing_card_token": my_seal["blessing_card_token"] if (my_seal and not my_seal["deleted_by_owner"] and not unlocked) else None,
                     "blessing_count": blessing_count,
                     "received_notes_count": received_notes_count,
                     "received_gifts_count": received_gifts_count,
                     "authored_gifts_count": authored_gifts_count,
                     "locked_shares_count": locked_shares_count,
-                    "can_save_return_card": can_save_return_card(conn,eid,user_id),
-                    "sms_reminder_status": sms_sub["status"] if sms_sub else "NOT_SUBSCRIBED",
-                    "companions_for_notes": companions_for_notes,
+                    "can_save_return_card": exp["return_card"],
+                    "sms_reminder_status": exp["reminder_status"] or "NOT_SUBSCRIBED",
+                    "companions_for_notes": companions.get(eid,[]),
                     "has_unlockable_content": bool(
-                        my_seal is not None
+                        (my_seal is not None and not my_seal["deleted_by_owner"])
                         or received_notes_count > 0
                         or received_gifts_count > 0
                         or authored_gifts_count > 0
@@ -1967,7 +1956,7 @@ def list_my_wishes(
                     ),
                 }
             )
-        return {"items": items}
+        return {"items":items,"next_offset":offset+limit if len(exps)>limit else None}
 
 
 def open_my_wish(
@@ -2079,7 +2068,7 @@ def open_experience_items(
     clock: Clock,
     *,
     user_id: int,
-    experience_id: int,
+    experience_id: int, blessing_after: int=0,
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
@@ -2160,21 +2149,19 @@ def open_experience_items(
             """,
             (experience_id, user_id, user_id),
         ).fetchall()
+        response_map={}
+        if ss_rows:
+            for response in conn.execute("""SELECT id,shared_sentence_id,responder_user_id,body_encrypted,created_at
+                       FROM shared_responses WHERE shared_sentence_id=ANY(%s) AND status='LOCKED'
+                       ORDER BY created_at,id""",([ss["id"] for ss in ss_rows],)):
+                response_map.setdefault(response["shared_sentence_id"],[]).append(response)
         shared_items: list[dict[str, Any]] = []
         for ss in ss_rows:
             sentence = cipher.decrypt_text(
                 ss["sentence_encrypted"],
                 aad=f"shared_sentences:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}:sentence",
             )
-            r_rows = conn.execute(
-                """
-                SELECT id, responder_user_id, body_encrypted, created_at
-                FROM shared_responses
-                WHERE shared_sentence_id = %s AND status = 'LOCKED'
-                ORDER BY created_at ASC
-                """,
-                (ss["id"],),
-            ).fetchall()
+            r_rows = response_map.get(ss["id"], [])
             responses = [
                 {
                     "response_id": int(rr["id"]),
@@ -2197,10 +2184,10 @@ def open_experience_items(
         blessing_rows = conn.execute(
             """
             SELECT * FROM free_blessings
-            WHERE experience_id = %s AND recipient_user_id = %s
-            ORDER BY confirmed_at ASC
+            WHERE experience_id = %s AND recipient_user_id = %s AND id>%s
+            ORDER BY id LIMIT 31
             """,
-            (experience_id, user_id),
+            (experience_id, user_id,blessing_after),
         ).fetchall()
         blessings = [
             {
@@ -2209,7 +2196,7 @@ def open_experience_items(
                 "body": cipher.decrypt_text(b["body_encrypted"], aad=f"free_blessings:{b['sealed_wish_id']}:{b['author_user_id']}:body"),
                 "confirmed_at": b["confirmed_at"].isoformat(),
             }
-            for b in blessing_rows
+            for b in blessing_rows[:30]
         ]
 
         return {
@@ -2220,6 +2207,7 @@ def open_experience_items(
             "gifts": gifts,
             "shared_sentences": shared_items,
             "free_blessings": blessings,
+            "next_blessing_after":blessings[-1]["blessing_id"] if len(blessing_rows)>30 else None,
         }
 
 
@@ -2422,7 +2410,9 @@ def delete_own_private_content(
     req_no = f"DEL{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 
     with pg.transaction("api") as conn:
-        return delete_own_private_content_in_tx(conn, now=now, user_id=user_id, req_no=req_no)
+        result=delete_own_private_content_in_tx(conn, now=now, user_id=user_id, req_no=req_no)
+        conn.execute("DELETE FROM hope_h5_sessions WHERE user_id=%s",(user_id,))
+        return result
 
 
 def delete_own_private_content_in_tx(conn: Any, *, now: datetime, user_id: int, req_no: str) -> dict[str, Any]:
@@ -2445,7 +2435,7 @@ def delete_own_private_content_in_tx(conn: Any, *, now: datetime, user_id: int, 
         WHERE author_user_id=%s AND recipient_user_id IS NULL AND body_encrypted<>'' RETURNING id""",
         (now, user_id)).fetchall()
     if gifts:
-        conn.execute("""UPDATE gift_claim_requests SET status='INVALIDATED', card_token='', verify_code='', updated_at=%s
+        conn.execute("""UPDATE gift_claim_requests SET status='INVALIDATED', card_token='', verify_code='', verify_code_encrypted='', updated_at=%s
             WHERE gifted_wish_id=ANY(%s) AND status='PENDING'""", (now, [g["id"] for g in gifts]))
     shares = conn.execute("""UPDATE shared_sentences SET status='INVALIDATED',
         invalidated_reason='OWNER_DELETED', sentence_encrypted='', updated_at=%s

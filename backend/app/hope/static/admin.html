@@ -12,7 +12,7 @@
 
   <header class="op-site">
     <a href="/h5/admin" class="brand">HOPE</a>
-    <h1>运营工作台</h1>
+    <h1>运营工作台</h1><p id="admin-synthetic" role="status" hidden>模拟数据，不是真实资金或用户记录。</p>
     <div id="admin-actions" hidden>
       <button id="admin-refresh" type="button">刷新</button>
       <button id="admin-logout" type="button">退出并清空页面</button>
@@ -46,9 +46,15 @@
           <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与范围 <span class="op-filter-description">全站</span></summary><form id="ops-summary-query" class="op-filters op-range">
             <label>开始日 <input type="date" name="start"></label>
             <label>结束日（含） <input type="date" name="end"></label>
+            <label>开始时刻（北京时间） <input type="time" name="begin_clock"></label>
+            <label>结束时刻（北京时间） <input type="time" name="finish_clock"></label>
+            <label>摊主编号 <input type="number" min="1" name="vendor_id"></label>
+            <label>批次 <input name="batch" maxlength="60"></label>
+            <button type="button" data-summary-range="0">今天</button><button type="button" data-summary-range="1">昨天</button>
+            <button type="button" data-summary-range="6">近 7 天</button>
             <button type="submit">查询</button>
           </form></details><time id="ops-summary-time">北京时间</time></div>
-          <div class="op-stats" id="ops-summary-figures"></div><div class="duo"><section class="op-card"><h3>推广码去向<a href="#ops-codes">管理推广码 ›</a></h3><div id="ops-code-meter"></div></section><section class="op-card"><h3>佣金进度<a href="#ops-ledger">查看流水 ›</a></h3><div id="ops-commission"></div></section></div><section class="op-card"><h3>摊位表现<a href="#ops-shops">查看全部 ›</a></h3><div id="ops-summary-shops"></div><p class="op-hint">摊位数据按有效推广访问统计。参考余额不包含手续费及其他运营成本。</p></section>
+          <div class="op-stats" id="ops-summary-figures"></div><div class="duo"><section class="op-card"><h3>推广码去向<a href="#ops-codes">管理推广码 ›</a></h3><div id="ops-code-meter"></div><time id="ops-code-meter-updated" class="op-hint" hidden></time><p id="ops-code-meter-status" class="op-hint" role="status"></p></section><section class="op-card"><h3>佣金进度<a href="#ops-ledger">查看流水 ›</a></h3><div id="ops-commission"></div></section></div><section class="op-card"><h3>摊位表现<a href="#ops-shops">查看全部 ›</a></h3><div id="ops-summary-shops"></div><p class="op-hint">摊位数据按有效推广访问统计。参考余额不包含手续费及其他运营成本。</p></section>
         </section>
         <section data-panel="ops-codes" data-j-page="ops-codes" hidden>
           <header><div><small>项目方　/　运营工作台</small><h2>推广码</h2></div></header>
@@ -67,7 +73,7 @@
                     </form>
                     </details>
                   </div>
-                  <div id="codes-list" class="op-table"></div>
+                  <p id="codes-scope" class="op-hint" aria-live="polite">全部推广码</p><div id="codes-list" class="op-table"></div>
                   <div class="op-report-footer"><button type="button" id="codes-refresh">刷新</button><button type="button" id="codes-prev">上一页</button><button type="button" id="codes-next">下一页</button><p id="codes-status" role="status"></p></div>
                   <p class="op-hint">实际交付后再私发一次性邀请。印刷文件只有公开顾客码和编号。</p>
                 </section>
@@ -140,7 +146,7 @@
                     <label>原因 <select id="work-reason"><option value="">全部</option>
                       <option value="BUYER_CASE">买家工单</option><option value="VENDOR_CASE">摊主报错</option>
                       <option value="APPEAL">售后申诉</option><option value="REFUND">退款待核</option>
-                      <option value="PAYMENT_REVIEW">支付待核</option><option value="PAID_WITHOUT_ENTITLEMENT">扣款未交付</option>
+                      <option value="ORDER_CLOSE_REVIEW">原单关单待核</option><option value="PAYMENT_REVIEW">支付待核</option><option value="PAID_WITHOUT_ENTITLEMENT">扣款未交付</option>
                       <option value="SPLIT_STALE">分账超时</option><option value="SPLIT_REVIEW">分账异常</option>
                       <option value="REMINDER_REVIEW">提醒异常</option><option value="BILL_DIFFERENCE">账单差异</option>
                       <option value="DUPLICATE_PAYMENT_REVIEW">重复扣款待核</option>

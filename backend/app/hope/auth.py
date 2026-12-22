@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -17,6 +17,11 @@ from .pg import PgDatabase
 
 H5_SESSION_COOKIE = "hope_v1_session"
 H5_OAUTH_COOKIE = "hope_v1_oauth"
+
+
+def h5_session_cookie_name(cfg):
+    return H5_SESSION_COOKIE if cfg.mock_mode else "__Host-hope_v1_session"
+
 
 ALLOWED_ENTRIES = {
     "DIRECT_SCAN",
@@ -115,7 +120,7 @@ def build_oauth_redirect(
 async def exchange_wechat_oauth_code(cfg: HopeSettings, code: str) -> str:
     """Exchange WeChat Official Account snsapi_base code for openid without leaking secrets."""
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with httpx.AsyncClient(timeout=8.0, trust_env=False, follow_redirects=False) as client:
             resp = await client.get(
                 "https://api.weixin.qq.com/sns/oauth2/access_token",
                 params={
@@ -236,6 +241,7 @@ def issue_h5_session_cookie(
     promo_code: str = "",
     promo_entitlement_token: str = "",
     promo_error: str = "",
+    session_ref: str = "",
 ) -> tuple[str, dict[str, Any]]:
     csrf = secrets.token_urlsafe(24)
     payload = {
@@ -250,6 +256,8 @@ def issue_h5_session_cookie(
         "promo_entitlement": promo_entitlement_token if entry == "DIRECT_SCAN" else "",
         "promo_error": promo_error if entry == "DIRECT_SCAN" else "",
     }
+    if session_ref:
+        payload["sid"]=session_ref
     token = issue_token(payload, cfg.app_secret, ttl_seconds=SESSION_TTL_SECONDS)
     return token, payload
 
@@ -261,7 +269,7 @@ def require_h5_user(
     pg: PgDatabase | None = None,
     check_csrf: bool = True,
 ) -> dict[str, Any]:
-    raw_cookie = request.cookies.get(H5_SESSION_COOKIE, "")
+    raw_cookie = request.cookies.get(h5_session_cookie_name(cfg), "")
     try:
         user = verify_token(raw_cookie, cfg.app_secret, "hope_h5_user")
     except AuthError as exc:
@@ -278,10 +286,17 @@ def require_h5_user(
             ).fetchone()
             if row is None:
                 raise HTTPException(401, "登录会话已失效，请重新从微信进入")
+            sid = user.get("sid")
+            # Only direct legacy mock fixtures may omit the DB-backed reference.
+            if (sid or not cfg.mock_mode) and not conn.execute(
+                """SELECT 1 FROM hope_h5_sessions WHERE session_ref=%s AND user_id=%s
+                       AND expires_at>%s""", (sid or "", row["id"], datetime.now(timezone.utc))
+            ).fetchone():
+                raise HTTPException(401,"登录会话已注销，请重新从微信进入")
     if check_csrf and request.method not in {"GET", "HEAD", "OPTIONS"}:
         csrf = request.headers.get("X-Hope-CSRF", "")
         if not csrf or not secrets.compare_digest(csrf, str(user.get("csrf", ""))):
-            raise HTTPException(403, "页面状态已过期，请刷新后重试")
+            raise HTTPException(403, "页面状态已过期，请刷新后重试",headers={"X-Hope-Error":"SESSION_CSRF_CHANGED"})
     return user
 
 

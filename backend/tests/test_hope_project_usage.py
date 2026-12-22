@@ -3,6 +3,7 @@ from datetime import datetime
 import os
 
 import httpx
+import pytest
 
 from app.hope import experiences as experiences
 from app.hope.auth import resolve_or_create_user
@@ -12,7 +13,10 @@ from tests.test_hope_h5_browser_smoke import local_browser_server
 from tests.test_hope_m3_experiences import _buy_experience
 
 
-def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells():
+@pytest.mark.parametrize("browser",[False,pytest.param(True,marks=pytest.mark.skipif(
+    os.getenv("HOPE_BROWSER_SMOKE")!="1",reason="usage browser contract requires local Chromium"))],
+    ids=["api","chromium"])
+def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browser):
     usage_url = "/api/hope/admin/reports/usage"
     with local_browser_server() as (clock, run):
         app = run.app.state
@@ -78,7 +82,7 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells():
             assert consumer.get("/h5?mock_openid=cumulative-usage-0-buyer", follow_redirects=True).status_code == 200
             assert consumer.get(usage_url).status_code == 401
             assert consumer.get("/api/hope/vendor/reports/usage").status_code in (404, 422)
-        if os.getenv("HOPE_BROWSER_SMOKE") == "1":
+        if browser:
             run("hope_project_usage.cjs", HOPE_OPS_PASS=cfg.admin_password)
         uid, wish_id = other[0]
         experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id, revisit_action="SKIP")

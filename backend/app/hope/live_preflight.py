@@ -112,6 +112,7 @@ def inspect() -> dict[str, str]:
     check("ISOLATED_PROCESS", not any(k in env for k in ("CI", "GITHUB_ACTIONS", "TEST_DATABASE_URL", "PGSERVICE",
          "PGSERVICEFILE", "PGHOST", "PGHOSTADDR", "PGDATABASE", "PGUSER", "PGPORT", "PGOPTIONS", "PGPASSWORD", "PGPASSFILE"))
           and not any(k.startswith("HOPE_STAGING_") for k in env))
+    check("NO_UNEXPECTED_PROXY", not any(k.upper() in {"HTTP_PROXY","HTTPS_PROXY","ALL_PROXY"} and v.strip() for k,v in env.items()))
     for k in REQUIRED:
         field(k, bool)
     for k, allowed in {

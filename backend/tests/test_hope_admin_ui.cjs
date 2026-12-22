@@ -3,25 +3,50 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const el=new Map(), requests=[], listeners={};
-let expired=false,reloads=0;
+let expired=false,reloads=0,seedAppeal=false;
+const answers=[];
 function node(){return {value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
 function find(id){if(!el.has(id))el.set(id,node());return el.get(id);}
-const document={getElementById:find,createElement:node,body:node(),dispatchEvent(){}};
+const document={getElementById:find,createElement:node,body:node(),
+ addEventListener(name,callback){listeners[name]=callback;},
+ dispatchEvent(event){listeners[event.type]?.(event);},
+};
 async function fetch(url,opt={}) {
  requests.push({url,opt});
  const fake={ok:true,json:async()=>({}),blob:async()=>({})};
  if(expired || url.endsWith('/session'))return {ok:false,status:401,json:async()=>({})};
  if(url.endsWith('/login'))fake.json=async()=>({csrf_token:'synthetic_csrf'});
- if(url.endsWith('/financial-review-queue'))fake.json=async()=>({appeals:[],refunds:[]});
+ if(url.endsWith('/financial-review-queue'))fake.json=async()=>({appeals:seedAppeal?[{
+   appeal_no:'A-MOCK',out_trade_no:'O-MOCK',status:'SUBMITTED',reason_code:'DUPLICATE_CHARGE',
+   reason_detail:'合成订单',created_at:'2026-12-25T03:00:00+00:00',
+ }]:[],refunds:[]});
  if(url.includes('/reconciliation?'))fake.json=async()=>({day:'2026-12-20',next_offset:null});
- if(url.endsWith('/metrics'))fake.json=async()=>({funnel:{promo_codes:{},qualified_conversion_rate:null}});
+ if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
 }
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{},fetch,confirm:()=>true,setTimeout:()=>{},URL:{createObjectURL:()=>'blob:mock',revokeObjectURL:()=>{}}});
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,
+ prompt:()=>answers.shift(),setTimeout:()=>{},URLSearchParams,URL:{createObjectURL:()=>'blob:mock',revokeObjectURL:()=>{}}});
 const evt={preventDefault(){}};
 (async()=>{
+ await new Promise(resolve=>setImmediate(resolve)); // guest session bootstrap settles before user sign-in
  find('admin-password').value='fixture only'; await find('admin-login').onsubmit(evt);
  assert(!find('admin-workspace').hidden);
+ assert.equal(find('admin-message').textContent,'已登录；管理会话最多保留 30 分钟');
+ seedAppeal=true;
+ await find('admin-refresh').onclick();
+ const approve=find('admin-appeals').children[0].children.find(btn=>btn.textContent==='核准退款');
+ answers.push('1.234');
+ await approve.onclick();
+ assert.equal(requests.filter(r=>r.url.endsWith('/A-MOCK/review')).length,0);
+ assert.match(find('admin-message').textContent,/两位小数/);
+ answers.push('4.20','合成测试');
+ await approve.onclick();
+ const issued=requests.filter(r=>r.url.endsWith('/A-MOCK/review'));
+ assert.equal(issued.length,1);
+ assert.deepEqual(JSON.parse(issued[0].opt.body),{
+   decision:'APPROVE_REFUND',approved_refund_fen:420,resolution_note:'合成测试',
+ });
+ seedAppeal=false;
  find('admin-refund-no').value='ordinary-fixture';
  expired=true;await find('admin-query').onsubmit(evt);
  assert(find('admin-workspace').hidden);

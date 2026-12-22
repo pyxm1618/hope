@@ -296,7 +296,9 @@ try{
    const actual=p.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/vendor/dashboard');
    await tap(p,'查看推广订单');const request=await next;resume();
    assert.equal(new URL(request.url()).searchParams.get('period'),'all');
-   await p.unroute(route);await text(p,'到账');await shot(p,'35');
+   await p.unroute(route);
+   await p.locator('[data-j-page="35"]:visible').getByText(/合计到账 ¥/).waitFor();
+   await shot(p,'35');
    const show=p.locator('[data-j-page="35"] .slip');
    assert.equal(await show.count(),2);
    const data=await (await actual).json();
@@ -307,6 +309,78 @@ try{
    const feedback=show.first().getByRole('link',{name:'反馈或查看工单'});
    assert.equal(new URL(await feedback.getAttribute('href'),base).searchParams.get('ref'),data.orders[0].case_ref);
    await feedback.click();assert.equal(new URL(p.url()).searchParams.get('ref'),data.orders[0].case_ref);
+   const ranged=await page('/vendor','test_seller_a');
+   await ranged.getByRole('heading',{name:'模拟花摊',exact:true}).waitFor();
+   let finishRange,markRange,heldRange=false;
+   const rangeReady=new Promise(resolve=>{markRange=resolve;});
+   const rangeGate=new Promise(resolve=>{finishRange=resolve;});
+   await ranged.route(route,async r=>{
+     if(!heldRange&&new URL(r.request().url()).searchParams.get('period')==='custom'){
+       heldRange=true;markRange();await rangeGate;
+       try{await r.continue();}catch(_){/* First custom request was superseded. */}
+     }else await r.continue();
+   });
+   await tap(ranged,'自选时段');
+   const rangeForm=ranged.getByRole('dialog');
+   await rangeForm.getByLabel('开始日',{exact:true}).fill('2026-12-24');
+   await rangeForm.getByLabel('结束日（含）',{exact:true}).fill('2026-12-25');
+   await rangeForm.getByRole('button',{name:'查询',exact:true}).click();
+   await rangeReady;
+   const drill=ranged.waitForRequest(r=>new URL(r.url()).pathname==='/api/hope/vendor/dashboard');
+   await tap(ranged,'查看推广订单');
+   const used=new URL((await drill).url()).searchParams;finishRange();
+   assert.deepEqual([used.get('period'),used.get('start'),used.get('end')],['custom','2026-12-24','2026-12-25']);
+   await ranged.locator('[data-j-page="35"]:visible').waitFor();
+   assert.equal(await ranged.locator('[data-j-page="35"] .j-order-disclosure').count(),2);
+   const filteredResponse=()=>ranged.waitForResponse(r=>{
+     const u=new URL(r.url()), q=u.searchParams;
+     return r.ok()&&u.pathname==='/api/hope/vendor/dashboard'&&q.get('period')==='custom'
+       &&q.get('start')==='2026-12-24'&&q.get('end')==='2026-12-25'&&q.get('payout')==='CANCELLED';
+   });
+   const filtered=filteredResponse();
+   await ranged.getByLabel('筛选佣金状态').selectOption('CANCELLED');
+   await filtered;
+   const restored=filteredResponse();
+   await ranged.evaluate(()=>{
+     window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+     window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   });
+   await restored;
+   assert.equal(await ranged.getByLabel('筛选佣金状态').inputValue(),'CANCELLED');
+   assert.equal(new URL(ranged.url()).searchParams.has('start'),false);
+   assert.deepEqual(await ranged.evaluate(()=>Object.keys(history.state).sort()),['hopePage','hopeView']);
+   const orderList=ranged.locator('[data-j-page="35"]:visible');
+   await ranged.getByLabel('筛选佣金状态').selectOption('');
+   await orderList.locator('.j-order-disclosure').first().waitFor();
+   assert.equal(await orderList.locator('.j-order-disclosure').count(),2);
+   await tap(ranged,'自选时段');
+   const invalidForm=ranged.getByRole('dialog');
+   await invalidForm.getByLabel('开始日',{exact:true}).fill('2026-12-25');
+   await invalidForm.getByLabel('结束日（含）',{exact:true}).fill('2026-12-24');
+   const rejected=ranged.waitForResponse(r=>r.status()===422&&new URL(r.url()).pathname==='/api/hope/vendor/dashboard');
+   await invalidForm.getByRole('button',{name:'查询',exact:true}).click();await rejected;
+   const editRange=ranged.getByRole('button',{name:'修改日期',exact:true});
+   await editRange.waitFor();
+   const prior=orderList.locator('.j-order-disclosure > summary').first();
+   assert.equal(await prior.evaluate(el=>Boolean(el.closest('[inert]'))),true);
+   await prior.evaluate(el=>el.focus());
+   assert.equal(await prior.evaluate(el=>el===document.activeElement),false);
+   assert.equal(await ranged.getByRole('button',{name:'重试',exact:true}).count(),0);
+   await editRange.click();
+   const corrected=ranged.getByRole('dialog');
+   assert.equal(await corrected.getByLabel('开始日',{exact:true}).inputValue(),'2026-12-25');
+   assert.equal(await corrected.getByLabel('结束日（含）',{exact:true}).inputValue(),'2026-12-24');
+   await corrected.getByLabel('开始日',{exact:true}).fill('2026-12-24');
+   await corrected.getByLabel('结束日（含）',{exact:true}).fill('2026-12-25');
+   const correctedResponse=ranged.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/vendor/dashboard');
+   await corrected.getByRole('button',{name:'查询',exact:true}).click();await correctedResponse;
+   await editRange.waitFor({state:'hidden'});
+   // A request hiding its recovery buttons does not authorize the stale
+   // rows. Wait for the freshly rendered order panel and its operable controls.
+   const updatedList=ranged.locator('#vendor-body > :not([inert]):not([aria-busy]) [data-j-page="35"]:visible');
+   await updatedList.locator('.j-order-disclosure > summary').first().waitFor();
+   assert.equal(await prior.evaluate(el=>Boolean(el.closest('[inert]'))),false);
+   assert.equal(await updatedList.locator('.j-order-disclosure').count(),2);
    const q=await page('/vendor','test_seller_b');await tap(q,'查看推广订单');await tap(q,'查看待核实佣金');await shot(q,'36');
    assert(!await q.getByText('模拟花摊',{exact:true}).count());
    const expected=(await (await q.request.get(base+'/api/hope/vendor/dashboard?period=today')).json()).orders[0];

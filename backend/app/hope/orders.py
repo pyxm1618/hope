@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from datetime import date, datetime, timedelta, timezone
@@ -48,12 +49,102 @@ def _parse_wx_rfc3339(raw: str | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _is_wx_close_confirmed(res: PayResult) -> bool:
-    """Only treat WeChat close_order as confirmed closed on HTTP 200/204 or explicit ORDER_CLOSED."""
-    if res.http_status in (200, 204):
-        return True
-    code = str(res.data.get("code", "")).upper() if isinstance(res.data, dict) else ""
-    return res.http_status == 400 and code == "ORDER_CLOSED"
+class OrderChannelScopeError(HTTPException):
+    """No channel mutation or local release is allowed for an unbound original."""
+
+    def __init__(self) -> None:
+        super().__init__(409, "渠道结果与原单商户、应用或单号不符，请保留原单人工核实")
+
+
+def _require_frozen_channel(cfg, order, gateway=None):
+    frozen = (order["payment_appid"], order["payment_mchid"])
+    if (not cfg.mock_mode and not all(frozen)) or frozen != (
+        cfg.wx_appid,
+        cfg.wxpay_mchid,
+    ):
+        raise OrderChannelScopeError()
+    if gateway is not None:
+        settings = gateway.settings
+        if (
+            frozen != (settings.wx_appid, settings.wxpay_mchid)
+            or cfg.mock_mode != settings.mock_mode
+        ):
+            raise OrderChannelScopeError()
+
+
+def _prepay_args(order):
+    return dict(
+        out_trade_no=order["out_trade_no"],
+        description=f"HOPE跨年愿望（{order['seat_count']}人份）",
+        amount_fen=order["amount_fen"],
+        payer_openid=order["buyer_openid"],
+        profit_sharing=order["profit_sharing_enabled"],
+        time_expire=_format_wx_rfc3339_bj(order["order_expires_at"]),
+    )
+
+
+def _prepay_contract(order, settings):
+    """Digest the exact business request, including fields injected by the SDK."""
+    contract = dict(
+        _prepay_args(order),
+        currency="CNY",
+        appid=settings.wx_appid,
+        mchid=settings.wxpay_mchid,
+        notify_url=settings.notify_url,
+        channel=settings.wx_channel,
+        mock=settings.mock_mode,
+    )
+    raw = json.dumps(
+        contract, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _require_original_prepay(order, cfg, gateway):
+    stored = order["prepay_contract_sha256"]
+    if (
+        not stored
+        or stored != _prepay_contract(order, cfg.base)
+        or stored != _prepay_contract(order, gateway.settings)
+    ):
+        raise HTTPException(409, "无法确认原单的完整下单参数，请先核对原单，勿重复付款")
+
+
+def _reject_contradicting_echo(data, order):
+    if not isinstance(data, dict):
+        raise OrderChannelScopeError()
+    for field, frozen in (
+        ("out_trade_no", "out_trade_no"),
+        ("appid", "payment_appid"),
+        ("mchid", "payment_mchid"),
+    ):
+        if field in data and data[field] != order[frozen]:
+            raise OrderChannelScopeError()
+
+
+def _assert_query_identity(data, order):
+    if (
+        data.get("out_trade_no") != order["out_trade_no"]
+        or data.get("appid") != order["payment_appid"]
+        or data.get("mchid") != order["payment_mchid"]
+    ):
+        raise OrderChannelScopeError()
+
+
+def _is_wx_close_confirmed(res: PayResult, order) -> bool:
+    """Close normally has no response body. Any contradicting echo invalidates it."""
+    if not isinstance(res.data, dict):
+        return False
+    names = {
+        "out_trade_no": "out_trade_no",
+        "appid": "payment_appid",
+        "mchid": "payment_mchid",
+    }
+    if any(k in res.data and res.data[k] != order[v] for k, v in names.items()):
+        return False
+    code = res.data.get("code")
+    return ((res.http_status in (200,204) and not code)
+            or (res.http_status==400 and code=="ORDER_CLOSED"))
 
 
 FIRST_CONFIRMATION_MAX_CLOCK_SKEW = timedelta(seconds=60)
@@ -275,6 +366,8 @@ def create_order(
 
     now = clock.now_utc()
     # Check if checkout_intent already exists for this buyer
+    resume: dict[str, Any] | None = None
+    same_params = False
     need_close_prior: dict[str, Any] | None = None
     with pg.transaction("api") as conn:
         existing = conn.execute(
@@ -297,6 +390,8 @@ def create_order(
             if same_params:
                 if existing["pay_status"] == "UNPAID" and existing["order_expires_at"] > now and existing["pay_params_json"]:
                     return _serialize_order_checkout(existing, cfg)
+                if existing["pay_status"] == "UNPAID" and existing["order_expires_at"] > now:
+                    resume = dict(existing)
                 if existing["pay_status"] != "UNPAID":
                     return _serialize_order_checkout(existing, cfg)
             if existing["pay_status"] == "UNPAID":
@@ -311,9 +406,9 @@ def create_order(
         # Existing settled/prepay recovery returns above. Every HTTP creation,
         # including commits after lock contention, requires current disclosure.
         if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
-            raise HTTPException(409, "保存及退出说明已更新，请重新确认")
+            raise HTTPException(409, "保存及退出说明已更新，请重新确认",headers={"X-Hope-Error":"CHECKOUT_TERMS_CHANGED"})
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
-            raise HTTPException(409, "报价日期已变更，请重新确认日期及售价")
+            raise HTTPException(409, "报价日期已变更，请重新确认日期及售价",headers={"X-Hope-Error":"CHECKOUT_QUOTE_CHANGED"})
         min_d, max_d, _, spans_midnight = checkout_unlock_date_window(at, pay_window_minutes=cfg.order_expire_minutes)
         if unlock_date < min_d or unlock_date > max_d:
             if spans_midnight:
@@ -326,8 +421,15 @@ def create_order(
                 f"开封日期必须在 {min_d.isoformat()} 至 {max_d.isoformat()} 之间（满六个自然月至满三个自然年）",
             )
 
+    if resume is not None:
+        return _resume_missing_prepay(pg, pay_gw, cfg, clock, resume)
     if need_close_prior is not None:
-        check_quote(clock.now_utc())
+        if (not same_params and not need_close_prior["pay_params_json"]
+                and need_close_prior["prepay_error"] in ("","PREPAY_RETRYING")
+                and now < min(need_close_prior["order_expires_at"],need_close_prior["updated_at"] + timedelta(seconds=30))):
+            raise HTTPException(409, "原单支付请求仍在处理中，请稍后查看或重试原单")
+        if not same_params:
+            check_quote(clock.now_utc())
         try:
             synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=need_close_prior["out_trade_no"])
         except WeChatPayError:
@@ -337,10 +439,11 @@ def create_order(
         if synced["pay_status"] == "UNPAID":
             # Fix B01: ONLY close local order & release entitlement when WeChat confirms close!
             try:
+                _require_frozen_channel(cfg,need_close_prior,pay_gw)
                 close_res = pay_gw.close_order(out_trade_no=synced["out_trade_no"])
             except WeChatPayError:
                 raise HTTPException(502, "关闭原未付订单失败，原单结果未明，请勿重复支付") from None
-            if not _is_wx_close_confirmed(close_res):
+            if not _is_wx_close_confirmed(close_res,need_close_prior):
                 raise HTTPException(
                     502,
                     "微信关单未确认，原单保留待确认，请勿重复付款",
@@ -357,7 +460,11 @@ def create_order(
                         (now_close, row["id"]),
                     )
                     _release_entitlement_if_valid(conn, row["promo_entitlement_id"], int(row["id"]), now_close)
-        raise HTTPException(409, "原未支付订单参数不同已关闭，请刷新结账键后重新提交")
+                elif row and row["pay_status"] != "CLOSED":
+                    raise HTTPException(409,"原单状态已变化，请先核对结果，勿重复付款")
+        if same_params:
+            raise HTTPException(409, "原订单支付时间已过，请查看原订单状态后重新结账")
+        raise HTTPException(409, "原订单选择已变化，请先查看原订单状态后重新结账")
 
     # Transaction 1: validate attribution, lock entitlement, create UNPAID order BEFORE external prepay
     entitlement_id: int | None = None
@@ -372,6 +479,7 @@ def create_order(
 
     try:
         with pg.transaction("api") as conn:
+            conn.execute("SELECT id FROM users WHERE id=%s FOR NO KEY UPDATE",(buyer_user_id,)).fetchone()
             # Re-check checkout_intent inside insert transaction (handles concurrent same-intent race cleanly!)
             race_existing = conn.execute(
                 "SELECT * FROM orders WHERE buyer_user_id = %s AND checkout_intent = %s FOR UPDATE",
@@ -556,6 +664,11 @@ def create_order(
                 ),
             ).fetchone()
             assert order_row is not None
+            _require_frozen_channel(cfg,order_row,pay_gw)
+            order_row=conn.execute(
+                "UPDATE orders SET prepay_contract_sha256=%s WHERE id=%s RETURNING *",
+                (_prepay_contract(order_row,cfg.base),order_row["id"]),
+            ).fetchone()
             order_id = int(order_row["id"])
 
             if entitlement_id is not None:
@@ -597,26 +710,165 @@ def create_order(
                 raise HTTPException(409, f"该结账请求已关联订单 {winner['out_trade_no']}")
         raise HTTPException(409, "结账请求并发冲突，请查看我的订单后重试")
 
-    # External WeChat JSAPI prepay call OUTSIDE DB transaction / lock!
-    description = f"HOPE跨年愿望（{seat_count}人份）"
+    return _send_frozen_prepay(pg, pay_gw, cfg, clock, order_row)
+
+
+def _original_prepay_gate(conn, row, clock: Clock) -> tuple[datetime, str | None]:
+    """Caller locks the order; obtain code -> qualification -> receiver before reading time."""
+    qualification_id = row["promo_entitlement_id"]
+    if qualification_id is not None:
+        conn.execute("""SELECT p.id FROM promo_codes p JOIN promo_entitlements e ON e.promo_code_id=p.id
+            WHERE e.id=%s FOR UPDATE OF p""", (qualification_id,)).fetchone()
+        conn.execute("SELECT id FROM promo_entitlements WHERE id=%s FOR UPDATE", (qualification_id,)).fetchone()
+        conn.execute("""SELECT d.id FROM distributors d JOIN promo_entitlements e ON e.distributor_id=d.id
+            WHERE e.id=%s FOR SHARE OF d""", (qualification_id,)).fetchone()
+    now = clock.now_utc()
+    if row["order_expires_at"] <= now:
+        return now, "EXPIRED"
+    if row["anomaly_reason"]:
+        return now, "REVIEW_ONLY"
+    if qualification_id is not None:
+        if not conn.execute(
+            """SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
+            JOIN distributors d ON d.id=e.distributor_id
+            WHERE e.id=%(qualification)s AND e.status='LOCKED' AND e.locked_order_id=%(order)s
+            AND e.entry_type='DIRECT_SCAN' AND e.buyer_user_id=%(buyer_id)s AND e.buyer_openid=%(buyer)s
+            AND p.code=e.promo_code AND p.code=%(code)s AND p.status='BOUND'
+            AND (p.inventory_batch_id IS NULL OR p.delivered_at IS NOT NULL)
+            AND (p.expires_at IS NULL OR p.expires_at>%(now)s)
+            AND p.distributor_id=e.distributor_id AND e.distributor_id=%(seller_id)s
+            AND d.openid=e.distributor_openid AND p.distributor_openid=e.distributor_openid
+            AND e.distributor_openid=%(seller)s AND d.status='ACTIVE'
+            AND d.receiver_added AND d.identity_verified
+            AND (p.paused_at IS NULL OR EXISTS (
+                SELECT 1 FROM audit_events a WHERE a.event_type='CODE_PAUSE'
+                AND a.actor_type='ADMIN' AND a.resource_type='PROMO_CODE' AND a.resource_id=p.code
+                AND a.created_at=p.paused_at
+                AND a.metadata_json->>'version'=p.inventory_version::text
+                AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'))
+            """,
+            {"qualification":row["promo_entitlement_id"],"order":row["id"],"buyer_id":row["buyer_user_id"],
+             "buyer":row["buyer_openid"],"code":row["promo_code"],"now":now,
+             "seller_id":row["distributor_id"],"seller":row["distributor_openid"]},
+        ).fetchone():
+            return now, "REVIEW_ONLY"
+    return now, None
+
+
+def buyer_checkout_view(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, buyer_openid):
+    """Fresh, owned payment projection. Never changes or closes the original order."""
+    with pg.transaction("api") as conn:
+        row = conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
+            AND buyer_openid=%s FOR UPDATE""", (out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+        if not row:
+            raise HTTPException(404,"找不到该笔原订单")
+        if row["pay_status"] != "UNPAID":
+            return _serialize_order_checkout(row, cfg)
+        try:
+            _require_frozen_channel(cfg,row,pay_gw)
+        except OrderChannelScopeError:
+            return _serialize_order_checkout(row,cfg,blocked_stage="REVIEW_ONLY")
+        _, blocked = _original_prepay_gate(conn,row,clock)
+        return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
+
+
+def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
+    """Retry the *same* merchant order and frozen payload, never open another order.
+    A missing provider order permits this idempotent retry, not closure or release."""
+    out = original["out_trade_no"]
+    _require_frozen_channel(cfg,original,pay_gw)
     try:
-        prepay_res = pay_gw.create_miniprogram_payment(
-            out_trade_no=out_trade_no,
-            description=description,
-            amount_fen=amount_fen,
-            payer_openid=buyer_openid,
-            profit_sharing=profit_sharing_enabled,
-            time_expire=_format_wx_rfc3339_bj(order_expires_at),
+        res = pay_gw.query_order(out_trade_no=out)
+    except WeChatPayError:
+        raise HTTPException(502, "原单结果未明，请稍后查看原单，勿重复付款") from None
+    data = res.data if isinstance(res.data, dict) else {}
+    if res.http_status == 404:
+        _reject_contradicting_echo(data,original)
+    state = (
+        data.get("trade_state")
+        if res.http_status == 200 and data.get("out_trade_no") == out
+        else None
+    )
+    if res.http_status == 200:
+        _assert_query_identity(data, original)
+    if state in {"SUCCESS", "CLOSED", "REVOKED"}:
+        confirm_payment_from_wx_payload(
+            pg, cfg, clock, resource=data, source="ACTIVE_QUERY", pool_name="api"
         )
+    elif not (state=="NOTPAY" or (res.http_status==404 and data.get("code")=="ORDER_NOT_EXIST")):
+        raise HTTPException(502, "原单支付结果待核实，请暂勿重复付款")
+    with pg.transaction("api") as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE id=%s FOR UPDATE", (original["id"],)
+        ).fetchone()
+        if row["pay_status"] != "UNPAID":
+            return _serialize_order_checkout(row, cfg)
+        now, blocked = _original_prepay_gate(conn,row,clock)
+        if blocked == "REVIEW_ONLY":
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+        if blocked or row["pay_params_json"]:
+            return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
+        _require_original_prepay(row,cfg,pay_gw)
+        if row["prepay_error"] in ("", "PREPAY_RETRYING") and now < row[
+            "updated_at"
+        ] + timedelta(seconds=30):
+            raise HTTPException(409, "原单支付请求处理中，请稍后重试原单")
+        conn.execute(
+            "UPDATE orders SET prepay_error='PREPAY_RETRYING',updated_at=%s WHERE id=%s",
+            (now, row["id"]),
+        )
+    return _send_frozen_prepay(pg, pay_gw, cfg, clock, row)
+
+
+def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, buyer_openid):
+    """Explicit recovery only: existing owner, frozen payment request, no new order."""
+    with pg.transaction("api") as conn:
+        row=conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
+                         AND buyer_openid=%s FOR UPDATE""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+        if not row:
+            raise HTTPException(404,"找不到该笔原订单")
+        _require_frozen_channel(cfg,row,pay_gw)
+        if row["pay_status"]!="UNPAID":
+            return _serialize_order_checkout(row,cfg)
+        now, blocked = _original_prepay_gate(conn,row,clock)
+        if blocked == "REVIEW_ONLY":
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+        if blocked or row["pay_params_json"]:
+            return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
+        if row["prepay_error"] in ("", "PREPAY_RETRYING") and now<row["updated_at"]+timedelta(seconds=30):
+            return _serialize_order_checkout(row,cfg)
+    return _resume_missing_prepay(pg,pay_gw,cfg,clock,row)
+
+
+def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
+    out_trade_no = order["out_trade_no"]
+    # The order/prepay reservation has committed. Recheck just before handing
+    # its exact data to WeChat, without holding any database lock over network I/O.
+    with pg.transaction("api") as conn:
+        order = conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(order["id"],)).fetchone()
+        _require_frozen_channel(cfg,order,pay_gw)
+        if order["pay_status"] != "UNPAID":
+            return _serialize_order_checkout(order,cfg)
+        _, blocked = _original_prepay_gate(conn,order,clock)
+        if blocked == "REVIEW_ONLY":
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+        if blocked or order["pay_params_json"]:
+            return _serialize_order_checkout(order,cfg,blocked_stage=blocked)
+        _require_original_prepay(order,cfg,pay_gw)
+    try:
+        prepay_res = pay_gw.create_miniprogram_payment(**_prepay_args(order))
     except WeChatPayError as exc:
-        safe_code = json.loads(split_log_json(exc.raw_body)).get("code", "PROVIDER_ERROR")
-        now_err = clock.now_utc()
+        safe_code = json.loads(split_log_json(exc.raw_body)).get(
+            "code", "PROVIDER_ERROR"
+        )
         with pg.transaction("api") as conn:
             conn.execute(
-                "UPDATE orders SET prepay_error = %s, updated_at = %s WHERE out_trade_no = %s",
-                (safe_code, now_err, out_trade_no),
+                "UPDATE orders SET prepay_error=%s,updated_at=%s WHERE out_trade_no=%s AND pay_status='UNPAID' AND pay_params_json IS NULL",
+                (safe_code, clock.now_utc(), out_trade_no),
             )
-        raise HTTPException(502, "暂未能发起微信支付，请先查看我的订单，勿重复支付") from None
+        raise HTTPException(
+            502, "暂未能发起微信支付，请先查看我的订单，勿重复支付"
+        ) from None
 
     now_save = clock.now_utc()
     with pg.transaction("api") as conn:
@@ -624,18 +876,27 @@ def create_order(
             """
             UPDATE orders
             SET pay_params_json = %s::jsonb, prepay_error = '', updated_at = %s
-            WHERE out_trade_no = %s
+            WHERE out_trade_no = %s AND pay_status='UNPAID' AND order_expires_at > %s
+                AND pay_params_json IS NULL
             RETURNING *
             """,
-            (json.dumps(prepay_res.get("pay_params", {}), ensure_ascii=False), now_save, out_trade_no),
+            (
+                json.dumps(prepay_res.get("pay_params", {}), ensure_ascii=False),
+                now_save,
+                out_trade_no,
+                now_save,
+            ),
         ).fetchone()
-        assert updated is not None
+        if updated is None:
+            updated = conn.execute(
+                "SELECT * FROM orders WHERE out_trade_no=%s", (out_trade_no,)
+            ).fetchone()
 
     return _serialize_order_checkout(updated, cfg)
 
 
-def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[str, Any]:
-    pay_params = row.get("pay_params_json")
+def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked_stage: str | None = None) -> dict[str, Any]:
+    pay_params = row.get("pay_params_json") if not blocked_stage else None
     if isinstance(pay_params, str):
         pay_params = json.loads(pay_params)
     return {
@@ -651,7 +912,10 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings) -> dict[st
         "order_expires_at": row["order_expires_at"].isoformat() if row.get("order_expires_at") else None,
         "paid_at": row["paid_at"].isoformat() if row.get("paid_at") else None,
         "write_deadline_at": row["write_deadline_at"].isoformat() if row.get("write_deadline_at") else None,
-        "pay_params": pay_params,
+        "prepay_stage": (blocked_stage or ("PREPARING" if not pay_params and row["prepay_error"] in ("","PREPAY_RETRYING")
+                         else "CHECK_ORIGINAL" if not pay_params else "READY")) if row["pay_status"]=="UNPAID" else None,
+        "pay_params": pay_params if (row["pay_status"]=="UNPAID" and row["payment_appid"]==cfg.wx_appid
+                                      and row["payment_mchid"]==cfg.wxpay_mchid) else None,
         "mock": cfg.mock_mode,
         "anomaly_reason": row.get("anomaly_reason", ""),
     }
@@ -722,11 +986,14 @@ def confirm_payment_from_wx_payload(
 
         if trade_state != "SUCCESS":
             if trade_state in ("CLOSED", "REVOKED") and order["pay_status"] == "UNPAID":
+                _require_frozen_channel(cfg,order)
+                _assert_query_identity(resource,order)
                 conn.execute(
                     "UPDATE orders SET pay_status = 'CLOSED', updated_at = %s WHERE id = %s",
                     (now, order["id"]),
                 )
                 _release_entitlement_if_valid(conn, order["promo_entitlement_id"], int(order["id"]), now)
+                return {"out_trade_no":out_trade_no,"pay_status":"CLOSED","trade_state":trade_state}
             return {"out_trade_no": out_trade_no, "pay_status": order["pay_status"], "trade_state": trade_state}
 
         # Fix B04: strict mandatory field presence & exact match against frozen order snapshot
@@ -798,6 +1065,8 @@ def confirm_payment_from_wx_payload(
 
         # A channel payment can be real even after local close. Never acquire or
         # consume a released entitlement again, regardless of its current owner.
+        if order["pay_status"] == "CLOSED":
+            anomalies.insert(0,"PAYMENT_AFTER_LOCAL_CLOSE")
         entitlement_detached = False
         if order["promo_entitlement_id"] is not None:
             ent = conn.execute(
@@ -867,143 +1136,149 @@ def confirm_payment_from_wx_payload(
                 "experience_id": None,
             }
 
-        assert paid_at is not None
-        write_deadline_at = paid_at + timedelta(hours=24)
+        return _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_total_int)
+
+
+def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_total_int):
+    """Caller holds order lock and has checked the channel fact and fulfillment gates."""
+    out_trade_no = order["out_trade_no"]
+    assert paid_at is not None
+    write_deadline_at = paid_at + timedelta(hours=24)
+    conn.execute(
+        """
+        UPDATE orders
+        SET pay_status = 'PAID',
+            channel_payment_verified = TRUE,
+            transaction_id = %s,
+            payer_total_fen = %s,
+            paid_at = %s,
+            first_confirmed_at = COALESCE(first_confirmed_at, %s),
+            write_deadline_at = %s,
+            updated_at = %s
+        WHERE id = %s
+        """,
+        (transaction_id, payer_total_int, paid_at, now, write_deadline_at, now, order["id"]),
+    )
+
+    if order["promo_entitlement_id"] is not None:
         conn.execute(
             """
-            UPDATE orders
-            SET pay_status = 'PAID',
-                channel_payment_verified = TRUE,
-                transaction_id = %s,
-                payer_total_fen = %s,
-                paid_at = %s,
-                first_confirmed_at = COALESCE(first_confirmed_at, %s),
-                write_deadline_at = %s,
+            UPDATE promo_entitlements
+            SET status = 'CONSUMED',
+                locked_order_id = %s,
+                consumed_order_id = %s,
+                consumed_at = %s,
                 updated_at = %s
             WHERE id = %s
             """,
-            (transaction_id, payer_total_int, paid_at, now, write_deadline_at, now, order["id"]),
+            (order["id"], order["id"], now, now, order["promo_entitlement_id"]),
         )
 
-        if order["promo_entitlement_id"] is not None:
-            conn.execute(
-                """
-                UPDATE promo_entitlements
-                SET status = 'CONSUMED',
-                    locked_order_id = %s,
-                    consumed_order_id = %s,
-                    consumed_at = %s,
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (order["id"], order["id"], now, now, order["promo_entitlement_id"]),
-            )
+    exp_no = _gen_experience_no(now)
+    exp = conn.execute(
+        """
+        INSERT INTO experiences (
+            experience_no, order_id, buyer_user_id, seat_count,
+            unlock_date, paid_at, write_deadline_at, created_at, updated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
+        RETURNING id, experience_no
+        """,
+        (
+            exp_no,
+            order["id"],
+            order["buyer_user_id"],
+            order["seat_count"],
+            order["unlock_date"],
+            paid_at,
+            write_deadline_at,
+            now,
+            now,
+        ),
+    ).fetchone()
+    assert exp is not None
+    exp_id = int(exp["id"])
 
-        exp_no = _gen_experience_no(now)
-        exp = conn.execute(
-            """
-            INSERT INTO experiences (
-                experience_no, order_id, buyer_user_id, seat_count,
-                unlock_date, paid_at, write_deadline_at, created_at, updated_at
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
-            RETURNING id, experience_no
-            """,
-            (
-                exp_no,
-                order["id"],
-                order["buyer_user_id"],
-                order["seat_count"],
-                order["unlock_date"],
-                paid_at,
-                write_deadline_at,
-                now,
-                now,
-            ),
-        ).fetchone()
-        assert exp is not None
-        exp_id = int(exp["id"])
-
+    conn.execute(
+        """
+        INSERT INTO seats (
+            experience_id, seat_index, role, mode, status,
+            holder_user_id, claimed_at, created_at, updated_at
+        )
+        VALUES (%s, 1, 'BUYER', 'SELF_WRITE', 'CLAIMED', %s, %s, %s, %s)
+        ON CONFLICT (experience_id, seat_index) DO NOTHING
+        """,
+        (exp_id, order["buyer_user_id"], paid_at, now, now),
+    )
+    for idx in range(2, int(order["seat_count"]) + 1):
         conn.execute(
             """
             INSERT INTO seats (
-                experience_id, seat_index, role, mode, status,
-                holder_user_id, claimed_at, created_at, updated_at
+                experience_id, seat_index, role, mode, status, created_at, updated_at
             )
-            VALUES (%s, 1, 'BUYER', 'SELF_WRITE', 'CLAIMED', %s, %s, %s, %s)
+            VALUES (%s, %s, 'COMPANION', 'UNASSIGNED', 'AVAILABLE', %s, %s)
             ON CONFLICT (experience_id, seat_index) DO NOTHING
             """,
-            (exp_id, order["buyer_user_id"], paid_at, now, now),
+            (exp_id, idx, now, now),
         )
-        for idx in range(2, int(order["seat_count"]) + 1):
-            conn.execute(
-                """
-                INSERT INTO seats (
-                    experience_id, seat_index, role, mode, status, created_at, updated_at
-                )
-                VALUES (%s, %s, 'COMPANION', 'UNASSIGNED', 'AVAILABLE', %s, %s)
-                ON CONFLICT (experience_id, seat_index) DO NOTHING
-                """,
-                (exp_id, idx, now, now),
-            )
 
-        if order["profit_sharing_enabled"] and int(order["commission_fen"]) == FIXED_COMMISSION_FEN:
-            eligible_at = paid_at + timedelta(seconds=cfg.split_delay_seconds)
-            out_order_no = f"PS_{out_trade_no}"
-            conn.execute(
-                """
-                INSERT INTO profit_sharing_intents (
-                    order_id, out_trade_no, transaction_id, out_order_no,
-                    rule_version, receiver_type, receiver_openid, amount_fen,
-                    status, eligible_at, created_at, updated_at
-                )
-                VALUES (%s, %s, %s, %s, %s, 'PERSONAL_OPENID', %s, %s, 'PENDING', %s, %s, %s)
-                ON CONFLICT (order_id) DO NOTHING
-                """,
-                (
-                    order["id"],
-                    out_trade_no,
-                    transaction_id,
-                    out_order_no,
-                    COMMISSION_RULE_VERSION,
-                    order["distributor_openid"],
-                    FIXED_COMMISSION_FEN,
-                    eligible_at,
-                    now,
-                    now,
-                ),
+    if order["profit_sharing_enabled"] and int(order["commission_fen"]) == FIXED_COMMISSION_FEN:
+        eligible_at = paid_at + timedelta(seconds=cfg.split_delay_seconds)
+        out_order_no = f"PS_{out_trade_no}"
+        conn.execute(
+            """
+            INSERT INTO profit_sharing_intents (
+                order_id, out_trade_no, transaction_id, out_order_no,
+                rule_version, receiver_type, receiver_openid, amount_fen,
+                status, eligible_at, created_at, updated_at
             )
-            enqueue_job(
-                conn,
-                job_type="PROFIT_SHARE",
-                dedupe_key=f"split:{out_trade_no}",
-                payload={"order_id": int(order["id"]), "out_trade_no": out_trade_no},
-                run_after=eligible_at,
-                now=now,
-                max_attempts=15,
-            )
-
+            VALUES (%s, %s, %s, %s, %s, 'PERSONAL_OPENID', %s, %s, 'PENDING', %s, %s, %s)
+            ON CONFLICT (order_id) DO NOTHING
+            """,
+            (
+                order["id"],
+                out_trade_no,
+                transaction_id,
+                out_order_no,
+                COMMISSION_RULE_VERSION,
+                order["distributor_openid"],
+                FIXED_COMMISSION_FEN,
+                eligible_at,
+                now,
+                now,
+            ),
+        )
         enqueue_job(
             conn,
-            job_type="EXPERIENCE_DEADLINE_CLEANUP",
-            dedupe_key=f"deadline_cleanup:{exp_id}",
-            payload={"experience_id": exp_id},
-            run_after=write_deadline_at,
+            job_type="PROFIT_SHARE",
+            dedupe_key=f"split:{out_trade_no}",
+            payload={"order_id": int(order["id"]), "out_trade_no": out_trade_no},
+            run_after=eligible_at,
             now=now,
-            max_attempts=5,
+            max_attempts=15,
         )
 
-        return {
-            "out_trade_no": out_trade_no,
-            "pay_status": "PAID",
-            "experience_id": exp_id,
-            "experience_no": exp["experience_no"],
-            "paid_at": paid_at.isoformat(),
-            "write_deadline_at": write_deadline_at.isoformat(),
-            "unlock_date": order["unlock_date"].isoformat(),
-            "idempotent": False,
-        }
+    enqueue_job(
+        conn,
+        job_type="EXPERIENCE_DEADLINE_CLEANUP",
+        dedupe_key=f"deadline_cleanup:{exp_id}",
+        payload={"experience_id": exp_id},
+        run_after=write_deadline_at,
+        now=now,
+        max_attempts=5,
+    )
+
+    return {
+        "out_trade_no": out_trade_no,
+        "pay_status": "PAID",
+        "experience_id": exp_id,
+        "experience_no": exp["experience_no"],
+        "paid_at": paid_at.isoformat(),
+        "write_deadline_at": write_deadline_at.isoformat(),
+        "unlock_date": order["unlock_date"].isoformat(),
+        "idempotent": False,
+    }
 
 
 def sync_order_with_wechat(
@@ -1014,8 +1289,9 @@ def sync_order_with_wechat(
     *,
     out_trade_no: str,
     check_quarantined_payment: bool = False,
+    pool_name: str = "api",
 ) -> dict[str, Any]:
-    with pg.transaction("api") as conn:
+    with pg.transaction(pool_name) as conn:
         order = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         if order is None:
             raise HTTPException(404, "订单不存在")
@@ -1028,15 +1304,21 @@ def sync_order_with_wechat(
         ):
             return _serialize_order_checkout(order, cfg)
 
+    _require_frozen_channel(cfg,order,pay_gw)
     res = pay_gw.query_order(out_trade_no=out_trade_no)
-    if res.http_status in (200, 201) and isinstance(res.data, dict):
+    if res.http_status == 404:
+        _reject_contradicting_echo(res.data,order)
+    if res.http_status in (200, 201):
+        if not isinstance(res.data,dict):
+            raise OrderChannelScopeError()
         state = str(res.data.get("trade_state", "")).upper()
+        _assert_query_identity(res.data,order)
         if state in ("SUCCESS", "CLOSED", "REVOKED") and res.data.get("out_trade_no") == out_trade_no:
             confirm_payment_from_wx_payload(
-                pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name="api"
+                pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name=pool_name
             )
 
-    with pg.transaction("api") as conn:
+    with pg.transaction(pool_name) as conn:
         refreshed = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         assert refreshed is not None
         return _serialize_order_checkout(refreshed, cfg)
@@ -1049,33 +1331,38 @@ def expire_and_close_order_job(
     clock: Clock,
     *,
     out_trade_no: str,
+    pool_name: str = "worker",
 ) -> str:
     """
     Fix B01: Query WeChat first; only close local order & release entitlement if
     WeChat explicitly confirms close (HTTP 200/204 or ORDER_CLOSED).
     If query/close fails or returns 5xx -> return CLOSE_RETRY so job retries and order stays UNPAID!
     """
-    synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no)
+    try:
+        synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=out_trade_no,pool_name=pool_name)
+    except OrderChannelScopeError:
+        return "CLOSE_RETRY"
     if synced["pay_status"] != "UNPAID":
         return synced["pay_status"]
 
     now = clock.now_utc()
-    with pg.transaction("worker") as conn:
-        row = conn.execute("SELECT id, order_expires_at, pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+    with pg.transaction(pool_name) as conn:
+        row = conn.execute("SELECT id, out_trade_no, payment_appid, payment_mchid, order_expires_at, pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         if not row or row["pay_status"] != "UNPAID":
             return row["pay_status"] if row else "MISSING"
         if row["order_expires_at"] > now:
             return "NOT_YET_EXPIRED"
 
     try:
+        _require_frozen_channel(cfg,row,pay_gw)
         close_res = pay_gw.close_order(out_trade_no=out_trade_no)
-    except WeChatPayError:
+    except (WeChatPayError,OrderChannelScopeError):
         return "CLOSE_RETRY"
-    if not _is_wx_close_confirmed(close_res):
+    if not _is_wx_close_confirmed(close_res,row):
         return "CLOSE_RETRY"
 
     now2 = clock.now_utc()
-    with pg.transaction("worker") as conn:
+    with pg.transaction(pool_name) as conn:
         row = conn.execute(
             "SELECT id, pay_status, promo_entitlement_id FROM orders WHERE out_trade_no = %s FOR UPDATE",
             (out_trade_no,),
@@ -1085,3 +1372,92 @@ def expire_and_close_order_job(
             _release_entitlement_if_valid(conn, row["promo_entitlement_id"], int(row["id"]), now2)
             return "CLOSED"
         return row["pay_status"] if row else "MISSING"
+
+def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
+    """Explicit operator backfill of payment *proof*, with no new financial action."""
+    facts=("out_trade_no","payment_appid","payment_mchid","buyer_openid","transaction_id",
+           "paid_at","amount_fen","payer_total_fen","currency")
+    with pg.transaction("api") as conn:
+        order=conn.execute("SELECT * FROM orders WHERE out_trade_no=%s",(out_trade_no,)).fetchone()
+        if not order:
+            raise HTTPException(404,"找不到原订单")
+        _require_frozen_channel(cfg,order,pay_gw)
+        if order["pay_status"]!="PAID":
+            raise HTTPException(409,"不属于历史已付原单的核对范围")
+        if order["channel_payment_verified"]:
+            return {"status":"ALREADY_VERIFIED"}
+        if not order["transaction_id"] or not order["buyer_openid"] or not order["paid_at"]:
+            raise HTTPException(409,"缺少可复核的原交易记录，保持待核，不可退款")
+        snapshot=tuple(order[key] for key in facts)
+    try:
+        res=pay_gw.query_order(out_trade_no=out_trade_no)
+    except WeChatPayError:
+        raise HTTPException(409,"暂未核实原交易，保持待核，不可退款") from None
+    data=res.data
+    if res.http_status!=200 or not isinstance(data,dict) or data.get("trade_state")!="SUCCESS":
+        raise HTTPException(409,"暂未核实原交易，保持待核，不可退款")
+    _assert_query_identity(data,order)
+    amount=data.get("amount") if isinstance(data.get("amount"),dict) else {}
+    payer=data.get("payer") if isinstance(data.get("payer"),dict) else {}
+    paid=_parse_wx_rfc3339(data.get("success_time"))
+    gross,customer=amount.get("total"),amount.get("payer_total")
+    if (data.get("transaction_id")!=order["transaction_id"] or payer.get("openid")!=order["buyer_openid"]
+        or paid!=order["paid_at"] or amount.get("currency")!=order["currency"] or order["currency"]!="CNY"
+        or type(gross) is not int or gross!=order["amount_fen"] or type(customer) is not int or not 0<=customer<=gross
+        or (order["payer_total_fen"] is not None and customer!=order["payer_total_fen"])):
+        raise HTTPException(409,"渠道实付凭证与历史原单不一致，保持待核，不可退款")
+    with pg.transaction("api") as conn:
+        current=conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(order["id"],)).fetchone()
+        if not current or current["pay_status"]!="PAID" or tuple(current[key] for key in facts)!=snapshot:
+            raise HTTPException(409,"原单状态已变更，请重新核实")
+        if current["channel_payment_verified"]:
+            return {"status":"ALREADY_VERIFIED"}
+        now=clock.now_utc()
+        conn.execute("""UPDATE orders SET channel_payment_verified=TRUE,payer_total_fen=%s,
+            first_confirmed_at=COALESCE(first_confirmed_at,%s),updated_at=%s WHERE id=%s""",
+            (customer,now,now,current["id"]))
+        conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+            VALUES('ADMIN',%s,'HISTORICAL_ORIGINAL_PAYMENT_VERIFIED','ORDER',%s,'MATCHED_ORIGINAL_CHANNEL_PROOF',%s)""",
+            (operator_id,out_trade_no,now))
+        return {"status":"VERIFIED_ORIGINAL"}
+
+
+def retry_failed_close_review(pg, pay_gw, cfg, clock, out_trade_no, operator_id):
+    """Only the existing, expired merchant order: no manual force-close or unlock."""
+    with pg.transaction("api") as conn:
+        row = conn.execute(
+            """
+            SELECT o.pay_status FROM orders o JOIN background_jobs j ON j.dedupe_key='order_expire:'||o.out_trade_no
+            WHERE o.out_trade_no=%s AND o.payment_mchid=%s AND o.payment_appid=%s
+                AND o.order_expires_at<=%s AND j.status='FAILED' AND j.job_type='ORDER_EXPIRE_SYNC'
+            """,
+            (out_trade_no, cfg.wxpay_mchid, cfg.wx_appid, clock.now_utc()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "原单不在本商户的关单待核队列")
+        conn.execute(
+            """INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+            VALUES ('ADMIN',%s,'ORDER_CLOSE_RECHECK','ORDER',%s,'Recheck original channel order only',%s)""",
+            (operator_id, out_trade_no, clock.now_utc()),
+        )
+    try:
+        result = (row["pay_status"] if row["pay_status"]!="UNPAID" else expire_and_close_order_job(
+            pg, pay_gw, cfg, clock, out_trade_no=out_trade_no, pool_name="api"
+        ))
+    except WeChatPayError:
+        result = "CLOSE_RETRY"
+    if result in {"CLOSED","PAID","REFUNDED"}:
+        with pg.transaction("api") as conn:
+            current=conn.execute("""SELECT pay_status,channel_payment_verified FROM orders WHERE out_trade_no=%s
+               AND payment_mchid=%s AND payment_appid=%s FOR UPDATE""",
+                (out_trade_no,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
+            if current and (current["pay_status"]=="CLOSED" or
+                    (current["pay_status"] in {"PAID","REFUNDED"} and current["channel_payment_verified"])):
+                if conn.execute("""UPDATE background_jobs SET status='SUCCEEDED',needs_escalation=FALSE,
+                      lease_until=NULL,last_error='',updated_at=%s WHERE dedupe_key=%s
+                      AND job_type='ORDER_EXPIRE_SYNC' AND status='FAILED'""",
+                    (clock.now_utc(),"order_expire:"+out_trade_no)).rowcount:
+                    conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                        VALUES('ADMIN',%s,'ORDER_CLOSE_RECONCILED','ORDER',%s,%s,%s)""",
+                        (operator_id,out_trade_no,current["pay_status"],clock.now_utc()))
+    return {"status":result}

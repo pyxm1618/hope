@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import hmac
 import hashlib
 import gzip
 import json
 import logging
 import re
+import secrets
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator, Literal
+from typing import Annotated, Any, AsyncIterator, Literal
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import anyio
@@ -40,6 +41,7 @@ from .auth import (
     build_oauth_redirect,
     exchange_wechat_oauth_code,
     issue_h5_session_cookie,
+    h5_session_cookie_name,
     issue_promo_entitlement_for_scan,
     require_h5_user,
     resolve_or_create_user,
@@ -48,6 +50,7 @@ from .auth import (
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_blessing_qr_png, render_share_card_qr_png
 from .clock import Clock, is_unlocked
+from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
     apply_for_gift_claim,
@@ -78,12 +81,14 @@ from .experiences import (
     submit_free_blessing,
 )
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
-from .orders import confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
+from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
     complete_manual_offline_refund,
     handle_refund_notify_resource,
     reconcile_refund_now,
+    resume_original_refund,
+    recheck_exhausted_residual_unfreeze,
     review_appeal_and_decide,
     submit_after_sales_appeal,
 )
@@ -111,7 +116,7 @@ class CreateOrderReq(BaseModel):
 class SubmitAppealReq(BaseModel):
     reason_code: str = "OTHER"
     reason_detail: str = Field(min_length=1, max_length=1000)
-    evidence: list[str] = Field(default_factory=list)
+    evidence: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=8)
 
 
 class ReviewAppealReq(BaseModel):
@@ -334,7 +339,7 @@ def create_hope_app(
     if not cfg.mock_mode and app_clock.is_fixed:
         raise ValueError("生产模式禁止注入测试时钟")
 
-    pg = PgDatabase(cfg, clock=app_clock, run_migrations=run_migrations)
+    pg = PgDatabase(cfg,clock=app_clock,run_migrations=run_migrations,role="both" if cfg.mock_mode else "api")
     cipher = cfg.build_cipher()
     pay_gw = pay_gateway or WeChatPayGateway(cfg.base)
     ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
@@ -362,6 +367,20 @@ def create_hope_app(
     def _current_user(request: Request) -> dict[str, Any]:
         return require_h5_user(request, cfg, pg=pg, check_csrf=True)
 
+    def _budget_read(user_id, operation, maximum):
+        now = app_clock.now_utc()
+        minute=now.replace(second=0,microsecond=0)
+        with pg.transaction("api") as c:
+            ticket = c.execute("""INSERT INTO hope_high_cost_windows(user_id, operation, starts_at, used)
+              VALUES(%s,%s,%s,1) ON CONFLICT(user_id,operation) DO UPDATE
+              SET starts_at=GREATEST(hope_high_cost_windows.starts_at, EXCLUDED.starts_at),
+                  used=CASE WHEN hope_high_cost_windows.starts_at < EXCLUDED.starts_at THEN 1
+                           ELSE hope_high_cost_windows.used+1 END
+              WHERE hope_high_cost_windows.starts_at<EXCLUDED.starts_at OR hope_high_cost_windows.used<%s
+              RETURNING used""",(user_id,operation,minute,maximum)).fetchone()
+        if not ticket:
+            raise HTTPException(429,"请求过于频繁，请稍后重试",headers={"Retry-After":"60"})
+
     def _require_admin(request: Request) -> dict[str, Any]:
         return admin_sessions.require(request)
 
@@ -374,9 +393,14 @@ def create_hope_app(
     @app.middleware("http")
     async def protect_http(request: Request, call_next):
         started = time.monotonic()
-        response = await call_next(request)
         path = request.url.path
-        if path == ADMIN_API or path.startswith(ADMIN_API + "/") or path in {"/admin", "/h5/admin"}:
+        sensitive = path.startswith(("/api/hope/", "/api/pay/")) or path in {"/h5","/admin","/vendor"} or path.startswith("/q/") or (
+            path.startswith("/h5/") and not path.startswith("/h5/static/"))
+        if sensitive and not cfg.mock_mode and request.url.scheme != "https":
+            response = JSONResponse({"detail":"只能通过 HTTPS 使用此入口"},status_code=403,headers=SECURITY_HEADERS)
+        else:
+            response = await call_next(request)
+        if sensitive:
             response.headers.update(SECURITY_HEADERS)
         # Local-only developer documentation uses its own renderer; there is none in live mode.
         if not cfg.mock_mode or path not in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
@@ -554,6 +578,14 @@ def create_hope_app(
         # Fix I03: Run blocking PostgreSQL work in threadpool so async event loop is never blocked!
         uid, ent_token, promo_err = await anyio.to_thread.run_sync(_complete_oauth_in_db)
 
+        sid = secrets.token_urlsafe(24)
+        def register_session():
+            # Session lifetime is infrastructure time, not the business/rehearsal clock.
+            now=datetime.now(timezone.utc)
+            with pg.transaction("api") as c:
+                c.execute("INSERT INTO hope_h5_sessions(session_ref,user_id,expires_at) VALUES(%s,%s,%s)",
+                     (sid,uid,now+timedelta(minutes=30)))
+        await anyio.to_thread.run_sync(register_session)
         cookie_val, _ = issue_h5_session_cookie(
             cfg,
             user_id=uid,
@@ -562,6 +594,7 @@ def create_hope_app(
             promo_code=promo_code,
             promo_entitlement_token=ent_token,
             promo_error=promo_err,
+            session_ref=sid,
         )
         target = validate_return_path(str(flow.get("return_to", "/h5/app")))
         # Keep the credential in the signed OAuth flow until the callback. The
@@ -572,13 +605,13 @@ def create_hope_app(
             target = f"/h5/app#view={view}&token={token}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         resp.delete_cookie(H5_OAUTH_COOKIE, path="/")
-        set_secure_cookie(resp, H5_SESSION_COOKIE, cookie_val, max_age=1800, cfg=cfg)
+        set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
         return resp
 
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
-            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
+            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
@@ -647,6 +680,14 @@ def create_hope_app(
         media = {"css": "text/css", "webp": "image/webp", "js": "application/javascript"}[filename.rsplit(".", 1)[-1]]
         return FileResponse(STATIC_DIR / filename, media_type=media, headers=SECURITY_HEADERS)
 
+    @app.post("/api/hope/session/logout")
+    def api_user_logout(user:dict[str,Any]=Depends(_current_user))->JSONResponse:
+        with pg.transaction("api") as c:
+            c.execute("DELETE FROM hope_h5_sessions WHERE session_ref=%s AND user_id=%s",(user.get("sid",""),user["uid"]))
+        response=_json_no_store({"logged_out":True})
+        response.delete_cookie(h5_session_cookie_name(cfg),path="/",secure=not cfg.mock_mode,httponly=True,samesite="lax")
+        return response
+
     @app.get("/api/hope/session")
     def api_session(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         with pg.transaction("api") as conn:
@@ -668,6 +709,7 @@ def create_hope_app(
 
     @app.post("/api/hope/jssdk-config")
     def api_jssdk(req: JssdkReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        _budget_read(user["uid"],"jssdk",30)
         page_url = _public_share_page_url(req.page_url, cfg.public_base_url)
         # Fix R01 & I05: sanitized upstream errors ONLY (NEVER expose AppSecret/access_token/URLs to client or logs!)
         try:
@@ -697,15 +739,23 @@ def create_hope_app(
         )
         return _json_no_store(data)
 
-    def _with_cashier_window(order: dict[str, Any]) -> dict[str, Any]:
-        # The business Clock, not the phone or the HTTP server's wall clock, owns
-        # this deadline. These fields do not change order state or payment terms.
+    def _with_cashier_window(order: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+        # All customer responses recheck the original order before exposing
+        # cached cashier parameters. Already recorded payment is not undone.
+        if order["pay_status"] == "UNPAID":
+            order = buyer_checkout_view(pg,pay_gw,cfg,app_clock,out_trade_no=order["out_trade_no"],
+                buyer_user_id=int(user["uid"]),buyer_openid=str(user["openid"]))
         seen = app_clock.now_utc()
         expiry = order.get("order_expires_at")
         ms = max(0, int((datetime.fromisoformat(expiry) - seen).total_seconds() * 1000)) if expiry else 0
         eligible = order["pay_status"] == "UNPAID" and bool(order.get("pay_params")) and ms > 0
         return {**order, "cashier_evaluated_at": seen.isoformat(), "cashier_eligible": eligible,
-                "cashier_ttl_ms": ms if eligible else 0}
+                "cashier_ttl_ms": ms if eligible else 0,
+                "prepay_retry_available": ms>0 and order.get("prepay_stage") in {"PREPARING","CHECK_ORIGINAL"}}
+
+    def _prepay_response(order,user):
+        instrumented=_with_cashier_window(order,user)
+        return _json_no_store(instrumented, status_code=202 if instrumented["prepay_retry_available"] else 200)
 
     @app.post("/api/hope/orders")
     def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -727,13 +777,19 @@ def create_hope_app(
             quote_day=req.quote_day,
             terms_version=req.terms_version or "",
         )
-        return _json_no_store(_with_cashier_window(data))
+        return _prepay_response(data,user)
+
+    @app.post("/api/hope/orders/{out_trade_no}/prepare")
+    def api_prepare_original(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        _budget_read(user["uid"],"order-status",60)
+        return _prepay_response(prepare_existing_order(pg,pay_gw,cfg,app_clock,out_trade_no=out_trade_no,
+            buyer_user_id=int(user["uid"]),buyer_openid=str(user["openid"])),user)
 
     @app.get("/api/hope/checkout/intents/{checkout_intent}")
     def api_recover_checkout(checkout_intent: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         result = recover_checkout_intent(pg, cfg, buyer_user_id=int(user["uid"]), checkout_intent=checkout_intent)
         if result["order"] is not None:
-            result["order"] = _with_cashier_window(result["order"])
+            result["order"] = _with_cashier_window(result["order"],user)
         return _json_no_store(result)
 
     @app.get("/api/hope/orders/mine")
@@ -743,24 +799,34 @@ def create_hope_app(
                 """
                 SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
                        o.payer_total_fen,
+                       (o.pay_status='ANOMALY_REVIEW' AND o.channel_payment_verified
+                        AND o.anomaly_reason='PAYMENT_AFTER_LOCAL_CLOSE' AND NOT o.profit_sharing_enabled)
+                          AS may_request_late_fulfillment,
                        o.unlock_date, o.paid_at, o.write_deadline_at, o.created_at,
                        e.id AS experience_id
                 FROM orders o
                 LEFT JOIN experiences e ON e.order_id = o.id
                 WHERE o.buyer_user_id = %s
-                ORDER BY o.created_at DESC
+                ORDER BY o.created_at DESC,o.id DESC
                 LIMIT 50
                 """,
                 (int(user["uid"]),),
             ).fetchall()
+            appeals_by_order: dict[int, list[dict[str, Any]]] = {}
+            if rows:
+                linked = conn.execute(
+                    """SELECT order_id,appeal_no,status,reason_code,resolution_note,created_at
+                       FROM after_sales_appeals WHERE order_id=ANY(%s) AND appellant_user_id=%s
+                       ORDER BY order_id,created_at DESC,id DESC""",
+                    ([r["id"] for r in rows], int(user["uid"])),
+                ).fetchall()
+                for appeal in linked:
+                    appeals_by_order.setdefault(appeal["order_id"], []).append(appeal)
             evaluated = app_clock.now_utc()
             recent_since = evaluated - timedelta(minutes=30)
             items = []
             for r in rows:
-                appeals = conn.execute(
-                    "SELECT appeal_no, status, reason_code, resolution_note, created_at FROM after_sales_appeals WHERE order_id = %s ORDER BY created_at DESC",
-                    (r["id"],),
-                ).fetchall()
+                appeals = appeals_by_order.get(r["id"], [])
                 items.append(
                     {
                         "out_trade_no": r["out_trade_no"],
@@ -777,6 +843,7 @@ def create_hope_app(
                         "paid_at": r["paid_at"].isoformat() if r["paid_at"] else None,
                         "write_deadline_at": r["write_deadline_at"].isoformat() if r["write_deadline_at"] else None,
                         "experience_id": int(r["experience_id"]) if r["experience_id"] else None,
+                        "may_request_late_fulfillment": bool(r["may_request_late_fulfillment"]),
                         "appeals": [
                             {
                                 "appeal_no": a["appeal_no"],
@@ -794,18 +861,20 @@ def create_hope_app(
     @app.get("/api/hope/orders/{out_trade_no}")
     def api_get_order(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         with pg.transaction("api") as conn:
-            row = conn.execute("SELECT buyer_user_id FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+            row = conn.execute("SELECT buyer_user_id,pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
             if row is None:
                 raise HTTPException(404, "订单不存在")
             if int(row["buyer_user_id"]) != int(user["uid"]):
                 raise HTTPException(403, "无权查看该订单")
+        if row["pay_status"] in {"UNPAID","CLOSED","ANOMALY_REVIEW"}:
+            _budget_read(user["uid"],"order-status",60)
         try:
             data = sync_order_with_wechat(
                 pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no, check_quarantined_payment=True,
             )
         except WeChatPayError:
             raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
-        return _json_no_store(_with_cashier_window(data))
+        return _json_no_store(_with_cashier_window(data,user))
 
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:
@@ -900,8 +969,10 @@ def create_hope_app(
     # ---------------- Experiences, Invites, Notes, Gifts, Studio, Opening ----------------
 
     @app.get("/api/hope/wishes/mine")
-    def api_my_wishes(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(list_my_wishes(pg, app_clock, user_id=int(user["uid"])))
+    def api_my_wishes(experience_id:int|None=Query(None,ge=1),offset:int=Query(0,ge=0,le=100000),
+                      user:dict[str,Any]=Depends(_current_user))->JSONResponse:
+        return _json_no_store(list_my_wishes(pg,app_clock,user_id=int(user["uid"]),
+                                           experience_id=experience_id,offset=offset))
 
     @app.get("/api/hope/experiences/{experience_id}/sent")
     def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1158,9 +1229,10 @@ def create_hope_app(
         )
 
     @app.get("/api/hope/experiences/{experience_id}/open-items")
-    def api_open_items(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_open_items(experience_id:int,blessing_after:int=Query(0,ge=0),
+                       user:dict[str,Any]=Depends(_current_user))->JSONResponse:
         return _json_no_store(
-            open_experience_items(pg, cipher, app_clock, user_id=int(user["uid"]), experience_id=experience_id)
+            open_experience_items(pg,cipher,app_clock,user_id=int(user["uid"]),experience_id=experience_id,blessing_after=blessing_after)
         )
 
     @app.post("/api/hope/wishes/{sealed_wish_id}/outcome")
@@ -1181,6 +1253,8 @@ def create_hope_app(
     def api_return_card(experience_id: int, reminder: bool = False, user: dict[str, Any] = Depends(_current_user)) -> Response:
         from .clock import remaining_days_to_unlock
         from .experiences import can_save_return_card
+
+        _budget_read(user["uid"],"card-render",45)
         with pg.transaction("api") as conn:
             if not can_save_return_card(conn,experience_id,int(user["uid"])):
                 raise HTTPException(404,"该微信没有可回访的凭证")
@@ -1195,6 +1269,7 @@ def create_hope_app(
 
     @app.get("/api/hope/tickets/{sealed_wish_id}/png")
     def api_ticket_png(sealed_wish_id: int, user: dict[str, Any] = Depends(_current_user)) -> Response:
+        _budget_read(user["uid"],"card-render",45)
         with pg.transaction("api") as conn:
             sw = conn.execute(
                 "SELECT owner_user_id, ticket_no, unlock_date, remaining_days_at_seal, deleted_by_owner FROM sealed_wishes WHERE id = %s",
@@ -1219,6 +1294,7 @@ def create_hope_app(
         compact: bool = Query(default=False),
         user: dict[str, Any] = Depends(_current_user),
     ) -> Response:
+        _budget_read(user["uid"],"card-render",45)
         base = cfg.public_base_url.rstrip("/")
         if kind == "home_reminder":
             url = f"{base}/h5"
@@ -1302,7 +1378,7 @@ def create_hope_app(
 
     @app.post("/api/hope/privacy/delete-mine")
     def api_delete_mine(req: DeleteMineReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
+        response = _json_no_store(
             delete_own_private_content(
                 pg,
                 app_clock,
@@ -1310,6 +1386,9 @@ def create_hope_app(
                 impact_acknowledged=req.impact_acknowledged,
             )
         )
+        if not cfg.mock_mode:
+            response.delete_cookie(h5_session_cookie_name(cfg),path="/",secure=True,httponly=True,samesite="lax")
+        return response
 
     # ---------------- Vendor & Admin Operations ----------------
 
@@ -1355,19 +1434,23 @@ def create_hope_app(
         with pg.transaction("api") as conn:
             item = conn.execute("""SELECT p.code,p.label FROM promo_codes p
                 JOIN distributors d ON d.id=p.distributor_id
-                WHERE p.code=%s AND d.openid=%s AND d.status='ACTIVE' AND d.identity_verified AND d.receiver_added
-                  AND p.status='BOUND' AND p.delivered_at IS NOT NULL AND p.paused_at IS NULL
-                  AND (p.expires_at IS NULL OR p.expires_at>%s)""",
-                (code,user["openid"],app_clock.now_utc())).fetchone()
+                WHERE p.code=%(code)s AND d.openid=%(owner)s AND """ + sellable_code_sql(),
+                {"code": code, "owner": user["openid"], "now": app_clock.now_utc()}).fetchone()
             if not item:
                 raise HTTPException(404,"推广码不可用")
+        _budget_read(user["uid"],"card-render",45)
         url = f"{cfg.public_base_url.rstrip('/')}/q/{item['code']}"
         return Response(render_share_card_qr_png(url=url,header="HOPE Promotion",subtitle=item["label"]),
                         media_type="image/png",headers=SECURITY_HEADERS)
 
     @app.get("/api/hope/vendor/dashboard")
-    def api_vendor_dashboard(period: Literal["today","yesterday","week","all"] = "today", offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200), user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        data = get_vendor_dashboard(pg, vendor_openid=str(user["openid"]), offset=offset, limit=limit, clock=app_clock, period=period)
+    def api_vendor_dashboard(period:Literal["today","yesterday","week","all","custom"]="today",
+                             start:date|None=None,end:date|None=None,
+                             payout:Literal["PROCESSING","VERIFY","SETTLED","CANCELLED","NONE"]|None=None,
+                             offset:int=Query(0,ge=0,le=100000),limit:int=Query(50,ge=1,le=200),
+                             user:dict[str,Any]=Depends(_current_user))->JSONResponse:
+        data = get_vendor_dashboard(pg,vendor_openid=str(user["openid"]),offset=offset,limit=limit,
+                                    clock=app_clock,period=period,start_on=start,end_on=end,payout=payout)
         return _json_no_store({**data, "viewer_user_id": int(user["uid"]), "observed_at": app_clock.now_utc().isoformat()})
 
     @app.post(ADMIN_API + "/login")
@@ -1388,7 +1471,7 @@ def create_hope_app(
 
     @app.get(ADMIN_API + "/session")
     def api_admin_session(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
-        return _json_no_store(admin_sessions.public(admin))
+        return _json_no_store({**admin_sessions.public(admin),"mock":cfg.mock_mode})
 
     @app.post(ADMIN_API + "/logout")
     def api_admin_logout(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
@@ -1463,6 +1546,16 @@ def create_hope_app(
             )
         )
 
+    @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-residual")
+    def api_admin_recheck_residual(out_trade_no:str,admin:dict[str,Any]=Depends(_require_admin))->JSONResponse:
+        return _json_no_store(recheck_exhausted_residual_unfreeze(pg,pay_gw,cfg,app_clock,
+            out_trade_no=out_trade_no,operator_id=str(admin.get("sub","admin"))))
+
+    @app.post("/api/hope/admin/refunds/{out_refund_no}/resume-original")
+    def api_admin_resume_original_refund(out_refund_no: str, admin: dict[str, Any]=Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(resume_original_refund(pg,pay_gw,cfg,app_clock,
+            out_refund_no=out_refund_no,operator_id=str(admin.get("sub","admin"))))
+
     @app.post("/api/hope/admin/refunds/{out_refund_no}/reconcile")
     def api_admin_reconcile_refund(out_refund_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
         return _json_no_store(
@@ -1515,6 +1608,15 @@ def create_hope_app(
         return _json_no_store({"items":[dict(row["metadata_json"],checked_at=row["created_at"].isoformat())
                                         for row in rows]})
 
+    @app.post("/api/hope/admin/orders/{out_trade_no}/verify-original-payment")
+    def api_admin_verify_original_payment(out_trade_no: str, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(verify_legacy_paid_order(pg,pay_gw,cfg,app_clock,out_trade_no=out_trade_no,
+                              operator_id=str(admin["sub"])))
+
+    @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-close")
+    def api_admin_recheck_close(out_trade_no: str, admin: dict[str,Any]=Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(retry_failed_close_review(pg,pay_gw,cfg,app_clock,out_trade_no,str(admin["sub"])))
+
     @app.get("/api/hope/admin/financial-review-queue")
     def api_admin_financial_queue(start: date | None = None,end: date | None = None,
                                   vendor_id: int | None = Query(None,ge=1),reason: str | None = Query(None,max_length=64),
@@ -1533,8 +1635,13 @@ def create_hope_app(
         return _json_no_store(get_cash_flow(pg, clock=app_clock, day=day, offset=offset, undated=undated))
 
     @app.get("/api/hope/admin/metrics")
-    def api_admin_metrics(_admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
-        return _json_no_store(get_funnel_metrics(pg,app_clock))
+    def api_admin_metrics(batch_id:int|None=Query(None,ge=1), batch:str|None=Query(None,max_length=60),
+                          code:str|None=Query(None,max_length=64), vendor_id:int|None=Query(None,ge=1),
+                          _admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
+        # The toolbar shares these scoped inventory counts with its inventory
+        # list; the financial/traffic funnel itself remains global.
+        scope = {"batch_id":batch_id,"batch":batch,"code":code,"vendor_id":vendor_id}
+        return _json_no_store(get_funnel_metrics(pg,app_clock,inventory_filters=scope))
 
     from .support_cases import register_support_cases
 

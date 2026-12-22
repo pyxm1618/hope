@@ -43,12 +43,19 @@ async function api(url, options = {}) {
   return data;
 }
 
+const bjStamp=value=>{
+  if(!value)return '—';
+  const dt=new Date(value);
+  return Number.isNaN(dt.valueOf())?'—':new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',
+    year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(dt)+'（北京时间）';
+};
+
 async function render(cursor = 0) {
   const query = period();
   query.set("after", cursor);
   const data = await api(path + "?" + query);
   if (query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
-  get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${data.bill.checked_at} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
+  get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${bjStamp(data.bill.checked_at)} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
   if (data.official_fetch) {
     const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
                     FETCH_ERROR:"请求失败，检查配置", INTEGRITY_FAILED:"签名或文件摘要不一致",
@@ -61,11 +68,14 @@ async function render(cursor = 0) {
     const li = document.createElement("li");
     const title = document.createElement("p");
     const ev = row.evidence;
-    title.textContent = `#${row.id} ${types[row.event_kind]} / ${reasons[row.reason]} · ${row.present ? dispositions[row.status] : "已无此差异"}` +
+    title.textContent = `#${row.id} ${types[row.event_kind]} / ${reasons[row.reason]} · ${row.present ? dispositions[row.status]+(row.status==="RESOLVED"?"（差异仍存在）":"") : "已无此差异"}` +
       (ev.order_ref ? ` · 原单 ${ev.order_ref}` : "") + ` · 事件 ${row.event_key} · 检查 ${row.occurrences} 次` +
       (ev.bill_amount_fen !== undefined ? ` · 账单 ${ev.bill_amount_fen} 分` : "") +
       (ev.local_verified_fen != null ? ` · 本地已核 ${ev.local_verified_fen} 分` : "");
-    li.append(title);
+    const detail=document.createElement("p");
+    detail.textContent=`首见 ${bjStamp(row.first_seen_at)} · 最近复核 ${bjStamp(row.last_checked_at)} · 负责人 ${row.assignee||'未分配'}`+
+      (row.next_step?` · 依据或下一步：${row.next_step}`:'');
+    li.append(title,detail);
     if (row.present) {
       const select = document.createElement("select");
       select.setAttribute("aria-label", "处理状态");
@@ -98,15 +108,15 @@ async function localAlerts(cursor = 0) {
   if(current !== alertEpoch) return;
   const list = get("local-alert-list");
   if (cursor === 0) list.replaceChildren();
-  get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + data.last_scan_at : "没有本地扫描记录";
-  const labels = {PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
+  get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + bjStamp(data.last_scan_at) : "没有本地扫描记录";
+  const labels = {ORDER_CLOSE_REVIEW:"原单关单待核",PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
     SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
     DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
   for (const item of data.alerts) {
     const row = document.createElement("li");
     row.textContent = (labels[item.signal] || "待核") + " · 原单 " + item.order_ref +
       " · " + (item.present ? "仍待核查" : "本地信号已消失") + " · 本地 " + item.local_state +
-      " · 首见 " + item.first_seen_at + " · 最近观察 " + item.last_seen_at + " · 检出 " + item.occurrences + " 次" +
+      " · 首见 " + bjStamp(item.first_seen_at) + " · 最近观察 " + bjStamp(item.last_seen_at) + " · 检出 " + item.occurrences + " 次" +
       (item.assigned_to ? " · 负责人 " + item.assigned_to : "") + (item.next_step ? " · 下一步 " + item.next_step : "");
     if(item.present){
       const review=document.createElement("button");

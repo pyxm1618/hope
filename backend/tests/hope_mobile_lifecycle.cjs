@@ -121,7 +121,13 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       const mutations=[];
       seller.on('request',r=>{if(new URL(r.url()).pathname==='/api/hope/vendor/activation/apply')mutations.push(r);});
       await seller.goto(origin+'/h5/activate#'+process.env.HOPE_TEST_INVITE);
-      await j(seller,'33').locator('#stall-name').getByText('测试花摊',{exact:true}).waitFor();
+      const activation=j(seller,'33');
+      await activation.locator('#stall-name').getByText('测试花摊',{exact:true}).waitFor();
+      const inset=()=>activation.evaluate(el=>parseFloat(getComputedStyle(el).paddingTop));
+      assert.equal(await inset(),16);
+      await seller.evaluate(()=>document.documentElement.style.setProperty('--hope-safe-top','28px'));
+      assert.equal(await inset(),28);
+      await seller.evaluate(()=>document.documentElement.style.removeProperty('--hope-safe-top'));
       assert.match(await seller.locator('#stall').innerText(),new RegExp(process.env.HOPE_TEST_CODE));
       assert.equal(seller.url(),origin+'/h5/activate');
       await seller.locator('#apply').tap();await text(seller,'同意收款登记');
@@ -135,6 +141,10 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       const ordinary=await enter('ordinary','/vendor');await text(ordinary,'尚未绑定摊位');
       assert.equal(await ordinary.locator('body[data-j-customer]').count(),0);
       assert.equal(await ordinary.locator('img[alt="公开推广码"]').count(),0);
+      const firstSeller=await enter('seller','/vendor');
+      await tap(firstSeller,'查看推广订单');
+      await j(firstSeller,'35').getByText('当前已绑定，尚无推广成交。',{exact:true}).waitFor();
+      await firstSeller.context().close();
       const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE);
       await j(scan,'01').locator('#j-confirm:enabled').tap();
       await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
@@ -146,7 +156,20 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await dash.getByRole('button',{name:'昨天',exact:true}).tap();
       await dash.getByRole('button',{name:'昨天',exact:true,pressed:true}).waitFor();
       await tap(seller,'查看推广订单');await j(seller,'35').getByText('此时段暂无推广成交',{exact:false}).waitFor();
+      await j(seller,'35').getByLabel('筛选付款时间').focus();
       await j(seller,'35').getByLabel('筛选付款时间').selectOption('today');
+      const filtered=j(seller,'35');
+      // Wait for Today's successful response; yesterday's disabled stale
+      // controls must not be able to submit Today’s commission filter.
+      await filtered.locator('.j-order-disclosure > summary').first().waitFor();
+      assert.equal(await filtered.getByLabel('筛选付款时间').inputValue(),'today');
+      assert.equal(await filtered.getByLabel('筛选付款时间').evaluate(el=>el===document.activeElement),true);
+      await filtered.getByLabel('筛选佣金状态').focus();
+      await filtered.getByLabel('筛选佣金状态').selectOption('CANCELLED');
+      await filtered.getByText('此筛选暂无记录',{exact:false}).waitFor();
+      assert.equal(await filtered.getByLabel('筛选佣金状态').evaluate(el=>el===document.activeElement),true);
+      await filtered.getByLabel('筛选佣金状态').selectOption('');
+
       const reference=j(seller,'35').locator('.j-order-disclosure > summary').first();
       await reference.tap();
       const feedback=j(seller,'35').getByRole('link',{name:'反馈或查看工单'});
@@ -157,6 +180,17 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       const detailed=seller.locator('.j-vendor-report');
       await detailed.locator(':scope > summary').tap();
       await detailed.getByText('期间经营与资金流水',{exact:true}).tap();
+      const reportQuery=detailed.getByRole('button',{name:'查询',exact:true});
+      for(const name of ['今天','查询','下一页']){
+        const control=detailed.getByRole('button',{name,exact:true});
+        assert.equal(await control.evaluate(btn=>{
+          const css=getComputedStyle(btn);
+          return parseFloat(css.borderTopWidth)>=1&&parseFloat(css.paddingLeft)>=8&&
+            css.backgroundColor!=='rgba(0, 0, 0, 0)'&&btn.getBoundingClientRect().height>=44;
+        }),true,name);
+      }
+      const update=seller.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/vendor/reports/orders');
+      await reportQuery.tap();await update;
       const item=detailed.locator('details.subcard').first();await item.locator('summary').tap();
       const caseLink=item.getByRole('link',{name:'反馈或查看这笔工单'});
       assert.equal(new URL(await caseLink.getAttribute('href'),origin).searchParams.get('ref'),originalRef);
@@ -176,6 +210,15 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
     }else if(phase==='buy'){
       await nav(buyer,'checkout');
       await j(buyer,'01').locator('#j-confirm:enabled').waitFor();
+      const screenPad=()=>j(buyer,'01').evaluate(el=>parseFloat(getComputedStyle(el).paddingTop));
+      assert.equal(await screenPad(),16,'no-notch screen keeps product spacing');
+      await buyer.evaluate(()=>document.documentElement.style.setProperty('--hope-safe-top','28px'));
+      assert.equal(await screenPad(),28,'screen accounts for inset once');
+      const secondaryNav=buyer.locator('#j-navigation');
+      await secondaryNav.locator(':scope > summary').tap();
+      assert.equal(await secondaryNav.locator('.topbar').evaluate(el=>parseFloat(getComputedStyle(el).paddingTop)),8);
+      await secondaryNav.locator(':scope > summary').tap();
+      await buyer.evaluate(()=>document.documentElement.style.removeProperty('--hope-safe-top'));
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥10.00');
       assert.equal(await buyer.locator('link[href$="/j/velvet-j.css"]').count(),1);
       assert.match(await j(buyer,'01').locator('.sash').evaluate(e=>getComputedStyle(e,'::before').backgroundImage),/sash/);

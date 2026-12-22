@@ -6,7 +6,7 @@ window.HopeMobile = (() => {
   const titles = {checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
     sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封',giftletter:'读礼物'};
   const entries = new Map();
-  let next=0, current=null, restoring=null, cancelSheet=null, serial=0, forgotten=false;
+  let next=0, current=null, restoring=null, cancelSheet=null, serial=0, forgotten=false, headingObserver=null;
   const controls=new WeakSet();
   const active=()=>entries.get(current);
   if('scrollRestoration' in history)history.scrollRestoration='manual';
@@ -57,8 +57,28 @@ window.HopeMobile = (() => {
     }
   });
   function closeSheet(){if(cancelSheet)cancelSheet();}
+  function focusViewHeading(name){
+    headingObserver?.disconnect();
+    const focus=$('mobile-route-focus');focus.textContent=titles[name]||'HOPE';
+    focus.focus({preventScroll:true});
+    const host=$('view-'+name), generation=serial;
+    if(!host)return;
+    let observer;
+    const visibleHeading=()=>{
+      if(generation!==serial||document.activeElement!==focus){observer.disconnect();return;}
+      if(host.hidden||host.hasAttribute('aria-busy'))return;
+      const heading=[...host.querySelectorAll('.j-screen > .bar h2,.card > h2')].find(el=>(
+        el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible'
+      ));
+      if(heading){observer.disconnect();heading.tabIndex=-1;heading.focus({preventScroll:true});}
+    };
+    headingObserver=observer=new MutationObserver(visibleHeading);
+    observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','aria-busy']});
+    requestAnimationFrame(visibleHeading);
+  }
   function enter(name, key, reload) {
     closeSheet();
+    const previous=active()?.name;
     ++serial;
     if(restoring!=null){current=restoring;restoring=null;}
     else if(!active() || active().key!==key){
@@ -84,7 +104,7 @@ window.HopeMobile = (() => {
     $('page-retry').onclick=retry;
     $('page-feedback').hidden=true;
     $('page-wait').hidden=true;
-    $('screen-title').focus({preventScroll:true});
+    if(previous!==name)focusViewHeading(name);
     window.scrollTo(0,0);
   }
   function restore(id) {
@@ -192,6 +212,6 @@ window.HopeMobile = (() => {
     controls.add(b);
     Promise.resolve().then(()=>action.call(b,e)).catch(failure).finally(()=>controls.delete(b));
   },true);
-  function forgetHistory(){entries.clear();current=null;restoring=null;forgotten=true;++serial;}
+  function forgetHistory(){headingObserver?.disconnect();entries.clear();current=null;restoring=null;forgotten=true;++serial;}
   return {enter,back,forgetHistory,reloadActive:()=>active()?.reload(),form,openDialog,closeDialog,closeSheet,failure,wait,get generation(){return serial;}};
 })();
