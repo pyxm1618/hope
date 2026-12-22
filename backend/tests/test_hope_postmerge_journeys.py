@@ -148,7 +148,12 @@ class LocalTencentReply(MockSmsProvider):
                 return 200,{"Response":result}
             if action=="PullSmsSendStatusByPhoneNumber":
                 assert payload["Limit"]==20
-                return 200,{"Response":{"PullSmsSendStatusSet":[]}}
+                # Tencent may return a 200 with an abnormal/empty response.
+                # Even a genuine status for another serial is not this reminder.
+                unknown_replies = (None, "invalid-response", {"PullSmsSendStatusSet": 42},
+                                   {"PullSmsSendStatusSet": [{"SerialNo": "unrelated", "ReportStatus": "SUCCESS"}]},
+                                   {"PullSmsSendStatusSet": []})
+                return 200, {"Response": unknown_replies[(len(self.calls) - 2) % len(unknown_replies)]}
             raise AssertionError(action)
         monkeypatch.setattr(self.adapter,"_tc3_request",fixture_wire)
 
@@ -158,6 +163,36 @@ class LocalTencentReply(MockSmsProvider):
     def query_delivery_status(self,provider_msg_id,phone):
         return self.adapter.query_delivery_status(provider_msg_id=provider_msg_id,phone=phone)
 
+def test_tencent_submission_timeout_with_no_serial_is_not_resent(monkeypatch):
+    with local_browser_server() as (clock, run):
+        pg, cfg, gw = run.app.state.hope_pg, run.app.state.hope_cfg, run.app.state.hope_pay_gw
+        buyer, cipher = _actor(pg, cfg, clock, "sms-timeout"), cfg.build_cipher()
+        paid = _buy_experience(pg, gw, cfg, clock, buyer)
+        eid = paid["experience_id"]
+        seat = ex.list_my_wishes(pg, clock, user_id=buyer["id"], experience_id=eid)["items"][0]["my_seat_id"]
+        ex.save_wish_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=seat, wish_text="合成超时演练愿望")
+        ex.confirm_seal_wish(pg, cipher, clock, user_id=buyer["id"], seat_id=seat, confirmed_explicitly=True,
+                             expected_draft_version=observed_draft_version(pg, seat))
+        provider = LocalTencentReply({"RequestId": "offline-timeout",
+                                      "Error": {"Code": "InternalError.Timeout"}}, monkeypatch)
+        sms = SmsReminderService(pg, cipher, cfg, clock, provider=provider)
+        phone = "13800000001"
+        sms.request_verification_code(user_id=buyer["id"], phone=phone, experience_id=eid)
+        sms.subscribe_unlock_reminder(user_id=buyer["id"], experience_id=eid, phone=phone, code=provider.sent_codes[phone])
+        clock.set(datetime(2027, 12, 24, 10, tzinfo=BJ_TZ))
+        for minutes in (0, 2, 5):
+            clock.advance(minutes=minutes)
+            assert sms.dispatch_due_reminders(worker_id="local-timeout", limit=1)[0]["status"] == "UNKNOWN_PENDING_QUERY"
+        with pg.transaction() as conn:
+            row = conn.execute("""SELECT status, attempts, query_attempts, provider_msg_id
+                                 FROM sms_subscriptions WHERE experience_id=%s""", (eid,)).fetchone()
+            assert row == {"status": "UNKNOWN_PENDING_QUERY", "attempts": 1, "query_attempts": 0, "provider_msg_id": ""}
+        clock.advance(hours=24)
+        assert sms.dispatch_due_reminders(worker_id="local-timeout", limit=1)[0]["status"] == "FAILED_FINAL_CRASH_UNKNOWN"
+        assert sms.dispatch_due_reminders(worker_id="local-timeout", limit=1) == []
+        assert provider.calls == ["SendSms"]
+
+
 def test_older_orders_and_terminal_reminder_are_reachable(monkeypatch):
     with local_browser_server() as (clock,run):
         app=run.app.state;pg,cfg,gw=app.hope_pg,app.hope_cfg,app.hope_pay_gw
@@ -166,8 +201,9 @@ def test_older_orders_and_terminal_reminder_are_reachable(monkeypatch):
         finals={}
         services={}
         responses={
-            "FAILED":{"SendStatusSet":[{"Code":"FailedOperation.TemplateIncorrectOrUnapproved"}]},
-            "TRACKED":{"RequestId":"tracked-fixture","SendStatusSet":[{"SerialNo":"fixture-original-serial"}]},
+            "FAILED":{"Error":{"Code":"FailedOperation.TemplateIncorrectOrUnapproved"}},
+            "TRACKED":{"RequestId":"tracked-fixture","SendStatusSet":[{"Code":"InternalError.UnknownError",
+                                                                        "SerialNo":"fixture-original-serial"}]},
             "UNCONFIRMED":{"RequestId":"fixture-request-only"},
         }
         for day,marker,phone in ((24,"FAILED","13800000001"),(25,"TRACKED","13800000002"),
@@ -222,6 +258,9 @@ def test_older_orders_and_terminal_reminder_are_reachable(monkeypatch):
             ]
             assert c.execute("""SELECT attempts,query_attempts FROM sms_subscriptions WHERE experience_id=%s""",
                               (finals["UNCONFIRMED"][0],)).fetchone()=={"attempts":1,"query_attempts":0}
+            assert c.execute("""SELECT attempts,query_attempts,provider_msg_id FROM sms_subscriptions WHERE experience_id=%s""",
+                              (finals["TRACKED"][0],)).fetchone()=={"attempts":1,"query_attempts":MAX_SMS_QUERY_ATTEMPTS,
+                                                                     "provider_msg_id":"fixture-original-serial"}
         _nav_order_rows(pg,cfg,clock,buyer,start=1,stop=50)
         number=finals["FAILED"][1]
         with httpx.Client(base_url=cfg.public_base_url,follow_redirects=True,trust_env=False) as client:
