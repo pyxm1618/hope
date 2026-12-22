@@ -11,6 +11,28 @@
     b.onclick=async()=>{ b.disabled=true; try {await callback();} catch(e){status(e.message);} finally {b.disabled=false;} };
     return b;
   }
+  function collect(title, fields, action){
+    return new Promise(resolve=>{
+      const ask=document.createElement('dialog');ask.className='op-card op-codes-form';
+      const form=document.createElement('form'), h=document.createElement('h2');
+      h.id='ops-code-form-heading';h.textContent=title;ask.setAttribute('aria-labelledby',h.id);form.append(h);
+      const inputs=fields.map(([title,value,type='text',max=120])=>{
+        const lab=document.createElement('label'),input=document.createElement('input');
+        lab.append(title,input);input.type=type;input.value=value||'';input.maxLength=max;input.required=title!=='摊位备注';form.append(lab);
+        return input;
+      });
+      const cancel=document.createElement('button'),submit=document.createElement('button');
+      cancel.type='button';cancel.textContent='取消';submit.type='submit';submit.textContent=action;
+      form.append(cancel,submit);ask.append(form);document.body.append(ask);
+      const prior=document.activeElement,close=values=>{ask.close?.();ask.remove();prior?.focus();resolve(values);};
+      cancel.onclick=()=>close(null);ask.oncancel=e=>{e.preventDefault();close(null);};
+      form.onsubmit=e=>{e.preventDefault();close(inputs.map(input=>input.value.trim()));};
+      if(typeof ask.showModal==='function')ask.showModal();else ask.open=true;
+      (inputs[0]||cancel).focus();
+    });
+  }
+  const localStamp=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
+    day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replace(' ','T');
   async function load() {
     const e=++epoch;
     const query=new URLSearchParams({limit:30,offset});
@@ -60,29 +82,28 @@
       }
       if(r.status==='UNBOUND'&&!r.paused_at){
         binding.append(button('登记／更正交付',async()=>{
-          const name=prompt('实际接收人称呼：',r.delivery_name||'');
-          if(!name)return;
-          const note=prompt('摊位备注：',r.delivery_note||''); if(note===null)return;
-          const delivered_at=prompt('实际交付时间（含时区，例如 2026-12-20T10:20:00+08:00）：',
-            r.delivered_at || new Date().toISOString());
-          if(delivered_at)await change('deliver',{name,note,delivered_at,reason:r.delivered_at?'运营更正':'实际交付'});
+          const input=await collect('登记实际交付',[['接收人',r.delivery_name,'text',60],['摊位备注',r.delivery_note,'text',240],
+            ['实际交付时间（北京时间）',localStamp(r.delivered_at||Date.now()),'datetime-local']],'确认交付');
+          if(!input)return;
+          const [name,note,local]=input;
+          await change('deliver',{name,note,delivered_at:local+':00+08:00',reason:r.delivered_at?'运营更正':'实际交付'});
         }));
         if(r.delivered_at)binding.append(button('签发／重发私密邀请',()=>change('invite')),
           button('输入核对码',async()=>{
-            const short_code=prompt('摊主本人提供的核对码：'); if(!short_code)return;
-            const evidence=prompt('线下身份及收款核验凭证编号（不要填写证件或手机号）：'); if(!evidence)return;
-            if(confirm('确认这位摊主已授权登记微信接收方？'))await change('confirm',{short_code:short_code.trim().toUpperCase(),evidence});
+            const input=await collect('确认摊主本人已授权登记',
+              [['摊主核对码','','text',10],['核验凭证编号（不要填证件或手机号）','']],'核验并登记');
+            if(input)await change('confirm',{short_code:input[0].toUpperCase(),evidence:input[1]});
           }));
       }
       if(r.status!=='DISABLED'){
         if(r.paused_at)binding.append(button('恢复',async()=>{
-          const reason=prompt('运营复核凭证编号：'); if(reason)await change('resume',{reason});
+          const input=await collect('恢复推广码',[['运营复核凭证编号','']],'确认恢复');if(input)await change('resume',{reason:input[0]});
         }));
         if(!r.paused_at)binding.append(button('暂停',async()=>{
-          const reason=prompt('暂停原因：'); if(reason)await change('pause',{reason});
+          const input=await collect('暂停推广码',[['暂停原因','']],'确认暂停');if(input)await change('pause',{reason:input[0]});
         }));
         binding.append(button('永久作废',async()=>{
-          const reason=prompt('作废原因：'); if(reason&&confirm('该编号永不复用，确认作废？'))await change('revoke',{reason});
+          const input=await collect('永久作废；该编号永不复用',[['作废原因','']],'确认永久作废');if(input)await change('revoke',{reason:input[0]});
         }));
       }
       function displayCode(){

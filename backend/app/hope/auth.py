@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -290,7 +290,7 @@ def require_h5_user(
             # Only direct legacy mock fixtures may omit the DB-backed reference.
             if (sid or not cfg.mock_mode) and not conn.execute(
                 """SELECT 1 FROM hope_h5_sessions WHERE session_ref=%s AND user_id=%s
-                       AND expires_at>%s""", (sid or "", row["id"], pg.clock.now_utc())
+                       AND expires_at>%s""", (sid or "", row["id"], datetime.now(timezone.utc))
             ).fetchone():
                 raise HTTPException(401,"登录会话已注销，请重新从微信进入")
     if check_csrf and request.method not in {"GET", "HEAD", "OPTIONS"}:

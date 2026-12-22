@@ -1,15 +1,14 @@
 from __future__ import annotations
-import secrets
-
 
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import hmac
 import hashlib
 import gzip
 import json
 import logging
 import re
+import secrets
 import time
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Literal
@@ -579,7 +578,8 @@ def create_hope_app(
 
         sid = secrets.token_urlsafe(24)
         def register_session():
-            now=app_clock.now_utc()
+            # Session lifetime is infrastructure time, not the business/rehearsal clock.
+            now=datetime.now(timezone.utc)
             with pg.transaction("api") as c:
                 c.execute("INSERT INTO hope_h5_sessions(session_ref,user_id,expires_at) VALUES(%s,%s,%s)",
                      (sid,uid,now+timedelta(minutes=30)))

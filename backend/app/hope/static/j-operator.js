@@ -159,6 +159,7 @@
       ['已到账',total('settled_fen')==null?'—':money(total('settled_fen')),'待核实 '+money(s.verify_fen),'ledger'],
     ]);
     const detail=$('ops-shop-detail');
+    const savedVendor=detail.querySelector('select')?.value;
     const select=node('select');select.setAttribute('aria-label','选择摊位详情');
     for(const r of data.items){const opt=node('option',r.vendor_name+' · '+r.vendor_id);opt.value=r.vendor_id;select.append(opt);}
     const current=node('div');
@@ -174,6 +175,7 @@
       line('待核实',money(r.verify_fen)),
     ],link('payments','按摊位查单',{vendor_id:r.vendor_id}),link('codes','历次用码',{vendor_id:r.vendor_id})));
     };
+    if(data.items.some(r=>String(r.vendor_id)===savedVendor))select.value=savedVendor;
     select.onchange=selected;selected();
     detail.hidden=!detail.childElementCount;
     when('shops',data);
@@ -295,8 +297,16 @@
     loaded.add(key);
     const range=key==='summary'?new URLSearchParams([...new FormData($('ops-summary-query'))].filter(([,value])=>value)):new URLSearchParams();
     const begin=range.get('begin_clock'),end=range.get('finish_clock');
-    if(range.has('start')&&begin)range.set('from_time',range.get('start')+'T'+begin+':00+08:00');
-    if(range.has('end')&&end)range.set('to_time',range.get('end')+'T'+end+':00+08:00');
+    if(begin||end){
+      if(!range.has('start')||!range.has('end')){
+        $('ops-summary-time').textContent='按时刻筛选时，请先选择开始与结束日。';
+        loaded.delete(key);return;
+      }
+      const next=new Date(Date.parse(range.get('end')+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+      range.set('from_time',range.get('start')+'T'+(begin||'00:00')+':00+08:00');
+      range.set('to_time',(end?range.get('end')+'T'+end:next+'T00:00')+':00+08:00');
+      range.delete('start');range.delete('end');
+    }
     range.delete('begin_clock');range.delete('finish_clock');
     const reply=key==='summary'?scopedReport('orders',range):scopedReport('usage');
     const selection=key==='summary'?++summaryGeneration:0;
@@ -381,8 +391,12 @@
     loaded.delete('summary');$('ops-summary-shops').replaceChildren();
     load('summary',true);
   };
+  const positions=new Map();
+  let previousPanel=location.hash||'#ops-summary';
   window.addEventListener('hashchange',()=>{
-    navigate();window.scrollTo(0,0);
+    positions.set(previousPanel,window.scrollY);
+    previousPanel=location.hash||'#ops-summary';
+    navigate();requestAnimationFrame(()=>window.scrollTo(0,positions.get(previousPanel)||0));
   });
   navigate();
 })();

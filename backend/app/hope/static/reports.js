@@ -180,7 +180,7 @@
           if(value==null || !labels[key]) continue;
           if(typeof value==='object') {
             summary.append(node('h4',labels[key]));
-            for(const [k,v] of Object.entries(value)) if(v!=null && labels[k]) summary.append(node('p',labels[k]+'：'+v));
+            for(const [k,v] of Object.entries(value)) if(v!=null && labels[k]) summary.append(node('p',viewLabel(labels[k],k)+'：'+viewValue(k,v)));
           } else summary.append(node('p',viewLabel(labels[key],key)+'：'+viewValue(key,value)));
         }
         if(vendor){
@@ -287,7 +287,15 @@
       }
     }
     if(!options.view) details.ontoggle=()=>{if(details.open && !snapshot) load();};
-    form.onsubmit=e=>{e.preventDefault();load(false,Boolean(e.submitter));};
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(options.view==='codes' && e.submitter){
+        const data=new FormData(form);
+        document.dispatchEvent(new CustomEvent('hope:code-scope',{detail:Object.fromEntries(
+          ['batch','batch_id','code','vendor_id'].map(k=>[k,data.get(k)]))}));
+      }
+      load(false,Boolean(e.submitter));
+    };
     next.onclick=()=>load(true);
     exportBtn.onclick=async()=>{
       if(!snapshot || !frozenView) return;

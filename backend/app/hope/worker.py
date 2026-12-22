@@ -5,7 +5,7 @@ import os
 import secrets
 import signal
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..wechat_pay import WeChatPayGateway
@@ -154,9 +154,10 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
                     now=clock.now_utc()
                     for table,key in (("oauth_nonces","nonce"),("hope_h5_sessions","session_ref")):
                         # Bounded chunks; nonce retention exceeds the cookie validity.
+                        cutoff = datetime.now(timezone.utc) if table=="hope_h5_sessions" else now
                         c.execute(f"""DELETE FROM {table} WHERE {key} IN (
                             SELECT {key} FROM {table} WHERE expires_at<%s
-                            ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (now,))
+                            ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)""", (cutoff,))
                     c.execute("""DELETE FROM hope_high_cost_windows WHERE (user_id,operation) IN
                       (SELECT user_id,operation FROM hope_high_cost_windows WHERE starts_at < %s
                        LIMIT 200 FOR UPDATE SKIP LOCKED)""",(now-timedelta(days=1),))

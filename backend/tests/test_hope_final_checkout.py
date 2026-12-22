@@ -1071,3 +1071,93 @@ def test_gift_code_attempt_limit_is_committed_and_redisplay_stays_authorized(fix
     second = apply()
     assert second["claim_request_id"] != first["claim_request_id"]
     assert verify(second, second["verify_code"])["recipient_user_id"] == recipient["id"]
+
+
+def test_current_browser_session_can_be_logged_out_and_not_reused(fixture):
+    from fastapi.testclient import TestClient
+    from app.hope.router import create_hope_app
+
+    pg, gw, cfg, clock, _, _ = fixture
+    app = create_hope_app(cfg, clock=clock, pay_gateway=gw, run_migrations=False)
+    with TestClient(app) as first, TestClient(app) as separate:
+        for browser in (first, separate):
+            assert (
+                browser.get(
+                    "/h5",
+                    params={"mock_openid": "two-session-user"},
+                    follow_redirects=True,
+                ).status_code
+                == 200
+            )
+        assert first.get("/api/hope/session").status_code == 200
+        token = first.cookies.get("hope_v1_session")
+        csrf = first.get("/api/hope/session").json()["csrf"]
+        assert (
+            first.post(
+                "/api/hope/session/logout", headers={"X-Hope-CSRF": csrf}
+            ).status_code
+            == 200
+        )
+        first.cookies.set("hope_v1_session", token)
+        assert first.get("/api/hope/session").status_code == 401
+        assert separate.get("/api/hope/session").status_code == 200
+
+
+def test_old_unstarted_refund_converts_without_creating_new_reservation(
+    fixture, monkeypatch
+):
+    from app.hope.jobs import claim_due_jobs
+    from app.hope.profit_sharing import (
+        execute_refund_job,
+        review_appeal_and_decide,
+        submit_after_sales_appeal,
+    )
+
+    pg, gw, cfg, clock, b, create = fixture
+    o = create()
+    confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(o, cfg, b["openid"], clock.now_bj())
+    )
+    ap = submit_after_sales_appeal(
+        pg,
+        clock,
+        order_out_trade_no=o["out_trade_no"],
+        appellant_user_id=b["id"],
+        reason_code="OTHER",
+        reason_detail="退款",
+    )
+    ref = review_appeal_and_decide(
+        pg,
+        gw,
+        cfg,
+        clock,
+        appeal_no=ap["appeal_no"],
+        reviewer_id="operator",
+        decision="APPROVE_REFUND",
+    )["refund"]
+    clock.advance(days=366)
+    for method in ("query_refund", "create_refund"):
+        monkeypatch.setattr(
+            gw,
+            method,
+            lambda **kw: pytest.fail("undispatched old refund must not touch provider"),
+        )
+    job = claim_due_jobs(
+        pg, job_types=["REFUND_EXECUTE"], worker_id="fixture", clock=clock
+    )[0]
+    assert (
+        execute_refund_job(pg, gw, clock, job, cfg=cfg)["outcome"]
+        == "MANUAL_CHANNEL_REQUIRED"
+    )
+    with pg.transaction() as c:
+        rows = c.execute(
+            "SELECT out_refund_no,channel,external_dispatched,status FROM refunds"
+        ).fetchall()
+        assert rows == [
+            {
+                "out_refund_no": ref["out_refund_no"],
+                "channel": "MANUAL_OFFLINE",
+                "external_dispatched": False,
+                "status": "PENDING",
+            }
+        ]

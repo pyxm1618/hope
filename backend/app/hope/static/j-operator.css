@@ -701,3 +701,7 @@ body.op-detail {
 
 #operations .op-action-list :is(#ops-appeals-tools,#ops-refunds-tools) {margin:0}
 #operations [data-panel="ops-payments"] .op-report-footer button {min-height:28px;padding-block:4px}
+
+.op-codes-form { width:min(92vw,35rem); color:var(--ink); background:var(--ivory); border:1px solid var(--wine); }
+.op-codes-form form,.op-codes-form label {display:grid;gap:.65rem}
+.op-codes-form input,.op-codes-form button {min-height:44px}

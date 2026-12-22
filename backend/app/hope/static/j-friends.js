@@ -340,9 +340,10 @@ window.HopeJFriends=(()=>{
       '</h3><p>共同开封日　'+e(date(data.unlock_date))+'</p>'+gift+'</div>';
   }
   function sentItem(s){
-    const em=s.gift?'gift':s.is_used?'quill':'mail';
-    const kind=s.gift?'我替你许':s.active_invite_token||s.is_used?'请你写':'待选择';
-    const detail=s.gift?(s.gift.is_bound?'已核对收件人':'礼物已封好，等待绑定'):
+    const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;
+    const em=s.gift||withdrawn?'gift':s.mode==='SELF_WRITE'&&s.is_used?'quill':'mail';
+    const kind=s.gift||withdrawn?'我替你许':s.active_invite_token||s.mode==='SELF_WRITE'&&s.is_used?'请你写':'待选择';
+    const detail=withdrawn?'礼物已撤回，不再可领取':s.gift?(s.gift.is_bound?'已核对收件人':'礼物已封好，等待绑定'):
       s.is_used?(s.sent_own_note?'已寄一张密封便笺':'对方已领取'):s.write_window_ended?'填写期已结束':s.active_invite_token?(s.invite_has_note?'已附一张密封便笺':'私人邀请已生成'):'还没送出';
     return stamp(em)+'<h4>给 <b>'+e(s.display_label)+'</b></h4><p>'+e(kind+'　·　'+s.usage_status)+'</p>'+
       '<div class="slipbottom"><span>'+e(detail)+'</span></div>'+
