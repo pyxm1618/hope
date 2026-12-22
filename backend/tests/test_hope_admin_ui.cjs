@@ -21,7 +21,7 @@ async function fetch(url,opt={}) {
    reason_detail:'合成订单',created_at:'2026-12-25T03:00:00+00:00',
  }]:[],refunds:[]});
  if(url.includes('/reconciliation?'))fake.json=async()=>({day:'2026-12-20',next_offset:null});
- if(url.endsWith('/metrics'))fake.json=async()=>({funnel:{promo_codes:{},qualified_conversion_rate:null}});
+ if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
 }
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,

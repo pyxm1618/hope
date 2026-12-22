@@ -44,7 +44,6 @@
     REFUND_ORIGINAL_UNVERIFIED:'原单实付尚未核实',HISTORICAL_REFUND_RESUME_REVIEW:'原退款待人工复核',
     PROVIDER_ERROR:'渠道返回异常',JOB_BUDGET_EXHAUSTED:'查询次数已用完',REFUND_SLOW_POLL_EXHAUSTED_MANUAL_ALERT:'低频查询已停止，请人工核对',
     CLOSE_RETRY:'尚未确认关单',REQUEUED:'原单已重新排队',VERIFIED:'已核实',NOT_FOUND:'未找到原单',
-    VERIFIED_ORIGINAL:'实付已核实',ALREADY_VERIFIED:'实付此前已核实，无需重复查询',
     DUPLICATE:'疑似重复扣款',DUPLICATE_CHARGE:'疑似重复扣款',REQUEST_LATE_FULFILLMENT:'申请补发原单',
     NO_ENTITLEMENT:'已付款但未获得权益',PRODUCT_UNAVAILABLE:'无法继续使用',OTHER:'其他问题',
     UNFREEZE_REVIEW:'解冻待核实',UNFREEZE_VERIFIED:'原解冻已核实',UNFREEZE_CLOSED:'原解冻已关闭',
@@ -63,7 +62,12 @@
     if(!Number.isSafeInteger(value)||value<=0)throw new Error('请输入大于零且最多两位小数的退款金额（元）');
     return value;
   }
-  window.HopeAdmin = Object.freeze({api, request:adminFetch, isSignedIn: () => Boolean(csrf), label, localTime, yuan});
+  function originalPaymentMessage(outcome){
+    const text=outcome?.status==='VERIFIED_ORIGINAL'?'实付已核实。':
+      outcome?.status==='ALREADY_VERIFIED'?'实付此前已核实，无需重复查询。':'尚未核实原交易，保持待核。';
+    return '实付核对：'+text+'此操作不发送退款。';
+  }
+  window.HopeAdmin = Object.freeze({api, request:adminFetch, isSignedIn: () => Boolean(csrf), label, localTime, yuan, originalPaymentMessage});
   function announceSession(signedIn) {
     document.dispatchEvent(new CustomEvent('hope:admin-session', {detail: {signedIn}}));
   }
@@ -80,16 +84,34 @@
     return btn;
   }
   let ledgerOffset=0,ledgerNext=null,refreshGeneration=0,codeOverviewGeneration=0;
+  const liveOverview=mine=>mine===codeOverviewGeneration&&csrf&&!parked;
   const publishOverview=(metrics,mine)=>{
-    if(mine!==codeOverviewGeneration||!csrf||parked)return;
+    if(!liveOverview(mine))return;
     const f=metrics.funnel,c=f.promo_codes;
     $('admin-metrics').textContent = `已生成 ${c.generated}，实际已发 ${c.delivered}，历史已绑定 ${c.ever_bound}，当前可推广 ${c.available}，作废 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${f.buyer_sealed}，同伴封存 ${f.companion_sealed}，已开封 ${f.opened_wishes}。`;
+    const stamp=$('ops-code-meter-updated');
+    stamp.dateTime=metrics.as_of;
+    stamp.textContent='全站推广码统计更新于 '+localTime(metrics.as_of)+'（北京时间）';
+    stamp.hidden=false;
+    $('ops-code-meter-status').textContent='';
     document.dispatchEvent(new CustomEvent('hope:metrics',{detail:metrics}));
   };
-  document.addEventListener('hope:code-inventory-change',()=>{
+  function refreshOverview(){
     const mine=++codeOverviewGeneration;
-    api('/api/hope/admin/metrics').then(data=>publishOverview(data,mine)).catch(()=>{});
-  });
+    const request=api('/api/hope/admin/metrics').then(metrics=>{
+      if(!metrics?.funnel?.promo_codes||typeof metrics.as_of!=='string'||!Number.isFinite(Date.parse(metrics.as_of)))
+        throw new Error('无法确认全站推广码统计');
+      return metrics;
+    });
+    request.then(data=>publishOverview(data,mine),()=>{
+      if(!liveOverview(mine))return;
+      const old=!$('ops-code-meter-updated').hidden;
+      $('ops-code-meter-status').textContent='全站推广码统计更新失败。'+
+        (old?'暂保留上次结果与时间，当前为旧值。':'暂无可用统计。')+'请点顶部「刷新」重试。';
+    });
+    return request;
+  }
+  document.addEventListener('hope:code-inventory-change',refreshOverview);
   async function refresh(closeWorkFilter=false, refreshCodes=false) {
     const myEpoch = epoch;
     const generation = ++refreshGeneration;
@@ -99,12 +121,11 @@
       const value=$(id)?.value; if(value) filter.set(key,value);
     }
     const inventoryScope=new URLSearchParams(refreshCodes?window.HopeCodeInventory?.scope()||{}:{});
-    const mine=++codeOverviewGeneration;
-    const metricsRequest=api('/api/hope/admin/metrics');
+    const metricsRequest=refreshOverview();
     if(refreshCodes)document.dispatchEvent(new CustomEvent('hope:code-inventory-refresh',
       {detail:{totals:inventoryScope.size?null:metricsRequest.then(data=>data.funnel.promo_codes)}}));
-    const [queue, ledger, metrics] = await Promise.all([
-      api('/api/hope/admin/financial-review-queue'+(filter.size?'?'+filter:'')), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')), metricsRequest,
+    const [queue, ledger] = await Promise.all([
+      api('/api/hope/admin/financial-review-queue'+(filter.size?'?'+filter:'')), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')),
     ]);
     if (myEpoch !== epoch || !csrf || generation !== refreshGeneration) return;
     $('ledger-day').value=ledger.day;
@@ -112,7 +133,6 @@
     $('previous-exceptions').disabled=ledgerOffset===0;
     $('next-exceptions').disabled=ledgerNext===null;
     $('admin-ledger').textContent = JSON.stringify(ledger, null, 2);
-    publishOverview(metrics,mine);
     const list=$('admin-work-items');
     if(list) {
       const rows=queue.items||[];
@@ -218,7 +238,7 @@
       if (ref.needs_original_resume && !ref.channel_payment_verified) {
         card.append(button('只核实历史原单实付', async () => {
           const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
-          message('实付核对：'+label(out.status)+'。此操作不发送退款。');
+          message(originalPaymentMessage(out));
         }));
       } else if (ref.needs_original_resume) {
         card.append(button('核准恢复原未发送退款', async () => {
@@ -293,7 +313,10 @@
     $('work-filter')?.reset();
     $('admin-message').textContent='';
     ledgerNext=null; ledgerOffset=0;
-    csrf = ''; epoch += 1;
+    csrf = ''; epoch += 1; codeOverviewGeneration++;
+    const overviewStamp=$('ops-code-meter-updated');
+    overviewStamp.hidden=true;overviewStamp.dateTime='';overviewStamp.textContent='';
+    $('ops-code-meter-status').textContent='';
     $('admin-password').value = ''; $('admin-refund-no').value = '';
     if($('admin-synthetic'))$('admin-synthetic').hidden=true;
     ['admin-refunds', 'admin-appeals', 'admin-ledger','admin-metrics','admin-work-items'].forEach(id => $(id)?.replaceChildren());

@@ -124,6 +124,58 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
     await point('累计生成',[a]);
     await filters({batch_id:''});
     await point('累计生成',[a,b1,b2]);
+    // Fail only the unscoped GET, not the real database write or inventory reads.
+    const globalTime=page.locator('#ops-code-meter-updated'), globalStatus=page.locator('#ops-code-meter-status');
+    const lastGood=await globalTime.getAttribute('datetime'), lastGoodLabel=await globalTime.textContent();
+    assert.ok(lastGood&&lastGoodLabel.includes('北京时间'));
+    const globalMetrics=u=>u.pathname==='/api/hope/admin/metrics'&&!u.search;
+    const failOverview=r=>r.fulfill({status:503,json:{detail:'合成概览读失败'}});
+    await page.route(globalMetrics,failOverview);
+    await panel.getByText('生成一批码',{exact:true}).click();
+    const create=panel.locator('#codes-create');
+    await create.getByLabel('批次名',{exact:true}).fill('C-复核批次');
+    await create.getByLabel('编号前缀',{exact:true}).fill('AUDITC');
+    const saved=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/hope/admin/codes');
+    const readFailed=page.waitForResponse(r=>r.status()===503&&globalMetrics(new URL(r.url())));
+    await create.getByRole('button',{name:'批量生成',exact:true}).click();
+    const added=(await (await saved).json()).items[0].code;
+    await readFailed;
+    await point('累计生成',[a,b1,b2,added]);
+    await panel.locator('#codes-status').getByText('已批量生成推广码',{exact:true}).waitFor();
+    await page.locator('#operations aside a[href="#ops-summary"]').click();
+    const overviewTotal=page.locator('#ops-code-meter .meter').filter({has:page.getByText('累计生成',{exact:true})}).locator('strong');
+    await globalStatus.getByText('全站推广码统计更新失败。暂保留上次结果与时间，当前为旧值。请点顶部「刷新」重试。',{exact:true}).waitFor();
+    assert.equal(await overviewTotal.innerText(),'3');
+    assert.equal(await globalTime.getAttribute('datetime'),lastGood);
+    assert.equal(await globalTime.textContent(),lastGoodLabel);
+    await page.unroute(globalMetrics,failOverview);
+    const reread=page.waitForResponse(r=>r.ok()&&globalMetrics(new URL(r.url())));
+    await page.locator('#admin-refresh').click();
+    const fresh=await (await reread).json();
+    assert.equal(fresh.funnel.promo_codes.generated,4);
+    await overviewTotal.getByText('4',{exact:true}).waitFor();
+    assert.equal(await globalStatus.textContent(),'');
+    assert.equal(await globalTime.getAttribute('datetime'),fresh.as_of);
+    let sawOld,finishOld;
+    const oldStarted=new Promise(resolve=>{sawOld=resolve;});
+    const oldCanReply=new Promise(resolve=>{finishOld=resolve;});
+    let held=false;
+    const outOfOrder=async route=>{
+      if(held)return route.continue();
+      held=true;sawOld();
+      await oldCanReply;
+      return failOverview(route);
+    };
+    await page.route(globalMetrics,outOfOrder);
+    await page.locator('#admin-refresh').click();await oldStarted;
+    const currentReply=page.waitForResponse(r=>r.ok()&&globalMetrics(new URL(r.url())));
+    await page.locator('#admin-refresh').click();await (await currentReply).finished();
+    const oldReply=page.waitForResponse(r=>r.status()===503&&globalMetrics(new URL(r.url())));
+    finishOld();await (await oldReply).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await overviewTotal.innerText(),'4');
+    assert.equal(await globalStatus.textContent(),'','an older failed read must not mark the newer success stale');
+    await page.unroute(globalMetrics,outOfOrder);
     await page.locator('#operations aside a[href="#ops-cases"]').click();
     const open=page.locator('[data-panel=ops-cases]');await open.waitFor();
     const row=open.locator('#admin-work-items tbody tr').filter({hasText:'售后申诉'});
@@ -147,6 +199,46 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
     await staleTab.locator('#ops-refunds-tools > summary').click();
     const staleRefund=staleTab.locator('#admin-refunds .subcard').filter({hasText:process.env.HOPE_QUEUE_REFUND});
     await staleRefund.getByRole('button',{name:action,exact:true}).waitFor();
+    const reportsTab=await operator.newPage();reportsTab.setDefaultTimeout(8000);
+    await reportsTab.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    await reportsTab.goto(origin+'/h5/admin#ops-payments');
+    const orderRef=process.env.HOPE_QUEUE_ORDER;
+    const payments=reportsTab.locator('#ops-report-payments');
+    const query=reportsTab.locator('#ops-toolbar-payments form');
+    async function chooseOrder(ref){
+      await reportsTab.locator('#ops-find-orders').click();
+      await query.locator('[name=search]').fill(ref);
+      const filtered=reportsTab.waitForResponse(r=>{
+        const u=new URL(r.url());return r.ok()&&u.pathname==='/api/hope/admin/reports/orders'&&u.searchParams.get('search')===ref;
+      });
+      await query.getByRole('button',{name:'查询',exact:true}).click();
+      const result=await (await filtered).json();
+      assert.deepEqual(result.items.map(order=>[order.order_no,order.payment,order.channel_payment_verified]),[[ref,'PAID',false]]);
+      const orderRow=payments.locator('tbody tr').filter({has:reportsTab.getByRole('button',{name:'查看原单摘要 '+ref,exact:true})});
+      await orderRow.locator('details.op-row-detail > summary').click();
+      return orderRow.getByRole('button',{name:'核实历史原单实付',exact:true});
+    }
+    const reportAction=await chooseOrder(orderRef);
+    const pathFor=ref=>u=>u.pathname==='/api/hope/admin/orders/'+ref+'/verify-original-payment';
+    const verifyPath=pathFor(orderRef);
+    const waitForProof=(tab,status,path=verifyPath)=>tab.waitForResponse(r=>r.status()===status&&r.request().method()==='POST'&&path(new URL(r.url())));
+    const pendingText='实付核对：尚未核实原交易，保持待核。此操作不发送退款。';
+    // Exercise the actual 409 by simulating the channel's normal not-found result in Python.
+    const refused=waitForProof(reportsTab,409);await reportAction.click();await refused;
+    await payments.getByText('暂未核实原交易，保持待核，不可退款',{exact:true}).waitFor();
+    const queueRefused=waitForProof(page,409);
+    await refund.getByRole('button',{name:action,exact:true}).click();await queueRefused;
+    await page.locator('#admin-message').getByText('暂未核实原交易，保持待核，不可退款',{exact:true}).waitFor();
+    for(const [tab,button,region,res] of [[reportsTab,reportAction,payments,{}],
+      [reportsTab,reportAction,payments,{status:'UNKNOWN'}],
+      [page,refund.getByRole('button',{name:action,exact:true}),page.locator('#admin-message'),{}],
+      [page,refund.getByRole('button',{name:action,exact:true}),page.locator('#admin-message'),{status:'UNKNOWN'}]]){
+      const stub=r=>r.fulfill({status:200,json:res});
+      await tab.route(verifyPath,stub);
+      const accepted=waitForProof(tab,200);await button.click();await accepted;
+      await region.getByText(pendingText,{exact:true}).waitFor();
+      await tab.unroute(verifyPath,stub);
+    }
     for(const [tab,card,fact,line] of [[page,refund,'VERIFIED_ORIGINAL','实付核对：实付已核实。此操作不发送退款。'],
       [staleTab,staleRefund,'ALREADY_VERIFIED','实付核对：实付此前已核实，无需重复查询。此操作不发送退款。']]){
       const proof=tab.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&
@@ -156,6 +248,14 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
       await tab.locator('#admin-message').getByText(line,{exact:true}).waitFor();
     }
     await staleTab.close();
+    const already=waitForProof(reportsTab,200);await reportAction.click();
+    assert.equal((await (await already).json()).status,'ALREADY_VERIFIED');
+    await payments.getByText('实付核对：实付此前已核实，无需重复查询。此操作不发送退款。',{exact:true}).waitFor();
+    const reportOriginal=process.env.HOPE_REPORT_ORDER, verifyNewReport=await chooseOrder(reportOriginal);
+    const verifiedReport=waitForProof(reportsTab,200,pathFor(reportOriginal));await verifyNewReport.click();
+    assert.equal((await (await verifiedReport).json()).status,'VERIFIED_ORIGINAL');
+    await payments.getByText('实付核对：实付已核实。此操作不发送退款。',{exact:true}).waitFor();
+    await reportsTab.close();
     assert.deepEqual(errors,[]);
 
     const seller=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN',timezoneId:'Asia/Shanghai'});

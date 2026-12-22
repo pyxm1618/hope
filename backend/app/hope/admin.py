@@ -420,6 +420,7 @@ def get_funnel_metrics(pg: PgDatabase, clock: Clock | None = None, *, inventory_
         ).fetchone()
         assert ai_cost is not None
         return {
+            "as_of": asof.isoformat(),
             "funnel": {
                 "promo_scans": scans, "qualified_scan_paid_orders": int(converted),
                 "qualified_conversion_rate": round(converted / scans, 4) if scans else None,

@@ -283,7 +283,7 @@
                   proof.disabled=true;
                   try{
                     const outcome=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(item.order_no)+'/verify-original-payment','POST');
-                    if(!stopped)detail.textContent=outcome.status==='VERIFIED_ORIGINAL'?'原交易实付已核实，未发起退款。':'这笔原交易已经核实。';
+                    if(!stopped)detail.textContent=window.HopeAdmin.originalPaymentMessage(outcome);
                   }catch(e){if(!stopped)detail.textContent=e.message;}
                   finally{proof.disabled=false;}
                 };

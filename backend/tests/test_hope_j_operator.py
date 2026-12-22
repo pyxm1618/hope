@@ -80,37 +80,46 @@ def test_real_operator_code_inventory_scope_and_trade_period(monkeypatch):
         pending,owner,_=order("appeal")
         pending_appeal=submit_after_sales_appeal(pg,clock,order_out_trade_no=pending["out_trade_no"],appellant_user_id=owner,
                     reason_code="DUPLICATE_CHARGE",reason_detail="模拟申诉原因")
-        refundable,owner,_=order("refund")
-        approved=submit_after_sales_appeal(pg,clock,order_out_trade_no=refundable["out_trade_no"],appellant_user_id=owner,
-                    reason_code="DUPLICATE_CHARGE",reason_detail="模拟退款原因")
-        result=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=approved["appeal_no"],reviewer_id="fixture",
-                    decision="APPROVE_REFUND",approved_refund_fen=420)
-        refund_no=result["refund"]["out_refund_no"]
-        with pg.transaction() as c:
-            c.execute("UPDATE orders SET channel_payment_verified=FALSE,first_confirmed_at=NULL WHERE id=%s",
-                      (refundable["order_id"],))
+        def historical_refund(label,amount):
+            original,owner,_=order(label)
+            appeal=submit_after_sales_appeal(pg,clock,order_out_trade_no=original["out_trade_no"],appellant_user_id=owner,
+                        reason_code="DUPLICATE_CHARGE",reason_detail="模拟退款原因")
+            approved=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=appeal["appeal_no"],reviewer_id="fixture",
+                        decision="APPROVE_REFUND",approved_refund_fen=amount)
+            with pg.transaction() as c:
+                c.execute("UPDATE orders SET channel_payment_verified=FALSE WHERE id=%s",(original["order_id"],))
+            return original,approved["refund"]["out_refund_no"]
+
+        refundable,refund_no=historical_refund("refund",420)
+        report_original,report_refund=historical_refund("report-refund",520)
         writes,queries=[],[]
         def stop_money(**kw):
             writes.append(kw)
             pytest.fail("the original-payment proof flow must not call the refund gateway")
         monkeypatch.setattr(gw,"create_refund",stop_money)
         monkeypatch.setattr(gw,"query_refund",stop_money)
-        job=claim_due_jobs(pg,job_types=["REFUND_EXECUTE"],worker_id="fixture",clock=clock)[0]
-        assert execute_refund_job(pg,gw,clock,job,cfg=cfg)["outcome"]=="MANUAL_REVIEW"
+        jobs=claim_due_jobs(pg,job_types=["REFUND_EXECUTE"],worker_id="fixture",clock=clock)
+        assert len(jobs)==2
+        for job in jobs:
+            assert execute_refund_job(pg,gw,clock,job,cfg=cfg)["outcome"]=="MANUAL_REVIEW"
+        proofs={o["out_trade_no"]:fixture._wx_paid_payload(o,cfg,"scope-fixture-"+key,clock.now_bj())
+                for o,key in ((refundable,"refund"),(report_original,"report-refund"))}
         def query_original(*,out_trade_no):
             queries.append(out_trade_no)
-            assert out_trade_no==refundable["out_trade_no"]
-            return PayResult(200,"",fixture._wx_paid_payload(refundable,cfg,"scope-fixture-refund",clock.now_bj()))
+            if out_trade_no==refundable["out_trade_no"] and queries.count(out_trade_no)<=2:
+                return PayResult(404,"",{"code":"ORDER_NOT_EXIST"})
+            return PayResult(200,"",proofs[out_trade_no])
         monkeypatch.setattr(gw,"query_order",query_original)
         run_case("hope_operator_code_scope.cjs", HOPE_OPS_PASS=cfg.admin_password,
                  HOPE_CODES_VERIFIED=verified_ref,HOPE_CODES_ANOMALY=anomaly_ref,
-                 HOPE_QUEUE_APPEAL=pending_appeal["appeal_no"],HOPE_QUEUE_REFUND=refund_no,
+                 HOPE_QUEUE_APPEAL=pending_appeal["appeal_no"],HOPE_QUEUE_REFUND=refund_no,HOPE_QUEUE_ORDER=refundable["out_trade_no"],HOPE_REPORT_ORDER=report_original["out_trade_no"],
                  HOPE_CODES_A=code, HOPE_CODES_B1=b["items"][0]["code"], HOPE_CODES_B2=b["items"][1]["code"],
                  HOPE_CODES_VENDOR=str(vendor), HOPE_CODES_BATCH_A=str(a["batch_id"]))
-        assert queries==[refundable["out_trade_no"]] and writes==[]
+        assert queries==[refundable["out_trade_no"]]*3+[report_original["out_trade_no"]] and writes==[]
         with pg.transaction() as c:
-            assert c.execute("""SELECT o.channel_payment_verified,r.requested_fen,r.external_dispatched,r.status,f.status AS job_status
-                FROM refunds r JOIN orders o ON o.id=r.order_id
-                JOIN background_jobs f ON f.dedupe_key='refund:'||r.out_refund_no WHERE r.out_refund_no=%s""",
-                (refund_no,)).fetchone()=={"channel_payment_verified":True,"requested_fen":420,
-                    "external_dispatched":False,"status":"PENDING","job_status":"FAILED"}
+            for number,amount in ((refund_no,420),(report_refund,520)):
+                assert c.execute("""SELECT o.channel_payment_verified,r.requested_fen,r.external_dispatched,r.status,f.status AS job_status
+                    FROM refunds r JOIN orders o ON o.id=r.order_id
+                    JOIN background_jobs f ON f.dedupe_key='refund:'||r.out_refund_no WHERE r.out_refund_no=%s""",
+                    (number,)).fetchone()=={"channel_payment_verified":True,"requested_fen":amount,
+                        "external_dispatched":False,"status":"PENDING","job_status":"FAILED"}
