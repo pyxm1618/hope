@@ -6,6 +6,7 @@ window.HopeFolio=(()=>{
  const art=name=>'<i class="ff-art" data-art="'+name+'" aria-hidden="true"></i>';
  const bar=(right='',warm=false)=>'<header class="ff-bar'+(warm?' warm':'')+'"><strong><i class="folio-mark" aria-hidden="true"></i>时光存折</strong><span>'+e(right)+'</span></header>';
  const shortDate=d=>(d||'').slice(0,10).replace(/-/g,'.');
+ const longDate=d=>{const m=String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?m[1]+' 年 '+Number(m[2])+' 月 '+Number(m[3])+' 日':'';};
  const dates=(due,open)=>'<p class="ff-dates"><time>'+e(due)+'</time> 前领取并锁上礼盒<br><time>'+e(shortDate(open))+'</time> 拆礼物</p>';
  const block=(t,html)=>'<section class="ff-block"><h3>'+e(t)+'</h3>'+html+'</section>';
  // Decode only generic illustrations. No identity, private URL or personalized art is ever prefetched.
@@ -71,7 +72,8 @@ window.HopeFolio=(()=>{
   try{return await promise}finally{head.remove();upper.remove();after.remove();if(seq===generation){delete dlg.dataset.design;dlg.classList.remove('ff-dialog');cancel.textContent='取消';}}
  }
  function lock(date){
-  return '<div class="ff-lock" role="img" aria-label="礼盒，开封日 '+e(shortDate(date))+'"><i></i><i></i><i></i><i></i><time datetime="'+e(date)+'">'+e(shortDate(date))+'</time></div>';
+  const url=new URL('../visual-c/gift-closed.webp',artBase).href;
+  return '<div class="ff-lock ff-lock-complete" role="img" aria-label="礼盒，开封日 '+e(shortDate(date))+'"><img alt="" aria-hidden="true" width="670" height="637" src="'+e(url)+'"><time datetime="'+e(date)+'">'+e(shortDate(date))+'</time></div>';
  }
  function action(label,callback,major=false){
   const b=document.createElement('button');b.type='button';b.className=major?'ff-main':'ff-link';b.textContent=label;b.onclick=callback;return b;
@@ -93,19 +95,19 @@ window.HopeFolio=(()=>{
   d.oncancel=event=>{event.preventDefault();if(!busy)stop()};
   function draw(){
    d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY'].includes(sms);
-   d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">明年，提醒我拆礼物</h2><p>'+e(shortDate(item.unlock_date))+'</p>'+
-     '<section><h3>微信提醒 <small>'+e(enabled?'已开启':'')+'</small></h3><p>'+e(wx?.mode==='one_time'?'无需关注，确认一次即可。':wx?.available?'服务号通知，须关注并单独同意。':'微信提醒未核实或暂未开放。')+'</p></section>'+
+   d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">明年，提醒我拆礼物</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
+     '<section><h3>微信提醒 <small>'+e(enabled?'已开启':'')+'</small></h3><p>'+e(enabled?'拆礼物当天提醒一次。':wx?.mode==='one_time'?'无需关注，确认一次即可。':wx?.available?'服务号通知，须关注并单独同意。':'微信提醒未核实或暂未开放。')+'</p></section>'+
      '<section><h3>短信提醒 <small>'+e(({ACTIVE:'已开启',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待确认',SENT:'已发送',FAILED:'发送失败',CANCELLED:'已取消',NOT_SUBSCRIBED:''})[sms]??'暂未核实')+'</small></h3><p>仅在拆礼物当天发一次。</p></section>';
-   const [wechat,sm]=d.querySelectorAll('section');
-   if(wx&&(enabled||wx.available))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{await controls.wechat();if(valid())wx=await controls.state()}),!enabled));
+   const [wechat,sm]=d.querySelectorAll('section');wechat.className='ff-remind-wx';sm.className='ff-remind-sms';
+   if(expanded&&enabled){wechat.classList.add('ff-compact');}else if(wx&&(enabled||wx.available))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{await controls.wechat();if(valid())wx=await controls.state()}),!enabled));
    if(smsOn)sm.append(action('取消短信提醒',()=>sync(async()=>{await controls.cancelSms();sms='CANCELLED';info='已取消短信提醒。'})));
    else if(!sms||!['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY','NOT_SUBSCRIBED','CANCELLED','FAILED','SENT'].includes(sms))sm.append(action('重新核对短信状态',()=>sync(async()=>{sms=await controls.smsStatus();})));
    else if(sms==='SENT'||sms==='FAILED'){/* Terminal delivery status is not an invitation to re-send. */}
-   else if(!expanded)sm.append(action('开启短信提醒',()=>{expanded=true;draw();d.querySelector('[type=tel]')?.focus()}));
+   else if(!expanded){const open=action('开启短信提醒',()=>{expanded=true;draw();d.querySelector('[type=tel]')?.focus()});open.classList.add('ff-outline');sm.append(open);}
    else{
-     const fields=document.createElement('form');fields.innerHTML='<label>手机号<input type="tel" inputmode="tel" required pattern="1[0-9]{10}" maxlength="11" autocomplete="tel-national"></label><label>验证码<input type="text" inputmode="numeric" required pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>';
+     const fields=document.createElement('form');fields.className='ff-remind-sms-form';fields.innerHTML='<label>手机号<input type="tel" inputmode="tel" required pattern="1[0-9]{10}" maxlength="11" autocomplete="tel-national"></label><div class="ff-code-row"><label>验证码<input type="text" inputmode="numeric" required pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label></div>';
      const [pn,cd]=fields.querySelectorAll('input');pn.value=phone;cd.value=code;pn.oninput=()=>{phone=pn.value;askedFor="";code="";cd.value=""};cd.oninput=()=>{code=cd.value};
-     fields.insertBefore(action('获取验证码',()=>{if(pn.reportValidity())sync(async()=>{await controls.request(phone);askedFor=phone;info=controls.mock?'模拟环境，不发送真实短信。':'验证码已发送，请查看短信。';});}),fields.lastElementChild);
+     const get=action('获取验证码',()=>{if(pn.reportValidity())sync(async()=>{await controls.request(phone);askedFor=phone;info=controls.mock?'模拟环境，不发送真实短信。':'验证码已发送，请查看短信。';});});get.classList.add('ff-code-get');fields.querySelector('.ff-code-row').append(get);
      const confirm=action('开启短信提醒',()=>{if(!fields.reportValidity())return;if(askedFor!==phone){info='请先为这个号码获取验证码。';draw();return;}sync(async()=>{const receipt=await controls.save(phone,code);phone=code='';sms=receipt.status;expanded=false;info=sms==='ACTIVE'?'已开启短信提醒。':'已收到订阅回执。';});},true);
      fields.onsubmit=evt=>{evt.preventDefault();confirm.click()};fields.append(confirm);sm.append(fields);
    }
@@ -118,5 +120,5 @@ window.HopeFolio=(()=>{
   if(sub.status==='fulfilled')sms=sub.value;
   if(!guard())return;draw();window.HopeMobile.openDialog(d);
  }
- return {e,bar,art,shortDate,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
+ return {e,bar,art,shortDate,longDate,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
 })();

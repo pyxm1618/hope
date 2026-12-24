@@ -100,9 +100,9 @@ window.HopeJCheckout=(()=>{
     const pending=!['PAID','REFUNDED','CLOSED'].includes(checked.pay_status);
     const recovery=checked.pay_status==='RECOVERY';
     const title=pending?'支付结果':checked.pay_status==='PAID'?'付款已确认':'原单状态';
-    const headline=recovery?'先核对原结账记录。':checked.pay_status==='ANOMALY_REVIEW'?'这笔付款需要核实。':pending?'正在确认这笔付款。':checked.pay_status==='PAID'?'这份礼物，已准备好。':'已查到这笔原单。';
+    const headline=recovery?'先核对原结账记录。':checked.pay_status==='ANOMALY_REVIEW'?'这笔付款需要核实。':pending?'正在确认付款':checked.pay_status==='PAID'?'这份礼物，已准备好。':'已查到这笔原单。';
     const el=document.createElement('article');el.className='j-screen additional status';
-    if(pending){el.dataset.jPage='29';el.dataset.design='43';}
+    if(pending){el.dataset.jPage='29';el.dataset.design='43';el.dataset.paymentState=checked.pay_status;}
     el.innerHTML='<header class="bar"><button type="button" class="back"><i data-icon="back"></i>返回</button><h2></h2><span></span></header><div class="paper"><div class="ornament"></div><div class="impression"><i></i></div><h3></h3><div class="explain order-detail"></div><div class="seam"><i data-icon="floret"></i></div><div class="explain receipt-message"></div></div><footer class="actions"></footer>';
     const item=s=>el.querySelector(s);
     item('.back').onclick=()=>{subpage('front');};item('h2').textContent=title;
@@ -118,7 +118,7 @@ window.HopeJCheckout=(()=>{
       const disclosure=document.createElement('details'), toggle=document.createElement('summary');
       const field=document.createElement('label'), full=document.createElement('input');
       disclosure.className='j-pending-reference';
-      toggle.textContent='原单编号 '+(ref.length>14?ref.slice(0,2)+'…'+ref.slice(-8):ref);
+      toggle.textContent='订单尾号 '+ref.slice(-4);
       toggle.setAttribute('aria-label','查看完整原单编号 '+ref);
       full.type='text';full.readOnly=true;full.value=ref;full.addEventListener('focus',()=>full.select());
       field.append('完整原单编号',full);disclosure.append(toggle,field);
@@ -129,9 +129,13 @@ window.HopeJCheckout=(()=>{
         const safety=document.createElement('span');safety.textContent='只查原单不会扣款；若想继续原笔支付，请先核对。';
         disclosure.append(safety);
       }
-      orderDetail.replaceChildren(document.createTextNode(summary),disclosure);
+      const factsRow=document.createElement('div');factsRow.className='ff-order-facts';
+      const amount=document.createElement('p');amount.append('原订单金额 ');const money=document.createElement('strong');money.textContent='¥'+fd(checked.amount_fen);amount.append(money);
+      factsRow.append(amount,disclosure);
+      const count=document.createElement('p');count.className='ff-order-count';count.textContent='共 '+checked.seat_count+' 份';
+      orderDetail.replaceChildren(factsRow,count);
       const orders=document.createElement('button');orders.className='primary';orders.type='button';
-      orders.innerHTML='回到我的订单<i data-icon="arrow" aria-hidden="true"></i>';
+      orders.innerHTML='查看我的订单<i data-icon="arrow" aria-hidden="true"></i>';
       orders.onclick=goOrders;footer.append(orders);
     }
     let first=recovery||!pending;
@@ -144,6 +148,10 @@ window.HopeJCheckout=(()=>{
       }else if(n.tagName!=='P'){n.classList.remove('banner');msg.append(n);}
     }
     if(pending&&secondary.children.length)footer.append(secondary);
+    if(checked.pay_status==='UNPAID'){
+      const warning=document.createElement('p');warning.className='ff-pay-warning';warning.textContent='如果微信已经扣款，请不要再付一次。查询原单不会扣款。';
+      item('h3').after(warning);
+    }
     if(pending){const wrap=document.createElement('div');wrap.innerHTML=window.HopeFolio.bar('');const brand=wrap.firstElementChild;brand.classList.add('pending-brand');brand.querySelector('span').append(window.HopeFolio.action('返回',()=>subpage('front')));el.prepend(brand);item('.impression').setAttribute('aria-hidden','true');}
     box.replaceChildren(el);subpage('result');if(pending)window.HopeFolio.prepareArt('ribbon',item('.impression'));
     const heading=item(pending?'h3':'h2');heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);

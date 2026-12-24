@@ -425,3 +425,194 @@
 .hope-j #j-order .folio-scene-choices span>.folio-decoded-art{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain;mask-image:radial-gradient(ellipse,#000 57%,#000c 68%,transparent 77%);mix-blend-mode:multiply}
 .hope-j #pay-result [data-design="43"] .impression{position:relative;background:none}
 .hope-j #pay-result [data-design="43"] .impression>.folio-decoded-art{display:block;width:100%;height:100%;object-fit:contain}
+
+/* A visual refinement: preserve actual film playback, use the frozen art only
+   as the waiting poster and do not duplicate its existing film subtitles. */
+.hope-j #daylight[data-design="01"]{background:linear-gradient(180deg,#60152625 14%,transparent 27% 65%,#5e0b1d63 75%,#5a0718 89%),url(assets/folio/film-scene.webp) center 7.9svh/100% auto no-repeat,#581020;max-width:438px}
+.hope-j #daylight[data-design="01"]::after{content:"";position:absolute;inset:max(4px,var(--hope-safe-top)) 4px max(4px,var(--hope-safe-bottom));border:1px solid #d7ad75;border-radius:16px;pointer-events:none;z-index:4}
+.hope-j #daylight[data-design="01"] .film-brand{top:calc(21px + var(--hope-safe-top));left:7.5%;font:600 clamp(16px,4.3vw,19px)/1.3 var(--f-serif);color:#ebc98f}
+.hope-j #daylight[data-design="01"] .film-brand::before{width:42px;height:31px;background:#e9bf7d}
+.hope-j #daylight[data-design="01"] #daylight-skip{top:calc(22px + var(--hope-safe-top));right:6%;padding:4px 12px;min-height:35px;background:#5c132140;border-color:#dfbb85;color:#edd2a5;font:400 16px/1.3 var(--f-serif)}
+.hope-j #daylight[data-design="01"] .film-caption{bottom:19%;left:7.4%;font:500 clamp(27px,7.5vw,34px)/1.45 var(--f-serif);letter-spacing:.015em;color:#fff1d5;text-align:left}
+.hope-j #daylight[data-design="01"][data-playing="true"] .film-caption{display:none}
+.hope-j #daylight[data-design="01"] .film-controls{bottom:calc(6.5svh + var(--hope-safe-bottom));left:7.4%;width:86%;gap:11px}
+.hope-j #daylight[data-design="01"] .film-controls button{color:#e9c28e;background:none;border-color:#d5ae7b;border-radius:8px;min-height:35px}
+.hope-j #daylight[data-design="01"] .film-controls progress{width:auto;flex:1;height:3px;accent-color:#f2d3a2}
+
+/* The four-part raster lock is replaced by one true-alpha material layer;
+   the exact current date is DOM text aligned inside the blank gold plate. */
+.hope-j .ff-lock.ff-lock-complete{aspect-ratio:670/637;mask-image:none;mask-composite:initial;container-type:inline-size;display:block;position:relative;isolation:isolate;background:none;mix-blend-mode:normal}
+.hope-j .ff-lock.ff-lock-complete img{display:block;width:100%;height:100%;object-fit:contain}
+.hope-j .ff-lock.ff-lock-complete time{inset:auto;position:absolute;left:48%;top:70.1%;transform:translate(-50%,-50%) rotate(1.7deg);display:block;background:none;border:0;border-radius:0;white-space:nowrap;color:#632b24;font:400 clamp(9px,5cqi,18px)/1 Georgia,serif;letter-spacing:0;text-shadow:none}
+
+/* 08 & recoverable 38: same writing table and same title/handwriting scale. */
+.hope-j #j-studio-screen.folio-studio[data-design]{background:repeating-linear-gradient(130deg,transparent 0 64px,#fffaf22b 84px,transparent 125px),linear-gradient(125deg,#f9eadb,#fff3e8 47%,#f3e1d0);padding-top:max(0px,var(--hope-safe-top));gap:1.2cqi}
+.hope-j #j-studio-screen.folio-studio .folio-bar{min-height:44px;font-size:15px}
+.hope-j #j-studio-screen.folio-studio .folio-writing{margin-top:2cqi}
+.hope-j #j-studio-screen.folio-studio :is(.folio-writing,.folio-question) h3{font:600 clamp(27px,8.55cqi,38px)/1.28 var(--f-serif);color:#851726;margin:0}
+.hope-j #j-studio-screen.folio-studio .folio-writing>p:not(.folio-kept){font:400 14px/1.6 var(--f-serif)}
+.hope-j #j-studio-screen.folio-studio textarea{font:400 clamp(24px,8cqi,34px)/1.48 "Hope Folio Hand","Kaiti SC",STKaiti,KaiTi,var(--f-serif);outline:none;background:transparent;box-shadow:none;border:0;border-bottom:1px solid #cbb6a1;padding:5px 0}
+.hope-j #j-studio-screen.folio-studio textarea:focus-visible{outline:none;border-bottom:2px solid #8f3140;box-shadow:none}
+.hope-j #j-studio-screen[data-design="08"] .folio-writing textarea{margin:6.2cqi 0 0;min-height:42cqi;height:clamp(150px,43cqi,190px)}
+.hope-j #j-studio-screen[data-design="38"] .folio-writing .folio-kept{margin:6.2cqi 0 0;padding:5px 0;min-height:42cqi;border-bottom:1px solid #cbb6a1;font:400 clamp(24px,8cqi,34px)/1.48 "Hope Folio Hand","Kaiti SC",STKaiti,KaiTi,var(--f-serif)}
+.hope-j #j-studio-screen:is([data-design="08"],[data-design="38"]) .actions{margin-top:0;padding-top:0;gap:5px;justify-content:flex-start}
+.hope-j #j-studio-screen .folio-ai-consent{padding:1px 0;min-height:0;font:400 12px/1.4 var(--f-serif);margin:0}
+.hope-j #j-studio-screen[data-design="38"] .folio-status{text-align:left;color:#976d46;font:400 14px/1.5 var(--f-serif);margin:0}
+.hope-j #j-studio-screen:is([data-design="08"],[data-design="38"]) .folio-primary{background:#841321;height:48px}
+.hope-j #j-studio-screen .folio-gift-link{min-height:105px;align-items:center;gap:3cqi;margin:3.2cqi 0 0;justify-content:flex-start}
+.hope-j #j-studio-screen .folio-gift-link i{width:45%;aspect-ratio:1.54;flex:none;mask-image:linear-gradient(transparent,#000 8% 88%,transparent);background-size:contain}
+.hope-j #j-studio-screen .folio-gift-link strong{font:600 clamp(16px,5cqi,22px)/1.4 var(--f-serif)}
+.hope-j #j-studio-screen .folio-cutoff{margin-top:2cqi;font:400 12px/1.5 var(--f-serif)}
+.hope-j #j-studio-screen .folio-more-tools summary{min-height:34px;cursor:pointer;text-decoration:underline;color:#764534;font:400 13px/1.5 var(--f-serif)}
+.hope-j #j-studio-screen .folio-more-tools:not(:has(button:not([hidden]))){display:none}
+
+/* 11: same question, with variable options or actual handwritten free answer.
+   Keep the choices, continuation and direct-writing escape independently usable. */
+.hope-j #j-studio-screen[data-design="11"]>.folio-tools{margin:0;min-height:28px}
+.hope-j #j-studio-screen[data-design="11"]>.folio-tools button{min-height:36px;padding:0}
+.hope-j #j-studio-screen[data-design="11"] .folio-question{margin-top:2cqi}
+.hope-j #j-studio-screen[data-design="11"] .folio-echo{font:400 clamp(18px,5.5cqi,24px)/1.5 "Hope Folio Hand","Kaiti SC",STKaiti,KaiTi,var(--f-serif);margin:4px 0 5.2cqi}
+.hope-j #j-studio-screen[data-design="11"] .folio-answers{margin-top:5.8cqi;gap:3cqi;min-width:0}
+.hope-j #j-studio-screen[data-design="11"] .folio-answers input+span{min-height:54px;display:flex;align-items:center;padding:7px 17px;background:linear-gradient(#fff2e4,#fae7d4);border-color:#d9bda3;font:600 clamp(17px,5.1cqi,22px)/1.35 var(--f-serif);color:#5f2d25;box-shadow:0 2px 5px #7f4f332b}
+.hope-j #j-studio-screen[data-design="11"] .folio-answers>.folio-underline{width:100%;text-align:left;border-bottom:1px solid #bb9e88;text-decoration:none;padding:4px 0;color:#654439;min-height:48px}
+.hope-j #j-studio-screen[data-design="11"] .folio-field{font:400 17px/1.6 var(--f-serif)}
+.hope-j #j-studio-screen[data-design="11"] .folio-field textarea{min-height:39cqi;height:clamp(140px,43cqi,190px);font-size:clamp(23px,7cqi,30px)}
+.hope-j #j-studio-screen[data-design="11"] .actions{gap:4px;margin-top:auto;padding-top:12px}
+.hope-j #j-studio-screen[data-design="11"] .folio-primary{background:#901a2c;min-height:50px}
+.hope-j #j-studio-screen[data-design="11"] .folio-direct-write{color:#7e202c;font:600 17px/1.45 var(--f-serif);text-align:center;text-underline-offset:5px}
+.hope-j #j-studio-screen[data-design="11"] .folio-more-tools summary{min-height:26px;font-size:12px}
+.hope-j #j-studio-screen[data-design="11"] .folio-correction{font:400 13px/1.4 var(--f-serif);color:#724230}
+
+/* 13: close the vertical distance between the title, the actual input, and
+   the open box. Unwritten state has a visibly disabled close action. */
+.hope-j #j-studio-screen[data-design="13"]>.folio-tools{margin:0;min-height:28px}
+.hope-j #j-studio-screen[data-design="13"]>.folio-tools button{min-height:36px;padding:0}
+.hope-j #j-studio-screen[data-design="13"] .folio-writing{margin-top:3.5cqi}
+.hope-j #j-studio-screen[data-design="13"] .folio-writing h3{font-size:clamp(30px,9.5cqi,42px)}
+.hope-j #j-studio-screen[data-design="13"] #j-wish{margin-top:3.3cqi;height:clamp(140px,46cqi,210px);min-height:43cqi;font-size:clamp(24px,7cqi,32px)}
+.hope-j #j-studio-screen[data-design="13"] .folio-box-open{width:91%;margin:3cqi auto 0;aspect-ratio:280/170;mask-image:linear-gradient(transparent,#000 5% 94%,transparent);background-size:contain}
+.hope-j #j-studio-screen[data-design="13"] .folio-unsaved{margin:0;font:400 12px/1.3 var(--f-serif);color:#765643}
+.hope-j #j-studio-screen[data-design="13"] .actions{margin-top:0;gap:5px;padding-top:0}
+.hope-j #j-studio-screen[data-design="13"] .folio-lock-rule{margin:5px 0 8px;font:400 14px/1.55 var(--f-serif)}
+.hope-j #j-studio-screen[data-design="13"] [data-j-act="seal"]{min-height:51px}
+.hope-j #j-studio-screen[data-design="13"] [data-j-act="seal"]:disabled{background:#ac8580;border-color:#ac8580;color:#f6e5d5;opacity:1}
+
+/* 15: the receipt is an actual future opening date, not a pre-rendered date. */
+.hope-j #j-studio-screen.ff-surface[data-design="15"]{padding:max(5px,var(--hope-safe-top)) 5.1cqi max(18px,var(--hope-safe-bottom));gap:4px;min-height:100svh;background:repeating-linear-gradient(132deg,transparent 0 60px,#fffaf329 85px,transparent 125px),linear-gradient(125deg,#f9eadb,#fff3e8 47%,#f1dfca)}
+.hope-j #j-studio-screen[data-design="15"] h2{font:600 clamp(33px,9.5cqi,43px)/1.24 var(--f-serif);margin:5cqi 0 0;color:#7c1929}
+.hope-j #j-studio-screen[data-design="15"] .ff-lock.ff-lock-complete{width:77%;margin:2cqi -1cqi 0 auto}
+.hope-j #j-studio-screen[data-design="15"] .ff-opening-date{font:600 clamp(20px,6cqi,28px)/1.4 var(--f-serif);color:#761c2b;margin:0}
+.hope-j #j-studio-screen[data-design="15"]>p{font:400 16px/1.6 var(--f-serif);margin:0}
+.hope-j #j-studio-screen[data-design="15"] .ff-save-ticket{align-self:flex-start;text-align:left;min-height:40px}
+.hope-j #j-studio-screen[data-design="15"] .ff-actions{margin-top:auto;gap:5px;padding:0}
+.hope-j #j-studio-screen[data-design="15"] .ff-actions>.ff-remind-caption{order:-2;margin:0 0 6px;font:400 16px/1.5 var(--f-serif)}
+.hope-j #j-studio-screen[data-design="15"] .ff-actions>.ff-main{background:#881522;min-height:50px;order:-1}
+
+/* 16 is one genuine reminder dialog with available/consented/SMS states;
+   do not change the one-time WeChat and local OTP contracts. */
+.hope-j dialog.ff-remind[data-design="16"]{width:min(100vw,438px);max-width:100vw;max-height:calc(88dvh - var(--hope-safe-top));min-height:min(69svh,520px);margin:0 auto;position:fixed;inset:auto 0 0;border:0;border-radius:23px 23px 0 0;display:flex;flex-direction:column;gap:5px;padding:12px 5.6vw max(13px,var(--hope-safe-bottom));background:linear-gradient(125deg,#f9eada,#fff4e6 52%,#f5e3d0)}
+.hope-j dialog.ff-remind[data-design="16"]:not([open]){display:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-handle{margin:0 auto 12px;flex:none}
+.hope-j dialog.ff-remind[data-design="16"] h2{font:600 clamp(27px,7.6vw,33px)/1.3 var(--f-serif);margin:0;color:#841728}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-date{font:400 17px/1.4 var(--f-serif);margin:0 0 5px}
+.hope-j dialog.ff-remind[data-design="16"] section{padding:12px 0 9px;flex:0 0 auto}
+.hope-j dialog.ff-remind[data-design="16"] h3{font:600 21px/1.4 var(--f-serif);margin:0 0 2px;color:#5e3025}
+.hope-j dialog.ff-remind[data-design="16"] h3 small{font:600 14px/1.5 var(--f-serif);color:#9a3643}
+.hope-j dialog.ff-remind[data-design="16"] .ff-main{background:#8b1a28;min-height:44px;border-radius:25px;font:600 19px/1.3 var(--f-serif);margin:9px 0 3px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-outline{border:1px solid #9d4c55;border-radius:99px;color:#831b2d;text-decoration:none;margin:9px 0 3px}
+.hope-j dialog.ff-remind[data-design="16"]>.ff-link{margin-top:auto;min-height:40px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form{margin:5px 0 0}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label{display:flex;align-items:center;gap:10px;min-width:0;margin:0;white-space:nowrap}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form input{min-height:40px;padding:3px 0;background:transparent}
+.hope-j dialog.ff-remind[data-design="16"] .ff-code-row{display:flex;gap:8px;align-items:center}
+.hope-j dialog.ff-remind[data-design="16"] .ff-code-row label{flex:1}
+.hope-j dialog.ff-remind[data-design="16"] .ff-code-get{width:auto;min-width:94px;min-height:34px;padding:4px 8px;flex:none;border:1px solid #ac5961;border-radius:18px;font-size:13px;text-decoration:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-code-row input{width:100%}
+
+/* Two distinct bottom sheets: a warm invitation vs. a deliberate AI choice. */
+.hope-j #input-sheet.ff-dialog[data-design="17"],
+.hope-j #input-sheet.ff-dialog[data-design="36"]{width:min(100vw,438px);max-width:100vw;border:0;border-radius:24px 24px 0 0;background:#fdf0e2;overflow:auto}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-form{background:linear-gradient(125deg,#faecde,#fff4e7 54%,#f5e3d2);border:0;box-shadow:none;min-height:min(76svh,540px);gap:5px;padding:9px 6.4vw max(12px,var(--hope-safe-bottom))}
+.hope-j #input-sheet.ff-dialog[data-design="17"] .ff-lead::after{content:"";display:block;margin:3px auto 8px;width:42px;height:5px;background:#cdb6a2;border-radius:6px}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-title{font:600 clamp(25px,7.4vw,32px)/1.35 var(--f-serif);text-align:center;margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="17"] [data-art="family"]{display:block;width:100%;height:clamp(142px,25svh,205px);mask-image:none;background-size:contain;margin:0 auto}
+.hope-j #input-sheet.ff-dialog[data-design="17"] .ff-family-copy{margin:1px 0;font:400 clamp(20px,6.3vw,27px)/1.45 "Hope Folio Hand","Kaiti SC",STKaiti,KaiTi,var(--f-serif);color:#603e2b}
+.hope-j #input-sheet.ff-dialog[data-design="17"] .ff-family-note{margin:3px 0 5px;font:400 14px/1.45 var(--f-serif);color:#634837}
+.hope-j #input-sheet.ff-dialog[data-design="17"] .ff-upper b{font:600 20px/1.4 var(--f-serif);color:#972638}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-note{margin:0;text-align:center;font:400 13px/1.4 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-submit{min-height:48px;background:#800c1c}
+.hope-j #input-sheet.ff-dialog[data-design="36"]{border:1px solid #cfae70;box-shadow:0 0 0 2px #eedbc1 inset}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-form{background:linear-gradient(134deg,#fff4e3,#fbebd8);border:0;box-shadow:none;min-height:min(48svh,360px);gap:10px;padding:12px 6.2vw max(12px,var(--hope-safe-bottom))}
+.hope-j #input-sheet.ff-dialog[data-design="36"] .ff-lead::after{content:"✧";color:#b5864e;font:400 20px/1.1 var(--f-serif);height:20px;width:100%;background:linear-gradient(#cdb18a,#cdb18a) left 48%/43% 1px no-repeat,linear-gradient(#cdb18a,#cdb18a) right 48%/43% 1px no-repeat;display:block;text-align:center}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-title{font:600 clamp(24px,7.0vw,30px)/1.35 var(--f-serif);text-align:center;margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-fields fieldset{padding:0;margin:0;gap:11px}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-fields legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-fields fieldset label{min-height:50px;border-radius:12px;border-color:#cdae8a;background:#faeddb}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-fields fieldset label>span{border:0;background:none;box-shadow:none;padding:0;font:600 20px/1.4 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-note{text-align:center;font:400 14px/1.6 var(--f-serif);margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-submit{min-height:45px}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-submit:disabled{background:#b89790;color:#f5e5d3;opacity:1}
+
+/* 44: the decorative upper and lower ribbon/paper edges are actual source
+   art; all recovery instructions, capabilities and calls remain live text. */
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]:not([hidden]){position:relative;isolation:isolate;padding:0 2% max(26px,var(--hope-safe-bottom));min-height:100svh;background:url(assets/folio/recovery-top.webp) top center/100% auto no-repeat,url(assets/folio/recovery-bottom.webp) bottom center/100% auto no-repeat,linear-gradient(140deg,#5d0718,#791a2d 55%,#4f0715);overflow:hidden}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar{height:80px;visibility:hidden}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{margin:15px 0 20px;background:linear-gradient(110deg,#f8e5cb,#fff1dd 45%,#f4dfc2);min-height:calc(100svh - 145px);padding:clamp(55px,18svh,90px) 8.5cqi 7cqi;border:1px solid #f2d6ac;box-shadow:-3px 4px 0 #e7cdaf,5px 7px 0 #aa886c;transform:none;gap:10px}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper::before{content:"";position:absolute;inset:9px;border:1px solid #d6b58c;pointer-events:none}
+.hope-j #session-stop[data-design="44"] .fa-paper h2{font:600 clamp(31px,10cqi,43px)/1.35 var(--f-serif);color:#690c1c;margin:0 0 9px}
+.hope-j #session-stop[data-design="44"] .fa-paper #session-message{font:400 clamp(18px,5.6cqi,22px)/1.65 var(--f-serif);margin:6px 0 0;text-wrap:balance}
+.hope-j #session-stop[data-design="44"] .fa-paper #session-recovery-detail{font:400 12px/1.55 var(--f-serif);color:#73513c;padding-top:6px;border-top:1px solid #d6b58c}
+.hope-j #session-stop[data-design="44"] .fa-paper #session-recovery-hint{font:400 14px/1.55 var(--f-serif);margin:8px 0;text-wrap:balance}
+.hope-j #session-stop[data-design="44"] .fa-paper #session-reenter{background:#680b19;color:#fff1dc;font:500 20px/1.4 var(--f-serif);min-height:46px;padding:9px 12px}
+.hope-j #session-stop[data-design="44"] .fa-paper #copy-public-home{font:400 16px/1.4 var(--f-serif);color:#613b2c;text-decoration:none}
+.hope-j #session-stop[data-design="44"] .fa-paper #copy-public-home::before{content:"";display:inline-block;width:12px;height:14px;border:1.5px solid currentColor;border-radius:3px;box-shadow:3px -3px 0 -1px #f9e9cf,3px -3px 0 .3px currentColor;margin-right:9px;vertical-align:-1px}
+@media(max-height:620px){
+ .hope-j #j-studio-screen[data-design="08"] .folio-writing textarea,.hope-j #j-studio-screen[data-design="38"] .folio-writing .folio-kept{min-height:120px;height:auto}
+ .hope-j #j-studio-screen[data-design="13"] #j-wish{min-height:115px;height:130px}
+ .hope-j #j-studio-screen[data-design="13"] .folio-box-open{max-height:145px}
+ .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{padding-top:40px}
+}
+/* 43 exact original-order facts remain disclosed from the actual receipt. */
+.hope-j #pay-result>[data-design="43"]{border:0;box-shadow:none;background:linear-gradient(120deg,#fdf1e3,#f7e6d4 77%,#fff1df)}
+.hope-j #pay-result>[data-design="43"]::before,.hope-j #pay-result>[data-design="43"]::after,.hope-j #pay-result [data-design="43"][data-payment-state="UNPAID"] .ornament{display:none}
+.hope-j #pay-result [data-design="43"] .paper{gap:5px;padding:0!important}
+.hope-j #pay-result [data-design="43"] h3{margin:5px 0;font-size:clamp(29px,10cqi,40px);color:#78051b}
+.hope-j #pay-result [data-design="43"] .ff-pay-warning{font:400 clamp(16px,4.8cqi,21px)/1.45 var(--f-serif);color:#553227;margin:0 0 5px}
+.hope-j #pay-result [data-design="43"] .order-detail{font:500 17px/1.45 var(--f-serif);color:#543127;padding:7px 0;border-top:1px solid #ccae8b}
+.hope-j #pay-result [data-design="43"] .ff-order-facts{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;text-align:center}
+.hope-j #pay-result [data-design="43"] .ff-order-facts>p{flex:none;margin:0;padding:0 7px 0 0;border-right:1px solid #c7aa88;font:400 clamp(13px,4.2cqi,18px)/1.7 var(--f-serif)}
+.hope-j #pay-result [data-design="43"] .j-pending-reference{flex:1;min-width:0;font:400 clamp(13px,4.2cqi,18px)/1.7 var(--f-serif);text-align:center}
+.hope-j #pay-result [data-design="43"] .ff-order-count{margin:3px 0 0;text-align:center;font:500 17px/1.5 var(--f-serif)}
+.hope-j #pay-result [data-design="43"] .receipt-message{margin:0;color:#73533e;font:400 13px/1.4 var(--f-serif)}
+.hope-j #pay-result [data-design="43"]>.actions{padding-top:8px!important;margin:0;gap:4px}
+.hope-j #pay-result [data-design="43"] .j-pending-actions>button[data-original=true]{background:#790219;min-height:54px;font:600 24px/1.3 var(--f-serif);width:100%;border-radius:99px}
+.hope-j #daylight[data-design="01"]::before{content:"";position:absolute;inset:0;z-index:4;pointer-events:none;background:url(assets/folio/film-corner.webp) 0 0/39px auto no-repeat,url(assets/folio/film-corner-right.webp) 100% 0/39px auto no-repeat,url(assets/folio/film-corner-bottom-left.webp) 0 100%/39px auto no-repeat,url(assets/folio/film-corner-bottom-right.webp) 100% 100%/39px auto no-repeat}
+.hope-j #j-studio-screen .folio-gift-link i{background-image:url(assets/folio/pair-small.webp);mask-image:none;mix-blend-mode:normal}
+.hope-j #input-sheet.ff-dialog[data-design="17"].j-guide-sheet:not(.j-friends-overlay),
+.hope-j #input-sheet.ff-dialog[data-design="17"]{outline:none;border:0;box-shadow:0 -7px 26px #4328202b}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-form::before,.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-form::after{display:none}
+.hope-j #input-sheet.ff-dialog:is([data-design="17"],[data-design="36"]).j-guide-sheet:not(.j-friends-overlay)::backdrop,
+.hope-j dialog.ff-remind[data-design="16"]::backdrop{background:rgba(49,42,36,.36)}
+.hope-j #input-sheet.ff-dialog[data-design="36"] #sheet-form #sheet-submit:disabled{background:#b89790;border-color:#b89790;color:#f5e5d3;opacity:1;box-shadow:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx.ff-compact{padding:8px 0}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx.ff-compact p{display:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form input:focus-visible{outline:none;box-shadow:none;border:0;border-bottom:2px solid #8b2635}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar{visibility:visible;position:relative;opacity:1}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar strong{position:absolute;clip-path:inset(50%);white-space:nowrap;width:1px;height:1px;overflow:hidden}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]::before,.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]::after{content:"";position:absolute;inset-inline:0;z-index:2;pointer-events:none;aspect-ratio:941/410;background:url(assets/folio/recovery-top.webp) center/100% auto no-repeat;top:0}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]::after{top:auto;bottom:0;aspect-ratio:941/244;background-image:url(assets/folio/recovery-bottom.webp)}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{z-index:1}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper>*{position:relative;z-index:3}
+.hope-j #daylight[data-design="01"]{background:url(assets/folio/film-paper.webp) repeat,#5a101c;background-size:220px auto}
+.hope-j #daylight[data-design="01"] .film-still{position:absolute;left:0;right:0;top:7.9svh;aspect-ratio:941/1132;background:url(assets/folio/film-scene.webp) center/100% auto no-repeat;mask-image:linear-gradient(transparent,#000 3% 92%,transparent);z-index:0}
+.hope-j #daylight[data-design="01"] .film-caption{bottom:11.3%;font-size:clamp(30px,8.6vw,38px);line-height:1.4}
+.hope-j #daylight[data-design="01"] .film-controls button{padding:0;border:0;border-radius:0;background:none;min-height:44px;width:44px;flex:none;color:#f2cf98;display:grid;place-items:center}
+.hope-j #daylight[data-design="01"] .film-controls svg{width:36px;height:31px;display:block}
+.hope-j #daylight-audio[data-muted="true"] .film-audible,.hope-j #daylight-audio[data-muted="false"] .film-muted{display:none}
+.hope-j #pay-result [data-design="43"] .paper>.frame{display:none}
+.hope-j #j-studio-screen[data-design="15"] h2{margin:2cqi 0 0;font-size:clamp(35px,10.2cqi,44px)}
+.hope-j #j-studio-screen[data-design="15"] .ff-lock.ff-lock-complete{width:74%;margin:0 -2cqi 0 auto}
+.hope-j #j-studio-screen[data-design="15"] .ff-actions>.ff-main{font:500 clamp(24px,6.75cqi,29px)/1.3 var(--f-serif)}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{z-index:auto}
+.hope-j #j-order.folio-order .folio-sheet h2{font-size:clamp(25px,8.1cqi,37px);font-weight:600}
+.hope-j #j-order.folio-order .folio-sheet{padding-bottom:max(4.9cqi,var(--hope-safe-bottom))}

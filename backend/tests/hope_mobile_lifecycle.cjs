@@ -222,7 +222,12 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await buyer.evaluate(()=>document.documentElement.style.removeProperty('--hope-safe-top'));
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥10.00');
       assert.equal(await buyer.locator('link[href$="/j/velvet-j.css"]').count(),1);
-      assert.match(await j(buyer,'01').locator('.folio-pair').evaluate(e=>getComputedStyle(e).backgroundImage),/pair/);
+      // The approved art now mounts the single decoded versioned IMG instead
+      // of requesting the same bitmap again as a CSS background.
+      const pair=j(buyer,'01').locator('.folio-pair[data-art-status=ready] img.folio-decoded-art');
+      await pair.waitFor();
+      assert(await pair.evaluate(e=>e.complete&&e.naturalWidth>0&&e.getBoundingClientRect().height>140&&/\/assets\/folio\/pair\.webp$/.test(new URL(e.currentSrc).pathname)),
+        'the actual decoded gift illustration occupies the front hero');
       if(visual){
         await buyer.locator('#j-confirm:enabled').waitFor();
         await capture(buyer,'01-checkout');

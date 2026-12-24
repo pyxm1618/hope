@@ -171,7 +171,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    });
    await pay(positive);await finished(positive);
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
-   await positive.locator('#pay-result').getByText(/正在确认这笔付款|支付结果正在确认/).first().waitFor();
+   await positive.locator('#pay-result').getByText(/正在确认付款|正在确认这笔付款|支付结果正在确认/).first().waitFor();
    // Slow response exhausts the server budget even though the handset is a year behind.
    const spent=await enter('test-spent-budget',true,-365*day);
    await spent.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};});

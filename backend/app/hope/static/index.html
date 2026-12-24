@@ -17,7 +17,7 @@
 </head>
 <body class="mobile-app hope-j">
   <dialog data-design="01" id="daylight" aria-label="短片《天还亮着》">
-    <strong class="film-brand">时光存折</strong><h2 class="film-caption">明年的今天，<br>你想在哪里醒来？</h2><div class="film-controls"><button id="daylight-audio" type="button" aria-label="打开影片声音">静音</button><progress id="daylight-progress" value="0" max="1" aria-label="影片进度"></progress></div>
+    <i class="film-still" aria-hidden="true"></i><strong class="film-brand">时光存折</strong><h2 class="film-caption">明年的今天，<br>你想在哪里醒来？</h2><div class="film-controls"><button id="daylight-audio" type="button" aria-label="打开影片声音" data-muted="true"><svg viewBox="0 0 40 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 12h7l10-8v24l-10-8H4z"/><path class="film-muted" d="M27 12l9 9m0-9l-9 9"/><path class="film-audible" d="M27 10q7 6 0 12M31 6q12 10 0 20"/></svg></button><progress id="daylight-progress" value="0" max="1" aria-label="影片进度"></progress></div>
     <video playsinline muted preload="none" aria-label="天还亮着"></video>
     <button type="button" id="daylight-skip">跳过</button>
   </dialog>
@@ -27,7 +27,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
     <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
-    <aside id="session-stop" data-design="44" class="card" hidden><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回历史记录</h2><p id="session-message"></p><a id="session-reenter" href="/h5">用原微信重新进入</a><button id="copy-public-home" type="button">复制首页链接</button><p role="status" id="public-home-status"></p></div></aside>
+    <aside id="session-stop" data-design="44" class="card" hidden><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回历史记录</h2><p id="session-message"></p><p id="session-recovery-detail"></p><p id="session-recovery-hint">不在微信里？复制链接，发到原微信打开。</p><a id="session-reenter" href="/h5">重新连接微信</a><button id="copy-public-home" type="button">复制首页链接</button><p role="status" id="public-home-status"></p></div></aside>
     <main id="page-views">
 
     <!-- 1. Landing & Checkout -->

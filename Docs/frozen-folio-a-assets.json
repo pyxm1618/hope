@@ -1,0 +1,244 @@
+[
+  {
+    "path": "folio/film-scene.webp",
+    "width": 941,
+    "height": 1132,
+    "format": "WEBP",
+    "bytes": 289204,
+    "sha256": "b441dd0c5103405cbb464a30b9d2421ab09fbe5a75c64689965df69bde66dfc9",
+    "alpha_range": null,
+    "frozen_id": "01",
+    "frozen_sha256": "5c837de2d133dcd0c04f78077e29b599ff26cbbeee1cafa65e02356d2387434d",
+    "source": "冻结01插画主体裁切，不含真实交互文字"
+  },
+  {
+    "path": "folio/film-corner.webp",
+    "width": 95,
+    "height": 82,
+    "format": "WEBP",
+    "bytes": 2476,
+    "sha256": "2fd6b80e6fae8bb7d31a607c7e82f9afd63ece656190e5ed73be8657ea90811b",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "01",
+    "frozen_sha256": "5c837de2d133dcd0c04f78077e29b599ff26cbbeee1cafa65e02356d2387434d",
+    "source": "冻结01纸页金角透明提取"
+  },
+  {
+    "path": "folio/film-corner-right.webp",
+    "width": 95,
+    "height": 82,
+    "format": "WEBP",
+    "bytes": 2750,
+    "sha256": "32a9130bb3be3b4e4d81381185ce9803ed3f2677f6e59a62501e5895a2628895",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "01",
+    "frozen_sha256": "5c837de2d133dcd0c04f78077e29b599ff26cbbeee1cafa65e02356d2387434d",
+    "source": "冻结01纸页金角透明提取"
+  },
+  {
+    "path": "folio/film-corner-bottom-left.webp",
+    "width": 95,
+    "height": 82,
+    "format": "WEBP",
+    "bytes": 2518,
+    "sha256": "cbb7b84258495724b423939dca84282ddeaef92fdc8cbe46a69ac9a555f522a0",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "01",
+    "frozen_sha256": "5c837de2d133dcd0c04f78077e29b599ff26cbbeee1cafa65e02356d2387434d",
+    "source": "冻结01纸页金角透明提取"
+  },
+  {
+    "path": "folio/film-corner-bottom-right.webp",
+    "width": 95,
+    "height": 82,
+    "format": "WEBP",
+    "bytes": 2340,
+    "sha256": "38e2d4c5853d9965c23b901f997b6114199cf7da63e37bbc73f406b3f619b59e",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "01",
+    "frozen_sha256": "5c837de2d133dcd0c04f78077e29b599ff26cbbeee1cafa65e02356d2387434d",
+    "source": "冻结01纸页金角透明提取"
+  },
+  {
+    "path": "folio/film-paper.webp",
+    "width": 220,
+    "height": 116,
+    "format": "WEBP",
+    "bytes": 3726,
+    "sha256": "84cb5cecd4b31d165397b6084302ca3bdf0c9c8c3fae2f11634ed70166dae195",
+    "alpha_range": null,
+    "frozen_id": "01",
+    "frozen_sha256": "5c837de2d133dcd0c04f78077e29b599ff26cbbeee1cafa65e02356d2387434d",
+    "source": "冻结01无字纸页纹理"
+  },
+  {
+    "path": "folio/pair.webp",
+    "width": 941,
+    "height": 654,
+    "format": "WEBP",
+    "bytes": 118442,
+    "sha256": "9b50eb6a2b0265112ba8d31ced1bb72da30c4b3422d521ebef2e628b0f4c039e",
+    "alpha_range": null,
+    "frozen_id": "02",
+    "frozen_sha256": "2a0d28134abc3af1137aad2d8bef7790f2d1bd32e9d1629b4a4e0db57b0e88ef",
+    "source": "冻结02双礼盒插画主体；不含标题/支付信息"
+  },
+  {
+    "path": "folio/mark.webp",
+    "width": 80,
+    "height": 66,
+    "format": "WEBP",
+    "bytes": 960,
+    "sha256": "bce13d44f313344c28d92dbecc47277f13cfc6ac5b4efbbaee7d9f8a9764e10e",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "02",
+    "frozen_sha256": "2a0d28134abc3af1137aad2d8bef7790f2d1bd32e9d1629b4a4e0db57b0e88ef",
+    "source": "冻结02静态产品标识，非个人信息"
+  },
+  {
+    "path": "folio/friend.webp",
+    "width": 138,
+    "height": 149,
+    "format": "WEBP",
+    "bytes": 6854,
+    "sha256": "6652a1876d7cc89f37d780f982d0d316c3801dcb880f862e80e8a1ce320c83eb",
+    "alpha_range": null,
+    "frozen_id": "03",
+    "frozen_sha256": "9f3cf16b7bef2e3705e2b675b2effa9dcdfba3c284af0d2ca144777f9b7a2133",
+    "source": "冻结03朋友角色示意；非个人肖像"
+  },
+  {
+    "path": "folio/parents.webp",
+    "width": 166,
+    "height": 148,
+    "format": "WEBP",
+    "bytes": 8188,
+    "sha256": "b390e028e050baf41b25ecfaf11679da320c6f5952c9d31fafe9b30155e6f871",
+    "alpha_range": null,
+    "frozen_id": "03",
+    "frozen_sha256": "9f3cf16b7bef2e3705e2b675b2effa9dcdfba3c284af0d2ca144777f9b7a2133",
+    "source": "冻结03父母角色示意；非个人肖像"
+  },
+  {
+    "path": "folio/custom.webp",
+    "width": 176,
+    "height": 148,
+    "format": "WEBP",
+    "bytes": 9138,
+    "sha256": "cd472f1f86a1e145556f88cb6fb215d95ed82c8e2bf423861d6893f89ff24d92",
+    "alpha_range": null,
+    "frozen_id": "03",
+    "frozen_sha256": "9f3cf16b7bef2e3705e2b675b2effa9dcdfba3c284af0d2ca144777f9b7a2133",
+    "source": "冻结03自定义场景示意"
+  },
+  {
+    "path": "folio/pair-small.webp",
+    "width": 670,
+    "height": 379,
+    "format": "WEBP",
+    "bytes": 69578,
+    "sha256": "3d8b37a45a7bdea31675d05ee02380f3e72252d56985cfbed24cb1c390197c71",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "02",
+    "frozen_sha256": "2a0d28134abc3af1137aad2d8bef7790f2d1bd32e9d1629b4a4e0db57b0e88ef",
+    "source": "冻结02礼盒主体Image编辑透明独立插画（用于08/38）",
+    "image_edit_source_sha256": "cc08e348fe600952a7a1e07309735d84740364c9690e3a8699b7e7cf4292af95"
+  },
+  {
+    "path": "folio/open-box.webp",
+    "width": 862,
+    "height": 521,
+    "format": "WEBP",
+    "bytes": 44234,
+    "sha256": "fe702cd2e749d02d0bb2da40862602208c2838aac82eb4b5ab3f6d251ecd46c8",
+    "alpha_range": null,
+    "frozen_id": "13",
+    "frozen_sha256": "ea8c26e96602000d3931cbf5928eb1a11b671aaa2b6c8ea666aa92dd6f15b62e",
+    "source": "冻结13无字开盒主体插画"
+  },
+  {
+    "path": "visual-c/gift-closed.webp",
+    "width": 670,
+    "height": 637,
+    "format": "WEBP",
+    "bytes": 185556,
+    "sha256": "4a3418089f8d338c80dc82d5b4f198ecb5bb71d8592fea762d16a84b1e05b12d",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "31",
+    "frozen_sha256": "33ef30e72de342aafe56fb8c6e1221c6e672d9b2b0cd314ee092832d59d1ac26",
+    "source": "冻结31闭盒主体经Image编辑成透明空锁牌；真实日期用DOM绘制（15/31共用）"
+  },
+  {
+    "path": "folio/family.webp",
+    "width": 760,
+    "height": 428,
+    "format": "WEBP",
+    "bytes": 162738,
+    "sha256": "75bf411809eec20be8a385ba1a5f2fbfe5757903d3ff41f38e488dd202dfaf36",
+    "alpha_range": [
+      0,
+      255
+    ],
+    "frozen_id": "17",
+    "frozen_sha256": "cadeccd494d1e5e9cd53243e47f6ae2ca73b9eea7cdbfff9f30caad7cb700b9c",
+    "source": "冻结17家庭人物Image编辑透明独立插画",
+    "image_edit_source_sha256": "bd163d2404ed0ba46ed34d7fe97d81e0d07e59eeaecb06609c251c964d56bfcc"
+  },
+  {
+    "path": "folio/ribbon.webp",
+    "width": 941,
+    "height": 505,
+    "format": "WEBP",
+    "bytes": 100518,
+    "sha256": "08afd27149093fcff634d9a05045eb15bd559196214e4a9d087100630d98f291",
+    "alpha_range": null,
+    "frozen_id": "43",
+    "frozen_sha256": "c1e80d8a05264fbac25fc09162c89c358e16655575a7bb9f9410cfebce45edbb",
+    "source": "冻结43无字丝带完整区域，不含旧金字残片"
+  },
+  {
+    "path": "folio/recovery-top.webp",
+    "width": 941,
+    "height": 410,
+    "format": "WEBP",
+    "bytes": 102966,
+    "sha256": "2bcbd2e88d4b19b130ef62d683e3da4246d20a785b659138c719d7af694160e7",
+    "alpha_range": null,
+    "frozen_id": "44",
+    "frozen_sha256": "c5ec24c8734759df21a3ab219a79ceedb381762b9c8ab08197002895d7381925",
+    "source": "冻结44无个人文字的品牌/顶部丝带主体"
+  },
+  {
+    "path": "folio/recovery-bottom.webp",
+    "width": 941,
+    "height": 244,
+    "format": "WEBP",
+    "bytes": 62046,
+    "sha256": "1db4164cb8f2e8e3b6487f720b1f9cdcbacc4a0f06165d23834dd0605877566d",
+    "alpha_range": null,
+    "frozen_id": "44",
+    "frozen_sha256": "c5ec24c8734759df21a3ab219a79ceedb381762b9c8ab08197002895d7381925",
+    "source": "冻结44底部插画/丝带主体，正文独立DOM"
+  }
+]

@@ -25,7 +25,7 @@ window.HopeFolioStudio=(({escape:e})=>{
   const options=feedback?[]:p.options||[],free=feedback||!options.length||(p.selectedAnswer==null&&!!p.input.trim());
   const title=feedback?'哪里还没说准？':p.question;
   const prev=feedback?p.wish:p.previous;
-  const content=bar()+tools(act(feedback?'back':'earlier',feedback?'返回正文':'回到上一答'))+
+  const content=bar()+tools(act(feedback?'back':'earlier',feedback?'返回正文':'返回修改上一答'))+
    '<div class="folio-question">'+(prev?'<p class="folio-echo">「'+e(prev)+'」</p>':'')+'<h3>'+e(title)+'</h3>'+
    (p.revisingPrevious&&!feedback?'<p class="folio-correction" role="status">正在更正上一答。'+act('other','改为回答本题','folio-underline')+'</p>':'')+
    '<fieldset class="folio-answers"><legend class="sr">选择或写下自己的回答</legend>'+
@@ -33,8 +33,9 @@ window.HopeFolioStudio=(({escape:e})=>{
    (options.length?act('other','自己回答这道题','folio-underline'):'')+'<div class="j-other-answer"'+(free?'':' hidden')+'><label class="folio-field">'+(feedback?'我的补充':'我的回答')+
    textarea(feedback?'j-feedback':'j-followup','我的回答',p.input,'用自己的话说就好',3)+'</label></div></fieldset></div>'+
    '<footer class="actions">'+stat(p)+act('ask',feedback?'继续梳理':'继续','folio-primary')+
-   tools(act('hand','我想清楚了，自己写愿望'),act('finish','先帮我试写一句'),act('restart','换件事，重新想'))+'</footer>';
+   tools(act('hand','我想清楚了，自己写愿望','folio-direct-write'))+'<details class="folio-more-tools"><summary>其他操作</summary>'+tools(act('finish','先帮我试写一句'),act('restart','换件事，重新想'))+'</details></footer>';
   const screen=f('11','04',content,section,p,h),send=screen?.querySelector('[data-j-act=ask]');
+  if(screen){screen.dataset.answerMode=options.length?'options':'free';const extra=screen.querySelector('.folio-more-tools');if(extra&&!extra.querySelector('button:not([hidden])'))extra.hidden=true;}
   if(screen&&send&&!p.busy){
    const input=screen.querySelector('textarea');
    const refresh=()=>{send.hidden=!h.ask||(!screen.querySelector('input:checked')&&!input.value.trim());};
@@ -43,7 +44,7 @@ window.HopeFolioStudio=(({escape:e})=>{
   }return screen;
  }
  function ready(section,p,h){
-  const html=bar()+tools(act('earlier','回到上一答'))+
+  const html=bar()+tools(act('earlier','返回修改上一答'))+
    '<div class="folio-writing"><h3>给明年的自己</h3>'+
    textarea('j-wish','愿望正文',p.wish,'写下你的愿望…',5)+'</div>'+
    '<p id="j-unsaved" class="folio-unsaved"'+(p.unsaved?'':' hidden')+'>尚未保存</p>'+
@@ -59,7 +60,7 @@ window.HopeFolioStudio=(({escape:e})=>{
   return f('38','30',bar(true)+'<div class="folio-writing"><h3>到了明年，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
    '<p class="folio-kept">'+e(p.input||p.wish)+'</p></div><footer class="actions">'+
    '<p class="folio-status" role="status">'+(h.retry?'暂时没连上，你刚才写的还在。':e(p.status||'暂时无法继续。'))+'</p>'+
-   act('retry','重试','folio-primary')+tools(act('reload','重新核对草稿'),act('hand','回到愿望草稿'),act('mine','从历史记录求助'))+invite(p)+cutoff(p.deadline)+'</footer>',section,p,h);
+   act('retry','重试','folio-primary')+tools(act('mine','也可以从历史记录求助'))+'<details class="folio-more-tools"><summary>其他恢复操作</summary>'+tools(act('reload','重新核对草稿'),act('hand','回到愿望草稿'))+'</details>'+invite(p)+cutoff(p.deadline)+'</footer>',section,p,h);
  }
  return {opening,questioning,feedback:(s,p,h)=>questioning(s,p,h,true),ready,paused};
 })({escape:v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});

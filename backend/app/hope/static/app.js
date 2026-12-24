@@ -49,15 +49,16 @@
     $('page-views').hidden=true;document.querySelector('.nav').hidden=true;
     $('mobile-back').hidden=true;$('toast').hidden=true;$('mock-mark').hidden=true;
     document.body.removeAttribute('data-checking-identity');
-    mobile.wait('');$('page-feedback').hidden=true;$('session-stop').hidden=false;
-    $('session-message').textContent=message;
+    mobile.wait('');$('page-feedback').hidden=true;$('session-stop').hidden=false;$('session-stop').dataset.recoveryKind=entryView==='vendor'?'vendor':'consumer';
+    $('session-message').textContent=entryView==='vendor'?message:'换了手机，或删了聊天？用当时的微信打开，就能找回原来的记录。';
+    $('session-recovery-detail').textContent=entryView==='vendor'?'':message;
+    $('session-recovery-hint').hidden=entryView==='vendor';
     // Ask users to reopen the original private message or scan, rather than
     // rebuilding a capability URL in a link, history, or browser storage.
     entryToken=null;
     $('session-reenter').href=entryView==='vendor' ? '/vendor' : '/h5';
-    $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '用原微信找回历史记录';
-    if(entryView!=='vendor')$('session-message').textContent+=' 即使换过手机或删了聊天，已保存的记录仍属原微信。把首页链接发回购买或领取时使用的微信，再打开。';
-    if(privateLanding)$('session-message').textContent+=' 请在原消息中重新打开私密卡片。';
+    $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '重新连接微信';
+    if(privateLanding)$('session-recovery-detail').textContent+=' 请在原消息中重新打开私密卡片。';
     $('copy-public-home').onclick=async()=>{
       const url=new URL('/h5',location.origin).href;
       try{await navigator.clipboard.writeText(url);$('public-home-status').textContent='已复制，可发到原微信打开。';}
@@ -395,7 +396,7 @@
       window.addEventListener('pagehide',close,{once:true});
       video.onended=video.onerror=close;video.muted=true;
       const audioToggle=$('daylight-audio'),prog=$('daylight-progress');prog.value=0;
-      audioToggle.textContent='静音';audioToggle.onclick=()=>{video.muted=!video.muted;audioToggle.textContent=video.muted?'静音':'有声';audioToggle.setAttribute('aria-label',video.muted?'打开影片声音':'关闭影片声音');};
+      audioToggle.dataset.muted='true';audioToggle.setAttribute('aria-label','打开影片声音');audioToggle.onclick=()=>{video.muted=!video.muted;audioToggle.dataset.muted=String(video.muted);audioToggle.setAttribute('aria-label',video.muted?'打开影片声音':'关闭影片声音');};
       video.ontimeupdate=()=>{if(Number.isFinite(video.duration)&&video.duration>0)prog.value=video.currentTime/video.duration;};
       video.onplaying=()=>{dialog.dataset.playing='true';};
       video.poster='/h5/media/daylight.jpg';video.src='/h5/media/daylight.mp4';
@@ -1269,9 +1270,10 @@
     };
     const tone=async()=>{
       if($('draft-text').value.trim()!==seenText)return toast('请先保存你刚修改的原句，再换语气。');
+      window.scrollTo(0,0);
       const [choice]=await window.HopeFolio.form('36','想换一种语气吗？',[field('你想怎么说？',{required:true,choices:[
         {label:'温柔',value:'gentle'},{label:'坚定',value:'firm'},
-      ]})],'请 AI 换语气','只把已保存的这句话交给 Kimi。每席只能成功换一次语气。',{back:'取消，保留原稿'})||[];
+      ]})],'请 AI 换语气','点击后，只把已保存的这段愿望交给 Kimi。每份愿望只可成功换一次语气，不采纳也不返还次数。',{back:'取消，保留原稿'})||[];
       if(!isCurrent()||!choice||guideBusy)return;
       const id=({'gentle':'btn-tone-gentle','firm':'btn-tone-firm'})[choice];
       if(!id)return toast('请选择温柔或坚定');
@@ -1455,11 +1457,11 @@
           const count=item.is_buyer&&item.write_window_active?item.available_count:0;
           const settings=()=>reminderSettings(item),invite=()=>loadSentSeats(expId);
           const newPage=F.surface('15',F.bar('')+'<h2>明年见，<br>今天的我。</h2>'+F.lock(item.unlock_date)+
-            '<h3>'+F.e(F.shortDate(item.unlock_date))+'</h3><p>这份礼物就能拆开了。</p>',[]);
-          const bar=newPage.querySelector('.ff-bar');bar.append(F.action('历史记录',loadHome));
+            '<h3 class="ff-opening-date">'+F.e(F.longDate(item.unlock_date))+'</h3><p>这份礼物就能拆开了。</p>',[]);
+          const bar=newPage.querySelector('.ff-bar span');bar.append(F.action('历史记录',loadHome));
           const foot=newPage.querySelector('footer');
-          if(item.can_save_return_card)foot.before(F.action('保存纪念卡',save));
-          if(!item.is_unlocked&&item.has_unlockable_content){const caption=document.createElement('p');caption.textContent='怕明年忘了？我们可以提醒你。';foot.append(caption,F.action('设置提醒',settings,true));}
+          if(item.can_save_return_card){const b=F.action('保存纪念卡',save);b.classList.add('ff-save-ticket');foot.before(b);}
+          if(!item.is_unlocked&&item.has_unlockable_content){const caption=document.createElement('p');caption.className='ff-remind-caption';caption.textContent='怕明年忘了？我们可以提醒你。';foot.append(caption,F.action('设置提醒',settings,true));}
           if(count>0)foot.append(F.action('送礼物给朋友　还剩 '+count+' 份',invite));
           newPage.id='j-studio-screen';newPage.dataset.jPage='06';root.replaceWith(newPage);
           if(celebrate&&!res.idempotent&&!item.is_unlocked){
@@ -1467,7 +1469,7 @@
             if(count>0&&valid()){
               const yes=await F.form('17','这份礼物，你想送给谁？',[],'写祝福',
                 '朋友需在 '+bjTime(item.write_deadline_at)+' 前写完愿望并锁上礼盒。',{back:'稍后再送',upper:F.art('family')+
-                '<p>想一个你惦记的人，<br>给明年的他留一句祝福。等你们都写完并锁上礼盒，明年也能收到他的回赠。</p><b>还有 '+F.e(count)+' 份礼物可以送</b>'});
+                '<p class="ff-family-copy">想一个你惦记的人，<br>给明年的他留一句祝福。</p><p class="ff-family-note">都锁好礼盒后，明年也会收到他的祝福。</p><b>还有 '+F.e(count)+' 份礼物可以送</b>'});
               if(yes&&valid())return loadSentSeats(expId);
             }
             if(valid()&&item.can_save_return_card&&await decide('请保存回访凭证','开封日 '+item.unlock_date+'，长按保存后可用原微信扫一扫找回。','保存纪念卡')&&valid())save();
@@ -1936,8 +1938,8 @@
       if(!valid())return;
       const reviewed=reviewVersion??seenVersion;
       const verified=state?.modern&&state.inviteId?true:
-        await decide('确认并封存','愿望：'+wishText+'\n读者：'+(targets.map(t=>t.target_name).join('、')||'仅本人')+
-        replySummary+'\n开封日：'+seenDate+'\n封存后不能修改、追加或提前查看。',state?.inviteId?'一起封存':'确认并封存');
+        await decide(state?.modern?'确认锁上礼盒':'确认并封存','愿望：'+wishText+'\n读者：'+(targets.map(t=>t.target_name).join('、')||'仅本人')+
+        replySummary+'\n开封日：'+seenDate+'\n锁上后不能修改、追加或提前查看。',state?.modern?'锁上礼盒':state?.inviteId?'一起封存':'确认并封存');
       if(!verified)return;
       if(!valid()||seenVersion!==reviewed||(!state?.modern&&reviewed!==versionAtConfirmation))return;
       const res = await api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
@@ -1949,7 +1951,7 @@
       $('page-feedback').hidden=true;
       $('page-error').textContent='';
       lockStudioAsSealed(res,true);
-      toast('愿望已封存！');
+      toast(state?.modern?'礼盒锁好了！':'愿望已封存！');
     } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
   };
 
