@@ -3,14 +3,33 @@
 // and server state remain owned by the original flow; no mock account or URL.
 window.HopeGiftFolio=(()=>{
  const by=id=>document.getElementById(id),root=new URL('assets/folio-b/',document.currentScript.src);
- const ready=new Map();const files={'22':['arrival','arrival-silk','paper','velvet'],'41':['expired','paper']};
- function readyArt(id){const names=files[id]||[];return Promise.all(names.map(name=>{
-   if(!ready.has(name)){
-     const img=new Image(),url=new URL(name+'.webp',root);img.src=url.href;
-     const task=(img.decode?img.decode():new Promise((resolve,reject)=>{if(img.complete&&img.naturalWidth)resolve();else{img.onload=resolve;img.onerror=reject}}))
-       .then(()=>img).catch(()=>{ready.delete(name);return null});ready.set(name,task);
-   }return ready.get(name);
- }));}
+ // Stage *only* the selected layout's public images. Decoded Image
+ // references are retained so the subsequent versioned CSS paint is warm.
+ // Private codes are never prefetched and are never cached in this map.
+ const ready=new Map(),basic=['paper','velvet'];
+ const files={
+  18:[...basic,'quill','write-frame'],19:[...basic,'corner-present','write-frame'],
+  20:[...basic,'ribbon-edge','present-mini','mini-lock'],21:[...basic,'quill','private-present','gold-bow','card-frame'],
+  22:[...basic,'arrival','arrival-silk'],23:['paper'],24:['paper','ribbon-loop','write-frame'],
+  25:[...basic,'open-lid'],26:['paper','envelopes'],40:[...basic,'revoke','revoke-frame','sprig','floret'],
+  41:['paper','expired'],42:[...basic,'intro','corner-fold']
+ };
+ function readyArt(id,seatRows=[]){
+   const names=[...(files[id]||[])];
+   if(Number(id)===26)for(const s of seatRows)if(!s.available)names.push(s.is_used?'claimed-slip':'pending-slip');
+   const jobs=[...new Set(names)].map(name=>{
+     if(!ready.has(name)){
+       const img=new Image(),url=new URL(name+'.webp',root);
+       const task=new Promise((resolve,reject)=>{
+         img.onload=()=>resolve();img.onerror=reject;img.src=url.href;
+         if(img.complete&&img.naturalWidth)resolve();
+       }).then(()=>img.decode?img.decode():null).then(()=>img).catch(()=>{ready.delete(name);return null});
+       ready.set(name,task);
+     }return ready.get(name);
+   });
+   let expiry;
+   return Promise.race([Promise.all(jobs),new Promise(done=>{expiry=setTimeout(done,4500)})]).finally(()=>clearTimeout(expiry));
+ }
  function form(id,title,fields,submit,note,opt={}){
    const task=window.HopeFolio.form(id,title,fields,submit,note,opt);
    const f=by('sheet-form'),lead=f.querySelector('.ff-lead'),cancel=by('sheet-cancel'),row=cancel.parentElement;
