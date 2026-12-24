@@ -647,7 +647,7 @@ def create_hope_app(
     j_public = {
             "folio.css",
             "folio-album.js",
-            "assets/visual-c/gift-closed.webp",
+            "assets/visual-c/gift-closed.webp", "assets/visual-c/gift-closed-right.webp",
             "assets/folio/film-paper.webp",
             "assets/folio/film-corner.webp",
             "assets/folio/film-corner-right.webp",
