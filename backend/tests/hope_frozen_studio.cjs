@@ -12,13 +12,13 @@ const snap=async id=>{await stage(id).waitFor();await p.evaluate(()=>document.fo
 await p.goto(origin+'/h5?mock_openid=folio-author');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
 await p.locator('#j-confirm:enabled').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();await stage('08').waitFor();
 assert.match(await p.locator('.folio-gift-link').innerText(),/1 份/);await snap('08');
-const first='我想把周末的一天留给自己。';await p.locator('#j-idea').fill(first);await act('ask');assert.equal(turns.length,0);
+const first='我想换工作，把周末的一天留给自己。';await p.locator('#j-idea').fill(first);await act('ask');assert.equal(turns.length,0);
 await p.locator('#folio-consent').check();await p.route('**/api/hope/seats/*/ai/turn',r=>r.fulfill({status:503,contentType:'application/json',body:'{"detail":"模拟暂时不可用"}'}),{times:1});await act('ask');await snap('38');
 assert.equal(await p.locator('.folio-kept').innerText(),first);await act('retry');await stage('11').waitFor();assert.equal(turns[0].request_id,turns[1].request_id);
-await snap('11');await act('earlier');assert.equal(await p.locator('#sheet-fields textarea').inputValue(),first);let corrected='不是独处，是想和家人好好吃饭，就这么写';
+assert((await p.locator('[name=j-answer]').count())>=2);await snap('11');await act('earlier');assert.equal(await p.locator('#sheet-fields textarea').inputValue(),first);let corrected='不是独处，是想和家人好好吃饭，就这么写';
 await p.locator('#sheet-fields textarea').fill(corrected);await p.locator('#sheet-submit').click();assert.equal(turns.length,2);assert.match(await p.locator('#j-followup').inputValue(),/和家人好好吃饭/);await act('ask');await stage('13').waitFor();
 assert.match(await p.locator('#j-wish').inputValue(),/和家人好好吃饭/);await snap('13');
-assert.equal(turns.length,3);assert.match(turns[2].user_input,/更正上一答/);assert.equal(turns[2].processing_consent,true);
+assert.equal(turns.length,3);assert.equal(turns[2].user_input,corrected);assert.equal(turns[2].editor_feedback,true);assert.equal(await p.locator('#page-feedback').isHidden(),true);assert(!(await p.locator('#j-wish').inputValue()).includes('更正上一答：'));assert.equal(turns[2].processing_consent,true);
 const long='我希望明年可以与家人一起享受安静的周末'.repeat(30).slice(0,500);
 await p.locator('#j-wish').fill(long);assert.equal(await p.locator('#j-wish').inputValue(),long);assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);

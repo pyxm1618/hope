@@ -163,6 +163,19 @@ window.HopeJFriends=(()=>{
   const responseSpec=(item,alternate)=>({id:'18',scope:'仅双方可见',heading:'回应'+item.author_display_name,
     intro:ornament(item.author_display_name+'想让你先读')+title(item.sentence,true)+seam,alternate});
   function invite({target,info,claim,note,studio,home,checkout}){
+    if(info.product_version===2&&['CLAIMABLE','ALREADY_MINE','EXPIRED'].includes(info.status)){
+      const F=window.HopeFolio,expired=info.status==='EXPIRED',claimable=info.status==='CLAIMABLE';
+      const page=mount(target,{id:expired?'31':'13',style:'ff-surface ff-invite',heading:expired?'邀请状态':'时光存折',onBack:home,
+        body:expired?F.bar()+title('这份邀请已到期')+explain(['领取和填写都已截止。','这次没有留下彼此的祝福。','不会向你收费。'])+
+          '<p>'+e(shortTime(info.write_deadline_at))+' 截止</p>'+F.art('closed-envelope'):
+          F.bar('',true)+title('有一句祝福，<br>明年才能读到。').replace('&lt;br&gt;','<br>')+
+          '<p>送给：'+e(info.recipient_label)+'<br>来自：'+e(info.sender_display_name)+'</p>'+F.art('gift-arrival')+
+          '<h4>这份礼物，已经为你付好了。</h4>'+explain('和 AI 聊聊自己的愿望，再回赠对方一句祝福。你的愿望只有你能看。')+
+          F.dates(shortTime(info.write_deadline_at),info.unlock_date),
+        main:expired?['查看历史记录',home]:claimable?['看看怎么领取',claim]:['继续写这份愿望',studio],
+        alt:expired?['自己许个愿',checkout]:claimable?['暂不领取',home]:null});
+      page.dataset.design=expired?'41':'22';return page;
+    }
     if(!['CLAIMABLE','ALREADY_MINE'].includes(info.status)){
       const expired=info.status==='EXPIRED';
       return mount(target,status({
@@ -274,12 +287,20 @@ window.HopeJFriends=(()=>{
       (meta.note?hint(meta.note):'');
     const page=screen({id:meta.id,heading:meta.title,style:'postcard',side:'<span>'+e(meta.scope)+'</span>',
       body,onBack:()=>$('btn-close-card').click()});
+    if(meta.frozen){
+      page.dataset.design='21';page.classList.add('ff-surface','ff-private');
+      page.querySelector('.paper').innerHTML=window.HopeFolio.bar('',true)+'<h2>只发给这位朋友</h2><small>邀请卡已做好。</small><div class="ff-card">'+
+        '<p>邀请 '+e(meta.inviteId)+'</p><h3>'+e(meta.recipient||'朋友')+'，<br>一起许个愿吧。</h3>'+window.HopeFolio.art('gift-single')+
+        '<p>这份我已经付好了。<br>—— '+e(meta.sender||'朋友')+'</p>'+window.HopeFolio.dates(shortTime(meta.deadline),meta.unlockDate)+
+        '<div class="coded"><small>长按识别，免费收下</small></div></div>';
+    }
     const retained=[...dlg.children];
     dlg.classList.add('j-friends-overlay');dlg.append(page);
     const square=document.createElement('a');square.className='j-qr-square'+(meta.id==='11'?' j-qr-invite':'');
     square.href=$('share-card-qr').src;square.target='_blank';square.rel='noopener';
     square.setAttribute('aria-label','打开完整转发卡，可长按保存');
     const image=$('share-card-qr');
+    if(meta.frozen){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
     if(meta.id==='19'){
       square.classList.add('j-qr-blessing');
       const qr=new URL(square.href);qr.searchParams.set('compact','1');
@@ -379,7 +400,7 @@ window.HopeJFriends=(()=>{
       text:[nextYear?'明年拆开愿望的时候，':'拆开愿望的时候，','我也想读到你写下的那一句。'],
       codeLabel:'免费写一句祝福',unlockDate,note:'不占许愿名额，不显示愿望正文。'};
   };
-  const inviteMeta=(info,sender,recipient)=>({id:'11',title:'请你写',scope:'仅私发',
+  const inviteMeta=(info,sender,recipient)=>({id:'11',frozen:info.product_version===2,inviteId:info.invite_id,recipient:recipient||info.recipient_label,sender:sender||info.sender_display_name,title:'请你写',scope:'仅私发',
     eyebrow:(sender||info.sender_display_name||'朋友')+'的邀请',heading:recipient?recipient+'，见字如面。':'见字如面。',
     text:['这份礼物，我已经付好了。','请在 '+shortTime(info.write_deadline_at)+' 前领取并写完。'],
     deadline:info.write_deadline_at,
