@@ -21,3 +21,5 @@ def test_frozen_gift_paths():
     with local_browser_server() as (clock, run):
         clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
         run("hope_frozen_gifts.cjs")
+        clock.set(datetime(2027, 12, 31, tzinfo=BJ_TZ))
+        run("hope_frozen_open.cjs")

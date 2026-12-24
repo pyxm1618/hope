@@ -18,8 +18,10 @@ await p.locator('#sheet-submit').click();await shot(p,'21');const card=arrivals[
 await p.locator('#btn-close-card').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 await q.getByRole('button',{name:'看看怎么领取'}).click();await shot(q,'23');await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
-await q.locator('#j-idea').fill('明年我想听见家人的声音，就这么写');await q.locator('#folio-consent').check();await q.locator('[data-j-act=ask]:visible').click();
-await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
+await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('#folio-consent').check();await q.locator('[data-j-act=ask]:visible').click();
+await q.locator('[name=j-answer]').first().check();await q.locator('[data-j-act=ask]:visible').click();
+await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
+await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=ask]:visible').click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
 await q.locator('#sheet-fields textarea').fill(wish);await q.locator('#sheet-fields input').fill(name);await q.locator('#sheet-submit').click();await shot(q,'25');
 await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-design="15"]').waitFor();
 if(await q.locator('#input-sheet').isVisible())await q.locator('#sheet-cancel').click();

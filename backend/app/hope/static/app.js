@@ -57,6 +57,11 @@
     $('session-reenter').href=entryView==='vendor' ? '/vendor' : '/h5';
     $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '去固定首页找回已有订单';
     if(privateLanding)$('session-message').textContent+=' 请在原消息中重新打开私密卡片。';
+    $('copy-public-home').onclick=async()=>{
+      const url=new URL('/h5',location.origin).href;
+      try{await navigator.clipboard.writeText(url);$('public-home-status').textContent='已复制，可发到原微信打开。';}
+      catch(e){$('public-home-status').textContent=url;}
+    };
   }
   function wipePanels() {
     giftReturn=null;
@@ -381,13 +386,17 @@
       if(!dialog.showModal)return;
       const close=()=>{if(dialog.open)dialog.close();};
       dialog.onclose=()=>{
-        video.onended=video.onerror=null;
+        video.onended=video.onerror=video.ontimeupdate=video.onplaying=null;delete dialog.dataset.playing;
         video.pause();video.removeAttribute('src');video.load();
         window.removeEventListener('pagehide',close);
       };
       dialog.showModal();$('daylight-skip').onclick=close;
       window.addEventListener('pagehide',close,{once:true});
       video.onended=video.onerror=close;video.muted=true;
+      const audioToggle=$('daylight-audio'),prog=$('daylight-progress');prog.value=0;
+      audioToggle.textContent='静音';audioToggle.onclick=()=>{video.muted=!video.muted;audioToggle.textContent=video.muted?'静音':'有声';audioToggle.setAttribute('aria-label',video.muted?'打开影片声音':'关闭影片声音');};
+      video.ontimeupdate=()=>{if(Number.isFinite(video.duration)&&video.duration>0)prog.value=video.currentTime/video.duration;};
+      video.onplaying=()=>{dialog.dataset.playing='true';};
       video.poster='/h5/media/daylight.jpg';video.src='/h5/media/daylight.mp4';
       await video.play().catch(close);
     }catch(error){
@@ -1051,11 +1060,11 @@
       j.node('div','j-archive-menu',
         hasOrders&&j.secondary('许愿选购',loadCheckout),
         j.link('再次许愿','/h5/renew','secondary'),
-        j.button('分享给朋友来许愿（无佣）',()=>{
+        j.button('把时光存折介绍给朋友',()=>{
           $('btn-share-acquire').onclick();shareLink.textContent=$('share-acquire-out').textContent;
         },'secondary'),shareLink,
         allowWholeAccount&&j.button('删除我的私密愿望内容',()=>$('btn-delete-mine').onclick(),'secondary')));
-    list.replaceChildren(j.archive(cards,{modern:buyer?.product_version===2,orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
+    list.replaceChildren(j.archive(cards,{modern:!data.items.length||data.items.some(x=>x.product_version===2),orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
       sent:buyer?()=>loadSentSeats(buyer.experience_id):null,
       history:history?()=>loadSentSeats(history.experience_id):null,canSubscribe:data.items.some(canSubscribe),
       offer:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('许愿选购',loadCheckout),extra,back:()=>loadCheckout()}));
@@ -1133,7 +1142,16 @@
 
   $('btn-share-acquire').onclick = () => {
     const url = new URL('/h5/share', location.origin).href;
-    $('share-acquire-out').textContent = '复制无佣金分享链接：' + url;
+    $('share-acquire-out').textContent = '普通产品介绍，不含私人邀请。';
+    showShareCard('明年的你，还想要同一件事吗？','/api/hope/cards/qr.png?kind=product_intro',url,'和 AI 聊聊真正想做的事，给一年后的自己留一份礼物。');
+    const dlg=$('share-card-modal');dlg.dataset.design='42';
+    const launch=document.createElement('button');launch.type='button';launch.className='ff-main';launch.textContent='转发介绍卡';
+    dlg.querySelector('#btn-copy-card').before(launch);
+    const hint=dlg.querySelector('p.muted.small');const prev=hint?.textContent;
+    if(hint)hint.textContent='朋友自行购买，不占你的赠送名额。';
+    launch.onclick=async()=>{if(navigator.share){try{await navigator.share({title:'时光存折',text:'给一年后的自己留一份礼物',url});}catch(err){if(err.name!=='AbortError')toast('可复制下方介绍链接。');}}
+      else toast('可在微信右上角转发，或复制介绍链接。');};
+    resetJShare=()=>{delete dlg.dataset.design;launch.remove();if(hint)hint.textContent=prev;};
   };
   const renewWish=()=>location.assign('/h5/renew');
   $('btn-renew-wish').onclick=renewWish;
@@ -2253,7 +2271,7 @@
     const out = $('unlock-content');
     out.replaceChildren();
     const viewAtEntry=viewEpoch;
-    let openedWish=null;
+    let openedWish=null, preloadedItems=null;
     if (sealedWishId) {
       const w = opened || await api(`/api/hope/wishes/${sealedWishId}/open`, 'POST', {});
       openedWish=w;
@@ -2264,6 +2282,9 @@
               action==='ANSWER'?{revisit_action:action,revisit_new_answer:answer}:{revisit_action:action});
             if(viewAtEntry===viewEpoch)return loadUnlock(expId,sealedWishId,result);
           };
+          preloadedItems=await api(`/api/hope/experiences/${expId}/open-items`);
+          if(viewAtEntry!==viewEpoch||stopped)return;
+          if(preloadedItems.product_version===2 && window.HopeAlbum)return window.HopeAlbum.revisit(w,out,{submit:revisit,back:loadHome,fail:mobile.failure});
           return journey.revisit(w,{
             back:loadHome, skip:()=>revisit('SKIP'),
             answer:root=>{
@@ -2316,11 +2337,18 @@
       if(w.stage==='OPENED'&&!journey)velvet?.open(w.first_open===true,wCard);
     }
 
-    const items = await api(`/api/hope/experiences/${expId}/open-items`).catch(error=>{
+    const items = preloadedItems||await api(`/api/hope/experiences/${expId}/open-items`).catch(error=>{
       if(!journey||!openedWish||error.name==='StalePage')throw error;
       mobile.failure(error);
       return {};
     });
+    if(viewAtEntry!==viewEpoch||stopped)return;
+    if(items.product_version===2&&window.HopeAlbum){
+      return window.HopeAlbum.open(out,openedWish,items,{
+        valid:()=>viewAtEntry===viewEpoch&&!stopped&&!parked,back:loadHome,restart:renewWish,fail:mobile.failure,
+        read:id=>api('/api/hope/experiences/'+expId+'/letters/'+id+'/read','POST',{},undefined,'inline'),
+        save:payload=>api('/api/hope/wishes/'+sealedWishId+'/outcome','POST',payload,undefined,'inline')});
+    }
     const renderBlock = (title, arr, fmt) => {
       if (!arr || !arr.length) return;
       const b = document.createElement('div'); b.className = 'subcard';

@@ -184,3 +184,54 @@
 .hope-j .folio-question{margin-top:1cqi}.hope-j .folio-question .folio-answers{margin-top:3cqi;gap:1.4cqi}
 .hope-j .folio-question .folio-echo{margin-bottom:2cqi}
 .hope-j #j-studio-screen[data-design="11"] .folio-tools button{min-height:41px}
+/* Ordinary archive and once-a-year opening. Text, dates, counts and rights
+   live outside the illustrations, including the date engraved on the lock. */
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]){display:flex;flex-direction:column;gap:12px;background:linear-gradient(127deg,#ebcfb6 0%,#fff3df 16%,#fbecdf 37%,#f5decd 71%,#fff3e8);min-width:0;padding-inline:clamp(16px,5.6%,28px)}
+.ff-surface .ff-bar span button{padding:5px;min-height:40px}
+.hope-j .ff-surface:is([data-design="27"],[data-design="31"]) h2{font:650 clamp(28px,8cqi,49px)/1.25 var(--f-serif);color:#6b1a29;margin:6px 0}
+.fa-tabs{display:flex;gap:18px;border-bottom:1px solid #b79f87}
+.hope-j .fa-tabs button{background:none;color:#674437;min-height:42px;padding:3px 0;font:500 18px/1.4 var(--f-serif)}
+.hope-j .fa-tabs button[aria-pressed="true"]{border-bottom:2px solid #83283b;color:#78182b;font-weight:700}
+.fa-records{display:grid;gap:16px}.fa-slip,.fa-paper{overflow-wrap:anywhere;border:1px solid #d3b999;box-shadow:1px 3px 9px #744c2625;background:linear-gradient(120deg,#ffefdd,#fff6e8 50%,#f2e0ce);position:relative}
+.fa-slip{border-radius:10px;padding:17px 15px 8px 22px;border-left:6px solid #842337}.fa-slip p{margin:6px 0;font:14px/1.5 var(--f-serif)}
+.fa-record{position:relative;padding-right:65px}.fa-record .ff-art{position:absolute;right:0;top:0;width:72px;height:68px;mix-blend-mode:multiply}
+.fa-record h3{font:700 clamp(25px,7cqi,44px)/1.1 Georgia,var(--f-serif);color:#722435;margin:6px 0}.fa-row,.fa-present{display:flex;flex-wrap:wrap;align-items:center;gap:3px 13px}
+.hope-j .fa-slip button,.hope-j .fa-slip summary{font:500 14px/1.45 var(--f-serif);padding:7px 3px;background:none;color:#6e2937;border:0;min-height:44px;text-decoration:underline;text-underline-offset:4px}
+.fa-slip details{border-top:1px solid #dac5af}.fa-slip details[open]{display:flex;flex-direction:column}.fa-present{border-top:1px dashed #cdb6a0;padding-block:5px}
+.hope-j .fa-present button{margin-left:auto;background:#852438;color:white;border-radius:100px;padding-inline:11px;text-decoration:none}.fa-records nav button{min-height:44px}
+.ff-surface[data-design="27"]>.ff-actions{padding-top:15px;margin-top:10px}.ff-surface[data-design="28"]>[data-art="gift-arrival"]{height:clamp(160px,34svh,330px);width:calc(100% + 30px);margin-left:-15px;background-size:cover;mix-blend-mode:multiply}
+.ff-surface[data-design="28"]>p,.fa-arrival-note{text-align:center}.fa-arrival-note{font:550 18px/1.7 var(--f-serif);color:#583729}
+.fa-paper{border-radius:7px 15px 8px 3px;padding:clamp(17px,6cqi,35px);color:#492a23;display:flex;flex-direction:column;gap:14px;}
+.fa-paper h2{white-space:pre-line;font:550 clamp(26px,7.4cqi,45px)/1.45 var(--f-serif);color:#6e1c2b;margin:10px 0;overflow-wrap:anywhere}
+.fa-paper label,.fa-paper p,.fa-paper details{font:500 16px/1.7 var(--f-serif);white-space:pre-wrap;margin:1px 0;overflow-wrap:anywhere}
+.fa-paper textarea{display:block;width:100%;resize:vertical;margin-top:9px;background:repeating-linear-gradient(transparent,transparent 31px,#d1b5a0 32px);border:0;border-radius:0;font:500 19px/32px var(--f-serif);color:#563125}
+.fa-paper textarea:focus-visible{outline:2px solid #94374b;outline-offset:1px}.fa-paper select{min-height:44px;max-width:100%;color:#713c32;background:#faecdd;border:1px solid #bca68e;border-radius:5px}
+.fa-wish{padding-top:25px}.fa-wish small{align-self:flex-start;border:1px solid #c6a993;border-radius:20px;padding:2px 9px;color:#682233}
+.fa-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fa-compare>div+div{border-left:1px solid #c7af99;padding-left:10px}.fa-compare b{color:#813443}
+.hope-j .fa-paper summary{min-height:44px;padding-top:10px;color:#694336;text-decoration:underline;cursor:pointer}
+.hope-j .ff-surface[data-design="31"]>p{margin:0;font:500 16px/1.5 var(--f-serif)}.fa-gift-list{display:grid;gap:8px}
+.hope-j .fa-letter{appearance:none;display:grid;grid-template-columns:56% 40%;align-items:center;gap:4%;background:none;text-align:center;border:0;width:100%;padding:0;color:#562d29}
+.fa-letter .ff-lock{mix-blend-mode:multiply}.fa-letter strong{display:block;font:600 clamp(20px,6.5cqi,38px)/1.35 var(--f-serif);overflow-wrap:anywhere}.fa-letter small{display:block;padding-block:7px;font:14px/1.4 var(--f-serif)}
+.fa-letter:nth-child(even){grid-template-columns:40% 56%}.fa-letter:nth-child(even) .ff-lock{grid-column:2;grid-row:1}.fa-letter:nth-child(even)>span{grid-row:1}
+.fa-letter-page{margin-top:6cqi;min-height:43svh;transform:rotate(-1deg);border:4px double #cdb08e}
+.fa-letter-page small{text-align:center}.fa-letter-page p,.fa-letter-page>strong{font:500 clamp(19px,5.8cqi,29px)/1.7 var(--f-serif);white-space:pre-wrap;overflow-wrap:anywhere}
+.fa-letter-page>strong{text-align:right}.fa-letter-page>.ff-art{width:58px;height:40px;align-self:center;mix-blend-mode:multiply}
+.ff-surface[data-design="33"] .fa-paper{margin-top:1.8cqi}.ff-surface[data-design="33"] .fa-paper h2{font-size:clamp(31px,9cqi,48px)}
+.hope-j #daylight{max-width:540px;margin:auto;background:#391621 url(assets/folio/film-scene.webp) 50% 36%/100% auto no-repeat;color:#ffedcb}
+#daylight video{display:block;position:relative;z-index:1;opacity:0}#daylight[data-playing=true] video{opacity:1}#daylight .film-brand,#daylight .film-caption,#daylight .film-controls,#daylight #daylight-skip{z-index:3;position:absolute;color:#ffebcb}
+.film-brand{top:calc(15px + env(safe-area-inset-top,0px));left:18px;font:600 16px Georgia,serif}.film-caption{bottom:13%;left:7%;font:540 clamp(26px,6vw,37px)/1.4 var(--f-serif,serif);margin:0}.film-controls{bottom:calc(13px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:12px;width:86%;left:7%}
+.film-controls button{background:#4b303a;color:#fff0dc;border:1px solid #ab9097;border-radius:30px;min-height:36px;padding:3px 8px}.film-controls progress{width:80%;height:3px;accent-color:#fce4c0}
+.hope-j #session-stop[data-design="44"]{padding:16px clamp(16px,5vw,30px);min-height:100svh;color:#ead8b7;background:linear-gradient(130deg,#350813,#8c2535 58%,#4d0a18)}
+#session-stop .fa-paper{margin-top:11svh;text-align:center;padding:9cqi 6cqi;box-shadow:3px 4px 0 #ddc7a7,6px 8px 0 #af856c}
+#session-stop .fa-paper a{display:block;background:#80182c;color:#fff2dc;text-decoration:none;border-radius:99px;padding:13px 9px}#session-stop .fa-paper button{color:#71313b;background:none;border:0;min-height:44px}
+.hope-j #share-card-modal[data-design="42"]{border:13px solid #742038;border-radius:13px;background:#faecdb;color:#551c27;text-align:left;padding:24px;max-height:90svh;overflow:auto}
+#share-card-modal[data-design="42"] h3{font:600 clamp(25px,7vw,34px)/1.3 var(--f-serif);margin:0 0 12px}
+#share-card-modal[data-design="42"] #share-card-meta::after{content:"";display:block;width:100%;height:130px;background:url(assets/folio/gift-arrival.webp) center/contain no-repeat;mix-blend-mode:multiply}
+#share-card-modal[data-design="42"] #share-card-qr{width:96px;height:96px;margin:auto;display:block}#share-card-modal[data-design="42"] #share-card-url{overflow-wrap:anywhere}
+.hope-j #share-card-modal[data-design="42"] .ff-main{display:block;width:100%;padding:12px;color:#fff0e1;background:#812437;border-radius:100px;min-height:48px}
+.hope-j .j-screen[data-design="43"]{background:linear-gradient(129deg,#efd3bb,#fbecdd 44%,#fff1dd);padding:16px 6cqi;color:#652735;text-align:left}
+.hope-j .j-screen[data-design="43"] .paper{background:none;border:0;box-shadow:none;padding:0;margin:0}
+.hope-j .j-screen[data-design="43"] .impression{height:22svh;max-height:150px;background:url(assets/folio/ribbon.webp) center/100% auto no-repeat;mix-blend-mode:multiply;box-shadow:none;border:0}
+.hope-j .j-screen[data-design="43"] .impression i{display:none}.hope-j .j-screen[data-design="43"] h3{font:650 8cqi/1.35 var(--f-serif);color:#722334}
+.hope-j [data-design="43"] .actions button[data-original=true]{order:-2;border:0;border-radius:100px;color:#fff4e3;background:#852339;min-height:48px;width:100%;font-weight:700}.j-pending-actions:has([data-original=true]){order:-2}
+@media(max-height:660px){.hope-j .ff-surface{gap:6px}.fa-paper{padding:15px}.fa-paper h2{margin-top:4px}.ff-surface[data-design="28"]>[data-art="gift-arrival"]{height:24svh}}

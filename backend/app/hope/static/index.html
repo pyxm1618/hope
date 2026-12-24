@@ -13,7 +13,8 @@
   <link rel="stylesheet" href="/h5/static/j/folio.css">
 </head>
 <body class="mobile-app hope-j">
-  <dialog id="daylight" aria-label="短片《天还亮着》">
+  <dialog data-design="01" id="daylight" aria-label="短片《天还亮着》">
+    <strong class="film-brand">时光存折</strong><h2 class="film-caption">明年的今天，<br>你想在哪里醒来？</h2><div class="film-controls"><button id="daylight-audio" type="button" aria-label="打开影片声音">静音</button><progress id="daylight-progress" value="0" max="1" aria-label="影片进度"></progress></div>
     <video playsinline muted preload="none" aria-label="天还亮着"></video>
     <button type="button" id="daylight-skip">跳过</button>
   </dialog>
@@ -23,7 +24,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
     <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
-    <aside id="session-stop" class="card" hidden><h2>请重新确认微信身份</h2><p id="session-message"></p><a id="session-reenter" href="/h5">用原微信重新进入</a></aside>
+    <aside id="session-stop" data-design="44" class="card" hidden><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回历史记录</h2><p id="session-message"></p><a id="session-reenter" href="/h5">用原微信重新进入</a><button id="copy-public-home" type="button">复制首页链接</button><p role="status" id="public-home-status"></p></div></aside>
     <main id="page-views">
 
     <!-- 1. Landing & Checkout -->
@@ -304,6 +305,7 @@
   <!-- HOPE_WECHAT_SDK -->
     <script defer src="/h5/static/mobile.js"></script>
     <script defer src="/h5/static/j/folio.js"></script>
+    <script defer src="/h5/static/j/folio-album.js"></script>
     <script defer src="/h5/static/j/sound.js"></script>
     <script defer src="/h5/static/j/motion.js"></script>
     <script defer src="/h5/static/velvet-motion.js"></script>

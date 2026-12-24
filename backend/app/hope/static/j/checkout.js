@@ -97,7 +97,7 @@ window.HopeJCheckout=(()=>{
     const title=pending?'支付结果':checked.pay_status==='PAID'?'付款已确认':'原单状态';
     const headline=recovery?'先核对原结账记录。':checked.pay_status==='ANOMALY_REVIEW'?'这笔付款需要核实。':pending?'正在确认这笔付款。':checked.pay_status==='PAID'?'这份礼物，已准备好。':'已查到这笔原单。';
     const el=document.createElement('article');el.className='j-screen additional status';
-    if(pending)el.dataset.jPage='29';
+    if(pending){el.dataset.jPage='29';el.dataset.design='43';}
     el.innerHTML='<header class="bar"><button type="button" class="back"><i data-icon="back"></i>返回</button><h2></h2><span></span></header><div class="paper"><div class="ornament"></div><div class="impression"><i></i></div><h3></h3><div class="explain order-detail"></div><div class="seam"><i data-icon="floret"></i></div><div class="explain receipt-message"></div></div><footer class="actions"></footer>';
     const item=s=>el.querySelector(s);
     item('.back').onclick=()=>{subpage('front');};item('h2').textContent=title;
@@ -134,7 +134,7 @@ window.HopeJCheckout=(()=>{
       if(n.tagName==='BUTTON'){
         n.className=first?'primary':'secondary';first=false;
         if(pending){
-          n.insertAdjacentHTML('beforeend','<i data-icon="right" aria-hidden="true"></i>');secondary.append(n);
+          n.insertAdjacentHTML('beforeend','<i data-icon="right" aria-hidden="true"></i>');if(/查原单|查询原单|核对原单|查询支付结果/.test(n.textContent))n.dataset.original='true';secondary.append(n);
         }else footer.append(n);
       }else if(n.tagName!=='P'){n.classList.remove('banner');msg.append(n);}
     }

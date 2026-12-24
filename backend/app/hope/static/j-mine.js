@@ -41,6 +41,7 @@ window.HopeJMine = (() => {
     if(!info.length)info.push(item.is_buyer?'自己购买':item.my_seat_id?'来自好友的邀请':'收礼或便笺');
     if(main){main.className='j-inline-link';main.append(icon('right'));}
     const meta=item.has_unlockable_content&&({ACTIVE:'已开启短信提醒',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',FAILED:'短信发送失败',CANCELLED:'短信已取消'})[item.sms_reminder_status];
+    if(item.product_version===2&&window.HopeAlbum)return window.HopeAlbum.archiveCard(item,state,when,info,main,rest);
     const toggle=rest.length?node('summary','','⋯'):null;
     if(toggle)toggle.setAttribute('aria-label','更多操作');
     return slip(div('archive-row',icon(mark),node('span','',state),node('time','',when)),
@@ -48,11 +49,13 @@ window.HopeJMine = (() => {
       toggle?node('details','j-more',toggle,div('row',rest)):null);
   }
   function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe}) {
+    if(modern&&window.HopeAlbum)return window.HopeAlbum.archive(cards,{orders,sent,history,vendor,offer,extra,back});
     return screen(21,'我的存折',aside('订单',orders),[div('salute',node('h3','','我的记录'),node('p','','用原微信就能找回'),gift()),
       ...(cards.length?cards:[slip(sub('还没有愿望记录。'))]),canSubscribe&&hint('请保存回访凭证，也可自愿开启备用短信。','bell')],
       [sent?primary(modern?'我的邀请':'我送出的愿望',sent):offer,div('j-archive-tools',history&&secondary('我送出的愿望',history),vendor&&secondary('我的摊位',vendor),extra)],'free archive',back);
   }
   function arrival(item,{open,share,back}) {
+    if(item.product_version===2&&window.HopeAlbum)return window.HopeAlbum.arrival(item,{open,share,back});
     const things=[item.sealed_wish_id?'一份愿望':null,item.product_version===2?(item.received_notes_count?item.received_notes_count+' 封来信':null):item.received_notes_count===1?'一张便笺':item.received_notes_count?item.received_notes_count+' 张便笺':null,
       item.received_gifts_count?item.received_gifts_count+' 份代写礼物':null].filter(Boolean);
     return screen(23,'我的存折',window.HopeJSound?.button(true),[label(date(item.unlock_date)),node('h3','','你等的这一天，到了。'),
