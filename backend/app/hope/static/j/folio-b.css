@@ -309,3 +309,4 @@
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .coded small{max-width:none;flex:0 0 76px;white-space:nowrap;font:500 14px/19px var(--f-serif)}
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"]>.actions{padding-top:0!important}
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"]>.actions .ff-private-notice{padding:1px 0 3px;font:500 12.8px/17px var(--f-serif)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .coded small{transform:translate(4px,-4px)}

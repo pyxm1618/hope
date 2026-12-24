@@ -37,5 +37,22 @@ await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=a
 await q.locator('#sheet-fields textarea').fill(reply);await q.locator('#sheet-fields input').fill(name);await shot(q,'24');await q.locator('#sheet-submit').click();await shot(q,'25');
 await q.getByRole('button',{name:'修改祝福'}).click();assert.equal(await q.locator('#sheet-fields textarea').inputValue(),reply);await q.locator('#sheet-submit').click();
 await q.locator('[data-design="25"]:visible').waitFor();await q.getByRole('button',{name:'修改愿望'}).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await q.locator('[data-design="24"]:visible').waitFor();await q.locator('#sheet-submit').click();await q.locator('[data-design="25"]:visible').waitFor();
-await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-design="15"]').waitFor();await p.goto(origin+'/h5/app?view=home');const nav=p.locator('[data-design="27"]').getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const extra=p.getByText('更多操作',{exact:true});if(await extra.isVisible())await extra.click();}await nav.click();await shot(p,'26');assert.equal(await p.locator('.ff-record[data-claimed=true]').getByRole('button',{name:'撤回邀请'}).count(),0);assert.match(await p.locator('#sent-heading').innerText(),/2\s*份/);assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-design="15"]').waitFor();await p.goto(origin+'/h5/app?view=home');const nav=p.locator('[data-design="27"]').getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const extra=p.getByText('更多操作',{exact:true});if(await extra.isVisible())await extra.click();}await nav.click();await shot(p,'26');assert.equal(await p.locator('.ff-record[data-claimed=true]').getByRole('button',{name:'撤回邀请'}).count(),0);assert.match(await p.locator('#sent-heading').innerText(),/2\s*份/);if(!small){
+  // In the frozen mixed-seat state both actual displayed Chinese names use
+  // the same real embedded face/weight, not merely the same CSS declaration.
+  const cdp=await p.context().newCDPSession(p);
+  await cdp.send('DOM.enable');await cdp.send('CSS.enable');
+  const {root}=await cdp.send('DOM.getDocument');
+  const picked=[];
+  for(const status of ['true','false']){
+    const selector='.ff-record[data-available="false"][data-claimed="'+status+'"] h4';
+    const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    const {fonts}=await cdp.send('CSS.getPlatformFontsForNode',{nodeId});
+    assert(fonts.length>0&&fonts.every(f=>f.isCustomFont&&f.familyName.startsWith('Hope Folio')&&f.glyphCount>0),JSON.stringify(fonts));
+    picked.push(fonts.map(f=>f.postScriptName).sort().join('/'));
+  }
+  assert.equal(picked[0],picked[1],JSON.stringify(picked));
+  if(process.env.HOPE_VISUAL_DIR)require('node:fs').writeFileSync(process.env.HOPE_VISUAL_DIR+'/26-actual-type.json',JSON.stringify(picked));
+  await cdp.detach();
+}assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1;});
