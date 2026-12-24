@@ -24,6 +24,8 @@ def _fixture(app, clock):
             "agreed_after_sales": True, "terms_version": AFTER_SALES_TERMS_VERSION,
         })
         assert sale.status_code == 200, sale.text
+        from tests.pg_test_helper import historical_order
+        historical_order(app.state.hope_pg, sale.json())
         trade = sale.json()["out_trade_no"]
         paid = client.post(f"/api/hope/mock/pay-success/{trade}", headers=headers, json={})
         assert paid.json()["pay_status"] == "PAID"

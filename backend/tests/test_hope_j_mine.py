@@ -8,7 +8,7 @@ from app.hope import codes_ops, experiences as ex
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
 from app.hope.sms import MockSmsProvider
-from tests.test_hope_m3_experiences import _buy_experience
+from tests.test_hope_m3_experiences import _buy_legacy_experience
 from tests.pg_test_helper import observed_draft_version
 from tests import test_hope_ops_acceptance as ops
 from contextlib import contextmanager
@@ -25,8 +25,8 @@ def test_j_archive_orders_activation_and_later(tmp_path):
         state=run.app.state; cfg=state.hope_cfg; pg=state.hope_pg; c=cfg.build_cipher()
         with pg.transaction("api") as con:
             buyer=resolve_or_create_user(con,cfg,openid="mine-j-buyer",now=clock.now_utc())
-        order=_buy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=4)
-        _buy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=2,intent="b_other")
+        order=_buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=4)
+        _buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=2,intent="b_other")
         own=ex.list_my_wishes(pg,clock,user_id=buyer["id"])["items"][-1]["my_seat_id"]
         ex.save_wish_draft(pg,c,clock,user_id=buyer["id"],seat_id=own,wish_text="这是只在开封后显示的本地合成愿望")
         ex.confirm_seal_wish(pg,c,clock,user_id=buyer["id"],seat_id=own,confirmed_explicitly=True,expected_draft_version=observed_draft_version(pg,own))
@@ -74,7 +74,7 @@ def test_j_archive_four_actual_states_keep_compact_actions():
                           for k in ("owner","friend")]
 
         def seal_for(next_year, intent):
-            exp=_buy_experience(pg,app.hope_pay_gw,cfg,clock,owner,unlock=f"{next_year}-12-31",intent=intent)["experience_id"]
+            exp=_buy_legacy_experience(pg,app.hope_pay_gw,cfg,clock,owner,unlock=f"{next_year}-12-31",intent=intent)["experience_id"]
             seat=next(row["my_seat_id"] for row in ex.list_my_wishes(pg,clock,user_id=owner["id"])["items"]
                       if row["experience_id"]==exp)
             ex.save_wish_draft(pg,c,clock,user_id=owner["id"],seat_id=seat,wish_text="仅用于验收的私密愿望")
@@ -86,7 +86,7 @@ def test_j_archive_four_actual_states_keep_compact_actions():
         ex.open_my_wish(pg,c,clock,user_id=owner["id"],sealed_wish_id=old,revisit_action="SKIP")
         seal_for(2026,"archive_due")
         clock.set(bj(2026,20))
-        group=_buy_experience(pg,app.hope_pay_gw,cfg,clock,friend,unlock="2027-12-31",intent="archive_invite")["experience_id"]
+        group=_buy_legacy_experience(pg,app.hope_pay_gw,cfg,clock,friend,unlock="2027-12-31",intent="archive_invite")["experience_id"]
         seat=ex.list_sent_seats(pg,clock,buyer_user_id=friend["id"],experience_id=group)["seats"][0]["seat_id"]
         inv=ex.create_self_write_invite(pg,c,clock,buyer_user_id=friend["id"],seat_id=seat,sender_display_name="合成同伴",recipient_label="合成收件人")
         ex.confirm_claim_invite(pg,c,clock,token=inv["token"],claimer_user_id=owner["id"],claimer_display_name="合成收件人")
@@ -98,3 +98,30 @@ def test_j_archive_four_actual_states_keep_compact_actions():
 
 def test_j_reminder_error_feedback_without_providers():
     subprocess.run(["node", str(Path(__file__).with_name("hope_sms_feedback.cjs"))], check=True, timeout=120)
+
+
+def test_mixed_archive_legacy_page_deletion_request():
+    from tests.test_hope_m4_ai_sms_ops import _buy_paid
+    from tests.pg_test_helper import seal_test_buyer
+
+    with local_browser_server() as (clock, run):
+        state = run.app.state
+        pg, gateway, cfg = state.hope_pg, state.hope_pay_gw, state.hope_cfg
+        clock.set(datetime(2026, 11, 14, 20, tzinfo=BJ_TZ))
+        with pg.transaction() as conn:
+            owner = resolve_or_create_user(conn, cfg, openid="mixed-browser", now=clock.now_utc())
+        # Forty legacy experiences plus one modern experience exercise the actual page boundary.
+        for i in range(40):
+            order = _buy_legacy_experience(pg, gateway, cfg, clock, owner, intent=f"old-browser-{i}")
+            if i == 0:
+                oldest = order["experience_id"]
+                seal_test_buyer(pg, cfg, clock, owner["id"], oldest)
+            clock.advance(days=1)
+        modern = _buy_paid(pg, gateway, cfg, clock, owner, intent="new-browser")["experience_id"]
+        run("hope_j_mine.cjs", PHASE="mixed-privacy", OLDEST=str(oldest))
+        with pg.transaction() as conn:
+            assert conn.execute("SELECT user_id,experience_id,status FROM deletion_requests").fetchall() == [
+                {"user_id": owner["id"], "experience_id": oldest, "status": "PENDING"}]
+            assert conn.execute("SELECT NOT deleted_by_owner AS intact FROM sealed_wishes WHERE experience_id=%s",
+                                (oldest,)).fetchone()["intact"]
+            assert conn.execute("SELECT count(*) AS n FROM seats WHERE experience_id=%s", (modern,)).fetchone()["n"] == 2

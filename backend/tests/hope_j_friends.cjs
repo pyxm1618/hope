@@ -337,7 +337,7 @@ try{
       assert.equal(new Set(ys).size,rendered.wrap?2:1);
     }
     const [frame,back,date]=await Promise.all([waitPage.boundingBox(),
-      waitPage.getByRole('button',{name:'回到我的愿望',exact:true}).boundingBox(),expiry.boundingBox()]);
+      waitPage.getByRole('button',{name:'回到我的存折',exact:true}).boundingBox(),expiry.boundingBox()]);
     assert.ok(Math.abs(back.x+back.width/2-frame.x-frame.width/2)<.1);
     assert.ok(date.x>=back.x+back.width&&date.height>=44&&back.height>=44);
     const deadline=gift.locator('.j-gift-tools time');
@@ -349,7 +349,7 @@ try{
     assert.equal(await deadline.getAttribute('datetime'),application.expires_at);
     assert.match(await deadline.innerText(),/北京时间/);
     const [dateOpen,backOpen,when]=await Promise.all([expiry.boundingBox(),
-      waitPage.getByRole('button',{name:'回到我的愿望',exact:true}).boundingBox(),deadline.boundingBox()]);
+      waitPage.getByRole('button',{name:'回到我的存折',exact:true}).boundingBox(),deadline.boundingBox()]);
     assert.ok(Math.abs(backOpen.x-back.x)<.1&&Math.abs(dateOpen.x-date.x)<.1);
     assert.ok(Math.abs(backOpen.y-dateOpen.y)<.1&&when.y>=dateOpen.y+dateOpen.height-.1);
     assert.ok(when.width>frame.width*.82&&when.x>=0&&when.x+when.width<=width);
@@ -358,12 +358,12 @@ try{
   }
   assert.equal(await gift.getByText('希望你去看海').count(),0);
   await shot(gift,'15');
-  await tap(buyer,'回到我的愿望');
+  await tap(buyer,'回到我的存折');
   await buyer.locator('[data-j-page="21"] details.j-more summary').first().click();
   await tap(buyer,'查看同伴分享');await tap(buyer,'回应 阿宁');await shot(buyer,'18');await sheet(buyer,['给你留第一排']);
   await tap(buyer,'我送出的愿望');
   await tap(buyer,'确认 阿川 的收礼申请');await sheet(buyer,[code]);
-  await tap(buyer,'回到我的愿望');await tap(buyer,'查看纪念票');
+  await tap(buyer,'回到我的存折');await tap(buyer,'查看纪念票');
   await buyer.locator('[data-j-page="06"]:visible button').filter({hasText:'祝福'}).first().click();
   await shot(buyer,'19');
   const shareLink=buyer.locator('[data-j-page="19"] .j-share-details > summary');
@@ -662,7 +662,7 @@ try{
      await letter.getByRole('button',{name:'返回',exact:true}).press('Enter');await read.waitFor();
      await read.press('Enter');await letter.waitFor();
    }
-   await letter.getByRole('button',{name:'回到我的愿望',exact:true}).press('Enter');
+   await letter.getByRole('button',{name:'回到我的存折',exact:true}).press('Enter');
    await p.locator('[data-j-page="21"]:visible').waitFor();
    assert.equal(await p.locator('#gift-letter-content').evaluate(el=>el.childElementCount),0);
  }

@@ -21,6 +21,7 @@ from .pg import PgDatabase
 from .profit_sharing import execute_profit_share_job, execute_refund_job, execute_residual_unfreeze_job
 from .sms import SmsReminderService
 from .worker_cleanup import cleanup_worker_cycle
+from .wechat_reminder import WechatReminders
 
 logger = logging.getLogger("hope.worker")
 
@@ -139,6 +140,22 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
                 stop.wait(2.0)
 
 
+def run_wechat_reminders(service, stop):
+    next_check = 0.0
+    while not stop.is_set():
+        try:
+            if time.monotonic() >= next_check:
+                service.heartbeat()
+                next_check = time.monotonic() + 60
+            if not service.dispatch_one():
+                stop.wait(5)
+        except Exception:
+            # Never include upstream URLs or SQL parameters in logs. A committed
+            # SENDING claim will be quarantined, never re-submitted.
+            logger.warning("WX_UNLOCK_WORKER_UNAVAILABLE")
+            stop.wait(30)
+
+
 def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(SafeHttpFormatter())
@@ -176,8 +193,15 @@ def main(*, cfg: HopeSettings | None = None, run_migrations: bool = True) -> Non
         if time.monotonic() >= next_cleanup:
             cleanup_worker_cycle(pg,clock)
             next_cleanup=time.monotonic()+60
+    reminders = WechatReminders(pg, cfg, clock)
     try:
-        run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,stop=stop,cleanup=cleanup)
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="hope-wechat-reminder") as lane:
+            if reminders.provider:
+                lane.submit(run_wechat_reminders, reminders, stop)
+            try:
+                run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,stop=stop,cleanup=cleanup)
+            finally:
+                stop.set()
     finally:
         pg.close()
         logger.info("HOPE background worker stopped")

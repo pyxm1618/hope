@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
-  <title>HOPE 跨年愿望</title>
+  <title>时光存折</title>
   <link rel="stylesheet" href="/h5/static/j/legacy.css">
   <link rel="stylesheet" href="/h5/static/j/velvet-j.css">
   <link rel="stylesheet" href="/h5/static/j/suite.css">
@@ -12,6 +12,10 @@
   <link rel="stylesheet" href="/h5/static/j/motion.css">
 </head>
 <body class="mobile-app hope-j">
+  <dialog id="daylight" aria-label="短片《天还亮着》">
+    <video playsinline muted preload="none" aria-label="天还亮着"></video>
+    <button type="button" id="daylight-skip">跳过</button>
+  </dialog>
   <div class="shell">
 
 
@@ -26,29 +30,29 @@
       <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
 <article class="j-screen front" data-j-page="01" id="j-front">
         <header class="bar">
-          <div class="brand"><i data-icon="brand"></i>HOPE</div>
-          <button data-nav="home"><i data-icon="mail"></i>我的愿望</button>
+          <div class="brand"><i data-icon="brand"></i>时光存折</div>
+          <button data-nav="home"><i data-icon="mail"></i>我的存折</button>
         </header>
         <div class="paper lid">
           <div class="ornament script">Dear <span data-year>…</span></div>
-          <h2 id="j-headline">这份礼物，明年再拆。</h2>
-          <p class="promise">今晚，AI 陪你写下最想实现的愿望。<br><span id="j-when">明年</span>，先答同一道题，再看今晚的答案。</p>
-          <button class="sash" id="j-date" aria-haspopup="dialog" aria-label="更改开封日期">
-            <span>开封日 <b data-date>待核对</b><i data-icon="pen"></i></span>
+          <h2 id="j-headline">明年的你，最想实现什么？</h2>
+          <p class="promise">今晚，AI 陪你写下最想实现的愿望。<br><span id="j-when">明年</span>，再读今天给自己的话。</p>
+          <button class="sash" id="j-date" disabled aria-label="预计免费开封日">
+            <span>预计开封 <b data-date>待核对</b></span>
           </button>
-          <h3>想和谁一起许愿？</h3>
-          <div class="choices" id="tier-list" role="group" aria-label="参加人数">
+          <h3>想请几位朋友？</h3>
+          <div class="choices" id="tier-list" role="group" aria-label="可请朋友人数">
             <button data-party="1" aria-pressed="false">
               <span class="art"><i data-icon="single"></i></span>
-              <span class="chosen"><i data-icon="check"></i>我自己</span>
+              <span class="chosen"><i data-icon="check"></i>请 1 位</span>
             </button>
             <button data-party="2" aria-pressed="false">
               <span class="art"><i data-icon="pair"></i></span>
-              <span class="chosen"><i data-icon="check"></i>两个人</span>
+              <span class="chosen"><i data-icon="check"></i>请 2 位</span>
             </button>
             <button data-party="group" aria-pressed="false" aria-haspopup="dialog">
               <span class="art"><i data-icon="group"></i></span>
-              <span class="chosen"><i data-icon="check"></i><span id="j-count">多人</span><i data-icon="down"></i></span>
+              <span class="chosen"><i data-icon="check"></i><span id="j-count">更多</span><i data-icon="down"></i></span>
             </button>
           </div>
           <div id="promo-banner" class="inline-status" hidden></div><div id="midnight-notice" class="inline-status" hidden></div><p class="quiet"><i data-icon="key"></i><span id="j-benefit">各自许愿，彼此保密，还能互留祝福。</span></p>
@@ -61,8 +65,8 @@
             </div>
             <button class="primary" type="button" id="j-confirm" disabled>开始许愿<i data-icon="arrow"></i></button>
           </div>
-          <p class="terms">付款后 24 小时内写完　·　到期免费开封　·　不含实物<br>
-            <small>也可以自己写。没答过题，开封时直接读原文。</small>
+          <p class="terms">实付后全员共用 72 小时　·　到期免费开封　·　不含实物<br>
+            <small>¥10 含自己和一位朋友。每多请一位加 ¥5，最多五位。也可以不送。</small>
           </p>
         </footer>
       </article>
@@ -81,7 +85,7 @@
             <div class="package" role="img" aria-label="象牙色礼盒"></div>
           </div>
           <div class="timeline">
-            <p><i data-icon="pen"></i><b>今晚写下</b><span>付款后 24 小时内写完</span></p>
+            <p><i data-icon="pen"></i><b>今晚写下</b><span>实付后全员共用 72 小时</span></p>
             <p><i data-icon="cali"></i><b>到期拆开</b><span><b data-date>待核对</b> 零点</span></p>
           </div>
           <div class="seam"><i data-icon="floret"></i></div>
@@ -105,9 +109,9 @@
           <small><span id="j-checkout-source"></span></small>
         </footer>
       </article>
-      <dialog id="j-calendar" class="j-modal" aria-labelledby="j-calendar-title"><h2 id="j-calendar-title">更改共同开封日</h2>
-        <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
-      <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择参加人数</h2>
+      <dialog id="j-calendar" class="j-modal" aria-labelledby="j-calendar-title"><h2 id="j-calendar-title">预计共同开封日</h2>
+        <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" readonly aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
+      <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择可请朋友人数</h2>
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
       <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">保存与售后说明</h2>
         <p id="after-sales-notice"></p><button type="button" class="j-close">我知道了</button></dialog>
@@ -115,10 +119,10 @@
       <section id="pay-result" role="status" hidden></section>
     </section>
 
-    <!-- 2. My Wishes ("我的愿望") -->
+    <!-- 2. My Wishes ("我的存折") -->
     <section id="view-home" class="view" hidden>
       <header class="velvet-intro velvet-intro--archive">
-        <div class="velvet-intro__copy"><p class="velvet-kicker">写下的，留下的</p><h2>我的愿望</h2></div>
+        <div class="velvet-intro__copy"><p class="velvet-kicker">写下的，留下的</p><h2>我的存折</h2></div>
         <span class="velvet-thread" aria-hidden="true"></span>
       </header>
       <div class="card velvet-paper velvet-archive">
@@ -135,7 +139,7 @@
         <div id="share-acquire-out" class="muted small"></div>
         <details class="velvet-terms">
           <summary>隐私与记录</summary>
-          <button id="btn-delete-mine" class="btn danger">删除我的私密愿望内容</button>
+          <button id="btn-delete-mine" class="btn danger" hidden>删除我的私密愿望内容</button>
         </details>
       </div>
     </section>
@@ -233,8 +237,8 @@
         <div id="sent-heading"></div>
         <div id="sent-seats-list"></div>
         <div class="hint"><i data-icon="clock2" aria-hidden="true"></i><span id="sent-meta"></span></div>
-        <p class="explain">到时未领取的邀请失效，已封好的礼物会保留。</p>
-        <footer class="actions"><button class="primary" data-nav="home">回到我的愿望<i data-icon="arrow"></i></button></footer>
+        <p class="explain">逾期未完成的部分失效，已生效的内容保留。</p>
+        <footer class="actions"><button class="primary" data-nav="home">回到我的存折<i data-icon="arrow"></i></button></footer>
       </article>
     </section>
 
@@ -321,11 +325,11 @@
     <details id="j-navigation" class="j-navigation" hidden>
           <summary>更多入口</summary>
     <header class="topbar">
-      <button id="mobile-back" class="back-btn" type="button" hidden aria-label="返回上一页">‹ 返回</button><span class="velvet-mark" aria-hidden="true">✿ <span>HOPE</span></span>
-      <strong id="screen-title" tabindex="-1">HOPE 跨年愿望</strong><span class="mock-mark" id="mock-mark" hidden>模拟体验</span>
+      <button id="mobile-back" class="back-btn" type="button" hidden aria-label="返回上一页">‹ 返回</button><span class="velvet-mark" aria-hidden="true">✿ <span>时光存折</span></span>
+      <strong id="screen-title" tabindex="-1">时光存折</strong><span class="mock-mark" id="mock-mark" hidden>模拟体验</span>
       <nav class="nav" aria-label="主要导航">
         <button data-nav="checkout" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-1.5 0-5.7-.4-5.7-3a2.2 2.2 0 0 1 2.2-2.1C11 2.9 12 7.8 12 8Zm0 0c1.5 0 5.7-.4 5.7-3a2.2 2.2 0 0 0-2.2-2.1C13 2.9 12 7.8 12 8Z"/></svg><span>许愿选购</span></button>
-        <button data-nav="home" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>我的愿望</span></button>
+        <button data-nav="home" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>我的存折</span></button>
         <button data-nav="orders" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6m-6 4h4"/></svg><span>订单售后</span></button>
         <button data-nav="vendor" id="nav-vendor" class="nav-btn" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h16l-1.5-5h-13L4 9Zm1 4v7h14v-7M10 20v-5h4v5M3 9v2c0 2 3 3 4.5 1 .9 1 3 1 4.5 0 1.4 1 3.6 1 4.5 0 1.4 2 4.5 1 4.5-1V9"/></svg><span>我的摊位</span></button>
       </nav>

@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 os.environ["HOPE_SKIP_DOTENV"] = "1"
 from rehearse_local import LocalPostgres, START, require
 
-from app.hope.config import AFTER_SALES_TERMS_VERSION
+from app.hope.config import AFTER_SALES_TERMS_VERSION, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS
 from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import Clock
 from app.hope.router import create_hope_app
@@ -130,32 +130,47 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         }
         def notify(payload):
             tick = monotonic()
-            call(buyer, "POST", "/api/pay/notify", json={"resource":payload})
+            result = buyer.post("/api/pay/notify", json={"event_type":"TRANSACTION.SUCCESS","resource":payload})
+            if payload["trade_state"] == "SUCCESS":
+                require(result.status_code == 200 and result.json()["code"] == "SUCCESS", "Valid notification rejected")
+            else:
+                require(result.status_code == 400 and result.json()["code"] == "FAIL", "Stale event was accepted")
             return monotonic() - tick
         primary = notify(fact)
         duplicate = notify(fact)
         wish = call(buyer,"GET","/api/hope/wishes/mine").json()["items"][0]
         sent = call(buyer, "GET", f"/api/hope/experiences/{wish['experience_id']}/sent").json()["seats"]
         invitation = call(buyer, "POST", f"/api/hope/seats/{sent[0]['seat_id']}/invite", headers=h,
-                          json={"sender_display_name":"合成买家","recipient_label":"合成同伴"}).json()
+                          json={"sender_display_name":"合成买家","recipient_label":"合成同伴",
+                                "attached_note_body":"愿你登台顺利","confirmed_explicitly":True,
+                                "expected_seat_version":sent[0]["seat_version"]}).json()
         between = monotonic()
         f = enter(friend, "/h5/c/" + invitation["token"], f"load-friend-{prefix}-{sample}")
         claim = call(friend, "POST", f"/api/hope/invites/{invitation['token']}/claim", headers=f,
                      json={"claimer_display_name":"合成同伴"}).json()
-        draft_url = f"/api/hope/seats/{claim['seat_id']}/draft"
-        draft = call(friend, "GET", draft_url).json()
-        draft = call(friend, "PUT", draft_url, headers=f, json={
-            "expected_draft_version":draft["draft_version"],"wish_text":"合成手写愿望",
+        seat_path = f"/api/hope/seats/{claim['seat_id']}"
+        draft = call(friend, "GET", seat_path + "/draft").json()
+        friend_turn = call(friend, "POST", seat_path + "/ai/turn", headers=f, json={
+            "request_id":f"friend-{prefix}-{sample}", "expected_draft_version":draft["draft_version"],
+            "user_input":"合成愿望：明年登台唱歌", "finish_now":True, "processing_consent":True,
         }).json()
-        call(friend, "POST", f"/api/hope/seats/{claim['seat_id']}/seal", headers=f,
-             json={"confirmed_explicitly":True,"expected_draft_version":draft["draft_version"]})
+        require(friend_turn["type"] == "draft", "Friend guidance did not complete")
+        version = friend_turn["draft_version"]
+        reply = call(friend, "PUT", seat_path + "/reply", headers=f, json={
+            "expected_draft_version":version,"invite_id":invitation["invite_id"],
+            "expected_reply_version":draft["reply_version"],"body":"祝你旅途愉快","signature":"合成同伴",
+        }).json()
+        call(friend, "POST", seat_path + "/seal", headers=f, json={
+            "confirmed_explicitly":True,"expected_draft_version":version,
+            "expected_reply_version":reply["reply_version"],"expected_invite_id":invitation["invite_id"],
+        })
         claim_seal = monotonic() - between
         buyer_seat = wish["my_seat_id"]
         b_draft = call(buyer, "GET", f"/api/hope/seats/{buyer_seat}/draft").json()
         tick = monotonic()
         turn = call(buyer, "POST", f"/api/hope/seats/{buyer_seat}/ai/turn", headers=h, json={
             "request_id":f"ai-{prefix}-{sample}", "expected_draft_version":b_draft["draft_version"],
-            "user_input":"合成测试文字，不发送给任何外部系统", "finish_now":True,
+            "user_input":"合成测试文字，不发送给任何外部系统", "finish_now":True, "processing_consent":True,
         }).json()
         ai = monotonic() - tick
         require(turn["type"] == "draft", "Mock AI failed to supply synthetic draft")
@@ -259,14 +274,21 @@ def stage(app, cfg, clock, gateway, promo, prefix, seconds, rate, clients):
     with pg.transaction() as conn:
         rows=conn.execute("""SELECT o.out_trade_no,o.pay_status,o.transaction_id,e.id AS experience_id,
             i.eligible_at,i.status, (SELECT count(*) FROM seats s WHERE s.experience_id=e.id) AS seats,
-            (SELECT count(*) FROM sealed_wishes w WHERE w.experience_id=e.id) AS sealed
+            (SELECT count(*) FROM sealed_wishes w WHERE w.experience_id=e.id AND w.ai_assisted_label) AS sealed,
+            (SELECT count(DISTINCT n.recipient_user_id) FROM sealed_notes n
+                JOIN seat_invites a ON a.id=n.attached_invite_id AND a.experience_id=e.id
+                WHERE n.experience_id=e.id AND n.status='BOUND' AND n.body_encrypted<>''
+                AND (n.sender_user_id,n.recipient_user_id) IN
+                   ((o.buyer_user_id,a.claimed_by_user_id),(a.claimed_by_user_id,o.buyer_user_id))) AS recipients,
+            (SELECT count(*) FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND') AS letters,
+            o.product_version
             FROM orders o LEFT JOIN experiences e ON e.order_id=o.id
             LEFT JOIN profit_sharing_intents i ON i.order_id=o.id
             WHERE o.checkout_intent LIKE %s""",(f"load-intent-{prefix}-%",)).fetchall()
     duplicate_dispatch=0
     for r in rows:
         recorded=gateway.calls.get(r["transaction_id"],[])
-        if not (r["pay_status"]=="PAID" and r["experience_id"] and r["status"]=="SUCCESS" and r["seats"]==r["sealed"]==2):
+        if not (r["pay_status"]=="PAID" and r["experience_id"] and r["status"]=="SUCCESS" and r["seats"]==r["sealed"]==r["letters"]==r["recipients"]==r["product_version"]==2):
             failures["incomplete_persisted_flow"]+=1
         if len(recorded)!=1:
             duplicate_dispatch+=max(0,len(recorded)-1)
@@ -297,10 +319,35 @@ def main():
     p.add_argument("--clients",type=int,default=16)
     p.add_argument("--slow-ai-seconds",type=float,default=.4)
     p.add_argument("--smoke",action="store_true",help="5 seconds per stage and 2-second split delay; not a capacity acceptance")
+    p.add_argument("--check-only",action="store_true",help="Validate workload and print its mock budget without starting PostgreSQL")
     p.add_argument("--temp-dir",help="Parent directory for owned temporary PostgreSQL files")
     a=p.parse_args()
     if not 0 < a.peak_orders_per_second <= 100 or not 1 <= a.clients <= 64 or not 0 <= a.slow_ai_seconds <= 10:
         p.error("rate 0<r<=100; clients 1..64; slow AI 0..10 seconds")
+    seconds = 5 if a.smoke else 900
+    split_delay = 2 if a.smoke else 65
+    rates = (("peak", a.peak_orders_per_second), ("double", 2 * a.peak_orders_per_second))
+    orders = {label: math.ceil(seconds * rate) for label, rate in rates}
+    # Friend and buyer each make one sequential call. Each client therefore
+    # occupies at most one model slot, even when both stages use the same day.
+    attempts = 2 * sum(orders.values())
+    # Queued scenarios have no order yet. Each running order needs both seats'
+    # full capacity until sealing, including the two calls already planned.
+    in_flight = min(a.clients, max(orders.values()))
+    reserve = in_flight * (2 * (MAX_GUIDE_ATTEMPTS + MAX_TONE_ATTEMPTS) - 2)
+    budget = attempts + reserve
+    if budget > 10000:
+        p.error(f"模拟调用 {attempts} 次加在途预留 {reserve} 次，共需 {budget} 次，超过单日上限 10000，未启动演练")
+    required_clients = max(1, math.ceil(2 * a.slow_ai_seconds * max(orders.values()) / seconds))
+    if required_clients > a.clients:
+        p.error(f"仅模拟 AI 延迟就至少需要 {required_clients} 个并发客户端，当前 {a.clients}，未启动演练")
+    plan = {"orders": orders, "seconds_per_stage": seconds, "split_delay_seconds": split_delay,
+            "mock_ai_attempts": attempts, "mock_ai_concurrency": a.clients,
+            "mock_ai_in_flight_reserve": reserve, "mock_ai_day_attempt_budget": budget,
+            "min_clients_for_ai_delay": required_clients}
+    if a.check_only:
+        print(json.dumps({"check_only": True, "plan": plan}))
+        return 0
     if any(not shutil.which(c) for c in ("initdb","postgres")):
         p.error("put PostgreSQL 18 binaries on PATH")
     for n in [n for n in os.environ if n.startswith("PG")]:
@@ -313,7 +360,8 @@ def main():
                 version=conn.info.server_version
                 require(version//10000==18,"PostgreSQL 18 required")
             cfg=make_test_hope_settings(dsn, api_pool_min=2,api_pool_max=min(a.clients+2,40),notify_pool_max=8,
-                worker_pool_max=4, split_delay_seconds=2 if a.smoke else 65,sms_provider="mock",
+                worker_pool_max=4, split_delay_seconds=split_delay,sms_provider="mock",
+                ai_day_attempt_budget=budget, ai_max_concurrency=a.clients,
                 encryption_keys_raw="load="+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("="))
             clock=SyntheticClock()
             gateway=RecordingGateway(cfg,clock)
@@ -321,14 +369,16 @@ def main():
             app=create_hope_app(cfg,clock=clock,pay_gateway=gateway,sms_provider=sms,ai_provider=SlowModel(a.slow_ai_seconds))
             try:
                 promo=synthetic_code(app.state.hope_pg,cfg,clock)
-                stages=[stage(app,cfg,clock,gateway,promo,label,5 if a.smoke else 900,rate,a.clients)
-                        for label,rate in (("peak",a.peak_orders_per_second),("double",2*a.peak_orders_per_second))]
+                stages=[stage(app,cfg,clock,gateway,promo,label,seconds,rate,a.clients)
+                        for label,rate in rates]
                 require(not sms.sent_reminders,"Unexpected SMS dispatch")
+                with app.state.hope_pg.transaction("api") as conn:
+                    used = conn.execute("SELECT COALESCE(sum(attempts),0) AS used FROM ai_daily_budgets").fetchone()["used"]
             finally:
                 app.state.hope_pg.close()
-    passed=all(not x["failures"] and not x["dropped"] and x["readiness_targets_met"] for x in stages)
+    passed=used == attempts and all(not x["failures"] and not x["dropped"] and x["readiness_targets_met"] for x in stages)
     print(json.dumps({"synthetic_only":True,"mode":"smoke" if a.smoke else "local-capacity",
-                      "postgres_version":version,"pass":passed,"stages":stages},ensure_ascii=False,indent=2))
+                      "postgres_version":version,"plan":plan,"observed_mock_ai_attempts":used,"pass":passed,"stages":stages},ensure_ascii=False,indent=2))
     return 0 if passed else 1
 
 

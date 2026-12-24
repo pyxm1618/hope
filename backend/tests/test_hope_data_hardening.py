@@ -12,7 +12,7 @@ from app.hope.clock import BJ_TZ
 from app.hope.pg import MIGRATIONS_DIR, PgDatabase
 from app.hope.reporting import ReportQuery, read_report
 from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings, observed_draft_version
-from tests.test_hope_m3_experiences import _buy_experience, _setup
+from tests.test_hope_m3_experiences import _buy_legacy_experience, _setup
 
 START = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
 UNLOCKED = datetime(2027, 12, 24, 12, tzinfo=BJ_TZ)
@@ -86,7 +86,7 @@ def test_private_content_withdrawal_preserves_recipient_copy_and_deduplicates_su
                 for tag in ("buyer", "companion", "guest")
             )
             owner = conn.execute("SELECT * FROM users WHERE id=%s", (buyer,)).fetchone()
-        exp_id = _buy_experience(pg, gateway, cfg, clock, owner, seat_count=4)["experience_id"]
+        exp_id = _buy_legacy_experience(pg, gateway, cfg, clock, owner, seat_count=4)["experience_id"]
         bound_seat, pending_seat, gift_seat = (
             s["seat_id"] for s in lifecycle.list_sent_seats(pg, clock, buyer_user_id=buyer, experience_id=exp_id)["seats"]
         )

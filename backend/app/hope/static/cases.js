@@ -234,7 +234,7 @@
     if (item.appeal_no) card.append(text('p','财务申诉：'+item.appeal_no+' · '+(item.appeal_status || '待核验')));
     if (staff) card.append(text('p','原单：'+item.order_no),text('p','经办人：'+(item.assigned_to || '未分派')));
     for (const x of item.entries) {
-      const who = x.actor_role === 'ADMIN' ? '项目方' : x.actor_role === 'VENDOR' ? '摊主' : '买家';
+      const who = x.actor_role === 'ADMIN' ? '项目方' : x.actor_role === 'VENDOR' ? '摊主' : x.actor_role === 'COMPANION' ? '受邀人' : '买家';
       card.append(text('p',who+(x.visibility==='INTERNAL'?'（内部）':'')+' · '+(statusText[x.body] || x.body)));
     }
     if (staff) {
@@ -262,6 +262,10 @@
       const data = await request(url + (staff ? '?' + filter.toString() : ''));
       if (id !== epoch) return;
       if(document.hidden)return;
+      if(!staff&&!vendor){
+        if(![1,2].includes(data.product_version))throw Error('无法核实原订单版本');
+        $('message').maxLength=data.product_version===2?300:1000;
+      }
       if(j){
         displayed=data.items;layout(displayed,true);
       }else{

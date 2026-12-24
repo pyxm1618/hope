@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 
 import pytest
+from tests.pg_test_helper import historical_order, seal_test_buyer
 from fastapi import HTTPException
 
 from app.hope.auth import resolve_or_create_user
@@ -195,7 +196,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
     if block == "duplicate":
         create("different")
     if block == "expired":
-        clock.advance(hours=24)
+        clock.advance(hours=72)
     if block == "refund":
         with pytest.raises(HTTPException, match="售后"):
             appeal("REFUND")
@@ -236,7 +237,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
         row = c.execute("SELECT * FROM orders WHERE id=%s", (o["order_id"],)).fetchone()
         assert row["pay_status"] == "PAID" and row["write_deadline_at"] - row[
             "paid_at"
-        ] == timedelta(hours=24)
+        ] == timedelta(hours=72)
         assert (
             c.execute(
                 "SELECT count(*) n FROM experiences WHERE order_id=%s", (row["id"],)
@@ -1022,7 +1023,7 @@ def test_gift_code_attempt_limit_is_committed_and_redisplay_stays_authorized(fix
     )
 
     pg, gw, cfg, clock, b, create = fixture
-    o = create()
+    o = historical_order(pg, create())
     result = confirm_payment_from_wx_payload(
         pg, cfg, clock, resource=_wx_paid(o, cfg, b["openid"], clock.now_bj())
     )
@@ -1360,6 +1361,7 @@ def test_refused_sms_resubscription_never_burns_new_code(fixture, state):
     paid = confirm_payment_from_wx_payload(
         pg, cfg, clock, resource=_wx_paid(order, cfg, b["openid"], clock.now_bj())
     )
+    seal_test_buyer(pg, cfg, clock, b["id"], paid["experience_id"])
     provider = MockSmsProvider()
     service = SmsReminderService(pg, cfg.build_cipher(), cfg, clock, provider=provider)
     phone = "13811112222"
@@ -1414,7 +1416,7 @@ def test_ai_after_privacy_delete_never_returns_or_rewrites_old_content(fixture, 
     )
 
     pg, gw, cfg, clock, b, create = fixture
-    order = create()
+    order = historical_order(pg, create())
     paid = confirm_payment_from_wx_payload(
         pg, cfg, clock, resource=_wx_paid(order, cfg, b["openid"], clock.now_bj())
     )
@@ -1503,7 +1505,8 @@ def test_ai_fallback_requires_the_current_claim_when_channel_result_is_late(fixt
         ]
     cipher = cfg.build_cipher()
     invite = create_self_write_invite(
-        pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=seat_id, sender_display_name="合成赠送者"
+        pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=seat_id, sender_display_name="合成赠送者",
+        recipient_label="朋友", attached_note_body="愿你平安", confirmed_explicitly=True, expected_seat_version=1
     )
     confirm_claim_invite(pg, cipher, clock, token=invite["token"], claimer_user_id=old)
     draft = get_or_init_draft(pg, cipher, clock, user_id=old, seat_id=seat_id)

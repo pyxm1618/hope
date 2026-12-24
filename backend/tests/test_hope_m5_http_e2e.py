@@ -15,7 +15,7 @@ from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from app.hope.sms import MockSmsProvider
 from app.hope.worker import run_worker_cycle
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import historical_order, isolated_test_schema, make_test_hope_settings
 
 
 def _enter(client: TestClient, path: str, openid: str) -> dict:
@@ -142,7 +142,7 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
 
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
-            assert "最长三年" in q["after_sales_notice"] and "提前通知" in q["after_sales_notice"]
+            assert "72 小时" in q["after_sales_notice"] and "提前通知" in q["after_sales_notice"]
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
                 "agreed_after_sales":True,"terms_version":"old"})
@@ -168,6 +168,7 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             assert resumed.json()["out_trade_no"] == ord_res["out_trade_no"]
 
 
+            historical_order(app.state.hope_pg, ord_res)
             pay_res = xiaolin_c.post(
                 f"/api/hope/mock/pay-success/{ord_res['out_trade_no']}",
                 headers=_csrf(lin_sess),
@@ -598,9 +599,10 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             o1 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_v1),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-06-24", "checkout_intent": "ci_v1_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v1_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
             ).json()
 
+            historical_order(app.state.hope_pg, o1, unlock="2027-06-24")
             b_v2 = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
             o2 = buyer_c.post(
                 "/api/hope/orders",

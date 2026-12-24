@@ -10,10 +10,12 @@ import psycopg
 from fastapi import HTTPException
 
 from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway
+from .auth import reserved_pilot_code
 from .clock import (
     BJ_TZ,
     Clock,
-    checkout_unlock_date_window,
+    anniversary,
+    order_deadline,
     end_of_bj_day_utc,
     is_unlock_date_valid_for_paid_at,
 )
@@ -21,6 +23,8 @@ from .config import (
     AFTER_SALES_TERMS_VERSION,
     COMMISSION_RULE_VERSION,
     FIXED_COMMISSION_FEN,
+    MAX_GUIDE_ATTEMPTS,
+    MAX_TONE_ATTEMPTS,
     PRICING_VERSION,
     HopeSettings,
     price_fen_for_seats,
@@ -177,9 +181,8 @@ def get_checkout_quote(
     promo_entitlement_token: str = "",
 ) -> dict[str, Any]:
     now = clock.now_utc()
-    min_d, max_d, default_d, spans_midnight = checkout_unlock_date_window(
-        now, pay_window_minutes=cfg.order_expire_minutes
-    )
+    min_d = max_d = default_d = anniversary(now)
+    spans_midnight = now + timedelta(minutes=cfg.order_expire_minutes) >= end_of_bj_day_utc(now.astimezone(BJ_TZ).date())
     quote_valid_until = end_of_bj_day_utc(now.astimezone(BJ_TZ).date())
 
     promo_status = "NONE"
@@ -208,6 +211,9 @@ def get_checkout_quote(
                 if ent is None:
                     promo_status = "INVALID"
                     promo_message = "推广资格不存在，请重新扫描摊位码"
+                elif reserved_pilot_code(conn, ent["inventory_batch_id"], ent["label"]):
+                    promo_status = "INVALID"
+                    promo_message = "该码不用于购买，请重新扫描有效摊位码"
                 elif ent["promo_status"] != "BOUND" or ent["paused_at"] or (ent["inventory_batch_id"] and not ent["delivered_at"]) or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
                     promo_status = "INVALID"
                     promo_message = "该摊位码已停用或过期，请重新扫码（本次不会扣款）"
@@ -263,13 +269,14 @@ def get_checkout_quote(
         "unlock_date_default": default_d.isoformat(),
         "spans_midnight": spans_midnight,
         "midnight_notice": (
-            f"当前接近零点，为确保跨日支付后开封日仍有效，可选开封日区间已调整为 {min_d.isoformat()} 至 {max_d.isoformat()}"
+            "跨日付款时，按微信实际付款日重新计算开封日。"
             if spans_midnight
             else ""
         ),
         "quote_day": now.astimezone(BJ_TZ).date().isoformat(),
         "quote_valid_until": quote_valid_until.isoformat(),
-        "write_window_hours": 24,
+        "product_version": 2,
+        "write_window_hours": 72,
         "order_expire_minutes": cfg.order_expire_minutes,
         "entry_source": entry_source,
         "promo_status": promo_status,
@@ -277,11 +284,11 @@ def get_checkout_quote(
         "vendor_label": vendor_label,
         "duplicate_purchase_warning": duplicate_warning,
         "after_sales_notice": (
-            "本服务为定制化数字封存体验，付款成功后即开通 24 小时填写与封存权益，不支持自助无理由退款；"
+            "本服务为定制化数字封存体验，实际付款后全员共用 72 小时，每人须与 AI 梳理自己的愿望，邀请双方须互写祝愿，封存后不可更改，不支持自助无理由退款；"
             "逾期未填写或未送出名额不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
             "可随时在订单页发起申诉，我们将逐单核实处理。"
-            "保存、退出与停止服务：等待开封最长三年，开封后不会在当天清空；服务存续期间可保留历史记录，"
-            "也可从「我的愿望」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
+            "保存、退出与停止服务：实际付款日次年同月同日北京时间零点免费开封（闰日对应 2 月 28 日），开封后不会在当天清空；服务存续期间可保留历史记录，"
+            "也可从「我的存折」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
             "如需要停止服务，将提前通知取回方式，并为未到期订单安排履约或售后。"
         ),
     }
@@ -326,6 +333,49 @@ def _require_same_checkout_qualification(
         if qualification and original_id is not None and qualification["id"] == original_id:
             return
     raise HTTPException(409, "扫码资格已变化；请在原订单中查看或使用新的结账请求")
+
+
+def _quoted_unlock_date(order):
+    # The signed-in buyer may replay the original quote after paying across midnight.
+    return anniversary(order["created_at"]) if order["product_version"] == 2 else order["unlock_date"]
+
+
+def _has_wish_capacity(conn, cfg: HopeSettings, now: datetime, new_seats: int = 0) -> bool:
+    """One snapshot sees either an unpaid order or its fulfilled seats, and both
+    sides of each AI reservation. Never debit attempts just to open a cashier.
+    """
+    per_seat = MAX_GUIDE_ATTEMPTS + MAX_TONE_ATTEMPTS
+    required = conn.execute(
+        """
+        SELECT COALESCE((SELECT attempts FROM ai_daily_budgets WHERE budget_date=%(day)s), 0)
+             + (%(new)s + COALESCE((SELECT SUM(seat_count) FROM orders
+                  WHERE pay_status='UNPAID'
+                    -- Cashier parameters are persisted before delivery. A payment
+                    -- may have succeeded before expiry with notification still pending.
+                    AND (order_expires_at>%(now)s OR pay_params_json IS NOT NULL)), 0)) * %(per_seat)s
+             + COALESCE((SELECT SUM(
+                    GREATEST(0, %(guide)s - COALESCE(b.guide_attempts, 0))
+                  + GREATEST(0, %(tone)s - COALESCE(b.tone_attempts, 0)))
+                FROM experiences e JOIN seats s ON s.experience_id=e.id
+                LEFT JOIN ai_seat_budgets b ON b.seat_id=s.id
+                WHERE e.write_deadline_at>%(now)s AND s.status IN ('AVAILABLE','INVITED','CLAIMED')
+                  AND NOT EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.seat_id=s.id)), 0)
+             AS required
+        """,
+        {"day": now.astimezone(BJ_TZ).date(), "now": now, "new": new_seats,
+         "per_seat": per_seat, "guide": MAX_GUIDE_ATTEMPTS, "tone": MAX_TONE_ATTEMPTS},
+    ).fetchone()["required"]
+    return required <= cfg.ai_day_attempt_budget
+
+
+def _checkout_with_capacity(conn, row, cfg, clock):
+    if row["pay_status"] == "UNPAID":
+        now = clock.now_utc()
+        if row["order_expires_at"] <= now:
+            return _serialize_order_checkout(row, cfg, blocked_stage="EXPIRED")
+        if not _has_wish_capacity(conn, cfg, now):
+            return _serialize_order_checkout(row, cfg, blocked_stage="AI_CAPACITY")
+    return _serialize_order_checkout(row, cfg)
 
 
 def create_order(
@@ -384,16 +434,16 @@ def create_order(
                                                  entry_source=entry_source, token=promo_entitlement_token)
             same_params = (
                 int(existing["seat_count"]) == int(seat_count)
-                and existing["unlock_date"] == unlock_date
+                and _quoted_unlock_date(existing) == unlock_date
                 and existing["entry_source"] == entry_source
             )
             if same_params:
                 if existing["pay_status"] == "UNPAID" and existing["order_expires_at"] > now and existing["pay_params_json"]:
-                    return _serialize_order_checkout(existing, cfg)
+                    return _checkout_with_capacity(conn, existing, cfg, clock)
                 if existing["pay_status"] == "UNPAID" and existing["order_expires_at"] > now:
                     resume = dict(existing)
                 if existing["pay_status"] != "UNPAID":
-                    return _serialize_order_checkout(existing, cfg)
+                    return _checkout_with_capacity(conn, existing, cfg, clock)
             if existing["pay_status"] == "UNPAID":
                 need_close_prior = dict(existing)
             else:
@@ -409,17 +459,9 @@ def create_order(
             raise HTTPException(409, "保存及退出说明已更新，请重新确认",headers={"X-Hope-Error":"CHECKOUT_TERMS_CHANGED"})
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
             raise HTTPException(409, "报价日期已变更，请重新确认日期及售价",headers={"X-Hope-Error":"CHECKOUT_QUOTE_CHANGED"})
-        min_d, max_d, _, spans_midnight = checkout_unlock_date_window(at, pay_window_minutes=cfg.order_expire_minutes)
-        if unlock_date < min_d or unlock_date > max_d:
-            if spans_midnight:
-                raise HTTPException(
-                    409,
-                    f"当前处于跨午夜支付窗口，为避免跨日后日期失效，最早可选开封日为 {min_d.isoformat()}，最晚为 {max_d.isoformat()}，请重新确认日期",
-                )
-            raise HTTPException(
-                400,
-                f"开封日期必须在 {min_d.isoformat()} 至 {max_d.isoformat()} 之间（满六个自然月至满三个自然年）",
-            )
+        if unlock_date != anniversary(at):
+            raise HTTPException(409, "开封日按实际付款日的次年周年确定，请重新核对报价",
+                                headers={"X-Hope-Error": "CHECKOUT_QUOTE_CHANGED"})
 
     if resume is not None:
         return _resume_missing_prepay(pg, pay_gw, cfg, clock, resume)
@@ -490,11 +532,11 @@ def create_order(
                                                      entry_source=entry_source, token=promo_entitlement_token)
                 same_params = (
                     int(race_existing["seat_count"]) == int(seat_count)
-                    and race_existing["unlock_date"] == unlock_date
+                    and _quoted_unlock_date(race_existing) == unlock_date
                     and race_existing["entry_source"] == entry_source
                 )
                 if same_params:
-                    return _serialize_order_checkout(race_existing, cfg)
+                    return _checkout_with_capacity(conn, race_existing, cfg, clock)
                 raise HTTPException(409, f"该结账请求已关联订单 {race_existing['out_trade_no']}")
 
             if entry_source == "DIRECT_SCAN":
@@ -506,7 +548,7 @@ def create_order(
                     (promo_entitlement_token,buyer_user_id)).fetchone()
                 ent = conn.execute(
                     """
-                    SELECT e.*, p.status AS promo_status, p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at AS promo_expires_at,
+                    SELECT e.*, p.label, p.status AS promo_status, p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at AS promo_expires_at,
                            d.status AS dist_status, d.receiver_added, d.identity_verified, d.display_name
                     FROM promo_entitlements e
                     JOIN promo_codes p ON p.id = e.promo_code_id
@@ -519,6 +561,8 @@ def create_order(
                 now = clock.now_utc()
                 if ent is None:
                     raise HTTPException(400, "推广资格不存在，请重新扫码（不可静默转为自然单）")
+                if reserved_pilot_code(conn, ent["inventory_batch_id"], ent["label"]):
+                    raise HTTPException(400, "该码不用于购买，请重新扫描有效摊位码")
                 if ent["promo_status"] != "BOUND" or ent["paused_at"] or (ent["inventory_batch_id"] and not ent["delivered_at"]) or (ent["promo_expires_at"] and ent["promo_expires_at"] <= now):
                     raise HTTPException(400, "该推广码已失效或停用，请重新扫描有效摊位码")
                 if ent["dist_status"] != "ACTIVE" or not ent["receiver_added"] or not ent["identity_verified"]:
@@ -532,11 +576,11 @@ def create_order(
                         if locked_ord and locked_ord["checkout_intent"] == checkout_intent:
                             same_params = (
                                 int(locked_ord["seat_count"]) == int(seat_count)
-                                and locked_ord["unlock_date"] == unlock_date
+                                and _quoted_unlock_date(locked_ord) == unlock_date
                                 and locked_ord["entry_source"] == entry_source
                             )
                             if same_params:
-                                return _serialize_order_checkout(locked_ord, cfg)
+                                return _checkout_with_capacity(conn, locked_ord, cfg, clock)
                             raise HTTPException(
                                 409,
                                 f"原订单 {locked_ord['out_trade_no']} 参数与当前选择不同，请先确认或关闭原订单",
@@ -603,10 +647,15 @@ def create_order(
                         "rule_version": COMMISSION_RULE_VERSION,
                     }
 
+            # Serialize admissions across API replicas and midnight. At READ COMMITTED
+            # the next statement includes every prior admission after its commit.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('hope:checkout:ai', 0))")
             # All relevant row locks have been obtained. Validate the same instant
             # used in the newly persisted quote, independent of an earlier lock wait.
             now = clock.now_utc()
             check_quote(now)
+            if not _has_wish_capacity(conn, cfg, now, int(seat_count)):
+                raise HTTPException(503, "许愿服务暂时满额，已暂停新订单，请稍后再试")
             quote_valid_until = end_of_bj_day_utc(now.astimezone(BJ_TZ).date())
             order_expires_at = now + timedelta(minutes=cfg.order_expire_minutes)
             out_trade_no = _gen_out_trade_no(now)
@@ -616,7 +665,7 @@ def create_order(
                     out_trade_no, buyer_user_id, buyer_openid, checkout_intent,
                     entry_source, promo_entitlement_id, checkout_promo_entitlement_id, promo_code, distributor_id, distributor_openid,
                     receiver_snapshot_json, pricing_version, commission_rule_version,
-                    after_sales_terms_version, after_sales_agreed_at,
+                    after_sales_terms_version, after_sales_agreed_at, product_version,
                     seat_count, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
                     payment_channel, payment_appid, payment_mchid,
                     unlock_date, quote_valid_until, order_expires_at, pay_status,
@@ -626,7 +675,7 @@ def create_order(
                     %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s,
-                    %s, %s,
+                    %s, %s, 2,
                     %s, 1, %s, 'CNY', %s, %s,
                     'h5', %s, %s,
                     %s, %s, %s, 'UNPAID',
@@ -702,18 +751,18 @@ def create_order(
                                                      entry_source=entry_source, token=promo_entitlement_token)
                 same_params = (
                     int(winner["seat_count"]) == int(seat_count)
-                    and winner["unlock_date"] == unlock_date
+                    and _quoted_unlock_date(winner) == unlock_date
                     and winner["entry_source"] == entry_source
                 )
                 if same_params:
-                    return _serialize_order_checkout(winner, cfg)
+                    return _checkout_with_capacity(conn, winner, cfg, clock)
                 raise HTTPException(409, f"该结账请求已关联订单 {winner['out_trade_no']}")
         raise HTTPException(409, "结账请求并发冲突，请查看我的订单后重试")
 
     return _send_frozen_prepay(pg, pay_gw, cfg, clock, order_row)
 
 
-def _original_prepay_gate(conn, row, clock: Clock) -> tuple[datetime, str | None]:
+def _original_prepay_gate(conn, row, clock: Clock, cfg: HopeSettings) -> tuple[datetime, str | None]:
     """Caller locks the order; obtain code -> qualification -> receiver before reading time."""
     qualification_id = row["promo_entitlement_id"]
     if qualification_id is not None:
@@ -752,6 +801,8 @@ def _original_prepay_gate(conn, row, clock: Clock) -> tuple[datetime, str | None
              "seller_id":row["distributor_id"],"seller":row["distributor_openid"]},
         ).fetchone():
             return now, "REVIEW_ONLY"
+    if not _has_wish_capacity(conn, cfg, now):
+        return now, "AI_CAPACITY"
     return now, None
 
 
@@ -768,7 +819,7 @@ def buyer_checkout_view(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, 
             _require_frozen_channel(cfg,row,pay_gw)
         except OrderChannelScopeError:
             return _serialize_order_checkout(row,cfg,blocked_stage="REVIEW_ONLY")
-        _, blocked = _original_prepay_gate(conn,row,clock)
+        _, blocked = _original_prepay_gate(conn,row,clock,cfg)
         return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
 
 
@@ -803,7 +854,7 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
         ).fetchone()
         if row["pay_status"] != "UNPAID":
             return _serialize_order_checkout(row, cfg)
-        now, blocked = _original_prepay_gate(conn,row,clock)
+        now, blocked = _original_prepay_gate(conn,row,clock,cfg)
         if blocked == "REVIEW_ONLY":
             raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
         if blocked or row["pay_params_json"]:
@@ -830,7 +881,7 @@ def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_i
         _require_frozen_channel(cfg,row,pay_gw)
         if row["pay_status"]!="UNPAID":
             return _serialize_order_checkout(row,cfg)
-        now, blocked = _original_prepay_gate(conn,row,clock)
+        now, blocked = _original_prepay_gate(conn,row,clock,cfg)
         if blocked == "REVIEW_ONLY":
             raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
         if blocked or row["pay_params_json"]:
@@ -849,7 +900,7 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
         _require_frozen_channel(cfg,order,pay_gw)
         if order["pay_status"] != "UNPAID":
             return _serialize_order_checkout(order,cfg)
-        _, blocked = _original_prepay_gate(conn,order,clock)
+        _, blocked = _original_prepay_gate(conn,order,clock,cfg)
         if blocked == "REVIEW_ONLY":
             raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
         if blocked or order["pay_params_json"]:
@@ -892,7 +943,7 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
                 "SELECT * FROM orders WHERE out_trade_no=%s", (out_trade_no,)
             ).fetchone()
 
-    return _serialize_order_checkout(updated, cfg)
+        return _checkout_with_capacity(conn, updated, cfg, clock)
 
 
 def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked_stage: str | None = None) -> dict[str, Any]:
@@ -901,6 +952,8 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked
         pay_params = json.loads(pay_params)
     return {
         "order_id": int(row["id"]),
+        "product_version": row["product_version"],
+        "quote_valid_until": row["quote_valid_until"].isoformat(),
         "out_trade_no": row["out_trade_no"],
         "pay_status": row["pay_status"],
         "seat_count": int(row["seat_count"]),
@@ -932,7 +985,7 @@ def recover_checkout_intent(
             "SELECT * FROM orders WHERE buyer_user_id = %s AND checkout_intent = %s",
             (buyer_user_id, checkout_intent),
         ).fetchone()
-        return {"order": _serialize_order_checkout(row, cfg) if row else None}
+        return {"order": _checkout_with_capacity(conn, row, cfg, pg.clock) if row else None}
 
 
 def _gen_experience_no(now: datetime) -> str:
@@ -952,7 +1005,7 @@ def confirm_payment_from_wx_payload(
     Shared payment confirmation logic for both WeChat async notify and active order query.
     Fixes B04 & B05:
     - Strictly requires non-empty appid, mchid, currency='CNY', transaction_id, payer.openid, amount.total, success_time!
-    - Checks whether first-time confirmation arrives AFTER write window (paid_at + 24h):
+    - Checks whether first-time confirmation arrives AFTER write window (original product contract):
       quarantines as ANOMALY_REVIEW (preserves payment evidence, blocks auto-split, no silent extension)!
     """
     trade_state = str(resource.get("trade_state", "")).upper()
@@ -1024,11 +1077,11 @@ def confirm_payment_from_wx_payload(
             anomalies.append("INVALID_SUCCESS_TIME")
         channel_payment_verified = not anomalies
         if paid_at is not None:
-            if not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
+            if order["product_version"] == 1 and not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
                 anomalies.append(
                     f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
                 )
-            if now >= paid_at + timedelta(hours=24):
+            if now >= order_deadline(order, paid_at):
                 anomalies.append("FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM")
             elif paid_at > now + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
                 anomalies.append("PAYMENT_CLOCK_AHEAD_OF_CONFIRMATION")
@@ -1143,7 +1196,8 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
     """Caller holds order lock and has checked the channel fact and fulfillment gates."""
     out_trade_no = order["out_trade_no"]
     assert paid_at is not None
-    write_deadline_at = paid_at + timedelta(hours=24)
+    write_deadline_at = order_deadline(order, paid_at)
+    unlock_date = anniversary(paid_at) if order["product_version"] == 2 else order["unlock_date"]
     conn.execute(
         """
         UPDATE orders
@@ -1153,11 +1207,11 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
             payer_total_fen = %s,
             paid_at = %s,
             first_confirmed_at = COALESCE(first_confirmed_at, %s),
-            write_deadline_at = %s,
+            write_deadline_at = %s, unlock_date = %s,
             updated_at = %s
         WHERE id = %s
         """,
-        (transaction_id, payer_total_int, paid_at, now, write_deadline_at, now, order["id"]),
+        (transaction_id, payer_total_int, paid_at, now, write_deadline_at, unlock_date, now, order["id"]),
     )
 
     if order["promo_entitlement_id"] is not None:
@@ -1190,7 +1244,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
             order["id"],
             order["buyer_user_id"],
             order["seat_count"],
-            order["unlock_date"],
+            unlock_date,
             paid_at,
             write_deadline_at,
             now,
@@ -1276,7 +1330,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
         "experience_no": exp["experience_no"],
         "paid_at": paid_at.isoformat(),
         "write_deadline_at": write_deadline_at.isoformat(),
-        "unlock_date": order["unlock_date"].isoformat(),
+        "unlock_date": unlock_date.isoformat(),
         "idempotent": False,
     }
 
@@ -1321,7 +1375,10 @@ def sync_order_with_wechat(
     with pg.transaction(pool_name) as conn:
         refreshed = conn.execute("SELECT * FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
         assert refreshed is not None
-        return _serialize_order_checkout(refreshed, cfg)
+        if pool_name != "api":
+            # Background reconciliation never launches a cashier or reads AI budgets.
+            return _serialize_order_checkout(refreshed, cfg, blocked_stage="REVIEW_ONLY")
+        return _checkout_with_capacity(conn, refreshed, cfg, clock)
 
 
 def expire_and_close_order_job(

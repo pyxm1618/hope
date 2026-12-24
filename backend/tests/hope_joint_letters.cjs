@@ -1,0 +1,123 @@
+const {chromium}=require("playwright"),assert=require("node:assert/strict");
+(async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE});
+ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+ try{
+ const c=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce",deviceScaleFactor:1});
+ await c.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ const p=await c.newPage();p.setDefaultTimeout(4000);
+ const orders=[],errs=[];
+ p.on('pageerror',e=>errs.push(e.message.slice(0,100)));
+ p.on('response',r=>{if(r.status()>=400)errs.push([r.status(),r.request().method(),new URL(r.url()).pathname.split('/').slice(0,4).join('/')])});
+ p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders'){let x=r.postDataJSON();orders.push([x.seat_count,x.unlock_date]);}});
+ await p.goto(origin+'/h5?mock_openid=review-visitor');await p.locator('#view-home').waitFor();
+ if(process.env.HOPE_PHASE==='read'){
+   await p.goto(origin+'/q/RENEW_ABCDEFGHJK?mock_openid=review-visitor');
+   await p.locator('#daylight-skip').click();
+   const before=await (await p.request.get(origin+'/api/hope/session')).json();
+   assert.equal(before.entry,'DIRECT_SCAN');assert.equal(before.has_promo_entitlement,true);
+   await p.goto(origin+'/h5/app?view=home');
+   await p.getByRole('button',{name:'打开',exact:true}).click();
+   await p.getByRole('button',{name:'打开这份礼物'}).click();
+   const letter=p.getByRole('button',{name:/拆信.*阿宁/});
+   await letter.waitFor();
+   assert(!(await p.locator('body').innerText()).includes('不用工作的周末'));
+   await letter.click();
+   await p.getByText('愿你有一整个不用工作的周末',{exact:true}).waitFor();
+   await p.getByRole('button',{name:'再许一个愿'}).click();
+   await p.locator('#j-confirm:enabled').waitFor();
+   const after=await (await p.request.get(origin+'/api/hope/session')).json();
+   assert.equal(after.user_id,before.user_id);assert.equal(after.entry,'RENEWAL');
+   await p.locator('#j-confirm').click();await p.locator('#agree-terms').check();
+   const ordered=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/hope/orders'));
+   await p.locator('#btn-pay').click();
+   const renewal=await (await ordered).json();
+   assert.equal(renewal.entry_source,'RENEWAL');assert.equal(renewal.commission_fen,0);
+   assert.deepEqual(errs,[]);return;
+ }
+ await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
+ for(const n of [1,2,3,4,5,2,1]){
+ if(n>2){await p.locator('[data-party=group]').click();await p.locator('#j-group-choices button').nth(n-3).click()}else await p.locator('[data-party="'+n+'"]').click();
+ const summary=await p.locator('#j-front [data-allocation]').innerText();const price=await p.locator('#j-front [data-price]').innerText();assert.equal(Number(price),5+5*n);assert(summary.includes(String(n)));}
+ await p.locator('#j-confirm').tap();await p.locator('#j-order').waitFor();
+ if(await p.locator('#agree-terms').isVisible())await p.locator('#agree-terms').check();
+ await p.locator('#btn-pay').tap();await p.locator('#j-idea').waitFor();
+ assert.equal(orders.length,1);assert.deepEqual(orders[0],[2,"2027-12-24"]);assert.deepEqual(errs,[]);
+ const sheet=async (q,values=[],ok=true)=>{
+   await q.locator('#input-sheet').waitFor();
+   for(const [i,s] of values.entries())await q.locator('#sheet-fields input,#sheet-fields textarea').nth(i).fill(s);
+   await q.locator(ok?'#sheet-submit':'#sheet-cancel').click();
+ };
+ const act=async (q,what)=>q.locator('[data-j-act="'+what+'"]:visible').first().click();
+ await p.getByRole('button',{name:/先邀请朋友/}).click();
+
+ await p.getByRole('button',{name:/写祝愿，邀请朋友|写给朋友|给朋友写一句/}).first().click();
+ await sheet(p,['愿你唱出自己的歌']);await sheet(p,['阿宁','小林']);
+ const cardPromise=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/invite'));
+ await sheet(p);
+ const card=await (await cardPromise).json();assert.ok(card.share_url);
+ const friend=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+ await friend.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ const f=await friend.newPage();f.setDefaultTimeout(3500);
+ f.on('pageerror',e=>errs.push(e.message.slice(0,80)));
+ f.on('response',r=>{if(r.status()>=400)errs.push([r.status(),r.request().method(),new URL(r.url()).pathname.split('/').slice(0,4).join('/')])});
+ const visit=new URL(card.share_url);visit.searchParams.set('mock_openid','review-guest');await f.goto(visit.href);
+ assert(!((await f.locator('body').innerText()).includes('愿你唱出自己的歌')));
+ await f.getByRole('button',{name:/拆开礼物/}).first().click();await f.getByRole('button',{name:/确认领取|收下邀请/}).first().click();await sheet(f,['阿宁']);
+ await f.locator('#j-idea').waitFor();
+ let turns=0;f.on('request',r=>{if(r.url().includes('/ai/turn'))turns++});
+ await f.locator('#j-idea').fill('我想在舞台上唱一首自己的歌');await act(f,'finish');await sheet(f,[],false);assert.equal(turns,0);
+ await act(f,'finish');await sheet(f);
+ await act(f,'seal');await sheet(f,['愿你有一整个不用工作的周末','阿宁']);
+ await f.locator('#input-sheet').waitFor();
+ const confirm=await f.locator('#input-sheet').innerText();assert(confirm.includes('阿宁')&&confirm.includes('小林')&&confirm.includes('周末'));
+ await sheet(f);
+ assert.equal(turns,1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
+ await f.locator("#input-sheet").waitFor();
+ const guidance=await f.locator("#input-sheet").innerText();
+ for(const text of ['保存回访凭证','原微信','长按保存二维码','保存凭证'])assert(guidance.includes(text));
+ await sheet(f);
+ const checkTicket=async q=>{
+   const image=q.locator('#share-card-qr');await image.waitFor();
+   await image.evaluate(img=>img.decode());
+   assert.match(await image.getAttribute('src'),/\/tickets\/\d+\/png$/);
+   assert.equal(await image.evaluate(img=>img.naturalWidth),640);
+   assert.equal(await q.locator('#share-card-url').textContent(),origin+'/h5');
+   assert.match(await q.locator('#share-card-meta').innerText(),/换机后登录原微信.*相册/);
+   assert.equal(await q.locator('#input-sheet').isVisible(),false);
+   await q.locator('#btn-close-card').click();
+   await q.locator('#share-card-modal').waitFor({state:'hidden'});
+ };
+ await checkTicket(f);
+ const sealed=await f.locator('[data-j-page="06"]').innerText();
+ for(const text of ['元漫科技','微信提醒暂未开放','不关注也能免费开封'])assert(sealed.includes(text));
+ assert.equal(await f.locator('[data-j-act="wechat"]:visible').count(),0);
+ await f.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
+ await f.waitForTimeout(280);assert.equal(await f.locator("#input-sheet").isVisible(),false);
+ const second=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+ await second.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ const w=await second.newPage();w.setDefaultTimeout(3400);
+ await w.goto(origin+'/h5?mock_openid=review-solo'); await w.locator('#view-home').waitFor();await w.goto(origin+'/h5/app?view=checkout');await w.locator('#j-confirm:enabled').click();
+ await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭');await act(w,'finish');await sheet(w);
+ await act(w,'seal');await sheet(w);await w.locator('#input-sheet').waitFor();
+ assert.match(await w.locator('#input-sheet').innerText(),/保存回访凭证/);
+ await sheet(w,[],false);
+ const invite=w.getByRole('button',{name:'还可以请 1 位朋友',exact:true});
+ await invite.waitFor();
+ assert.equal(await w.locator('#input-sheet').isVisible(),false);
+ assert.equal(await w.locator('#share-card-modal').isVisible(),false);
+ await act(w,'save');await checkTicket(w);await invite.waitFor();
+ await invite.click();await w.getByRole('button',{name:/写祝愿，邀请朋友|写给朋友|给朋友写一句/}).first().waitFor();
+ assert.equal(await f.locator('[data-j-act="invite"]:visible').count(),0);
+ const receipts=await w.request.get(origin+'/api/hope/orders/mine');
+ assert(receipts.ok());
+ const [owned]=(await receipts.json()).items;
+ assert.equal(owned.product_version,2);
+ const support=new URL('/h5/cases',origin);
+ support.search=new URLSearchParams({role:'buyer',mode:'submit',ref:owned.out_trade_no});
+ await w.goto(support.href);
+ await w.locator('#message').waitFor();
+ assert.equal(await w.locator('#message').evaluate(field=>field.maxLength),300);
+ assert.deepEqual(errs,[]);
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

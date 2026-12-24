@@ -2,18 +2,25 @@
 
 首版面向微信内移动 H5，不是原生 App，也不以桌面后台为设计基准。保留现有运营后台及 legacy 入口。仅在回环地址和隔离测试库运行；微信身份、支付、模型和短信采用模拟配置，禁止使用生产配置或真实渠道凭据。
 
-## 需求 → 页面 → 接口 → 边界
+## 新版订单验收目标
 
-| 手机操作 | 使用的既有服务端契约 | 本地可核对的边界 |
+按[产品需求](product-requirements.md)逐项验收。表中使用已有接口名定位责任范围，新增字段和联动是待核对的目标，不代表下方脚本已经覆盖。
+
+| 手机操作 | 服务端职责或已有入口 | 本地可核对的边界 |
 | --- | --- | --- |
-| 从摊位扫码或固定首页选择人数、开封日与告知 | `checkout/quote`、`checkout/intents/{key}`、`orders`、`orders/{no}`、`orders/mine` | 报价来自服务端；失效摊位不降级。按钮双击、丢失建单响应先恢复同一意图。已有待付记录可单独查询，查单不发起支付。确认成功后「开始写」「送给朋友」定位原单。 |
-| 我的愿望 → 自填/手写 → 封存 | `wishes/mine`、`seats/{id}/draft`、`ai/turn`、`ai/restart`、`ai/tone`、`share`、`seal` | 检查本人确认、话题切换和试写后重答，身份、版本、费用预算和时限由服务端裁决。给谁看哪一句、改稿影响、封存日与不可逆操作均需核对；关闭输入框不提交。离开清除私密显示，旧请求晚到不能覆盖新席。 |
-| 我送出的愿望 → 自填邀请、便笺、代写礼物 | `experiences/{id}/sent`、`seats/{id}/invite`、`gifts/card/{token}`、`gifts/claims/{id}/confirm`、`experiences/{id}/notes` | 首位合资格者确认才领席，次日可独立领取留言；旧邀请可撤回，礼物须申请及双方核短码。公开卡不含正文。 |
-| 独立找回 → 短信提醒/取消 → 到期读回 | `return-card.png`、`sms/verify-code`、`sms-reminder`、`wishes/{id}/open`、`open-items`、`outcome` | 原微信从首页找回；本人主动订阅，不影响免费开封。本人有原题时先答或明确跳过才回显；只收件可直接打开，原稿超时不影响独立收件。免费祝福到期停止收集。 |
+| 摊位码、介绍页、已购邀请、回访 | 按入口类型识别身份与订单 | 首次有效摊位购买可跳过短片。普通介绍可自购，已付私邀直接领取，回访进「我的存折」。失效摊位提示重扫 |
+| 调整可请人数，确认支付 | `checkout/quote`、`checkout/intents/{key}`、`orders`、`orders/{no}`、`orders/mine` | 只改朋友人数。默认 ¥10 可请一位，最多 ¥30 请五位。关单、取消、丢响应和双击均先核原单。选购跨日重核，收银台跨日按实际支付。付款成功直接起笔，也可先邀请 |
+| 本人表达、梳理、修改、封存 | `wishes/mine`、`seats/{id}/draft`、`ai/turn`、`ai/restart`、`ai/tone`、`seal` | 首发拒绝不外发。首次失败保留输入，获有效帮助后可改完。换题不重用旧答案、不影响回赠。确认前可改，确认后清空此前预览。不能跳过梳理直接封愿望 |
+| 买家写祝愿并制卡 | `experiences/{id}/sent`、`seats/{id}/invite` 与邀请版本 | 先写祝愿，预览时补称呼、署名。制卡占用一个名额，不代表领取。预览不绑定。撤回后旧卡失效，改送须重写。普通分享不占位 |
+| 朋友领取并写回赠 | 核对微信、原邀请及两个正文版本，联合封存 | 同单每人一份。重名、抢领和撤回冲突只能有一个有效结果。无回赠不得单独封愿望。失败保留两段可改稿，重试成功双方各增加一封来信 |
+| 回访、订退、首次读和回看 | `return-card.png`、`sms/verify-code`、`sms-reminder`、`wishes/{id}/open`、`open-items`、`outcome` | 拒绝短信不影响开封。仅有回赠仍可订阅并直接拆信。有效旧题先答或跳过，没题直接读。多封信中途离开仍有未读入口。只有本人已开愿望能写后来 |
+| 边界与隔离 | 服务端时钟、原单规则版本、读者 | 71 小时后领取只剩 1 小时。72 小时整不能再写。周年零点前后分别检查。跨年、闰日、旧端重入、换微信和他人凭证均按[必测场景](technical-design.md#必测场景)核对 |
 | 私密激活 → 我的摊位 → 查账和工单 | `vendor/activation/{preview,apply,status}`、`vendor/dashboard`、`vendor/reports/*`、`vendor/orders/{ref}/case` | 项目方核验后才可推广。本人稳定摊主编号与运营相同；停码不显示公开码，不抹掉历史；按原支付期间和实际到账分开。查询失败标记旧数据。 |
 | 微信内导航、弱网和换身份 | 本页路由及 `session` | 屏幕内返回、底部页签、触控目标、安全区；返回页面重新取数据而非缓存私密文稿；会话变更清除旧视图。网络错误允许手动重查，不静默重放写请求。 |
 
 ## 复现
+
+以下保留旧版脚本的复现方法和基线范围。旧单专用的 `share`、`gifts/card/{token}`、`gifts/claims/{id}/confirm`、`experiences/{id}/notes` 等入口不能用于新版订单写入。新单回归需另按上表检查。
 
 需要 PostgreSQL 18 本地测试库（库名须以 `_test` 结尾）、Node、Playwright 和 Chromium。Playwright 须可从 Node 的模块路径解析；已有浏览器可设置 `HOPE_CHROMIUM_EXECUTABLE`。在仓库根目录执行：
 
@@ -22,6 +29,8 @@ HOPE_SKIP_DOTENV=1 HOPE_BROWSER_SMOKE=1 TEST_DATABASE_URL=postgresql://localhost
   python -m pytest -q backend/tests/test_hope_h5_browser_smoke.py
 node --test backend/tests/test_hope_studio_ui.cjs backend/tests/test_hope_vendor_live.mjs
 ```
+
+### 旧版脚本覆盖范围
 
 - **320 px / 慢网收银**：冻结用户确认的人数、金额、日期、来源和条款；在慢查单期间改动状态不建单。付款确认响应遗失且无本机标记时，重进先回原单；另购需单独确认。覆盖返回终态仍带旧参数、过期/不完整参数、离页后才就绪的模拟 Bridge，均不可唤起收银台。手机时间单独快/慢一年；近期订单由服务端判定，收银可用期限取服务端剩余时间并用单调时钟扣除往返。独立推进服务端超过 15 分钟后，慢表仍不能恢复旧收银台。没有真实微信支付。
 - **320 px / 六人行程**：真实 Chromium 触屏仿真、无 sessionStorage、丢失真实本地 POST 响应后恢复同一单、五位受邀人、第六席便笺、卡片、晚到 AI、封存、返回、断网重试、换身份清屏；覆盖不支持原生对话框的降级。

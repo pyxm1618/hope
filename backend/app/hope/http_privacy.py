@@ -15,7 +15,7 @@ EVENTS = {
 def browser_policy(*, sdk: bool) -> str:
     scripts = "'self' " + WECHAT_SDK if sdk else "'self'"
     return (f"default-src 'none'; script-src {scripts}; script-src-attr 'none'; "
-            "connect-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; "
+            "connect-src 'self'; img-src 'self'; media-src 'self'; style-src 'self'; font-src 'self'; "
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
             "object-src 'none'; frame-src 'none'; worker-src 'none'")
 

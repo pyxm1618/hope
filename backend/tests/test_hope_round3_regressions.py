@@ -6,6 +6,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from tests.pg_test_helper import guide_test_wish
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -405,6 +406,7 @@ def test_c08_sms_crash_recovery_no_resend_and_pre_send_cancel_abort():
             paid = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o, cfg, u["openid"], start))
             exp_id = paid["experience_id"]
             seat_id = list_my_wishes(pg, clock, user_id=u["id"])["items"][0]["my_seat_id"]
+            guide_test_wish(pg, cfg, clock, u["id"], seat_id)
             save_wish_draft(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, wish_text="愿望C08")
             confirm_seal_wish(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_id))
 

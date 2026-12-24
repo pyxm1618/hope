@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.hope.auth import resolve_or_create_user
-from app.hope.clock import BJ_TZ, Clock
+from app.hope.clock import BJ_TZ, Clock, anniversary
 from app.hope.experiences import (
     apply_for_gift_claim,
     cleanup_expired_experience,
@@ -59,13 +59,16 @@ def _setup(start_bj: datetime):
             pg.close()
 
 
-def _buy_experience(pg, pay_gw, cfg, clock, buyer: dict[str, Any], seat_count: int = 2, unlock: str = "2027-12-24", intent: str = "ci_1") -> dict[str, Any]:
+def _buy_legacy_experience(pg, pay_gw, cfg, clock, buyer: dict[str, Any], seat_count: int = 2, unlock: str = "2027-12-24", intent: str = "ci_1") -> dict[str, Any]:
     o = create_order(
         pg, pay_gw, cfg, clock,
         buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
-        seat_count=seat_count, unlock_date_str=unlock, checkout_intent=intent,
+        seat_count=seat_count, unlock_date_str=anniversary(clock.now_utc()).isoformat(), checkout_intent=intent,
         agreed_after_sales=True, entry_source="ORGANIC",
     )
+    # These historical journeys exercise promises removed from new checkout.
+    with pg.transaction("api") as conn:
+        conn.execute("UPDATE orders SET product_version=1,unlock_date=%s WHERE id=%s", (unlock,o["order_id"]))
     paid = confirm_payment_from_wx_payload(
         pg, cfg, clock,
         resource={
@@ -93,7 +96,7 @@ def test_async_two_person_journey_and_isolation():
             friend = resolve_or_create_user(conn, cfg, openid="wx_friend", now=clock.now_utc())
             stranger = resolve_or_create_user(conn, cfg, openid="wx_stranger", now=clock.now_utc())
 
-        paid = _buy_experience(pg, pay_gw, cfg, clock, xiaolin, seat_count=2, unlock="2027-12-24")
+        paid = _buy_legacy_experience(pg, pay_gw, cfg, clock, xiaolin, seat_count=2, unlock="2027-12-24")
         exp_id = paid["experience_id"]
 
         # Xiaolin checks sent seats -> 1 companion seat, unused
@@ -245,7 +248,7 @@ def test_concurrent_claim_race_and_revoke_voids_note():
             u1 = resolve_or_create_user(conn, cfg, openid="wx_u1", now=clock.now_utc())
             u2 = resolve_or_create_user(conn, cfg, openid="wx_u2", now=clock.now_utc())
 
-        paid = _buy_experience(pg, pay_gw, cfg, clock, buyer, seat_count=2)
+        paid = _buy_legacy_experience(pg, pay_gw, cfg, clock, buyer, seat_count=2)
         seat_id = list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=paid["experience_id"])["seats"][0]["seat_id"]
 
         inv1 = create_self_write_invite(
@@ -296,7 +299,7 @@ def test_gifted_wish_delayed_delivery_and_short_code_binding():
             recipient = resolve_or_create_user(conn, cfg, openid="wx_gr", now=clock.now_utc())
             eavesdropper = resolve_or_create_user(conn, cfg, openid="wx_ge", now=clock.now_utc())
 
-        paid = _buy_experience(pg, pay_gw, cfg, clock, buyer, seat_count=2, unlock="2027-12-24")
+        paid = _buy_legacy_experience(pg, pay_gw, cfg, clock, buyer, seat_count=2, unlock="2027-12-24")
         exp_id = paid["experience_id"]
         seat_id = list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp_id)["seats"][0]["seat_id"]
 
@@ -348,7 +351,7 @@ def test_voluntary_share_invalidation_and_expiry_matrix():
             u_b = resolve_or_create_user(conn, cfg, openid="wx_sb", now=clock.now_utc())
             u_c = resolve_or_create_user(conn, cfg, openid="wx_sc", now=clock.now_utc())
 
-        paid = _buy_experience(pg, pay_gw, cfg, clock, u_a, seat_count=3, unlock="2027-12-24")
+        paid = _buy_legacy_experience(pg, pay_gw, cfg, clock, u_a, seat_count=3, unlock="2027-12-24")
         exp_id = paid["experience_id"]
         sent = list_sent_seats(pg, clock, buyer_user_id=u_a["id"], experience_id=exp_id)["seats"]
 
@@ -418,7 +421,7 @@ def test_locked_share_author_keeps_return_right_after_soft_deleting_own_wish():
         with pg.transaction("api") as conn:
             a,b,c=[resolve_or_create_user(conn,cfg,openid=key,now=clock.now_utc())
                    for key in ("share_return_a","share_return_b","share_return_outside")]
-        exp_id=_buy_experience(pg,pay_gw,cfg,clock,a,seat_count=2,unlock="2027-12-24")["experience_id"]
+        exp_id=_buy_legacy_experience(pg,pay_gw,cfg,clock,a,seat_count=2,unlock="2027-12-24")["experience_id"]
         second=list_sent_seats(pg,clock,buyer_user_id=a["id"],experience_id=exp_id)["seats"][0]["seat_id"]
         inv=create_self_write_invite(pg,cipher,clock,buyer_user_id=a["id"],seat_id=second,sender_display_name="A")
         confirm_claim_invite(pg,cipher,clock,token=inv["token"],claimer_user_id=b["id"],claimer_display_name="B")

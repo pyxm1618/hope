@@ -289,31 +289,63 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
     """Use one disclosure policy for all views of cumulative project usage."""
     row = c.execute(f"""
       WITH cohort AS (
-        SELECT x.id, x.buyer_user_id, x.write_deadline_at
+        SELECT x.id, x.buyer_user_id, x.write_deadline_at, x.unlock_date, o.product_version
         FROM experiences x JOIN orders o ON o.id=x.order_id
         WHERE o.created_at<=%(asof)s AND o.paid_at<=%(asof)s
           AND o.first_confirmed_at<=%(asof)s AND {ORDER_FULFILLMENT_VERIFIED}
       ), eligible AS (
         SELECT count(DISTINCT buyer_user_id)>=10 AS release FROM cohort
+      ), letters AS (
+        SELECT n.experience_id,n.recipient_user_id,bool_or(n.first_read_at<=%(asof)s) AS opened
+        FROM sealed_notes n JOIN cohort e ON e.id=n.experience_id
+        WHERE e.product_version=2 AND n.status='BOUND' AND n.updated_at<=%(asof)s
+        GROUP BY n.experience_id,n.recipient_user_id
+      ), facts AS (
+        SELECT s.role,s.mode,s.status,e.product_version,w.id IS NOT NULL AS sealed,
+            e.write_deadline_at<=%(asof)s AS expired,
+            i.id IS NOT NULL AS invited,i.claimed_at<=%(asof)s AS claimed,
+            e.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
+              AND (w.id IS NOT NULL OR l.recipient_user_id IS NOT NULL) AS due,
+            wo.opened_at<=%(asof)s OR l.opened AS opened
+        FROM cohort e JOIN seats s ON s.experience_id=e.id
+        LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
+        LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
+        LEFT JOIN letters l ON l.experience_id=e.id AND l.recipient_user_id=s.holder_user_id
+        LEFT JOIN LATERAL (
+          SELECT id,claimed_at FROM seat_invites WHERE seat_id=s.id AND created_at<=%(asof)s
+            AND (revoked_at IS NULL OR revoked_at>%(asof)s) ORDER BY seat_version DESC LIMIT 1
+        ) i ON e.product_version=2
       )
-      SELECT count(*) FILTER(WHERE s.role='BUYER' AND w.id IS NOT NULL) AS buyer_sealed,
-         count(*) FILTER(WHERE s.role='COMPANION' AND w.id IS NOT NULL) AS invited_sealed,
-         count(*) FILTER(WHERE s.mode='GIFT_BY_BUYER' AND s.status='GIFT_SEALED') AS gifted_sealed,
-         count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date) AS due,
-         count(*) FILTER(WHERE w.id IS NOT NULL AND w.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
-            AND wo.opened_at<=%(asof)s) AS opened,
-         count(*) FILTER(WHERE s.role='COMPANION' AND s.mode='UNASSIGNED' AND s.status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
-         count(*) FILTER(WHERE e.write_deadline_at<=%(asof)s AND w.id IS NULL
-            AND (s.mode='SELF_WRITE' OR s.status='INVITED')) AS expired_incomplete
-      FROM cohort e JOIN seats s ON s.experience_id=e.id
-      LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
-      LEFT JOIN wish_openings wo ON wo.sealed_wish_id=w.id
+      SELECT count(*) FILTER(WHERE role='BUYER' AND sealed) AS buyer_sealed,
+         count(*) FILTER(WHERE role='COMPANION' AND sealed) AS invited_sealed,
+         count(*) FILTER(WHERE mode='GIFT_BY_BUYER' AND status='GIFT_SEALED') AS gifted_sealed,
+         count(*) FILTER(WHERE due) AS due,
+         count(*) FILTER(WHERE due AND opened) AS opened,
+         count(*) FILTER(WHERE role='COMPANION' AND mode='UNASSIGNED' AND status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
+         count(*) FILTER(WHERE expired AND NOT sealed AND (mode='SELF_WRITE' OR status='INVITED')) AS expired_incomplete,
+         count(*) FILTER(WHERE product_version=2 AND role='BUYER' AND expired AND NOT sealed) AS buyer_expired,
+         count(*) FILTER(WHERE product_version=2 AND role='COMPANION' AND NOT invited AND NOT expired) AS available,
+         count(*) FILTER(WHERE invited AND claimed IS NOT TRUE AND NOT expired) AS pending_claim,
+         count(*) FILTER(WHERE claimed) AS claimed,
+         count(*) FILTER(WHERE product_version=2 AND role='COMPANION' AND NOT invited AND expired) AS expired_unused,
+         count(*) FILTER(WHERE invited AND claimed IS NOT TRUE AND expired) AS expired_unclaimed,
+         count(*) FILTER(WHERE claimed AND NOT sealed AND NOT expired) AS claimed_editing,
+         count(*) FILTER(WHERE claimed AND NOT sealed AND expired) AS claimed_expired,
+         count(*) FILTER(WHERE claimed AND sealed) AS active_pairs
+      FROM facts
       WHERE (SELECT release FROM eligible)
       HAVING (SELECT release FROM eligible)
     """, {"asof": asof}).fetchone()
     usage = None
     if row is not None:
         usage = {key: (value if value >= 10 else None) for key, value in row.items()}
+        # Suppress totals that would expose a small component by subtraction.
+        if any(row[k] < 10 for k in ("claimed_editing", "claimed_expired", "active_pairs")):
+            usage["claimed"] = None
+        if min(row["available"], row["expired_unused"]) < 10:
+            usage["empty_companion"] = None
+        if min(row["buyer_expired"], row["expired_unclaimed"], row["claimed_expired"]) < 10:
+            usage["expired_incomplete"] = None
         unopened = row["due"] - row["opened"]
         if usage["due"] is not None and usage["opened"] is not None and unopened < 10:
             # Releasing both counts would reveal the suppressed complement

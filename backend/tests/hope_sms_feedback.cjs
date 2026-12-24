@@ -10,6 +10,7 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     const p=await ctx.newPage();p.setDefaultTimeout(20000);
     const errors=[],requests=[];p.on('pageerror',e=>errors.push(e.message));
+    let wechatState={status:"OFF",following:false,available:true},wechatActions=[];
     let subscribed=false,fetchError=429,saveError=400,commitBeforeError=false;
     let gate,notify;
     await ctx.route('**/*',async r=>{
@@ -25,6 +26,14 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
       if(u.pathname==='/api/hope/session')return json({mock:true,entry:'ORGANIC',csrf:'fixture',appid:'fixture',user_id:1});
       if(u.pathname==='/api/hope/wishes/mine')return json({items:[{experience_id:1,unlock_date:'2027-12-31',my_wish_status:'NONE',
         received_notes_count:1,remaining_days:360,has_unlockable_content:true,sms_reminder_status:subscribed?'ACTIVE':'NOT_SUBSCRIBED'}]});
+      if(u.pathname==='/api/hope/experiences/1/wechat-reminder'){
+        if(req.method()==='POST'){
+          assert.deepEqual(req.postDataJSON(),{once_on_unlock_day:true});
+          wechatActions.push('enable');wechatState.status='ACTIVE';
+        }
+        if(req.method()==='DELETE'){wechatActions.push('cancel');wechatState.status='CANCELLED';}
+        return json(wechatState);
+      }
       if(req.method()==='POST'&&u.pathname==='/api/hope/sms/verify-code'){
         requests.push('send');
         if(gate){notify();await gate;}
@@ -43,9 +52,23 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     await p.goto(origin+'/h5/app?view=home',{waitUntil:'domcontentloaded'});
     const archive=p.locator('[data-j-page="21"]'),panel=p.locator('[data-j-page="22"]');
     await archive.getByLabel('更多操作').click();
-    await archive.getByRole('button',{name:'订阅开封短信'}).click();
+    const wx=archive.getByRole('button',{name:'查看微信提醒状态',exact:true});
+    await wx.first().waitFor();assert.equal(await wx.count(),1);
+    const sheet=p.locator('#input-sheet');
+    await wx.click();await sheet.getByText(/还未关注/).waitFor();
+    await sheet.getByRole('button',{name:'知道了'}).click();
+    wechatState.following=true;
+    await wx.click();await sheet.getByText(/已关注/).waitFor();
+    assert.deepEqual(wechatActions,[]);
+    await sheet.getByRole('button',{name:'开封时用微信提醒我'}).click();
+    await sheet.getByText('已开启微信提醒').waitFor();await sheet.getByRole('button',{name:'知道了'}).click();
+    wechatState.available=false;wechatState.following=null;
+    await wx.click();await sheet.getByRole('button',{name:'取消微信提醒'}).click();
+    await sheet.getByText('已取消微信提醒').waitFor();await sheet.getByRole('button',{name:'知道了'}).click();
+    assert.deepEqual(wechatActions,['enable','cancel']);assert.deepEqual(requests,[]);
+    await archive.getByRole('button',{name:'开封时发短信提醒我'}).click();
     const phone=panel.getByLabel('本人手机号'),code=panel.getByLabel('验证码',{exact:true}),status=panel.getByRole('status');
-    const get=panel.getByRole('button',{name:'获取验证码'}),save=panel.getByRole('button',{name:'确认订阅'});
+    const get=panel.getByRole('button',{name:'获取验证码'}),save=panel.getByRole('button',{name:'开启短信提醒'});
     await phone.fill('12000000000');
     // Native reportValidity may show Chromium's platform bubble. Dispatch the
     // button's native click without waiting for the automation mouse protocol.
@@ -59,20 +82,20 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     await status.filter({hasText:'验证码未通过'}).waitFor();
     assert.deepEqual(requests,['send','send','save']);assert.equal(await phone.inputValue(),'13800000000');
     assert.doesNotMatch(await status.textContent(), /000001|13800000000|fixture-provider-diagnostic/);
-    assert.equal(await p.getByText('已订阅开封短信',{exact:true}).count(),0);
+    assert.equal(await p.getByText('已开启短信提醒',{exact:true}).count(),0);
     saveError=503;await code.fill('000002');await save.click();
-    await status.filter({hasText:'订阅结果未确认'}).waitFor();
+    await status.filter({hasText:'短信提醒设置结果未确认'}).waitFor();
     assert.ok(await save.isDisabled());assert.ok(await get.isDisabled());
     await panel.getByRole('button',{name:'返回'}).click();await archive.waitFor();
-    await archive.getByLabel('更多操作').click();await archive.getByRole('button',{name:'订阅开封短信'}).click();
+    await archive.getByLabel('更多操作').click();await archive.getByRole('button',{name:'开封时发短信提醒我'}).click();
     saveError=0;await phone.fill('13800000000');await get.click();await code.waitFor();
     await code.fill('000003');await save.click();
-    await archive.getByText('已订阅开封短信',{exact:true}).waitFor();
+    await archive.getByText('已开启短信提醒',{exact:true}).waitFor();
     assert.deepEqual(requests,['send','send','save','save','send','save']);
     // A separate future archive entry: request a replacement, then recover an
     // already-committed subscription by simply reopening the authenticated archive.
     subscribed=false;await p.reload({waitUntil:'domcontentloaded'});await archive.getByLabel('更多操作').click();
-    await archive.getByRole('button',{name:'订阅开封短信'}).click();
+    await archive.getByRole('button',{name:'开封时发短信提醒我'}).click();
     await phone.fill('13800000000');await get.click();await code.waitFor();await code.fill('000004');
     fetchError=502;let resume;
     gate=new Promise(r=>{resume=r;});const inFlight=new Promise(r=>{notify=r;});
@@ -85,10 +108,10 @@ const root=path.resolve(__dirname,'../app/hope/static'), origin='https://hope-sm
     assert.equal(await code.inputValue(),'');assert.ok(await save.isDisabled());
     assert.deepEqual(requests.slice(6),['send','send']);
     await code.fill('000005');commitBeforeError=true;saveError=503;await save.click();
-    await status.filter({hasText:'订阅结果未确认'}).waitFor();assert.ok(await save.isDisabled());assert.ok(await get.isDisabled());
+    await status.filter({hasText:'短信提醒设置结果未确认'}).waitFor();assert.ok(await save.isDisabled());assert.ok(await get.isDisabled());
     await panel.getByRole('button',{name:'返回'}).click();
-    await archive.getByText('已订阅开封短信',{exact:true}).waitFor();
-    await archive.getByLabel('更多操作').click();assert.equal(await archive.getByRole('button',{name:'订阅开封短信',exact:true}).count(),0);
+    await archive.getByText('已开启短信提醒',{exact:true}).waitFor();
+    await archive.getByLabel('更多操作').click();assert.equal(await archive.getByRole('button',{name:'开封时发短信提醒我',exact:true}).count(),0);
     assert.deepEqual(requests.slice(6),['send','send','save']);assert.deepEqual(errors,[]);
     console.log('H5 reminder: rate-limit -> manual retry, invalid code -> correct code -> subscribed; no external calls.');
   }finally{await browser.close();}

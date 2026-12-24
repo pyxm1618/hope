@@ -36,7 +36,7 @@ from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from app.hope.sms import MockSmsProvider
-from tests.pg_test_helper import make_test_hope_settings
+from tests.pg_test_helper import historical_order, make_test_hope_settings
 
 START = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
 OPEN = datetime(2027, 12, 24, 0, 5, tzinfo=BJ_TZ)
@@ -249,6 +249,7 @@ def build_seed(app, cfg, sms):
         friend = None
         try:
             direct = order(buyer, bh, "ci_synthetic_main", seats=3)
+            historical_order(app.state.hope_pg, direct)
             exp, _ = mock_confirmation(buyer, bh, direct["out_trade_no"])
             mine = body(buyer.get("/api/hope/wishes/mine"))["items"][0]["my_seat_id"]
             sent = body(buyer.get(f"/api/hope/experiences/{exp}/sent"))["seats"]
@@ -260,7 +261,7 @@ def build_seed(app, cfg, sms):
             companion = body(friend.post(f"/api/hope/invites/{invitations[0]}/claim", headers=fh,
                                          json={"claimer_display_name": "合成同伴"}))
             friend_wish = seal(friend, fh, companion["seat_id"], FRIEND_TEXT)
-            body(buyer.post("/api/hope/sms/verify-code", headers=bh, json={"phone": PHONE}))
+            body(buyer.post("/api/hope/sms/verify-code", headers=bh, json={"phone": PHONE, "experience_id": exp}))
             sub = body(buyer.post(f"/api/hope/experiences/{exp}/sms-reminder", headers=bh,
                                   json={"phone": PHONE, "code": sms.sent_codes[PHONE]}))
             # Financial evidence separate from providers: one in-process split and its original
@@ -286,6 +287,35 @@ def build_seed(app, cfg, sms):
             buyer.close()
             if friend is not None:
                 friend.close()
+
+
+def build_current_seed(app, cfg):
+    # Same buyer as the legacy order, a different contract and a pending request.
+    buyer, headers = context(app, cfg, OWNER)
+    try:
+        new_order = order(buyer, headers, "ci_synthetic_current")
+        require(new_order["product_version"] == 2, "New checkout did not freeze the current contract")
+        exp, _ = mock_confirmation(buyer, headers, new_order["out_trade_no"])
+        item = body(buyer.get(f"/api/hope/wishes/mine?experience_id={exp}"))["items"][0]
+        seat = item["my_seat_id"]
+        path = f"/api/hope/seats/{seat}"
+        draft = body(buyer.get(path + "/draft"))
+        guided = body(buyer.post(path + "/ai/turn", headers=headers, json={
+            "expected_draft_version":draft["draft_version"], "request_id":"current-guidance",
+            "processing_consent":True, "user_input":"合成愿望：每周骑一次车", "finish_now":True,
+        }))
+        require(guided["type"] == "draft", "Missing current guidance")
+        sealed = body(buyer.post(path + "/seal", headers=headers, json={
+            "confirmed_explicitly":True, "expected_draft_version":guided["draft_version"],
+        }))
+        request = body(buyer.post("/api/hope/privacy/delete-mine", headers=headers, json={
+            "experience_id":exp, "impact_acknowledged":True,
+        }))
+        require(request["status"] == "PENDING", "A request alone must not delete current content")
+        return {"exp":exp, "wish":sealed["sealed_wish_id"], "text":guided["candidate_wish"],
+                "request":request["request_no"], "deadline":item["write_deadline_at"], "unlock":item["unlock_date"]}
+    finally:
+        buyer.close()
 
 
 def financial_state(pg):
@@ -366,6 +396,24 @@ def replay_signed_manifest(local, folder, doc):
     with psycopg.connect(local.dsn(local.restore)) as c:
         require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0]==0,
                 "Rejected replay leaked partial mutations or audit rows")
+    # The restored buyer has both products. A signed legacy account-wide
+    # deletion must roll back earlier operations in the same manifest.
+    with psycopg.connect(local.dsn(local.restore)) as c:
+        mixed = c.execute("""SELECT d.user_id,u.created_at,d.request_no FROM deletion_requests d
+            JOIN users u ON u.id=d.user_id WHERE d.status='PENDING' AND d.experience_id IS NOT NULL""").fetchone()
+        require(mixed is not None, "Missing pending scoped request")
+    for receipt, reason in ((mixed[2], "原删除回执冲突"),
+                            ("DEL20261224214000ABCD1234", "旧删除事件涉及新版体验")):
+        unsafe = json.loads(raw)
+        unsafe["events"][-1].update(user_id=mixed[0], user_created_at=mixed[1].isoformat(), deletion_receipt=receipt)
+        encoded = json.dumps(unsafe,separators=(",",":")).encode()
+        manifest.write_bytes(encoded)
+        signature.write_bytes(key.sign(encoded))
+        rejected = subprocess.run([*command, "--apply"],env=env,capture_output=True,text=True,timeout=60)
+        require(rejected.returncode == 2 and reason in rejected.stderr, "Unsafe legacy replay was not refused")
+        with psycopg.connect(local.dsn(local.restore)) as c:
+            require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0] == 0,
+                    "Mixed-account replay did not roll back")
     manifest.write_bytes(raw)
     signature.write_bytes(key.sign(raw))
     code,out=run("--apply")
@@ -399,6 +447,13 @@ def check_restored(app, cfg, sms, clock, ids):
         stranger.close()
     buyer, bh = context(app, cfg, OWNER)
     try:
+        current = ids["current"]
+        item = body(buyer.get(f"/api/hope/wishes/mine?experience_id={current['exp']}"))["items"][0]
+        require(item["product_version"] == 2 and item["deletion_request_no"] == current["request"]
+                and item["write_deadline_at"] == current["deadline"] and item["unlock_date"] == current["unlock"]
+                and item["sealed_wish_id"] == current["wish"], "Current contract or pending request was changed")
+        early = buyer.post(f"/api/hope/wishes/{current['wish']}/open", headers=bh, json={})
+        require(early.status_code == 403 and current["text"] not in early.text, "Current wish opened early")
         locked = buyer.post(f"/api/hope/wishes/{ids['owner']}/open", headers=bh, json={})
         require(locked.status_code in (403, 409, 423) and OWNER_TEXT not in locked.text,
                 "Restored wish became visible before its agreed open date")
@@ -408,6 +463,8 @@ def check_restored(app, cfg, sms, clock, ids):
     buyer, bh = context(app, cfg, OWNER)
     friend, fh = context(app, cfg, FRIEND)
     try:
+        restored_current = body(buyer.post(f"/api/hope/wishes/{current['wish']}/open", headers=bh, json={}))
+        require(restored_current["final_wish"] == current["text"], "Pending deletion affected current wish")
         require(body(buyer.post(f"/api/hope/wishes/{ids['owner']}/open", headers=bh, json={}))["final_wish"] == OWNER_TEXT,
                 "Restored surviving sealed wish did not open with its original key")
         denied = friend.post(f"/api/hope/wishes/{ids['owner']}/open", headers=fh, json={})
@@ -443,6 +500,7 @@ def main() -> None:
             try:
                 sample = load(source, cfg, options.orders, options.clients)
                 ids = build_seed(source, cfg, sms)
+                ids["current"] = build_current_seed(source, cfg)
                 finances = financial_state(source.state.hope_pg)
                 backup_at=clock.now_utc()
                 dump_s, restore_s = local.dump_restore()
@@ -469,7 +527,7 @@ def main() -> None:
                               "local_dump_seconds": round(dump_s, 3), "local_restore_seconds": round(restore_s, 3),
                               "replay_and_verify_seconds": round(monotonic() - post_restore_start, 3),
                               "restored": {"orders": len(finances[0]), "in_flight_splits": len(finances[1]),
-                                           "refunds": len(finances[2]), "privacy_replay": 3},
+                                           "refunds": len(finances[2]), "privacy_replay": 3, "current_pending_preserved": True},
                               "external_calls": 0, "production_acceptance": False}, ensure_ascii=False))
 
 

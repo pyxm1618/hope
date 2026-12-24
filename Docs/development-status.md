@@ -1,5 +1,7 @@
 # HOPE V1 开发状态
 
+> **版本范围。** 本页保留 V1 开发快照与历史验证记录。2026 年 12 月 23 日修订的[产品需求](product-requirements.md)和[技术设计](technical-design.md)列出新单目标。以下旧流程与脚本结果不能作为新版交付证据。
+
 本分支迁入已复审的 [V1 开发快照及修复](https://github.com/pyxm1618/hope/pull/2)，后续只在本仓库开发。产品规则以本仓库的[需求](product-requirements.md)和[技术设计](technical-design.md)为准；[运营验收样例](operations-acceptance.md)定义目标，不等于已交付。原交易底座保留作为演示与兼容验证，不用于 V1 正式收款。
 
 | 范围 | 当前分支 | 尚未签收 |

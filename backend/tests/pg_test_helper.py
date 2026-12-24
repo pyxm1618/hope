@@ -118,3 +118,31 @@ def observed_draft_version(pg, seat_id: int) -> int:
         row = conn.execute("SELECT draft_version FROM wish_drafts WHERE seat_id = %s", (seat_id,)).fetchone()
         assert row is not None
         return int(row["draft_version"])
+
+
+def historical_order(pg, order, *, unlock=None):
+    """Fixture for a checkout already pending when version 2 was introduced."""
+    with pg.transaction("api") as conn:
+        row = conn.execute("""UPDATE orders SET product_version=1, after_sales_terms_version='HOPE_AFTERSALES_V2_2026',
+            unlock_date=COALESCE(%s,unlock_date) WHERE id=%s AND pay_status='UNPAID' RETURNING id""",
+            (unlock,order["order_id"])).fetchone()
+        assert row
+    return order
+
+
+def guide_test_wish(pg, cfg, clock, user_id, seat_id):
+    from app.hope.ai_guide import AIGuideService, MockAIGuideProvider
+    service = AIGuideService(pg, cfg.build_cipher(), cfg, clock, provider=MockAIGuideProvider())
+    result = service.submit_turn(user_id=user_id, seat_id=seat_id, request_id="test-initial",
+                                 user_input="我想坚持记日记", finish_now=True)
+    assert result["type"] == "draft"
+    return result["draft_version"]
+
+
+def seal_test_buyer(pg, cfg, clock, user_id, experience_id):
+    from app.hope.experiences import confirm_seal_wish
+    with pg.transaction("api") as conn:
+        seat = conn.execute("SELECT id FROM seats WHERE experience_id=%s AND role='BUYER'", (experience_id,)).fetchone()
+    version = guide_test_wish(pg, cfg, clock, user_id, seat["id"])
+    return confirm_seal_wish(pg, cfg.build_cipher(), clock, user_id=user_id, seat_id=seat["id"],
+                             expected_draft_version=version, confirmed_explicitly=True)

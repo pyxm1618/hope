@@ -27,7 +27,7 @@ const handoff='fixtureInvite001';
       if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
       await menu.locator('nav [data-nav="'+target+'"]').tap();
     }
-    async function fixture({onceOffline=false,deferConfig=false,deferQuote=false}={}){
+    async function fixture({onceOffline=false,deferConfig=false,deferQuote=false,records=[]}={}){
       const ctx=await browser.newContext({viewport:{width:390,height:780},isMobile:true,hasTouch:true});
       const page=await ctx.newPage();
       page.setDefaultTimeout(5000);
@@ -67,11 +67,69 @@ const handoff='fixtureInvite001';
         if(u.pathname.startsWith('/api/hope/invites/')){
           return json({sender_display_name:'测试朋友',already_paid_notice:'这份名额已支付',status:'CLAIMABLE',write_deadline_at:'2026-12-25T21:00:00+08:00',unlock_date:'2027-12-24'});
         }
-        if(u.pathname==='/api/hope/wishes/mine'||u.pathname==='/api/hope/orders/mine')return json({items:[]});
+        if(u.pathname==='/api/hope/wishes/mine')return json({items:records});
+        if(u.pathname==='/api/hope/orders/mine')return json({items:[]});
         return r.fulfill({status:404});
       });
       return {ctx,page,started,release,quoteStarted,releaseQuote,errors,reads:()=>sessionRequests,config:()=>configBody,
         sdkRequests:()=>sdkRequests,end:()=>{session=null;}};
+    }
+    const expired={experience_id:1,product_version:1,is_buyer:true,my_wish_status:'EXPIRED',
+      write_window_active:false,write_deadline_at:'2026-12-25T12:00:00Z',unlock_date:'2027-12-24',
+      available_count:0,is_unlocked:false,has_unlockable_content:false,sms_reminder_status:'NOT_SUBSCRIBED'};
+    {
+      const active={...expired,experience_id:42,write_window_active:true,my_wish_status:'EDITING',my_seat_id:9};
+      const f=await fixture({records:[expired,active]});
+      try{
+        await f.page.route('**/api/hope/experiences/*/sent',r=>r.fulfill({json:{
+          ...active,seats:[],write_window_ended:false,
+        }}));
+        await f.page.goto(origin+'/h5/app?view=home');
+        const footer=f.page.locator('[data-j-page="21"] footer');
+        const delivery=f.page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/sent'));
+        await footer.getByRole('button',{name:'我送出的愿望',exact:true}).click();
+        assert.equal(new URL((await delivery).url()).pathname,'/api/hope/experiences/42/sent');
+        await f.page.locator('#view-sent').waitFor();
+        assert.deepEqual(f.errors,[]);
+      }finally{await f.ctx.close();}
+    }
+    for(const record of [expired,{...expired,product_version:2,has_unlockable_content:true,received_notes_count:1},
+        {...expired,product_version:2,write_window_active:true,my_wish_status:'EDITING',available_count:1}]){
+      const f=await fixture({records:[record]});
+      try{
+        await f.page.goto(origin+'/h5/app?view=home');
+        const archive=f.page.locator('[data-j-page="21"]:visible');
+        await archive.waitFor();
+        assert.equal(await f.page.title(),'我的存折 · 时光存折');
+        for(const width of [320,390,430]){
+          await f.page.setViewportSize({width,height:780});
+          assert(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        }
+        const copy=await archive.innerText();
+        if(record===expired){
+          assert.match(copy,/未封存，暂无可读内容/);
+          assert.doesNotMatch(copy,/今晚的礼物|开封|短信|我送出的愿望|2027/);
+          await archive.getByRole('button',{name:'查看订单'}).waitFor();
+          await archive.getByLabel('更多操作').click();
+          await archive.getByRole('button',{name:'历史邀请'}).waitFor();
+        }else if(record.has_unlockable_content){
+          assert.match(copy,/来信待开封/);
+          await archive.getByLabel('更多操作').click();
+          await archive.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
+        }else{
+          await archive.locator('footer').getByRole('button',{name:'我的邀请'}).waitFor();
+          assert.doesNotMatch(copy,/订阅短信|开封时发短信提醒我|查看微信提醒状态/);
+        }
+        const shares=await f.page.evaluate(()=>{
+          const titles=[];
+          const share=window.HopeNativeShare({browserOrigin:location.origin,onHint(){}});
+          share.bind({updateAppMessageShareData:data=>titles.push(data.title)},()=>true);
+          share.set('/h5/c/fixtureInvite001');
+          return titles;
+        });
+        assert.deepEqual(shares,['时光存折','时光存折 · 邀你一起许愿']);
+        assert.deepEqual(f.errors,[]);
+      }finally{await f.ctx.close();}
     }
     {
       const f=await fixture({deferConfig:true});

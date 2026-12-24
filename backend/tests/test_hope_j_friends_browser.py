@@ -4,7 +4,7 @@ from datetime import date, datetime
 from fastapi import HTTPException
 import pytest
 from tests.test_hope_h5_browser_smoke import local_browser_server, pytestmark
-from tests.test_hope_m3_experiences import _buy_experience
+from tests.test_hope_m3_experiences import _buy_legacy_experience
 from tests.pg_test_helper import observed_draft_version
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
@@ -14,7 +14,7 @@ def test_hope_j_friends_browser():
         state=run.app.state; cfg=state.hope_cfg; pg=state.hope_pg; c=cfg.build_cipher()
         with pg.transaction("api") as con:
             buyer=resolve_or_create_user(con,cfg,openid="friends-j-buyer",now=clock.now_utc())
-        order=_buy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=5)
+        order=_buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=5)
         exp=order["experience_id"]; own=ex.list_my_wishes(pg,clock,user_id=buyer["id"])["items"][0]["my_seat_id"]
         ss=ex.list_sent_seats(pg,clock,buyer_user_id=buyer["id"],experience_id=exp)["seats"]
         inv=ex.create_self_write_invite(pg,c,clock,buyer_user_id=buyer["id"],seat_id=ss[0]["seat_id"],sender_display_name="小林",recipient_label="阿宁",attached_note_body="朋友不能提前看到的便笺")
@@ -33,7 +33,7 @@ def test_j_sent_seat_shortcut_uses_authorized_seat_not_display_name():
         state=run.app.state;cfg=state.hope_cfg;pg=state.hope_pg;c=cfg.build_cipher()
         with pg.transaction("api") as con:
             users=[resolve_or_create_user(con,cfg,openid="friends-j-stamp-"+s,now=clock.now_utc()) for s in ("buyer","one","two")]
-        exp=_buy_experience(pg,state.hope_pay_gw,cfg,clock,users[0],seat_count=3)["experience_id"]
+        exp=_buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,users[0],seat_count=3)["experience_id"]
         seats=ex.list_sent_seats(pg,clock,buyer_user_id=users[0]["id"],experience_id=exp)["seats"]
         for user,seat in zip(users[1:],seats):
             invite=ex.create_self_write_invite(pg,c,clock,buyer_user_id=users[0]["id"],seat_id=seat["seat_id"],sender_display_name="我",recipient_label="同名")
@@ -52,7 +52,7 @@ def test_j_share_confirmation_only_lists_real_eligible_recipients(eligible, dupl
         with pg.transaction("api") as con:
             buyer,first,second=[resolve_or_create_user(con,cfg,openid="friends-j-share-list-"+suffix,now=clock.now_utc())
                               for suffix in ("buyer","first","second")]
-        exp=_buy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=eligible+2)["experience_id"]
+        exp=_buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=eligible+2)["experience_id"]
         seats=ex.list_sent_seats(pg,clock,buyer_user_id=buyer["id"],experience_id=exp)["seats"]
         claimed=(first,None) if eligible==1 else (first,second,None)
         for seat,name,recipient in zip(seats,("阿宁","阿宁" if duplicate else "小满","不应展示的未领人"),claimed):
@@ -71,7 +71,7 @@ def test_j_live_reply_and_sealed_note_choose_real_same_name_seat():
         with pg.transaction('api') as con:
             buyer,sharer,viewer,second=[resolve_or_create_user(con,cfg,openid='j-live-picker-'+k,now=clock.now_utc())
                 for k in ('buyer','sharer','viewer','two')]
-        exp=_buy_experience(pg,app.hope_pay_gw,cfg,clock,buyer,seat_count=4,unlock='2027-12-31')['experience_id']
+        exp=_buy_legacy_experience(pg,app.hope_pay_gw,cfg,clock,buyer,seat_count=4,unlock='2027-12-31')['experience_id']
         seats=ex.list_sent_seats(pg,clock,buyer_user_id=buyer['id'],experience_id=exp)['seats']
         for seat,participant,name in zip(seats,(sharer,viewer,second),('小林','阿宁','小林')):
             inv=ex.create_self_write_invite(pg,c,clock,buyer_user_id=buyer['id'],seat_id=seat['seat_id'],
@@ -95,7 +95,7 @@ def test_j_invite_note_cta_claims_only_on_confirmation_then_opens_real_composer(
         app=run.app.state;cfg=app.hope_cfg;pg=app.hope_pg;c=cfg.build_cipher()
         with pg.transaction('api') as con:
             buyer=resolve_or_create_user(con,cfg,openid='j-invite-paid-note-buyer',now=clock.now_utc())
-        exp=_buy_experience(pg,app.hope_pay_gw,cfg,clock,buyer,seat_count=2)['experience_id']
+        exp=_buy_legacy_experience(pg,app.hope_pay_gw,cfg,clock,buyer,seat_count=2)['experience_id']
         seat=ex.list_sent_seats(pg,clock,buyer_user_id=buyer['id'],experience_id=exp)['seats'][0]
         inv=ex.create_self_write_invite(pg,c,clock,buyer_user_id=buyer['id'],seat_id=seat['seat_id'],
             sender_display_name='这只是邀请署名',recipient_label='阿宁')
@@ -116,7 +116,7 @@ def test_j_blessing_receipt_uses_authoritative_opening_year():
             clock.set(when)
             with pg.transaction("api") as con:
                 buyer=resolve_or_create_user(con,cfg,openid="j-blessing-calendar-"+label,now=clock.now_utc())
-            exp=_buy_experience(pg,app.hope_pay_gw,cfg,clock,buyer,unlock=unlock,intent="cal_"+label)["experience_id"]
+            exp=_buy_legacy_experience(pg,app.hope_pay_gw,cfg,clock,buyer,unlock=unlock,intent="cal_"+label)["experience_id"]
             entry=next(x for x in ex.list_my_wishes(pg,clock,user_id=buyer["id"])["items"] if x["experience_id"]==exp)
             seat=entry["my_seat_id"]
             ex.save_wish_draft(pg,c,clock,user_id=buyer["id"],seat_id=seat,wish_text="仅用于祝福回执复核")
@@ -139,7 +139,7 @@ def test_j_opened_gift_describes_recipient_binding_and_viewer_role():
                 resolve_or_create_user(conn, cfg, openid="friends-j-scope-"+name, now=clock.now_utc())
                 for name in ("author", "recipient", "companion")
             ]
-        exp = _buy_experience(pg, state.hope_pay_gw, cfg, clock, buyer, seat_count=3)["experience_id"]
+        exp = _buy_legacy_experience(pg, state.hope_pay_gw, cfg, clock, buyer, seat_count=3)["experience_id"]
         first, second = ex.list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"]
         gift = ex.seal_gifted_wish(pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=first["seat_id"],
             author_display_name="小林", recipient_label="阿川", body="这是一封合成礼物。", buyer_private_memo="")

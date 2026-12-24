@@ -224,12 +224,12 @@ const path = require('node:path');
         assert.equal(codeBox.width,70);assert.equal(codeBox.height,70);
         assert.match(await qr.getAttribute('src'),/^\/api\/hope\/tickets\/\d+\/png$/);
         const ticket=await qr.elementHandle();
-        const save=sealed.getByRole('button',{name:'保存纪念票'});await save.focus();
+        const save=sealed.getByRole('button',{name:'保存凭证'});await save.focus();
         release();
         await sealed.getByRole('button',{name:'送给朋友'}).waitFor();
         assert.equal(await ticket.evaluate(e=>e.isConnected),true);
         assert.equal(await save.evaluate(e=>document.activeElement===e),true);
-        await sealed.getByRole('button',{name:'保存纪念票'}).click();
+        await sealed.getByRole('button',{name:'保存凭证'}).click();
         assert.match(await page.locator('#share-card-url').innerText(),/\/h5$/);
         assert.equal(await page.locator('#draft-text').inputValue(),'');
       }

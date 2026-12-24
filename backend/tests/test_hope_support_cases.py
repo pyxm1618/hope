@@ -141,3 +141,59 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
                 assert conn.execute("SELECT count(*) AS n FROM support_cases").fetchone()["n"] == 1
                 assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 2
                 assert conn.execute("SELECT status FROM refunds").fetchall() == [{"status": "CLOSED"}]
+
+
+def test_companion_help_is_scoped_to_the_claimant_and_cannot_request_money():
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
+        app = create_hope_app(cfg, clock=clock)
+        with (TestClient(app, base_url=cfg.public_base_url) as buyer,
+              TestClient(app, base_url=cfg.public_base_url) as first,
+              TestClient(app, base_url=cfg.public_base_url) as second,
+              TestClient(app, base_url=cfg.public_base_url) as visitor):
+            headers = _csrf(_enter(buyer, "/h5", "help-buyer"))
+            order = buyer.post("/api/hope/orders", headers=headers, json={
+                "quote_day":"2026-12-24", "seat_count":3, "unlock_date":"2027-12-24",
+                "checkout_intent":"help-scope", "terms_version":AFTER_SALES_TERMS_VERSION,
+                "agreed_after_sales":True}).json()["out_trade_no"]
+            exp = buyer.post(f"/api/hope/mock/pay-success/{order}", headers=headers, json={}).json()["experience_id"]
+            seats = buyer.get(f"/api/hope/experiences/{exp}/sent").json()["seats"]
+            path = f"/api/hope/experiences/{exp}/help"
+            order_path = f"/api/hope/orders/{order}"
+            assert buyer.post(order_path + "/case", headers=headers, json={
+                "reason":"DELIVERY", "message":"买家专属工单"}).status_code == 200
+            assert buyer.get(path).status_code == 404
+            other_headers = _csrf(_enter(visitor, "/h5", "help-visitor"))
+            assert visitor.get(path).status_code == 404
+            assert visitor.post(path, headers=other_headers, json={"message":"越权"}).status_code == 404
+            numbers = set()
+            for index, client in enumerate((first, second)):
+                seat = seats[index]
+                invitation = buyer.post(f"/api/hope/seats/{seat['seat_id']}/invite", headers=headers, json={
+                    "sender_display_name":"邀请人", "recipient_label":"朋友", "attached_note_body":"明年见",
+                    "confirmed_explicitly":True, "expected_seat_version":seat["seat_version"]}).json()
+                token = invitation["token"]
+                guest = _csrf(_enter(client, "/h5/c/" + token, f"help-guest-{index}"))
+                assert client.get(path).status_code == 404
+                assert client.post(f"/api/hope/invites/{token}/claim", headers=guest, json={}).status_code == 200
+                assert client.get(order_path).status_code == 403
+                assert client.get(order_path + "/case").status_code == 404
+                assert client.get(path).json()["items"] == []
+                assert client.post(path, headers=guest, json={"reason":"REFUND","message":"退款"}).status_code == 422
+                assert client.post(path, headers=guest, json={"message":"字"*301}).status_code == 422
+                assert client.post(order_path + "/case", headers=guest,
+                                   json={"reason":"REFUND","message":"退款"}).status_code == 404
+                payload = {"message":f"求助-{index}"}
+                own = client.post(path, headers=guest, json=payload).json()
+                assert client.post(path, headers=guest, json=payload).json() == own
+                assert own["author_role"] == "COMPANION" and own["entries"][0]["body"] == payload["message"]
+                assert not {"appeal_no", "order_no", "author_user_id", "vendor_case_ref"}.intersection(own)
+                assert client.get(path).json()["items"] == [own]
+                numbers.add(own["case_no"])
+            assert len(numbers) == 2
+            assert "求助-1" not in first.get(path).text
+            assert "求助-" not in buyer.get(order_path + "/case").text
+            with app.state.hope_pg.transaction("api") as conn:
+                assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 1
+                assert conn.execute("SELECT count(*) AS n FROM refunds").fetchone()["n"] == 0

@@ -13,7 +13,7 @@ window.HopeJFriends=(()=>{
   const gift='<div class="package" aria-hidden="true"></div>';
   const lock='<span class="locked">'+icon('key')+'仅自己可见</span>';
   const tag=t=>'<span class="tag">'+e(t)+'</span>';
-  const stamp=n=>'<div class="postmark"><span>'+icon(n)+'<em>HOPE</em></span></div>';
+  const stamp=n=>'<div class="postmark"><span>'+icon(n)+'<em>时光存折</em></span></div>';
   const title=(t,privateText=false)=>'<h3'+(privateText?' class="j-sheet-source"':'')+'>'+e(t)+'</h3>';
   const date=v=>/^\d{4}-\d\d-\d\d$/.test(v)?v.replaceAll('-','.'):'';
   const nextCalendarYear=(unlockDate,observedDays)=>{
@@ -169,8 +169,8 @@ window.HopeJFriends=(()=>{
         id:expired?'31':'13',heading:'一份邀请',label:info.sender_display_name?'来自'+info.sender_display_name:'私人邀请',mark:'mail',
         message:expired?'这次邀请已过期。':'这份邀请目前无法领取。',
         body:expired?['领取和填写已在',shortTime(info.write_deadline_at)+' 结束。']:info.reason,
-        note:expired?'本次没有扣款。已封存的愿望和独立收到的便笺仍会保留。':'',
-        main:['去我的愿望看看',home],alt:['自己另许一个愿',checkout],
+        note:expired?(info.product_version===2?'本次没有扣款。超时未完成的邀请不产生双方来信。':'本次没有扣款。已封存的愿望和独立收到的便笺仍会保留。'):'',
+        main:['去我的存折看看',home],alt:['自己另许一个愿',checkout],
       }));
     }
     return mount(target,{id:'13',style:'arrival',heading:'一份邀请',onBack:home,
@@ -178,9 +178,9 @@ window.HopeJFriends=(()=>{
         +'<div class="gift-stage"><div class="orbit"></div>'+gift+icon('star')+icon('star')+'</div>'
         +'<h4>这份礼物，我已经付好了。</h4><p class="explain"><time title="'+e(info.deadline)+'">'+
         e(shortTime(info.write_deadline_at))+'</time> 前领取并写完<br>'+e(date(info.unlock_date))+' 各自免费开封</p>'+seam
-        +(info.has_attached_note?hint('夹了一张密封便笺，到开封日可读。','mail'):'')
+        +(info.product_version===2?hint('邀请 #'+info.invite_id+' · 先和 AI 梳理自己的愿望，再给邀请人回赠一句，一起封好双方祝愿才生效。','mail'):info.has_attached_note?hint('夹了一张密封便笺，到开封日可读。','mail'):'')
         +(info.status==='CLAIMABLE'?hint('点开不会占用名额，确认领取后绑定当前微信。'):''),
-      main:info.status==='CLAIMABLE'?['确认领取，开始写',claim]:['进入我的愿望',studio],
+      main:info.status==='CLAIMABLE'?['确认领取，开始写',claim]:['进入我的存折',studio],
       alt:info.status==='CLAIMABLE'&&note?['确认领取，先留张便笺',note]:null});
   }
   function verifyGift({target,info,result,apply,refresh,home}){
@@ -192,15 +192,15 @@ window.HopeJFriends=(()=>{
       .map(half=>'<span>'+e([...half].join(' '))+'</span>').join(' '):'';
     const instruction=waiting?['请让'+sender+'核对下方领取短码。',
       '请只把这 6 位短码告诉赠送人。','确认绑定后，才能到开封日打开。']:
-      info.reason||(info.status==='APPLICABLE'?'生成核对短码后，请赠送人在自己的微信确认。':'到共同开封日后，可从「我的愿望」查看。');
+      info.reason||(info.status==='APPLICABLE'?'生成核对短码后，请赠送人在自己的微信确认。':'到共同开封日后，可从「我的存折」查看。');
     const page=mount(target,{id:'15',style:'verify j-gift-verify',heading:sender+'送来的礼物',side:'<span>私密</span>',onBack:home,
       body:ornament(info.recipient_label?'写给'+info.recipient_label:'一份私密礼物')+title(info.status==='BOUND_TO_ME'?'这份礼物已收入你的愿望。':'确认是你，再拆开。')
         +explain(instruction)
         +(waiting?'<div class="shortcode"><small>我的领取短码</small><strong>'+readableCode+'</strong>'+tag('等待赠送人确认')+'</div>':'')
         +(info.unlock_date?line('开封日',date(info.unlock_date)):'')
         +explain('不需要付款。礼物卡失效时，可以请'+sender+'重新发送。'),
-      main:waiting?['赠送人已核对，刷新状态',refresh]:info.status==='APPLICABLE'?['申请收下这份礼物（生成核对短码）',apply]:['去我的愿望',home],
-      alt:info.status==='APPLICABLE'?['回到我的愿望',home]:null});
+      main:waiting?['赠送人已核对，刷新状态',refresh]:info.status==='APPLICABLE'?['申请收下这份礼物（生成核对短码）',apply]:['去我的存折',home],
+      alt:info.status==='APPLICABLE'?['回到我的存折',home]:null});
     if(waiting&&result.expires_at){
       const actions=page.querySelector('.actions'),back=actions.querySelector('.secondary');
       const tools=document.createElement('div');tools.className='j-share-actions j-gift-tools';actions.append(tools);
@@ -234,7 +234,7 @@ window.HopeJFriends=(()=>{
       body:stamp('gift')+(item.recipient_label?'<h4>'+e(item.recipient_label)+'，</h4>':'')+
         '<p class="hand j-letter-body">'+e(item.body)+'</p><div class="signature">'+e(item.author_display_name)+
         '<br><time>'+e(chinaDate(item.sealed_at))+'</time></div>'+seam+hint(privacy),
-      main:['回到我的愿望',home],alt:['我也想许一个愿',checkout]});
+      main:['回到我的存折',home],alt:['我也想许一个愿',checkout]});
   }
   function blessing({target,info,submit,home,checkout,done=false}){
     const recipient=info.recipient_display_name||'朋友';
@@ -244,7 +244,7 @@ window.HopeJFriends=(()=>{
       id:done?'32':'20',heading,label:done?'已封好':'祝福卡',mark:'heart',message:done?delivery:'暂不能留下祝福。',
       body:done?date(info.unlock_date)+'，'+recipient+'会读到你的祝福。':info.reason||'祝福收集已截止。',
       note:done?'开封前，对方只知道多了一份祝福。你不需要购买，也没有占用许愿名额。':'',
-      main:['看看我的愿望',home],alt:['我也想许愿',checkout],
+      main:['看看我的存折',home],alt:['我也想许愿',checkout],
     }));
     const page=mount(target,{id:'20',heading,style:'stationery j-blessing-form',onBack:home,
       body:ornament('免费留一句话')+'<h3>等'+e(recipient)+'拆开时，<br>也会读到你的心意。</h3>'+
@@ -345,6 +345,9 @@ window.HopeJFriends=(()=>{
       '</h3><p>共同开封日　'+e(date(data.unlock_date))+'</p>'+gift+'</div>';
   }
   function sentItem(s){
+    if(s.product_version===2)return stamp('mail')+'<h4>'+e(s.display_label)+'</h4><p>'+e(s.usage_status)+
+      (s.invite_id?' · 邀请 #'+e(s.invite_id):'')+'</p><div class="slipbottom"><span>名额 '+e(s.seat_index-1)+'</span></div>'+
+      (s.buyer_private_memo?explain('我的备注：'+s.buyer_private_memo):'');
     const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;
     const em=s.gift||withdrawn?'gift':s.mode==='SELF_WRITE'&&s.is_used?'quill':'mail';
     const kind=s.gift||withdrawn?'我替你许':s.active_invite_token||s.mode==='SELF_WRITE'&&s.is_used?'请你写':'待选择';
@@ -380,6 +383,6 @@ window.HopeJFriends=(()=>{
     eyebrow:(sender||info.sender_display_name||'朋友')+'的邀请',heading:recipient?recipient+'，见字如面。':'见字如面。',
     text:['这份礼物，我已经付好了。','请在 '+shortTime(info.write_deadline_at)+' 前领取并写完。'],
     deadline:info.write_deadline_at,
-    codeLabel:'微信扫码领取',unlockDate:info.unlock_date,note:info.has_attached_note?'附一张密封便笺，到开封日再拆。':''});
+    codeLabel:'微信扫码领取',unlockDate:info.unlock_date,note:info.product_version===2?'请与 AI 梳理愿望并写回赠，双方祝愿明年读。':info.has_attached_note?'附一张密封便笺，到开封日再拆。':''});
   return {arrangeSeatActions,blessMeta,inviteMeta,form,noteSpec,responseSpec,invite,verifyGift,openedGift,blessing,decorateCard,sentHeader,sentItem,date,shortTime,hint,explain,title,ornament,seam,tag};
 })();

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway, translate_wx_split_error
 from .financial_diagnostics import safe_financial_reason, split_log_json
-from .clock import Clock, is_unlock_date_valid_for_paid_at
+from .clock import Clock, is_unlock_date_valid_for_paid_at, order_deadline
 from .config import COMMISSION_RULE_VERSION, FIXED_COMMISSION_FEN, HopeSettings
 from .jobs import (
     ClaimedJob,
@@ -1022,6 +1022,8 @@ def submit_after_sales_appeal(
         ).fetchone()
         if order is None:
             raise HTTPException(404, "订单不存在")
+        if order["product_version"] == 2 and len(reason_detail) > 300:
+            raise HTTPException(400, "申诉说明最多 300 字")
         if int(order["buyer_user_id"]) != int(appellant_user_id):
             raise HTTPException(403, "仅订单付款人可发起售后申诉")
         if order["pay_status"] not in ("PAID", "ANOMALY_REVIEW", "REFUNDED"):
@@ -1631,8 +1633,8 @@ def _approve_original_delivery(pg, cfg, clock, appeal_no, reviewer, note):
             or not o["paid_at"]
             or not o["transaction_id"]
             or o["write_deadline_at"] is not None
-            or not o["paid_at"] <= now < o["paid_at"] + timedelta(hours=24)
-            or not is_unlock_date_valid_for_paid_at(o["unlock_date"], o["paid_at"])
+            or not o["paid_at"] <= now < order_deadline(o, o["paid_at"])
+            or (o["product_version"] == 1 and not is_unlock_date_valid_for_paid_at(o["unlock_date"], o["paid_at"]))
             or o["profit_sharing_enabled"]
             or o["promo_entitlement_id"] is not None
             or o["commission_fen"]

@@ -2,7 +2,7 @@
 // Native sharing only complements the QR/clipboard flow. An invitation is
 // never sent to the timeline and never stored outside the current page.
 window.HopeNativeShare=({browserOrigin,onHint})=>{
-  const publicShare={title:'HOPE 跨年愿望',desc:'今晚写下一句愿望，明年今天免费开封。',
+  const publicShare={title:'时光存折',desc:'写给明年的自己，到期免费开封。',
     link:new URL('/h5/share',browserOrigin).href};
   let invite=null,bridge=null,valid=()=>false,generation=0;
   function apply(){
@@ -13,7 +13,7 @@ window.HopeNativeShare=({browserOrigin,onHint})=>{
     try {
       w.updateTimelineShareData?.({...publicShare});
       w.updateAppMessageShareData?.({...publicShare,
-        ...(active?{title:'给你的 HOPE 自填邀请',desc:'这是私密邀请，请勿公开转发。',link:active}:{}),
+        ...(active?{title:'时光存折 · 邀你一起许愿',desc:'这是私密邀请，请勿公开转发。',link:active}:{}),
         success:()=>{
           if(current===generation&&valid())onHint(Boolean(active));
           else if(active&&!invite&&w===bridge&&valid())apply();

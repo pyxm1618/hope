@@ -82,7 +82,7 @@ async function main() {
     await get(buyer,'view-home').waitFor();
     await nav(buyer,'checkout');
     await buyer.locator('#j-front [data-party=group]').click();
-    await buyer.locator('#j-group-choices button').filter({hasText:'共 6 人'}).click();
+    await buyer.locator('#j-group-choices button').filter({hasText:'请 5 位'}).click();
     await get(buyer,'j-confirm').click();
     await get(buyer,'agree-terms').check();
 

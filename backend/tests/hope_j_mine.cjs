@@ -40,6 +40,40 @@ async function shot(p,id){
 const tap=(p,t)=>p.getByRole('button',{name:t,exact:true}).first().click();
 const text=(p,t)=>p.getByText(t,{exact:false}).first().waitFor();
 try{
+ if(E.PHASE==='mixed-privacy'){
+   const p=await page('/h5','mixed-browser');
+   const archive=p.locator('[data-j-page="21"]'),requests=[];
+   p.on('request',r=>{if(r.url().endsWith('/privacy/delete-mine'))requests.push(r.postDataJSON());});
+   const verifyNoGlobal=async()=>{
+     await archive.getByText('分享、隐私与记录',{exact:true}).click();
+     assert.equal(await archive.getByRole('button',{name:'删除我的私密愿望内容'}).count(),0);
+     assert.equal(await p.locator('#btn-delete-mine').evaluate(el=>el.hidden),true);
+   };
+   const next=async()=>{
+     await tap(p,'下一页');
+     await archive.getByRole('button',{name:'上一页'}).waitFor();
+     assert.equal(await archive.locator('.slip').count(),1);
+     await verifyNoGlobal();
+     await archive.getByLabel('更多操作').click();
+   };
+   await verifyNoGlobal();
+   assert.equal(await archive.locator('.slip').count(),40);
+   await next();
+   const remove=archive.getByRole('button',{name:'申请删除本笔私密内容',exact:true});
+   await remove.click();await p.locator('#sheet-cancel').click();
+   assert.deepEqual(requests,[]);
+   await remove.click();
+   const submitted=p.waitForResponse(r=>r.url().endsWith('/privacy/delete-mine'));
+   await p.locator('#sheet-submit').click();
+   const result=await submitted;assert.equal(result.status(),200);
+   const receipt=await result.json();
+   assert.equal(receipt.status,'PENDING');assert.match(receipt.request_no,/^DEL/);
+   const pending=archive.getByRole('button',{name:'已受理删除申请 '+receipt.request_no,exact:true});
+   await pending.waitFor();assert(await pending.isDisabled());
+   await tap(p,'上一页');await next();
+   await pending.waitFor();assert(await pending.isDisabled());
+   assert.deepEqual(requests,[{impact_acknowledged:true,experience_id:Number(E.OLDEST)}]);
+ }
  if(E.PHASE==='case-history'){
    const p=await page('/h5','mine-j-buyer');
    const url=new URL('/h5/cases',base);url.search=new URLSearchParams({role:'buyer',mode:'progress',ref:E.REF});
@@ -76,7 +110,7 @@ try{
    const p=await page('/h5','mine-j-buyer');await shot(p,'21');
    assert(!await p.getByText('这是只在开封后显示的本地合成愿望',{exact:true}).count());
    await p.locator('[data-j-page="21"] .slip').filter({hasText:'已封存'}).locator('summary').click();
-   await tap(p,'订阅开封短信');await shot(p,'22');
+   await tap(p,'开封时发短信提醒我');await shot(p,'22');
    const reminder=p.locator('[data-j-page="22"]:visible');
    const requests=[];p.on('request',r=>{
      const path=new URL(r.url()).pathname;
@@ -85,7 +119,7 @@ try{
    const phone=reminder.getByLabel('本人手机号',{exact:true});
    const code=reminder.getByLabel('验证码',{exact:true});
    assert.equal(await code.isVisible(),false);
-   assert.equal(await reminder.getByRole('button',{name:'确认订阅'}).isDisabled(),true);
+   assert.equal(await reminder.getByRole('button',{name:'开启短信提醒'}).isDisabled(),true);
    for(const width of [320,390]){
      await p.setViewportSize({width,height:844});
      const chip=await reminder.getByRole('button',{name:'获取验证码',exact:true}).boundingBox();
@@ -105,7 +139,7 @@ try{
    }
    await tap(p,'获取验证码');await text(p,'不发送真实短信');
    assert.equal(requests.length,1);
-   const confirm=reminder.getByRole('button',{name:'确认订阅',exact:true});
+   const confirm=reminder.getByRole('button',{name:'开启短信提醒',exact:true});
    assert.equal(await confirm.isDisabled(),true);
    for(const v of ['1','12345','abcdef']){
      await code.fill(v);
@@ -132,7 +166,7 @@ try{
    await p.setViewportSize({width:390,height:844});
    assert.ok(new URL(requests[0].url()).pathname.endsWith('/verify-code'));
    await code.fill(fs.readFileSync(E.OTP,'utf8'));
-   await tap(p,'确认订阅');await text(p,'已订阅开封短信');
+   await tap(p,'开启短信提醒');await p.locator('[data-j-page="21"]').getByText('已开启短信提醒',{exact:true}).waitFor();
    assert.equal(requests.length,2);
    assert.ok(new URL(requests[1].url()).pathname.endsWith('/sms-reminder'));
    await tap(p,'订单');await shot(p,'25');
@@ -142,7 +176,7 @@ try{
    assert.equal(await row.getByText('支付时间：2026.12.24 21:30（北京时间）',{exact:true}).isVisible(),true);
    assert.equal(await row.getByText('12.24　21:30',{exact:true}).isVisible(),true);
    await row.getByRole('button',{name:'查看详情'}).click();await shot(p,'26');
-   await text(p,'实付');
+   await p.locator('[data-j-page="26"]:visible').getByText('实付',{exact:true}).waitFor();
    const detail=p.locator('[data-j-page="26"]:visible');
    const complaint=detail.getByRole('link',{name:'有疑问，提交申诉',exact:true});
    const progress=detail.getByRole('link',{name:'申诉进度',exact:true});
@@ -247,7 +281,7 @@ try{
    const sealed=cards.filter({has:p.getByText('已封存',{exact:true})});
    const more=sealed.getByLabel('更多操作',{exact:true});
    await more.focus();await p.keyboard.press('Enter');
-   await sealed.getByRole('button',{name:'订阅开封短信'}).waitFor();
+   await sealed.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
    await sealed.getByRole('button',{name:'保存我的回访凭证'}).waitFor();
    await more.press('Space');
    const menus=archive.getByText('分享、隐私与记录',{exact:true});
