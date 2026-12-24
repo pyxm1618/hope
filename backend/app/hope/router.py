@@ -646,7 +646,7 @@ def create_hope_app(
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
             "folio-b.css", "folio-b.js",
-            "assets/folio-b/arrival.webp",
+            "assets/folio-b/arrival.webp", "assets/folio-b/gold-bow.webp", "assets/folio-b/corner-fold.webp", "assets/folio-b/arrival-silk.webp",
             "assets/folio-b/card-frame.webp",
             "assets/folio-b/corner-present.webp",
             "assets/folio-b/envelopes.webp",
