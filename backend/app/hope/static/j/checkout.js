@@ -25,15 +25,20 @@ window.HopeJCheckout=(()=>{
       heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);}
   }
   function reset(){
-    dismiss();terms=tier=selectTier=null;scene='friend';subpage('front',false);orderNotice('');
+    dismiss();terms=tier=selectTier=null;scene='friend';subpage('front',false);orderNotice('');warmArt();
     $('j-confirm').disabled=true;$('pay-result').replaceChildren();$('agree-terms').checked=false;
     for(const b of many('[data-scene]'))b.disabled=true;
     $('j-minus').disabled=$('j-plus').disabled=true;
   }
-  // Start decoding the three small illustrations while the introduction is visible.
-  for(const name of ['friend','parents','custom']){
-    const image=new Image();image.src='/h5/static/j/assets/folio/'+name+'.webp';image.decode().catch(()=>{});
+  // Public static art: keep the quote controls independent of image decoding.
+  // One versioned request per asset, and reserve visible neutral silhouettes
+  // while the actual illustration is in flight or temporarily unavailable.
+  function warmArt(){
+    window.HopeFolio.prepareArt('pair',one('.folio-pair'));
+    for(const [scene,asset] of [['friend','friend'],['parents','parents'],['choose','custom']])
+      window.HopeFolio.prepareArt(asset,one('[data-scene="'+scene+'"] span'));
   }
+  warmArt();
   const tiers=()=>[...(terms?.tiers||[])].filter(t=>Number.isInteger(t.giftable_count)&&t.giftable_count>0).sort((a,b)=>a.giftable_count-b.giftable_count);
   function quote(q,seats,cb,mock){
     terms=q;selectTier=cb;party=seats;
@@ -139,8 +144,8 @@ window.HopeJCheckout=(()=>{
       }else if(n.tagName!=='P'){n.classList.remove('banner');msg.append(n);}
     }
     if(pending&&secondary.children.length)footer.append(secondary);
-    if(pending){const wrap=document.createElement('div');wrap.innerHTML=window.HopeFolio.bar('');const brand=wrap.firstElementChild;brand.querySelector('span').append(window.HopeFolio.action('返回',()=>subpage('front')));el.prepend(brand);}
-    box.replaceChildren(el);subpage('result');
+    if(pending){const wrap=document.createElement('div');wrap.innerHTML=window.HopeFolio.bar('');const brand=wrap.firstElementChild;brand.classList.add('pending-brand');brand.querySelector('span').append(window.HopeFolio.action('返回',()=>subpage('front')));el.prepend(brand);item('.impression').setAttribute('aria-hidden','true');}
+    box.replaceChildren(el);subpage('result');if(pending)window.HopeFolio.prepareArt('ribbon',item('.impression'));
     const heading=item(pending?'h3':'h2');heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);
   }
   return {reset,quote,redraw,payment,dismiss,subpage,orderNotice};

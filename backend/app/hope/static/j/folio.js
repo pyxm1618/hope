@@ -9,10 +9,42 @@ window.HopeFolio=(()=>{
  const dates=(due,open)=>'<p class="ff-dates"><time>'+e(due)+'</time> 前领取并锁上礼盒<br><time>'+e(shortDate(open))+'</time> 拆礼物</p>';
  const block=(t,html)=>'<section class="ff-block"><h3>'+e(t)+'</h3>'+html+'</section>';
  // Decode only generic illustrations. No identity, private URL or personalized art is ever prefetched.
- const primed=new Set(), groups={author:['pen','gift-corner','gift-single','gift-arrival','envelopes','envelope-tab'],
-  box:['lock-top','lock-bottom','lock-left','lock-right'],album:['anniversary','history-lock','seal','intro-art']};
- function prime(names){for(const name of names)if(!primed.has(name)){primed.add(name);const i=new Image();i.src='/h5/static/j/assets/folio/'+name+'.webp';if(i.decode)i.decode().catch(()=>{});}}
- function prepare(id){if(['15','17','18','19','20','21','22','26'].includes(id))prime([...groups.author,...groups.box]);if(['27','28','29','30','31','32','42'].includes(id))prime([...groups.album,...groups.box]);}
+ const artBase=new URL('assets/folio/',document.currentScript.src);
+ const primed=new Map();
+ function warm(name){
+   if(!primed.has(name)){
+    const i=new Image();i.src=new URL(name+'.webp',artBase).href;
+    const pending=i.decode?i.decode():new Promise((ok,no)=>{i.onload=ok;i.onerror=no;if(i.complete&&i.naturalWidth)ok();});
+    const result=pending.then(()=>i,()=>{primed.delete(name);return null;});primed.set(name,result);
+   }
+   return primed.get(name);
+ }
+ function prime(names){return Promise.all(names.map(warm));}
+ function prepareArt(name,node){
+   if(!node||node.dataset.artStatus==='ready')return Promise.resolve(true);
+   node.dataset.artStatus='loading';
+   return warm(name).then(async decoded=>{
+    if(!node.isConnected)return false;
+    if(!decoded){node.dataset.artStatus='unavailable';return false;}
+    let image=decoded;
+    // Use the actual decoded element for paint, not a second CSS request.
+    if(image.parentElement&&image.parentElement!==node){
+     image=image.cloneNode(false);try{await image.decode();}catch(_){if(node.isConnected)node.dataset.artStatus='unavailable';return false;}
+    }
+    if(!node.isConnected)return false;
+    image.alt='';image.className='folio-decoded-art';image.setAttribute('aria-hidden','true');
+    node.append(image);node.dataset.artStatus='ready';return true;
+   });
+ }
+ // Request only the current illustration and the very likely immediate
+ // next one. The purchase module warms the first adjacent choice explicitly.
+ const byPage={'15':['lock-top','lock-bottom','lock-left','lock-right'],'17':['family'],'18':['pen'],
+  '19':['gift-corner'],'20':['gift-single'],'21':['gift-single'],'22':['gift-arrival'],'25':['small-box'],
+  '26':['envelopes'],'27':['history-lock'],'28':['anniversary'],'29':[],'30':['seal','folio-edge-ribbon'],
+  '31':['lock-top','lock-bottom','lock-left','lock-right'],'32':['seal','folio-letter-ribbon'],'33':['folio-lifted-page'],
+  '40':['envelope-tab'],'41':['closed-envelope'],'42':['intro-art']};
+ function prepare(id){return prime(byPage[id]||[]);}
+
  let generation=0;
  async function form(id,title,fields,primary,note='',opt={}){
   prepare(id);const seq=++generation,dlg=$('input-sheet'),form=$('sheet-form'),titleNode=$('sheet-title');
@@ -90,5 +122,5 @@ window.HopeFolio=(()=>{
   if(sub.status==='fulfilled')sms=sub.value;
   if(!guard())return;draw();window.HopeMobile.openDialog(d);
  }
- return {e,bar,art,shortDate,dates,block,form,lock,action,surface,reminder};
+ return {e,bar,art,shortDate,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
 })();
