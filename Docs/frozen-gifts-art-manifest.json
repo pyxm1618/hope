@@ -207,8 +207,20 @@
           263
         ],
         [
-          194,
-          250
+          215,
+          251
+        ],
+        [
+          209,
+          243
+        ],
+        [
+          209,
+          229
+        ],
+        [
+          197,
+          216
         ],
         [
           193,
@@ -271,12 +283,13 @@
           100
         ]
       ],
-      "sha": "bb9ff17577e1bdb3cb0fcc6ba3a1210196046b132b310718efb50e67cadb3844",
-      "size": 70166,
+      "sha": "3c857a87a10130e0f2bd60054156a19a3355dd74fd0c9af9fedef737848c7904",
+      "size": 69942,
       "dimensions": [
         941,
         560
-      ]
+      ],
+      "processing": "Original frozen 19 native crop. Scope alpha to decorative silhouette; explicitly exclude bare paper containing original old subtitle end 170≤x≤205, 225≤y≤253 after edge feather; all current copy stays DOM. Exact shadow/bow/box preserved."
     },
     "ribbon-edge": {
       "ref": 20,

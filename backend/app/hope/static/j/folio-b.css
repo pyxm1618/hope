@@ -24,7 +24,9 @@
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields .field,.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:first-child{font-size:0;gap:0;display:flex;flex-direction:column;min-height:0;margin:0}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{height:calc(70*var(--bw));min-height:calc(70*var(--bw))}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-note{order:3;text-align:center;padding:calc(4.6*var(--bw)) 0 calc(3.6*var(--bw));line-height:1.45}
-.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-form:before{height:calc(27*var(--bw));clip-path:polygon(0 0,100% 0,100% 86%,73% 73%,56% 57%,34% 94%,21% 100%,0 87%)}
+/* Let the original gold ribbon and gift overlay the continuous red cloth,
+   with a small underlap instead of the cream triangular crop seam. */
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-form:before{height:calc(43*var(--bw));clip-path:polygon(0 0,100% 0,100% 100%,91% 76%,83% 65%,75% 48%,68% 36%,64% 35%,58% 38%,50% 45%,40% 55%,30% 61%,21% 59%,12% 55%,0 57%)}
 .hope-j #input-sheet.ff-dialog[data-design="19"] .ff-lead .ff-art{inset:calc(11.3*var(--bw)) 0 auto;width:100%;height:calc(59.5*var(--bw));background-image:url(assets/folio-b/corner-present.webp)}
 .hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-title{margin:calc(14.6*var(--bw)) 0 calc(13.7*var(--bw)) 1%;font:650 calc(8.05*var(--bw))/1.3 var(--f-serif);color:var(--br);min-height:0}
 .hope-j #input-sheet.ff-dialog[data-design="19"] .ff-lead #sheet-note{position:absolute;top:calc(59.2*var(--bw));left:5%;width:49%;color:var(--bi);font:500 calc(3.35*var(--bw))/1.45 var(--f-serif);margin:0}
