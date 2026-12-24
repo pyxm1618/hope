@@ -28,17 +28,19 @@ window.HopeAlbum=(()=>{
   const isDeadline=item.my_wish_status==='EDITING'||(item.my_wish_status==='EXPIRED'&&!item.has_unlockable_content);
   card.innerHTML='<div class="fa-record"><span>'+e(state==='已封存'?'礼盒已锁上':state)+'</span>'+art('history-lock')+'<h3>'+e(isDeadline?when.replace(/ 截止$/,''):shortDate(item.unlock_date))+'</h3><small>'+(isDeadline?'填写截止':'开封日')+'</small></div>';
   const head=card.firstElementChild,all=rest.slice(),row=document.createElement('div');row.className='fa-row';
-  if(main)row.append(main);
+  const keepsake=main&&main.textContent.trim()==='查看纪念票';
+  if(main&&!keepsake)row.append(main);
   const fav=all.filter(b=>/设置提醒|开启提醒|保存我的回访凭证|设置开封短信/.test(b.textContent)).sort((a,b)=>Number(b.textContent==='设置提醒')-Number(a.textContent==='设置提醒'));
-  for(const b of fav){row.append(b);all.splice(all.indexOf(b),1);}
+  for(const b of fav){if(b.textContent==='保存我的回访凭证'){b.setAttribute('aria-label','保存纪念卡（保存我的回访凭证）');b.title='保存我的回访凭证';b.textContent='保存纪念卡';}row.append(b);all.splice(all.indexOf(b),1);}
   if(row.childElementCount)head.after(row);
   if(meta){const m=document.createElement('p');m.className='fa-sms-status';m.textContent=meta;card.append(m);}
-  if(info.length&&!info.every(x=>x==='自己购买'||x==='来自好友的邀请')){const p=document.createElement('p');p.textContent=info.join(' · ');card.append(p);}
+  if(info.length&&!info.every(x=>x==='自己购买'||x==='来自好友的邀请')){const p=document.createElement('p');p.textContent=info.join(' · ');all.unshift(p);}
   const invite=all.find(b=>/我的邀请|历史邀请/.test(b.textContent));if(invite){all.splice(all.indexOf(invite),1);const d=document.createElement('div');d.className='fa-present';
     if(item.available_count>0){const lab=document.createElement('strong');lab.textContent='还可以送 '+item.available_count+' 份礼物';d.append(lab);invite.textContent='送礼物给朋友';}d.append(invite);card.append(d);
     if(item.available_count>0&&item.write_window_active&&item.write_deadline_at){
       const deadline=new Date(item.write_deadline_at);if(Number.isFinite(+deadline)){const parts=Object.fromEntries(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(deadline).map(v=>[v.type,v.value]));
         const hint=document.createElement('p');hint.className='fc-deadline';hint.textContent='朋友需在 '+parts.month+' 月 '+parts.day+' 日 '+parts.hour+':'+parts.minute+' 前锁上礼盒。';card.append(hint);}}}
+  if(keepsake){main.classList.add('fc-keepsake');card.append(main);}
   if(all.length){const details=document.createElement('details'),s=document.createElement('summary');s.textContent='更多操作';details.append(s,...all);card.append(details);}
   return card;
  }
@@ -85,7 +87,7 @@ window.HopeAlbum=(()=>{
     // Report the actual authorized opened note, not an illustration, another
     // sender's note, a list index, or a guessed note identifier.
     if(result.note_id!==l.note_id)throw Error('来信结果不一致，请重新打开。');l.read=true;
-    const next=letters.find(x=>!x.read);const p=mount('32',bar('')+'<div class="fc-stationery"><i class="fc-envelope" aria-hidden="true"></i><section class="fa-paper fa-letter-page"><small>'+e(l.sender_display_name)+'送你的祝福</small><h2>写给你，</h2><p>'+e(result.body)+'</p><strong>'+e(l.sender_display_name)+'</strong>'+'<i class="fc-wax" aria-hidden="true"></i></section><i class="fc-ribbon" aria-hidden="true"></i></div>',[next&&action('拆开'+next.sender_display_name+'的礼物',()=>read(next),true),!next&&action('全部礼物',list,true),w&&action('记下后来的事',outcome),action('历史记录',h.back),action('再许一个愿',h.restart)]);
+    const next=letters.find(x=>!x.read);const p=mount('32',bar('')+'<div class="fc-stationery"><i class="fc-envelope" aria-hidden="true"></i><section class="fa-paper fa-letter-page"><small>'+e(l.sender_display_name)+'送给你的祝福</small><h2>写给你，</h2><p>'+e(result.body)+'</p><strong>'+e(l.sender_display_name)+'</strong>'+'<i class="fc-wax" aria-hidden="true"></i></section><i class="fc-ribbon" aria-hidden="true"></i></div>',[next&&action('拆开'+next.sender_display_name+'的礼物',()=>read(next),true),!next&&action('全部礼物',list,true),w&&action('记下后来的事',outcome),action('历史记录',h.back),action('再许一个愿',h.restart)]);
     p.querySelector('.ff-bar span').append(action('全部礼物',list));
     const report=h.reportLetter(result.note_id);report.className='ff-link fa-report';
     p.querySelector('.ff-actions').append(report);

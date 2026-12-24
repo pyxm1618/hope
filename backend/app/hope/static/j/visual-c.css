@@ -110,3 +110,25 @@
 .hope-j .ff-surface[data-design="30"] .fa-wish:before{border-width:74cqi 4cqi 38cqi;border-image:url(assets/visual-c/wish-sheet.webp) 537 32 279 fill / 74cqi 4cqi 38cqi / 0 stretch}
 .hope-j .ff-surface[data-design="33"] .fc-journal:before{border-width:58cqi 4cqi 7.5cqi;border-image:url(assets/visual-c/journal.webp) 409 30 54 fill / 58cqi 4cqi 7.5cqi / 0 stretch}
 .hope-j .fa-record [data-art="history-lock"]{mask-image:none;mix-blend-mode:normal;filter:drop-shadow(1.5px 3px 2px #79563435)}
+.hope-j .fa-record h3{font:650 9.55cqi/1.18 'Times New Roman',Georgia,var(--c-serif);font-variant-numeric:lining-nums tabular-nums}
+.hope-j .fa-slip .fc-keepsake{float:right;position:relative;z-index:1;font-size:3.5cqi;min-height:40px}
+.hope-j .ff-surface[data-design="28"] .fc-return-hero p{margin-top:5.15cqi}.hope-j .ff-surface[data-design="28"] .ff-actions{margin-top:4.8cqi}
+.hope-j .fc-question{--unused:0}.hope-j .ff-surface[data-design="29"] .fc-question{padding-top:10.25cqi;padding-bottom:12.3cqi}
+.hope-j .fc-question h2{margin-top:4.45cqi}.hope-j .fc-question textarea{padding-right:14.5cqi}
+.hope-j .fa-compare{grid-template-columns:39% minmax(0,1fr);margin-right:-4.6cqi;gap:1.5cqi}
+.hope-j .fa-compare>div+div{padding-left:3.9cqi}.hope-j .fa-compare p{font-size:3.9cqi}
+.hope-j .fa-letter strong{font-size:14.25cqi}.hope-j .fa-letter:nth-child(odd)>span{transform:translate(-.9cqi,-4.7cqi)}
+.hope-j .fa-letter:nth-child(even)>span{transform:translate(1.3cqi,-2.4cqi)}.hope-j .fa-letter:nth-child(even) .fc-gift{transform:translate(-2.4cqi,-3.9cqi)}
+.hope-j .fa-letter .fc-gift time{font-family:'Times New Roman',Georgia,serif;font-variant-numeric:lining-nums;font-size:6.05cqi;font-weight:600}
+.hope-j .fa-letter-page>strong{padding-right:9.5cqi;transform:translateY(-3.0cqi)}
+.hope-j .ff-surface[data-design="32"]>.ff-actions{margin-top:7.45cqi}
+.hope-j .fc-journal h2{line-height:1.24;margin-bottom:4.5cqi}
+.hope-j .fc-journal .fc-page-actions{padding-top:3cqi}.hope-j .fc-journal textarea{min-height:59cqi}
+/* If a connection is slow or art fails the real letter is still printed
+   on an opaque sheet, not over the envelope flap. No private text fetch. */
+.hope-j .ff-surface[data-design="32"] .fa-letter-page:after{
+ content:"";position:absolute;inset:.7% .6%;width:auto;height:auto;z-index:-2;transform:rotate(-2deg);mask-image:none;
+ border:1px solid #dec4a1;border-radius:3px;background:#fff0dc;box-shadow:0 2px 5px #71432c22;pointer-events:none}
+.hope-j .ff-surface[data-design="33"] .fc-journal{min-height:163.7cqi}
+.hope-j .ff-surface[data-design="33"] .fa-paper.fc-journal>textarea{min-height:60.5cqi;height:60.5cqi;flex:0 0 auto}
+.hope-j .ff-surface[data-design="30"] .fa-wish .fc-page-actions{margin-top:4.4cqi}
