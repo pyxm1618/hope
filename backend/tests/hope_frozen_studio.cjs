@@ -20,8 +20,8 @@ await p.locator('#sheet-fields textarea').fill(corrected);await p.locator('#shee
 assert.match(await p.locator('#j-wish').inputValue(),/和家人好好吃饭/);await snap('13');
 assert.equal(turns.length,3);assert.equal(turns[2].user_input,corrected);assert.equal(turns[2].editor_feedback,true);assert.equal(await p.locator('#page-feedback').isHidden(),true);assert(!(await p.locator('#j-wish').inputValue()).includes('更正上一答：'));assert.equal(turns[2].processing_consent,true);
 const toneReq=[];p.on('request',r=>{if(r.url().includes('/tone'))toneReq.push(r.url())});
-await act('tone');await p.locator('#input-sheet[data-design="36"]').waitFor();assert.equal(await p.locator('#sheet-submit').isEnabled(),false);await p.locator('#sheet-fields input[value=gentle]').check();assert(await p.locator('#sheet-submit').isEnabled());await require('./hope_frozen_capture.cjs')(p);
-if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/36-390x693.png'});await p.locator('#sheet-cancel').click();assert.equal(toneReq.length,0);
+await act('tone');await p.locator('#input-sheet[data-design="36"]').waitFor();assert.equal(await p.locator('#sheet-submit').isEnabled(),false);await require('./hope_frozen_capture.cjs')(p);
+if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/36-390x693.png'});await p.locator('#sheet-fields input[value=gentle]').check();assert(await p.locator('#sheet-submit').isEnabled());if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/36-selected.png'});await p.locator('#sheet-cancel').click();assert.equal(toneReq.length,0);
 const long='我希望明年可以与家人一起享受安静的周末'.repeat(30).slice(0,500);
 await p.locator('#j-wish').fill(long);assert.equal(await p.locator('#j-wish').inputValue(),long);assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 await Promise.all([p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/draft')),act('save')]);await act('seal');await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="17"]').waitFor();

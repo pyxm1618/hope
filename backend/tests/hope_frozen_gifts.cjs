@@ -20,6 +20,9 @@ await p.locator('#btn-close-card').click();await p.getByRole('button',{name:'撤
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill('晚到的朋友');await p.locator('#sheet-fields input').nth(1).fill('阿宁');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();
+await require('./hope_frozen_capture.cjs')(p);
+const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-card-modal [data-design="21"]'),tip=el.querySelector('.ff-sharing-help'),go=el.querySelector('#btn-copy-card');return {tip:tip.getBoundingClientRect().bottom,top:go.getBoundingClientRect().top,bottom:go.getBoundingClientRect().bottom,screen:innerHeight};});assert(screenOrder.tip<=screenOrder.top+1);assert(screenOrder.bottom<=screenOrder.screen+1,JSON.stringify(screenOrder));
+if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 await q.getByRole('button',{name:'看看怎么领取'}).click();await shot(q,'23');await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();

@@ -349,3 +349,9 @@
 .hope-j .ff-surface[data-design="32"] .fa-letter-page::before{content:"";z-index:-1;position:absolute;top:-6cqi;left:2%;right:2%;height:9cqi;background:linear-gradient(150deg,#f9e7d0 46%,#cbae91 48%,#eccfb0 50%);clip-path:polygon(0 100%,50% 0,100% 100%);pointer-events:none}
 .hope-j .ff-surface[data-design="32"] .fa-letter-page::after{content:"";position:absolute;right:-6%;bottom:-4cqi;width:26cqi;height:11cqi;background:url(assets/folio/folio-letter-ribbon.webp) center / contain no-repeat;mask-image:radial-gradient(ellipse farthest-side,#000 63%,transparent 100%);pointer-events:none}
 .hope-j .ff-surface[data-design="33"] .fa-paper{border:0;border-radius:2px 6px 12px 2px;background-image:url(assets/folio/folio-lifted-page.webp),linear-gradient(98deg,#ecceb6,#fff0db 16%,#f6e3cc);background-size:5cqi min(46%,185px),100% 100%;background-position:right top;background-repeat:no-repeat}
+
+.hope-j [data-design="21"]>.actions .ff-sharing-help{order:0;margin:0}
+.hope-j [data-design="21"]>.actions .ff-sharing-help summary{display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.4;min-height:44px;text-align:left;text-decoration:none;padding:2px 0}
+.hope-j [data-design="21"] .ff-private-notice{max-width:22em;text-align:left;font-size:13px;margin:0}
+.hope-j [data-design="21"] .ff-sharing-help summary u{flex:none;text-underline-offset:3px}
+.hope-j [data-design="21"] .ff-card .ff-art{height:clamp(48px,14cqi,70px)}

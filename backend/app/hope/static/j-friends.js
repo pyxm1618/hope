@@ -342,11 +342,11 @@ window.HopeJFriends=(()=>{
     const copyArrow=copy.lastElementChild;
     if(meta.frozen){
       $('share-copy-label').textContent='复制邀请，私发给本人';
-      const personal=document.createElement('p');personal.className='ff-private-notice';
+      const personal=document.createElement('span');personal.className='ff-private-notice';
       personal.textContent='别发到群里。首位符合条件并确认领取的人会用掉这一份。';
       const guidance=document.createElement('details'),how=document.createElement('summary'),steps=document.createElement('p');
-      how.textContent='怎么私发？';steps.textContent='复制邀请，在微信里打开对方的聊天窗口，粘贴并发送。也可以打开完整原图，长按保存后单独发给对方。';
-      guidance.className='ff-sharing-help';guidance.append(how,steps);foot.append(copy,personal,guidance,secondary);
+      const toggle=document.createElement('u');toggle.textContent='怎么私发？';how.append(personal,toggle);steps.textContent='复制邀请，在微信里打开对方的聊天窗口，粘贴并发送。也可以打开完整原图，长按保存后单独发给对方。';
+      guidance.className='ff-sharing-help';guidance.append(how,steps);foot.append(guidance,copy,secondary);
     }else foot.append(copy,secondary);
     $('share-card-title').classList.add('j-friends-vhide');$('share-card-meta').hidden=true;
     $('share-card-qr').classList.add('sample');
