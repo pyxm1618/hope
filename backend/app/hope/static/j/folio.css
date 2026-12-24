@@ -1,0 +1,54 @@
+/* Frozen consumer folio. No styles on seller/operator or the legacy order desk. */
+.hope-j [data-design]{
+ --f-wine:#791527;--f-ink:#43271f;--f-paper:#fdf1e5;--f-rose:#d4b19e;
+ --f-serif:"Songti SC","Noto Serif CJK SC","STSong","SimSun",JSong,serif;
+ --f-text: "PingFang SC",JText,"Microsoft YaHei",sans-serif;
+ color:var(--f-ink);font-family:var(--f-serif);overflow-wrap:anywhere;
+}
+.hope-j #view-checkout{position:relative}
+.hope-j #j-front.folio-front{
+ min-height:max(100svh,154cqi);width:100%;padding:0 0 max(6.7cqi,var(--hope-safe-bottom));
+ background:radial-gradient(ellipse at 78% 1%,#f0d7c740,transparent 30%),linear-gradient(123deg,#fff5e9,#f9e9dd 58%,#fff5e9);
+ display:flex;flex-direction:column;text-align:left;justify-content:space-between;isolation:isolate;
+}
+.hope-j #j-front.folio-front::after,.hope-j #j-order.folio-order::after{display:none}
+.folio-bar{display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:var(--hope-safe-top) 4.7cqi 0;color:var(--f-wine);line-height:1.2;letter-spacing:.08em}
+.folio-bar span{display:flex;align-items:center;font-weight:700}.folio-bar span i{width:27px;height:22px;margin-right:4px}
+.folio-bar button{min-height:44px;font:600 14px/1.2 var(--f-serif)}
+.folio-front-head{padding:3cqi 6.9cqi 0}.folio-front-head h2{font:700 clamp(28px,8.7cqi,42px)/1.18 var(--f-serif);letter-spacing:.045em;color:var(--f-wine)}
+.folio-front-head p{margin-top:1.6cqi;font:500 clamp(14px,4.1cqi,19px)/1.45 var(--f-serif);letter-spacing:.1em}
+.folio-pair{align-self:stretch;aspect-ratio:389/270;background:url(assets/folio/pair.webp) center/100% 100% no-repeat;mix-blend-mode:multiply;
+ mask-image:linear-gradient(transparent,#000 5%,#000 92%,transparent);}
+.folio-front-letter{text-align:center;padding:0 2cqi}
+.folio-front-letter h3{font: 500 clamp(15px,5.6cqi,26px)/1.6 "Kaiti SC",KaiTi,JInk,var(--f-serif);letter-spacing:.015em}
+.folio-front-letter p{font:500 4cqi/1.6 var(--f-serif);margin:3.2cqi 0 1.8cqi;letter-spacing:.075em}
+.folio-action{margin:3.6cqi 7.2cqi 1.8cqi}
+.hope-j [data-design] .folio-primary{min-height:48px;width:100%;padding:7px 16px;border-radius:999px;background:#86162b;color:#fff2e3;border:1px solid #751327;
+ font:650 clamp(19px,6.25cqi,27px)/1.25 var(--f-serif);letter-spacing:.075em}
+.hope-j .folio-front .inline-status{margin:3px 6cqi}
+.hope-j #view-checkout.folio-choosing{display:grid}
+.hope-j #view-checkout.folio-choosing #j-front,.hope-j #view-checkout.folio-choosing #j-order{grid-area:1 / 1}
+.hope-j #j-order.folio-order{position:relative;align-self:stretch;z-index:5;display:flex;justify-content:flex-end;
+ min-height:max(100svh,152cqi);padding:0;background:#32232277;text-align:center;color:var(--f-ink)}
+.folio-order .folio-dismiss{position:absolute;inset:0;width:100%;height:100%;border:0;cursor:pointer}
+.folio-order .folio-sheet{position:relative;background:radial-gradient(ellipse at 28% 0%,#fffbf6,#fcf0e3);border-radius:7cqi 7cqi 0 0;padding:0 5.5cqi max(2.8cqi,var(--hope-safe-bottom));text-align:center}
+.folio-order .folio-grip{display:flex;width:100%;height:23px;align-items:center;justify-content:center}
+.folio-grip span{display:block;border-radius:7px;width:39px;height:4px;background:#d7bbac}
+.folio-order h2{color:var(--f-wine);font:700 7.2cqi/1.4 var(--f-serif);margin:1cqi 0 3cqi;}
+.folio-scene-choices{display:flex;align-items:flex-end;gap:1.6cqi}
+.folio-scene-choices button{width:calc((100% - 3.2cqi)/3);background:none;border:0;display:flex;flex-direction:column;gap:3px;color:var(--f-ink);font:650 4.6cqi/1.5 var(--f-serif);padding:0}
+.folio-scene-choices button span{aspect-ratio:1;width:100%;border-radius:50%;border:1.5px solid transparent;background-size:contain;background-repeat:no-repeat;background-position:center;mix-blend-mode:multiply}
+.folio-scene-choices [data-scene=friend] span{background-image:url(assets/folio/friend.webp);background-size:70%}
+.folio-scene-choices [data-scene=parents] span{background-image:url(assets/folio/parents.webp);background-size:88%}
+.folio-scene-choices [data-scene=choose] span{background-image:url(assets/folio/custom.webp);background-size:98%}
+.folio-scene-choices button[aria-pressed=true] span{border-color:var(--f-wine)}
+.folio-scene-choices strong{border-bottom:3px solid transparent}.folio-scene-choices [aria-pressed=true] strong{color:var(--f-wine);border-color:currentColor}
+.folio-allocation{margin:4cqi 0 2cqi}.folio-allocation h3{font:650 6.25cqi/1.45 var(--f-serif)}.folio-allocation p{font:500 4.3cqi/1.45 var(--f-serif)}
+.folio-included,.folio-legal{font:500 clamp(12px,3.2cqi,15px)/1.5 var(--f-serif)}
+.folio-stepper{display:flex;align-items:center;justify-content:center;gap:7cqi;color:var(--f-wine);margin:4px 0}
+.folio-stepper output{font:650 5.3cqi/1.5 var(--f-serif);min-width:4.5em}
+.folio-stepper button{min-width:44px;min-height:44px;font:400 24px/1 Arial}
+.folio-order .folio-consent{display:flex;gap:3px;align-items:center;justify-content:center;flex-wrap:wrap;min-height:34px;font:12px/1.4 var(--f-text);color:#644a40}
+.folio-consent input{accent-color:var(--f-wine);width:16px;height:16px}
+.folio-legal{min-height:36px;text-decoration:underline;text-underline-offset:3px}.folio-order small{display:block;font:11px/1.4 var(--f-text)}
+@media(max-height:650px){.folio-sheet .folio-scene-choices button span{max-width:82px}.folio-order .folio-allocation{margin:1cqi 0}}

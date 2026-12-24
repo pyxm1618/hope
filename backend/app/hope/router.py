@@ -635,6 +635,8 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
+            "folio.css", "assets/folio/pair.webp", "assets/folio/friend.webp",
+            "assets/folio/parents.webp", "assets/folio/custom.webp",
             "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",

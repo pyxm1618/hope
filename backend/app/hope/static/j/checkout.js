@@ -5,7 +5,7 @@ window.HopeJCheckout=(()=>{
   const many=(s,r=$('view-checkout'))=>[...r.querySelectorAll(s)];
   const text=(selector,value)=>many(selector).forEach(e=>{e.textContent=value});
   const fd=v=>Number.isSafeInteger(v)?(v/100).toFixed(v%100?2:0):'—';
-  let party=2,terms=null,tier=null,selectTier=null,activeDialog=null;
+  let party=2,scene="friend",terms=null,tier=null,selectTier=null,activeDialog=null;
   function closed(d){if(activeDialog===d)activeDialog=null;}
   function dismiss(){if(activeDialog){window.HopeMobile.closeDialog(activeDialog);activeDialog=null;}}
   function dialog(d){
@@ -16,53 +16,62 @@ window.HopeJCheckout=(()=>{
     d.querySelector('.j-close').onclick=dismiss;
   }
   function subpage(next,focus=true){
-    for(const [key,id] of [['front','j-front'],['order','j-order'],['result','pay-result']])$(id).hidden=key!==next;
-    if(focus && next!=='result'){const h=one(next==='front'?'#j-headline':'#j-order h2');h.tabIndex=-1;h.focus({preventScroll:true});window.scrollTo(0,0);}
+    const front=$('j-front'), order=$('j-order'), choosing=next==='order';
+    front.hidden=next==='result';front.inert=choosing;
+    front.setAttribute('aria-hidden',String(choosing||front.hidden));
+    order.hidden=!choosing;$('pay-result').hidden=next!=='result';
+    $('view-checkout').classList.toggle('folio-choosing',choosing);
+    if(focus&&next!=='result'){const heading=one(choosing?'#j-order h2':'#j-headline');
+      heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);}
   }
   function reset(){
-    dismiss();terms=tier=selectTier=null;subpage('front',false);orderNotice('');
+    dismiss();terms=tier=selectTier=null;scene='friend';subpage('front',false);orderNotice('');
     $('j-confirm').disabled=true;$('pay-result').replaceChildren();$('agree-terms').checked=false;
-    for(const b of many('[data-party]'))b.disabled=true;
+    for(const b of many('[data-scene]'))b.disabled=true;
+    $('j-minus').disabled=$('j-plus').disabled=true;
   }
+  const tiers=()=>[...(terms?.tiers||[])].filter(t=>Number.isInteger(t.giftable_count)&&t.giftable_count>0).sort((a,b)=>a.giftable_count-b.giftable_count);
   function quote(q,seats,cb,mock){
-    terms=q;selectTier=cb;
-    party=seats;
-    for(const b of many('[data-party]')){
-      b.disabled=!q.tiers.some(t=>b.dataset.party==='group'?t.seat_count>3:t.giftable_count===Number(b.dataset.party));
-      b.onclick=()=>{
-        if(b.dataset.party!=='group')return select(Number(b.dataset.party)+1);
-        const list=$('j-group-choices');list.replaceChildren();
-        q.tiers.filter(t=>t.seat_count>3).forEach(t=>{
-          const b=document.createElement('button');b.type='button';b.textContent='请 '+t.giftable_count+' 位'+' · ¥'+fd(t.amount_fen);
-          b.onclick=()=>{select(t.seat_count);dismiss();};list.append(b);});
-        dialog($('j-group'));
-      };
+    terms=q;selectTier=cb;party=seats;
+    const opts=tiers(), selected=opts.find(t=>t.seat_count===party);
+    scene=selected?.giftable_count===1?'friend':selected?.giftable_count===2?'parents':'choose';
+    for(const b of many('[data-scene]')){
+      const mode=b.dataset.scene;
+      const wanted=mode==='friend'?opts.find(t=>t.giftable_count===1):mode==='parents'?opts.find(t=>t.giftable_count===2):selected;
+      b.disabled=!wanted;
+      b.onclick=()=>{if(!wanted||$('checkout-controls').disabled)return;
+        scene=mode;if(mode!=='choose')select(wanted.seat_count);redraw();};
     }
-    $('j-checkout-source').textContent=mock?'模拟环境，不会实际扣款':'微信安全支付';
-    $('j-confirm').disabled=$('btn-pay').disabled;redraw();
+    $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
+    $('j-checkout-source').textContent=mock?'模拟环境，不会实际扣款':'';
+    $('j-confirm').disabled=$('btn-pay').disabled||!selected;redraw();
   }
-  function select(n){if(!terms||$('checkout-controls').disabled||party===n)return;
-    if(!terms.tiers.some(t=>t.seat_count===Math.max(2,n)))return;
-    const previous=one('[data-party][aria-pressed=true]');
-    party=n;selectTier(Math.max(2,n));redraw();
-    window.HopeJMotion?.tier(previous,one('[data-party][aria-pressed=true]'));
+  function select(n){
+    if(!terms||$('checkout-controls').disabled||party===n||!tiers().some(t=>t.seat_count===n))return;
+    party=n;selectTier(n);
+  }
+  function step(delta){
+    const opts=tiers(),i=opts.findIndex(t=>t.seat_count===party),next=opts[i+delta];
+    if(i<0||!next)return;select(next.seat_count);redraw();
   }
   function redraw(){
     if(!terms)return;
-    tier=terms.tiers.find(t=>t.seat_count===Math.max(2,party));
-    many('[data-party]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.party===(party>3?'group':String(party-1)))));
-    text('#j-count',party>3?'请 '+(party-1)+' 位':'更多');text('[data-price]',fd(tier?.amount_fen));
-    text('[data-people]','整单');
-    text('[data-allocation]','含自己，可请 '+(party-1)+' 位朋友');
-    text('#j-edition','自己和 '+(party-1)+' 位朋友');
-    text('#j-benefit','每个人都和 AI 梳理自己的愿望，邀请双方互写祝愿。');
-    text('#j-rule','每人须和 AI 梳理自己的愿望。邀请双方互写祝愿，朋友将愿望与回赠一起封好才生效。封后不可修改或提前读，付款后不能加人。按实付日次年同日北京时间零点免费开封，闰日对应 2 月 28 日。');
-    const date=$('unlock-date').value;
-    text('[data-date]',date?date.replaceAll('-','.'): '待核对');text('[data-year]',date.slice(0,4)||'…');
-    const usual=date===terms.unlock_date_default;
-    text('#j-headline','明年的你，最想实现什么？');text('#j-when',usual?'明年':'到期时');
+    const opts=tiers(), idx=opts.findIndex(t=>t.seat_count===party);tier=opts[idx];
+    many('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scene===scene)));
+    $('j-minus').disabled=idx<=0;$('j-plus').disabled=idx<0||idx>=opts.length-1;
+    const count=tier?.giftable_count??0;
+    text('#j-qty','送出 '+count+' 份');
+    const [summary,desc]=(scene==='friend'&&count===1)?['自己一份，好友一份。','明年，看看好友给你写了什么。']:
+      (scene==='parents'&&count===2)?['自己一份，爸妈各一份。','明年，收下爸妈的两份祝福。']:
+      (scene==='parents'&&count===1)?['自己一份，送出一份。','这一份，送给爸爸或妈妈。']:
+      ['自己一份，送出'+count+'份。','把一份留给每个惦记的人。'];
+    text('#j-scene-summary',summary);text('#j-scene-desc',desc);
+    const base=opts[0],included=base?base.seat_count-base.giftable_count:0;
+    text('#j-included',base?'已含自己 '+included+' 份和送人的 '+base.giftable_count+' 份':'');
+    text('[data-price]',fd(tier?.amount_fen));
+    const raw=$('unlock-date').value;text('[data-date]',raw?raw.replaceAll('-','.'): '待核对');
+    text('#j-rule','实付后全员共用 72 小时。各自和 AI 梳理愿望，锁上礼盒后不能提前查看或修改。按实付日次年同日北京时间零点免费开封，闰日对应 2 月 28 日。');
   }
-  $('j-date').disabled=true;
   $('j-show-terms').onclick=()=>dialog($('j-terms'));
   $('j-confirm').onclick=()=>{
     if(!tier||$('j-confirm').disabled)return;
@@ -70,6 +79,7 @@ window.HopeJCheckout=(()=>{
     $('agree-terms').checked=false;subpage('order');
   };
   $('j-back-order').onclick=$('j-edit-order').onclick=()=>{if(!$('checkout-controls').disabled){$('agree-terms').checked=false;subpage('front');}};
+  $('j-order').addEventListener('keydown',event=>{if(event.key==='Escape'&&!activeDialog&&!$('checkout-controls').disabled){event.preventDefault();$('j-edit-order').click();$('j-confirm').focus();}});
   $('unlock-date').addEventListener('change',redraw);
   function orderNotice(value){
     const notice=$('j-order-notice');notice.textContent=value;notice.hidden=!value;
