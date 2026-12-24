@@ -14,7 +14,13 @@ window.HopeGiftFolio=(()=>{
   25:[...basic,'open-lid'],26:['paper','envelopes'],40:[...basic,'revoke','revoke-frame','sprig','floret'],
   41:['paper','expired'],42:[...basic,'intro','corner-fold']
  };
- function readyArt(id,seatRows=[]){
+ const routeInk={
+   21:'返回只发给这位朋友邀请卡已做好一起许个愿吧这份我已经付好了各自许个愿再给对方留一句祝福前锁上礼盒拆礼物长按识别免费收下请只私发给对方不要发到群里第一个符合条件并确认收下的人会收到这份礼物怎么私发邀请卡复制邀请链接关闭查看转发链接',
+   22:'举报有一句祝福明年才能读到送给来自这份礼物已经为你付好了和 AI 聊聊自己的愿望再回赠对方一句祝福你的愿望只有你能看前锁上礼盒拆礼物看看怎么领取暂不领取继续写这份愿望',
+   41:'这份邀请已到期领取和填写都已截止这次没有留下彼此的祝福不会向你收费查看历史记录自己许个愿起',
+   42:'明年的你还想要同一件事吗和 AI 聊清真正想要的锁上礼盒一年后拆开看看今天的自己产品介绍码扫码了解起朋友自行购买不占你的赠送名额转发介绍卡复制介绍链接关闭卡片'
+ };
+ function readyArt(id,seatRows=[],dynamicInk='',extraJobs=[]){
    const names=[...(files[id]||[])];
    if(Number(id)===26)for(const s of seatRows)if(!s.available)names.push(s.is_used?'claimed-slip':'pending-slip');
    const jobs=[...new Set(names)].map(name=>{
@@ -27,6 +33,13 @@ window.HopeGiftFolio=(()=>{
        ready.set(name,task);
      }return ready.get(name);
    });
+   if(routeInk[id]&&document.fonts?.load){
+     // FontFaceSet picks the applicable unicode-ranges. text stays inside
+     // the browser; requests contain static WOFF URLs only, never the names.
+     const ink='时光存折年月日0123456789：:，。？·¥—— '+routeInk[id]+dynamicInk;
+     for(const weight of [400,600])jobs.push(document.fonts.load(weight+' 20px "Hope Folio Serif"',ink).catch(()=>null));
+   }
+   jobs.push(...extraJobs);
    let expiry;
    return Promise.race([Promise.all(jobs),new Promise(done=>{expiry=setTimeout(done,4500)})]).finally(()=>clearTimeout(expiry));
  }

@@ -1174,14 +1174,15 @@
   }
 
   $('btn-share-acquire').onclick = async () => {
-    if(!await giftReady('42'))return;
+    const qrPath='/api/hope/cards/qr.png?kind=product_intro',ready=await prepareGiftShare('42',qrPath);
+    if(!ready)return;
     const url = new URL('/h5/share', location.origin).href;
     $('share-acquire-out').textContent = '普通产品介绍，不含私人邀请。';
-    showShareCard('明年的你，还想要同一件事吗？','/api/hope/cards/qr.png?kind=product_intro',url,'和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。');
+    showShareCard('明年的你，还想要同一件事吗？',qrPath,url,'和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。',false,null,ready);
     const dlg=$('share-card-modal');dlg.dataset.design='42';
     const intro=document.createElement('section'),row=document.createElement('div'),caption=document.createElement('span');
     intro.className='fa-intro-paper';intro.innerHTML=window.HopeFolio.bar('');
-    row.className='fa-qr-row';caption.textContent='扫码了解'+window.HopeGiftFolio.price();
+    row.className='fa-qr-row';caption.textContent=ready.qrReady?'扫码了解'+window.HopeGiftFolio.price():'二维码暂不可用，请复制介绍链接。';
     const title=$('share-card-title'),meta=$('share-card-meta'),qr=$('share-card-qr');
     title.replaceChildren(document.createTextNode('明年的你，'),document.createElement('br'),document.createTextNode('还想要同一件事吗？'));
     meta.replaceChildren(document.createTextNode('和 AI 聊清真正想要的，锁上礼盒。'),document.createElement('br'),document.createTextNode('一年后，拆开看看今天的自己。'));
@@ -1972,7 +1973,27 @@
     if(link) link.textContent='';
     if(meta) meta.textContent='';
   }
-  function showShareCard(title, qrUrl, shareUrl, info = "", invitation = false, design = null) {
+  async function prepareGiftShare(id,qrUrl,ink=''){
+    const before=shareCardGeneration,url=new URL(qrUrl,location.origin);
+    if(url.origin!==location.origin)return null;
+    if(id==='21')url.searchParams.set('compact','1');
+    // Reuse this *exact decoded element*. A private QR is a no-store GET:
+    // a second element pointing at the same URL could fetch again and flash.
+    const image=new Image();image.alt='分享卡片二维码';
+    let qrReady=false;
+    const display=new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url.href;})
+      .then(()=>image.decode?image.decode():null).then(()=>{qrReady=true;}).catch(()=>{});
+    const valid=await giftReady(id,[],ink,[display]);
+    if(!valid||before!==shareCardGeneration){image.removeAttribute('src');return null;}
+    if(!qrReady){image.removeAttribute('src');image.hidden=true;}
+    return {image,qrReady};
+  }
+  function showShareCard(title, qrUrl, shareUrl, info = "", invitation = false, design = null, staged=null) {
+    if(design?.frozen&&!staged){
+      return prepareGiftShare('21',qrUrl,(design.recipient||'')+(design.sender||'')).then(ready=>{
+        if(ready)showShareCard(title,qrUrl,shareUrl,info,invitation,design,ready);
+      });
+    }
     ++shareCardGeneration;
     resetJShare?.();resetJShare=null;
     $('share-copy-label').textContent='复制链接';
@@ -1983,10 +2004,12 @@
     if(personal&&!info)info='长按图片保存。换机后登录原微信，在扫一扫中从相册识别二维码。';
     nativeShare?.set(invitation?shareUrl:null);
     const meta=$('share-card-meta'); if (meta) meta.textContent=info;
-    $('share-card-qr').src = qrUrl;
+    const previousQR=$('share-card-qr');
+    if(staged){const next=staged.image;next.id=previousQR.id;next.className=previousQR.className;next.alt=previousQR.alt||next.alt;previousQR.replaceWith(next);}
+    else {previousQR.hidden=false;previousQR.src=qrUrl;}
     $('share-card-url').textContent = shareUrl;
     $('share-card-modal').hidden = false;
-    if(design)resetJShare=friends.decorateCard(design);
+    if(design)resetJShare=friends.decorateCard(staged?{...design,qrOriginal:qrUrl,qrReady:staged.qrReady}:design);
     mobile.openDialog($('share-card-modal'));
   }
   $('btn-close-card').onclick = clearShareCard;
@@ -2013,12 +2036,12 @@
   // current screen behind a status indicator, bound the wait, and reject
   // stale navigation before exposing another person's screen or card.
   let giftPaintTurn=0;
-  async function giftReady(id,rows){
+  async function giftReady(id,rows=[],ink='',extraJobs=[]){
     const epoch=viewEpoch,turn=++giftPaintTurn;
     const current=()=>epoch===viewEpoch&&turn===giftPaintTurn&&!stopped&&!parked;
     let indicated=false;
     const timer=setTimeout(()=>{if(current()){indicated=true;mobile.wait('正在展开礼物…');}},120);
-    try{await window.HopeGiftFolio.readyArt(id,rows);return current();}
+    try{await window.HopeGiftFolio.readyArt(id,rows,ink,extraJobs);return current();}
     finally{clearTimeout(timer);if(indicated&&current())mobile.wait('');}
   }
   async function giftForm(id,...args){
@@ -2109,7 +2132,7 @@
               const r=await api('/api/hope/seats/'+s.seat_id+'/invite','POST',{sender_display_name:names[1],
                 recipient_label:names[0],buyer_private_memo:names[2],attached_note_body:message[0],
                 confirmed_explicitly:true,expected_seat_version:s.seat_version});
-              if(epoch!==viewEpoch||!await loadSentSeats(expId)||!await giftReady('21'))return;
+              if(epoch!==viewEpoch||!await loadSentSeats(expId))return;
               showShareCard('请私发给朋友',r.qr_png_url,r.share_url,'邀请 #'+r.invite_id+' · 截止 '+bjTime(r.write_deadline_at),true,
                 friends.inviteMeta({...r,product_version:2},names[1],names[0]));
             }catch(e){toast(e.message);}
@@ -2124,7 +2147,6 @@
             try {
               const info=await api('/api/hope/invites/'+encodeURIComponent(s.active_invite_token));
               if ($('view-sent').hidden || activeExpId!==expId || info.status!=='SELF_SENDER') return;
-              if(data.product_version===2&&!await giftReady('21'))return;
               showShareCard('自填邀请卡（请私发给朋友）',
                 `/api/hope/cards/qr.png?kind=invite&token=${encodeURIComponent(s.active_invite_token)}`,
                 new URL(`/h5/c/${s.active_invite_token}`,location.origin).href,
@@ -2270,7 +2292,7 @@
           // Use exactly the same content-addressed public asset as CSS. Keep the
           // loading indicator while decoding (bounded so asset failure cannot
           // lock a person out of the claim). No private QR/content is prefetched.
-          if(!await giftReady(info.status==='EXPIRED'?'41':'22'))return;
+          if(!await giftReady(info.status==='EXPIRED'?'41':'22',[],(info.recipient_label||'')+(info.sender_display_name||'')))return;
           if(epoch!==viewEpoch||$('view-invite').hidden)return;
         }
         velvet?.previewReset();$('invite-unbox').hidden=true;

@@ -301,10 +301,11 @@ window.HopeJFriends=(()=>{
     const retained=[...dlg.children];
     dlg.classList.add('j-friends-overlay');dlg.append(page);
     const square=document.createElement('a');square.className='j-qr-square'+(meta.id==='11'?' j-qr-invite':'');
-    square.href=$('share-card-qr').src;square.target='_blank';square.rel='noopener';
+    square.href=meta.qrOriginal||$('share-card-qr').src;square.target='_blank';square.rel='noopener';
     square.setAttribute('aria-label','打开完整转发卡，可长按保存');
     const image=$('share-card-qr');
-    if(meta.frozen){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
+    if(meta.frozen&&!meta.qrOriginal){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
+    if(meta.frozen&&meta.qrReady===false){square.hidden=true;page.querySelector('.coded small').textContent='二维码暂不可用，请复制邀请链接。';page.querySelector('.coded').classList.add('fb-no-qr');}
     if(meta.id==='19'){
       square.classList.add('j-qr-blessing');
       const qr=new URL(square.href);qr.searchParams.set('compact','1');
