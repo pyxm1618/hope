@@ -57,11 +57,10 @@ async function main() {
     await navigate('checkout');
     const front = page.locator('#j-front');
     await front.locator('#j-confirm:enabled').waitFor();
-    await front.locator('[data-party="group"]').tap();
-    await page.locator('#j-group-choices').getByRole('button', {name: /^请 5 位/}).tap();
-
-    phase = 'confirm quote and pay';
     await front.locator('#j-confirm').tap();
+    await page.locator('[data-scene=choose]').tap();
+    for(let i=1;i<5;i++)await page.locator('#j-plus:enabled').tap();
+    phase = 'confirm quote and pay';
     const confirmation = page.locator('#j-order');
     await confirmation.waitFor();
     const consent = confirmation.locator('#agree-terms');
@@ -112,9 +111,8 @@ async function main() {
     }
     await enterStudio();
     const opening = page.locator('article[data-j-page="03"]:visible');
-    await opening.locator('#j-idea').fill('我想保留每周一起吃饭的时间');
-    await opening.getByRole('button', {name: '先试写一句'}).tap();
-    await page.locator('#sheet-submit').tap();
+    await opening.locator('#j-idea').fill('我想保留每周一起吃饭的时间，就这么写');
+    await opening.locator('#folio-consent').check();await opening.getByRole('button', {name:'帮我理一理'}).tap();
     const draft = page.locator('article[data-j-page="05"]:visible');
     await draft.locator('#j-wish').waitFor();
     await draft.locator('#j-wish').fill('我想保留每周一起吃饭的时间');

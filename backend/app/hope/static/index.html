@@ -10,9 +10,11 @@
   <link rel="stylesheet" href="/h5/static/j/suite.css">
   <link rel="stylesheet" href="/h5/static/j/shell.css">
   <link rel="stylesheet" href="/h5/static/j/motion.css">
+  <link rel="stylesheet" href="/h5/static/j/folio.css">
 </head>
 <body class="mobile-app hope-j">
-  <dialog id="daylight" aria-label="短片《天还亮着》">
+  <dialog data-design="01" id="daylight" aria-label="短片《天还亮着》">
+    <strong class="film-brand">时光存折</strong><h2 class="film-caption">明年的今天，<br>你想在哪里醒来？</h2><div class="film-controls"><button id="daylight-audio" type="button" aria-label="打开影片声音">静音</button><progress id="daylight-progress" value="0" max="1" aria-label="影片进度"></progress></div>
     <video playsinline muted preload="none" aria-label="天还亮着"></video>
     <button type="button" id="daylight-skip">跳过</button>
   </dialog>
@@ -22,99 +24,48 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
     <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
-    <aside id="session-stop" class="card" hidden><h2>请重新确认微信身份</h2><p id="session-message"></p><a id="session-reenter" href="/h5">用原微信重新进入</a></aside>
+    <aside id="session-stop" data-design="44" class="card" hidden><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回历史记录</h2><p id="session-message"></p><a id="session-reenter" href="/h5">用原微信重新进入</a><button id="copy-public-home" type="button">复制首页链接</button><p role="status" id="public-home-status"></p></div></aside>
     <main id="page-views">
 
     <!-- 1. Landing & Checkout -->
     <section id="view-checkout" class="view" hidden>
       <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
-<article class="j-screen front" data-j-page="01" id="j-front">
-        <header class="bar">
-          <div class="brand"><i data-icon="brand"></i>时光存折</div>
-          <button data-nav="home"><i data-icon="mail"></i>我的存折</button>
-        </header>
-        <div class="paper lid">
-          <div class="ornament script">Dear <span data-year>…</span></div>
-          <h2 id="j-headline">明年的你，最想实现什么？</h2>
-          <p class="promise">今晚，AI 陪你写下最想实现的愿望。<br><span id="j-when">明年</span>，再读今天给自己的话。</p>
-          <button class="sash" id="j-date" disabled aria-label="预计免费开封日">
-            <span>预计开封 <b data-date>待核对</b></span>
-          </button>
-          <h3>想请几位朋友？</h3>
-          <div class="choices" id="tier-list" role="group" aria-label="可请朋友人数">
-            <button data-party="1" aria-pressed="false">
-              <span class="art"><i data-icon="single"></i></span>
-              <span class="chosen"><i data-icon="check"></i>请 1 位</span>
-            </button>
-            <button data-party="2" aria-pressed="false">
-              <span class="art"><i data-icon="pair"></i></span>
-              <span class="chosen"><i data-icon="check"></i>请 2 位</span>
-            </button>
-            <button data-party="group" aria-pressed="false" aria-haspopup="dialog">
-              <span class="art"><i data-icon="group"></i></span>
-              <span class="chosen"><i data-icon="check"></i><span id="j-count">更多</span><i data-icon="down"></i></span>
-            </button>
-          </div>
-          <div id="promo-banner" class="inline-status" hidden></div><div id="midnight-notice" class="inline-status" hidden></div><p class="quiet"><i data-icon="key"></i><span id="j-benefit">各自许愿，彼此保密，还能互留祝福。</span></p>
-        </div>
-        <footer class="actions">
-          <div class="buyrow">
-            <div class="price" aria-live="polite">
-              <div><span data-people>人数</span> <strong><sup>¥</sup><span data-price>—</span></strong></div>
-              <small data-allocation>正在获取报价</small>
-            </div>
-            <button class="primary" type="button" id="j-confirm" disabled>开始许愿<i data-icon="arrow"></i></button>
-          </div>
-          <p class="terms">实付后全员共用 72 小时　·　到期免费开封　·　不含实物<br>
-            <small>¥10 含自己和一位朋友。每多请一位加 ¥5，最多五位。也可以不送。</small>
-          </p>
-        </footer>
+<article class="j-screen folio-front" data-j-page="01" data-design="02" id="j-front">
+        <header class="folio-bar"><span><i class="folio-mark" aria-hidden="true"></i>时光存折</span><button type="button" data-nav="home">历史记录</button></header>
+        <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2><p>明年的你，最希望什么能成真？</p></div>
+        <div class="folio-pair" aria-hidden="true"></div>
+        <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自许个愿，再给对方留一句祝福。<br>明年拆开礼物，才知道对方写了什么。</p></div>
+        <div id="promo-banner" class="inline-status" hidden></div><div id="midnight-notice" class="inline-status" hidden></div>
+        <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button></footer>
       </article>
-<article class="j-screen checkout" id="j-order" data-j-page="02" hidden>
-        <header class="bar">
-          <button id="j-back-order" class="back"><i data-icon="back"></i>返回</button>
-          <h2>确认订单</h2><button id="j-edit-order">改一改</button>
-        </header>
-        <div class="paper invoice">
-          <div class="order-head">
-            <div>
-              <span class="kicker">跨年愿望 · <span id="j-edition">…</span></span>
-              <h3>给未来的一份礼物</h3>
-              <p data-allocation>正在获取报价</p>
-            </div>
-            <div class="package" role="img" aria-label="象牙色礼盒"></div>
+      <article class="j-screen folio-order" id="j-order" data-j-page="02" data-design="03" aria-label="选择赠礼份数" hidden>
+        <button id="j-back-order" class="folio-dismiss" type="button" aria-label="关闭赠礼选择，返回介绍"></button>
+        <div class="folio-sheet">
+          <button type="button" id="j-edit-order" class="folio-grip" aria-label="收起，返回礼物介绍"><span aria-hidden="true"></span></button>
+          <h2>想和谁一起许愿？</h2>
+          <div class="folio-scene-choices" id="tier-list" role="group" aria-label="送礼场景，仅用于选择份数">
+            <button type="button" data-scene="friend" data-party="1" aria-pressed="true"><span aria-hidden="true"></span><strong>挚友</strong></button>
+            <button type="button" data-scene="parents" data-party="2" aria-pressed="false"><span aria-hidden="true"></span><strong>爸妈</strong></button>
+            <button type="button" data-scene="choose" data-party="group" aria-pressed="false"><span aria-hidden="true"></span><strong>自己选</strong></button>
           </div>
-          <div class="timeline">
-            <p><i data-icon="pen"></i><b>今晚写下</b><span>实付后全员共用 72 小时</span></p>
-            <p><i data-icon="cali"></i><b>到期拆开</b><span><b data-date>待核对</b> 零点</span></p>
-          </div>
-          <div class="seam"><i data-icon="floret"></i></div>
-          <div class="fine">
-            <h4>封存前，请记得</h4>
-            <p id="j-rule">各自写下愿望，同一天免费开封。封存后连自己也不能提前查看或修改。</p>
-            <p>开封当天不会清空。超时未写、未送出不自动退款，误扣或未交付可在订单里申诉。</p>
-            <button id="j-show-terms">查看保存与售后说明<i data-icon="right"></i></button>
-          </div>
-          <div class="perforation"></div>
-          <div class="total">
-            <div>合计 <strong><sup>¥</sup><span data-price>—</span></strong></div>
-            <span>一次付清 · 不自动续费</span>
-          </div>
+          <div class="folio-allocation" aria-live="polite"><h3 id="j-scene-summary"></h3><p id="j-scene-desc"></p></div>
+          <p class="folio-included" id="j-included"></p>
+          <div class="folio-stepper" aria-label="赠礼份数"><button type="button" id="j-minus" aria-label="少送一份">−</button><output id="j-qty" aria-live="polite"></output><button type="button" id="j-plus" aria-label="多送一份">＋</button></div>
+          <p id="j-quote-notice" class="inline-status" role="status" hidden></p>
+          <p id="j-order-notice" class="inline-status" role="status" aria-live="polite" hidden></p>
+          <label class="folio-consent"><input type="checkbox" id="agree-terms">已核对金额、<span>预计开封日 <time data-date></time></span>及规则</label>
+          <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>
+          <button class="folio-primary" id="btn-pay" type="button" disabled>支付 ¥<span data-price>—</span></button>
+          <button class="folio-legal" type="button" id="j-show-terms">72 小时内锁上礼盒 · 服务与售后</button>
+          <small id="j-checkout-source"></small>
         </div>
-        <footer class="actions">
-          <p id="j-order-notice" class="explain" role="status" aria-live="polite" hidden></p>
-          <label class="consent"><input type="checkbox" id="agree-terms">我已确认金额、开封日及以上规则</label>
-          <label class="consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>
-          <button class="primary" id="btn-pay" disabled>微信支付 ¥<span data-price>—</span><i data-icon="arrow"></i></button>
-          <small><span id="j-checkout-source"></span></small>
-        </footer>
       </article>
       <dialog id="j-calendar" class="j-modal" aria-labelledby="j-calendar-title"><h2 id="j-calendar-title">预计共同开封日</h2>
         <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" readonly aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
       <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择可请朋友人数</h2>
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
       <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">保存与售后说明</h2>
-        <p id="after-sales-notice"></p><button type="button" class="j-close">我知道了</button></dialog>
+        <p id="j-rule"></p><p id="after-sales-notice"></p><button type="button" class="j-close">我知道了</button></dialog>
       <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>
       <section id="pay-result" role="status" hidden></section>
     </section>
@@ -353,6 +304,8 @@
 
   <!-- HOPE_WECHAT_SDK -->
     <script defer src="/h5/static/mobile.js"></script>
+    <script defer src="/h5/static/j/folio.js"></script>
+    <script defer src="/h5/static/j/folio-album.js"></script>
     <script defer src="/h5/static/j/sound.js"></script>
     <script defer src="/h5/static/j/motion.js"></script>
     <script defer src="/h5/static/velvet-motion.js"></script>

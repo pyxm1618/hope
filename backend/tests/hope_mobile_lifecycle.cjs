@@ -149,7 +149,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await scan.locator('#daylight-skip').tap();
       await j(scan,'01').locator('#j-confirm:enabled').tap();
       await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
-      await scan.getByRole('button',{name:/先邀请朋友/}).waitFor();
+      await scan.locator('.folio-gift-link').waitFor();
       const seller=await enter('seller','/vendor');
       const dash=j(seller,'34');await dash.getByRole('heading',{name:'测试花摊',exact:true}).waitFor();
       const qr=dash.locator('img[alt="公开推广码"]');await qr.waitFor();
@@ -222,15 +222,14 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await buyer.evaluate(()=>document.documentElement.style.removeProperty('--hope-safe-top'));
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥10.00');
       assert.equal(await buyer.locator('link[href$="/j/velvet-j.css"]').count(),1);
-      assert.match(await j(buyer,'01').locator('.sash').evaluate(e=>getComputedStyle(e,'::before').backgroundImage),/sash/);
+      assert.match(await j(buyer,'01').locator('.folio-pair').evaluate(e=>getComputedStyle(e).backgroundImage),/pair/);
       if(visual){
-        await buyer.locator('#tier-list button').first().waitFor();
+        await buyer.locator('#j-confirm:enabled').waitFor();
         await capture(buyer,'01-checkout');
         await capture(buyer,'01-checkout',320);await buyer.setViewportSize({width:390,height:844});
       }
-      await j(buyer,'01').locator('[data-party="2"]').tap();
+      await j(buyer,'01').locator('#j-confirm').tap();await buyer.locator('[data-scene=parents]').tap();
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥15.00');
-      await j(buyer,'01').locator('#j-confirm').tap();
       await buyer.locator('#j-show-terms').tap();
       const beforePay=await buyer.locator('#j-terms').innerText();
       for(const must of ['72 小时','误扣','订单页发起申诉','次年同月同日','不会在当天清空','删除自己的私密内容','停止服务','售后'])assert(beforePay.includes(must),must);
