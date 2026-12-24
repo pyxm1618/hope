@@ -461,7 +461,7 @@ def get_cash_flow(pg: PgDatabase, *, clock: Clock, day: date | None = None,
     event_rows = """
         WITH events AS (
             SELECT 'payment' AS type, 'payment:'||o.out_trade_no AS event_id,
-                o.out_trade_no, o.transaction_id AS external_id, o.paid_at AS event_at,
+                o.out_trade_no, o.transaction_id AS external_id, CASE WHEN NOT o.historical_payment_clock_review THEN o.paid_at END AS event_at,
                 o.amount_fen AS amount_fen, o.payer_total_fen AS customer_amount_fen
             FROM orders o
             WHERE (o.channel_payment_verified OR o.pay_status IN ('PAID','REFUNDED') OR (
@@ -474,12 +474,16 @@ def get_cash_flow(pg: PgDatabase, *, clock: Clock, day: date | None = None,
             FROM profit_sharing_intents s WHERE s.status='SUCCESS'
             UNION ALL
             SELECT 'refund', 'refund:'||r.out_refund_no, o.out_trade_no,
-                   NULLIF(r.wx_refund_id,''), r.channel_event_at, r.actual_refund_fen, r.channel_customer_refund_fen
+                   CASE WHEN r.status!='MANUAL_COMPLETED' THEN NULLIF(r.wx_refund_id,'') END, r.channel_event_at, r.actual_refund_fen, r.channel_customer_refund_fen
             FROM refunds r JOIN orders o ON o.id=r.order_id
             WHERE r.actual_refund_fen>0 AND (
                 r.status IN ('SUCCESS','MANUAL_COMPLETED') OR (r.status='SHORT_REFUND_REVIEW'
                 AND r.attribution_verified_at IS NOT NULL AND r.channel_event_at IS NOT NULL
                 AND NULLIF(r.wx_refund_id,'') IS NOT NULL))
+            UNION ALL
+            SELECT 'refund','refund-wx:'||r.out_refund_no,o.out_trade_no,r.wx_refund_id,
+                r.overlapping_wx_event_at,r.overlapping_wx_refund_fen,r.overlapping_wx_customer_fen
+            FROM refunds r JOIN orders o ON o.id=r.order_id WHERE r.overlapping_wx_seen_at IS NOT NULL
         )
     """
     where = "event_at IS NULL" if undated else "event_at >= %s AND event_at < %s"

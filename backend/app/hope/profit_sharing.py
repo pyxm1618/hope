@@ -1411,6 +1411,13 @@ def apply_refund_fact_in_tx(
           wx_out_trade_no=wx_out_trade_no,wx_currency=wx_currency,wx_total_fen=wx_total_fen,wx_refund_fen=wx_refund_fen)):
         newly=conn.execute("""UPDATE refunds SET overlapping_wx_refund_fen=%s,overlapping_wx_seen_at=%s
               WHERE id=%s AND overlapping_wx_refund_fen IS NULL RETURNING id""",(wx_refund_fen,now,ref["id"])).fetchone()
+        # Only the provider knows when its second money transfer happened.
+        # Identical later receipts may fill missing fields, never rewrite facts.
+        conn.execute("""UPDATE refunds SET overlapping_wx_event_at=COALESCE(overlapping_wx_event_at,%s),
+           overlapping_wx_customer_fen=COALESCE(overlapping_wx_customer_fen,%s)
+           WHERE id=%s AND overlapping_wx_refund_fen=%s""",
+           (channel_event_at,channel_customer_refund_fen if type(channel_customer_refund_fen) is int
+               and 0<=channel_customer_refund_fen<=wx_refund_fen else None,ref["id"],wx_refund_fen))
         if newly:
             conn.execute("UPDATE orders SET anomaly_reason='REFUND_FACT_OVERCOMMITTED_MANUAL_REVIEW' WHERE id=%s",(order["id"],))
             conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)

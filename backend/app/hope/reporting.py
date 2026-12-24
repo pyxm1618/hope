@@ -110,11 +110,15 @@ FUNDS_ROWS = """
     FROM scoped WHERE payout='SETTLED' AND receiver_success_at<=%(asof)s
     UNION ALL
     SELECT 'REFUND','R:'||r.out_refund_no,'R:'||o.case_ref||':'||r.id,o.case_ref,o.order_no,o.source,o.batch,o.code,o.vendor_id,
-      r.channel_event_at,NULLIF(r.wx_refund_id,''),r.actual_refund_fen,r.channel_customer_refund_fen
+      r.channel_event_at,CASE WHEN r.status!='MANUAL_COMPLETED' THEN NULLIF(r.wx_refund_id,'') END,r.actual_refund_fen,r.channel_customer_refund_fen
     FROM scoped o JOIN refunds r ON r.order_id=o.id WHERE r.actual_refund_fen>0 AND
     ((r.status IN ('SUCCESS','SHORT_REFUND_REVIEW') AND r.attribution_verified_at<=%(asof)s
       AND (r.status='SUCCESS' OR r.channel_event_at IS NOT NULL))
      OR (r.status='MANUAL_COMPLETED' AND r.succeeded_at<=%(asof)s))
+    UNION ALL
+    SELECT 'REFUND','RW:'||r.out_refund_no,'RW:'||o.case_ref||':'||r.id,o.case_ref,o.order_no,o.source,o.batch,o.code,o.vendor_id,
+       r.overlapping_wx_event_at,r.wx_refund_id,r.overlapping_wx_refund_fen,r.overlapping_wx_customer_fen
+    FROM scoped o JOIN refunds r ON r.order_id=o.id WHERE r.overlapping_wx_seen_at<=%(asof)s
 """
 
 

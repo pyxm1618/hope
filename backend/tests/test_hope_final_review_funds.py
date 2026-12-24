@@ -146,7 +146,7 @@ def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order,late
         assert c.execute("select status from after_sales_appeals").fetchone()["status"]=="MANUAL_CHANNEL_REQUIRED"
         assert c.execute("select count(*) n from refunds").fetchone()["n"]==1
     record=lambda: complete_manual_offline_refund(pg,clock,out_refund_no=ref,actual_refund_fen=1000,manual_voucher="fixture-receipt-R1",operator_id="fixture",cfg=cfg)
-    success=lambda: handle_refund_notify_resource(pg,cfg,clock,resource={**closed,"refund_status":"SUCCESS"})
+    success=lambda: handle_refund_notify_resource(pg,cfg,clock,resource={**closed,"refund_status":"SUCCESS","success_time":clock.now_utc().isoformat()})
     if late=="before":
         success()
         with pytest.raises(HTTPException): record()
@@ -156,6 +156,11 @@ def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order,late
     assert record()["status"]=="MANUAL_COMPLETED" and record()["status"]=="MANUAL_COMPLETED"
     if late=="after":
         success();success()
+        from app.hope.admin import get_cash_flow
+        actual=get_cash_flow(pg,clock=clock)
+        assert actual["summary"]["refund"]=={"count":1,"amount_fen":1000}
+        assert any(x["event_id"]=="refund-wx:"+ref and x["external_id"]=="fixture-R1" for x in actual["events"])
+        assert get_cash_flow(pg,clock=clock,undated=True)["summary"]["refund"]["amount_fen"]==1000
         with pg.transaction() as c:
             r=c.execute("select * from refunds").fetchone()
             assert (r["actual_refund_fen"],r["manual_voucher"],r["overlapping_wx_refund_fen"],r["channel"])==(1000,"fixture-receipt-R1",1000,"WECHAT_API")
