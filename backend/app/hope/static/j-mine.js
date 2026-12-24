@@ -41,12 +41,13 @@ window.HopeJMine = (() => {
     if(!info.length)info.push(item.is_buyer?'自己购买':item.my_seat_id?'来自好友的邀请':'收礼或便笺');
     if(main){main.className='j-inline-link';main.append(icon('right'));}
     const meta=item.has_unlockable_content&&({ACTIVE:'已开启短信提醒',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',FAILED:'短信发送失败',CANCELLED:'短信已取消'})[item.sms_reminder_status];
-    if(item.product_version===2&&window.HopeAlbum)return window.HopeAlbum.archiveCard(item,state,when,info,main,rest);
+    if(item.product_version===2&&window.HopeAlbum)return window.HopeAlbum.archiveCard(item,state,when,info,main,rest,meta);
     const toggle=rest.length?node('summary','','⋯'):null;
     if(toggle)toggle.setAttribute('aria-label','更多操作');
-    return slip(div('archive-row',icon(mark),node('span','',state),node('time','',when)),
+    const legacyCard=slip(div('archive-row',icon(mark),node('span','',state),node('time','',when)),
       div('slipbottom',node('span','',info.join(' · ')),main),meta&&sub(meta),
       toggle?node('details','j-more',toggle,div('row',rest)):null);
+    legacyCard.dataset.purchase=item.is_buyer?'own':'gift';return legacyCard;
   }
   function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe}) {
     if(modern&&window.HopeAlbum)return window.HopeAlbum.archive(cards,{orders,sent,history,vendor,offer,extra,back});

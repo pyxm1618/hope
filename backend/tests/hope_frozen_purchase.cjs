@@ -9,7 +9,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   const ctx=await b.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:true,hasTouch:true,reducedMotion:'reduce'}),p=await ctx.newPage(),errors=[],outside=[],orders=[];
   await ctx.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.push(r.request().url());return r.abort();}return r.continue();});
   p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')orders.push(r.postDataJSON());});
-  const shot=async key=>{await p.evaluate(()=>document.fonts.ready);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+key+'-'+w+'x'+h+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));};
+  const shot=async key=>{await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+key+'-'+w+'x'+h+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));};
   await p.goto(origin+'/h5?mock_openid=folio-purchase-'+w+'x'+h);await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
   await p.locator('#j-confirm:enabled').waitFor();await shot('02');
   await p.locator('#j-confirm').tap();await p.locator('#j-order h2').waitFor();await shot('03-friend');

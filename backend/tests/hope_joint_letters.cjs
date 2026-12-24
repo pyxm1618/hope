@@ -18,8 +18,8 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    assert.equal(before.entry,'DIRECT_SCAN');assert.equal(before.has_promo_entitlement,true);
    await p.goto(origin+'/h5/app?view=home');
    await p.getByRole('button',{name:'打开',exact:true}).click();
-   await p.getByRole('button',{name:'打开这份礼物'}).click();
-   const letter=p.getByRole('button',{name:/拆信.*阿宁/});
+   await p.getByRole('button',{name:'拆开收到的礼物'}).click();
+   const letter=p.getByRole('button',{name:/拆开.*阿宁/});
    await letter.waitFor();
    assert(!(await p.locator('body').innerText()).includes('不用工作的周末'));
    await letter.click();
@@ -36,10 +36,13 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    assert.deepEqual(errs,[]);return;
  }
  await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
- for(const n of [1,2,3,4,5,2,1]){
- if(n>2){await p.locator('[data-party=group]').click();await p.locator('#j-group-choices button').nth(n-3).click()}else await p.locator('[data-party="'+n+'"]').click();
- const summary=await p.locator('#j-front [data-allocation]').innerText();const price=await p.locator('#j-front [data-price]').innerText();assert.equal(Number(price),5+5*n);assert(summary.includes(String(n)));}
  await p.locator('#j-confirm').tap();await p.locator('#j-order').waitFor();
+ let prior=1;
+ for(const n of [1,2,3,4,5,2,1]){
+   while(prior!==n){await p.locator(prior<n?'#j-plus':'#j-minus').click();prior+=prior<n?1:-1;}
+   const summary=await p.locator('#j-qty').innerText(),price=(await p.locator('#btn-pay').textContent()).match(/(?:¥|￥)\s*([\d.]+)/)[1];
+   assert.equal(Number(price),5+5*n);assert(summary.includes(String(n)));
+ }
  if(await p.locator('#agree-terms').isVisible())await p.locator('#agree-terms').check();
  await p.locator('#btn-pay').tap();await p.locator('#j-idea').waitFor();
  assert.equal(orders.length,1);assert.deepEqual(orders[0],[2,"2027-12-24"]);assert.deepEqual(errs,[]);
@@ -49,9 +52,9 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    await q.locator(ok?'#sheet-submit':'#sheet-cancel').click();
  };
  const act=async (q,what)=>q.locator('[data-j-act="'+what+'"]:visible').first().click();
- await p.getByRole('button',{name:/先邀请朋友/}).click();
+ await p.locator('.folio-gift-link').click();
 
- await p.getByRole('button',{name:/写祝愿，邀请朋友|写给朋友|给朋友写一句/}).first().click();
+ await p.locator('#sent-heading .ff-main').click();
  await sheet(p,['愿你唱出自己的歌']);await sheet(p,['阿宁','小林']);
  const cardPromise=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/invite'));
  await sheet(p);
@@ -63,17 +66,17 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  f.on('response',r=>{if(r.status()>=400)errs.push([r.status(),r.request().method(),new URL(r.url()).pathname.split('/').slice(0,4).join('/')])});
  const visit=new URL(card.share_url);visit.searchParams.set('mock_openid','review-guest');await f.goto(visit.href);
  assert(!((await f.locator('body').innerText()).includes('愿你唱出自己的歌')));
- await f.getByRole('button',{name:/拆开礼物/}).first().click();await f.getByRole('button',{name:/确认领取|收下邀请/}).first().click();await sheet(f,['阿宁']);
+ await f.getByRole('button',{name:'看看怎么领取'}).click();await sheet(f,['阿宁']);
  await f.locator('#j-idea').waitFor();
  let turns=0;f.on('request',r=>{if(r.url().includes('/ai/turn'))turns++});
- await f.locator('#j-idea').fill('我想在舞台上唱一首自己的歌');await act(f,'finish');await sheet(f,[],false);assert.equal(turns,0);
- await act(f,'finish');await sheet(f);
+ const first=process.env.HOPE_PHASE==='exhausted'?'我想在舞台上唱一首自己的歌':'我想在舞台上唱一首自己的歌，就这么写';
+ await f.locator('#j-idea').fill(first);await act(f,'ask');assert.equal(turns,0);
+ await f.locator('#folio-consent').check();await act(f,'ask');
  if(process.env.HOPE_PHASE==='exhausted'){
    for(let n=1;n<10;n++){
      await f.locator('[data-j-act="retry"]:visible:enabled').click();
    }
-   await f.locator('[data-j-page="30"]').getByText(/你的话还在/).first().waitFor();
-   await act(f,'hand');
+   await f.locator('[data-design="13"] #j-wish').waitFor();
    assert.equal(await f.locator('#j-wish').inputValue(),'我想在舞台上唱一首自己的歌');
    await f.locator('#j-wish').fill('自己写的愿望');
    const saved=f.waitForResponse(r=>r.url().endsWith('/draft')&&r.request().method()!=='GET');
@@ -91,7 +94,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  if(process.env.HOPE_PHASE==="exhausted")return;
  await f.locator("#input-sheet").waitFor();
  const guidance=await f.locator("#input-sheet").innerText();
- for(const text of ['保存回访凭证','原微信','长按保存二维码','保存凭证'])assert(guidance.includes(text));
+ for(const text of ['保存回访凭证','原微信','长按保存','保存纪念卡'])assert(guidance.includes(text));
  await sheet(f);
  const checkTicket=async q=>{
    const image=q.locator('#share-card-qr');await image.waitFor();
@@ -105,25 +108,25 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    await q.locator('#share-card-modal').waitFor({state:'hidden'});
  };
  await checkTicket(f);
- const sealed=await f.locator('[data-j-page="06"]').innerText();
- for(const text of ['元漫科技','微信提醒暂未开放','不关注也能免费开封'])assert(sealed.includes(text));
- assert.equal(await f.locator('[data-j-act="wechat"]:visible').count(),0);
- await f.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
- await f.waitForTimeout(280);assert.equal(await f.locator("#input-sheet").isVisible(),false);
+ await f.getByRole('button',{name:'设置提醒',exact:true}).click();
+ await f.locator('dialog.ff-remind').getByText(/微信提醒未核实或暂未开放/).waitFor();
+ assert.equal(await f.getByRole('button',{name:'开启微信提醒',exact:true}).count(),0);
+ await f.getByRole('button',{name:'开启短信提醒',exact:true}).waitFor();
+ await f.keyboard.press('Escape');await f.waitForTimeout(280);assert.equal(await f.locator('#input-sheet').isVisible(),false);
  const second=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,reducedMotion:'reduce'});
  await second.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const w=await second.newPage();w.setDefaultTimeout(3400);
  await w.goto(origin+'/h5?mock_openid=review-solo'); await w.locator('#view-home').waitFor();await w.goto(origin+'/h5/app?view=checkout');await w.locator('#j-confirm:enabled').click();
- await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭');await act(w,'finish');await sheet(w);
- await act(w,'seal');await sheet(w);await w.locator('#input-sheet').waitFor();
+ await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭，就这么写');await w.locator('#folio-consent').check();await act(w,'ask');
+ await act(w,'seal');await sheet(w);await w.locator('[data-design="17"]:visible').waitFor();await sheet(w,[],false);await w.locator('#input-sheet').waitFor();
  assert.match(await w.locator('#input-sheet').innerText(),/保存回访凭证/);
  await sheet(w,[],false);
- const invite=w.getByRole('button',{name:'还可以请 1 位朋友',exact:true});
+ const invite=w.getByRole('button',{name:/送礼物给朋友.*1 份/});
  await invite.waitFor();
  assert.equal(await w.locator('#input-sheet').isVisible(),false);
  assert.equal(await w.locator('#share-card-modal').isVisible(),false);
- await act(w,'save');await checkTicket(w);await invite.waitFor();
- await invite.click();await w.getByRole('button',{name:/写祝愿，邀请朋友|写给朋友|给朋友写一句/}).first().waitFor();
+ await w.getByRole('button',{name:'保存纪念卡',exact:true}).click();await checkTicket(w);await invite.waitFor();
+ await invite.click();await w.locator('#sent-heading .ff-main').waitFor();
  assert.equal(await f.locator('[data-j-act="invite"]:visible').count(),0);
  const receipts=await w.request.get(origin+'/api/hope/orders/mine');
  assert(receipts.ok());

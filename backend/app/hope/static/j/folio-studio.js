@@ -27,6 +27,7 @@ window.HopeFolioStudio=(({escape:e})=>{
   const prev=feedback?p.wish:p.previous;
   const content=bar()+tools(act(feedback?'back':'earlier',feedback?'返回正文':'回到上一答'))+
    '<div class="folio-question">'+(prev?'<p class="folio-echo">「'+e(prev)+'」</p>':'')+'<h3>'+e(title)+'</h3>'+
+   (p.revisingPrevious&&!feedback?'<p class="folio-correction" role="status">正在更正上一答。'+act('other','改为回答本题','folio-underline')+'</p>':'')+
    '<fieldset class="folio-answers"><legend class="sr">选择或写下自己的回答</legend>'+
    options.map((val,i)=>'<label><input type="radio" name="j-answer" value="'+i+'"'+(p.selectedAnswer===String(i)?' checked':'')+'><span>'+e(val)+'</span></label>').join('')+
    (options.length?act('other','自己回答这道题','folio-underline'):'')+'<div class="j-other-answer"'+(free?'':' hidden')+'><label class="folio-field">'+(feedback?'我的补充':'我的回答')+
@@ -38,7 +39,7 @@ window.HopeFolioStudio=(({escape:e})=>{
    const input=screen.querySelector('textarea');
    const refresh=()=>{send.hidden=!h.ask||(!screen.querySelector('input:checked')&&!input.value.trim());};
    refresh();input.addEventListener('input',refresh);
-   screen.querySelectorAll('[name=j-answer]').forEach(r=>r.addEventListener('change',()=>{screen.querySelector('.j-other-answer').hidden=true;refresh();}));
+   screen.querySelectorAll('[name=j-answer]').forEach(r=>r.addEventListener('change',()=>{if(p.revisingPrevious){h.leaveCorrection?.(screen);const note=screen.querySelector('.folio-correction');if(note)note.hidden=true;p.revisingPrevious=false;input.value='';}screen.querySelector('.j-other-answer').hidden=true;refresh();}));
   }return screen;
  }
  function ready(section,p,h){

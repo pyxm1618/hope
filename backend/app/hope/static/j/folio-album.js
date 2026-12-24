@@ -4,14 +4,16 @@
 window.HopeAlbum=(()=>{
  const F=window.HopeFolio,{e,bar,surface,action,art,shortDate}=F;
  const statuses={ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'};
- function archiveCard(item,state,when,info,main,rest){
+ function archiveCard(item,state,when,info,main,rest,meta){
   const card=document.createElement('section');card.className='fa-slip';card.dataset.purchase=item.is_buyer?'own':'gift';
-  card.innerHTML='<div class="fa-record"><span>'+e(state==='已封存'?'礼盒已锁上':state)+'</span>'+art('small-box')+'<h3>'+e(shortDate(item.unlock_date))+'</h3><small>开封日</small></div>';
+  const isDeadline=item.my_wish_status==='EDITING'||(item.my_wish_status==='EXPIRED'&&!item.has_unlockable_content);
+  card.innerHTML='<div class="fa-record"><span>'+e(state==='已封存'?'礼盒已锁上':state)+'</span>'+art('history-lock')+'<h3>'+e(isDeadline?when.replace(/ 截止$/,''):shortDate(item.unlock_date))+'</h3><small>'+(isDeadline?'填写截止':'开封日')+'</small></div>';
   const head=card.firstElementChild,all=rest.slice(),row=document.createElement('div');row.className='fa-row';
   if(main)row.append(main);
   const fav=all.filter(b=>/设置提醒|开启提醒|保存我的回访凭证|设置开封短信/.test(b.textContent));
   for(const b of fav){row.append(b);all.splice(all.indexOf(b),1);}
   if(row.childElementCount)head.after(row);
+  if(meta){const m=document.createElement('p');m.className='fa-sms-status';m.textContent=meta;card.append(m);}
   if(info.length){const p=document.createElement('p');p.textContent=info.join(' · ');card.append(p);}
   const invite=all.find(b=>/我的邀请|历史邀请/.test(b.textContent));if(invite){all.splice(all.indexOf(invite),1);const d=document.createElement('div');d.className='fa-present';
     if(item.available_count>0){const lab=document.createElement('strong');lab.textContent='还可以送 '+item.available_count+' 份礼物';d.append(lab);invite.textContent='送礼物给朋友';}d.append(invite);card.append(d);}
@@ -27,7 +29,7 @@ window.HopeAlbum=(()=>{
     tabs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===type)));}
   [['own','我买的'],['gift','朋友送的']].forEach(([key,label])=>{const b=action(label,()=>show(key));b.dataset.filter=key;tabs.append(b)});show(selection);return p;
  }
- function arrival(v,h){const n=v.received_notes_count;return surface('28',bar('')+'<h2>一年了，<br>你回来啦。</h2><p><time>'+e(shortDate(v.unlock_date))+'</time> · 开封日</p>'+art('gift-arrival')+'<div class="fa-arrival-note">'+(v.sealed_wish_id?'曾经写下的愿望，还在这里。':'朋友写给你的礼物，还在这里。')+(n?'<br>有 <b>'+e(n)+'</b> 份礼物可以拆。':'')+'</div>',[action(v.sealed_wish_id?'打开我的愿望':'拆开收到的礼物',h.open,true),action('历史记录',h.back)]);}
+ function arrival(v,h){const n=v.received_notes_count;const p=surface('28',bar('')+'<h2>一年了，<br>你回来啦。</h2><p><time>'+e(shortDate(v.unlock_date))+'</time> · 开封日</p>'+art('anniversary')+'<div class="fa-arrival-note">'+(v.sealed_wish_id?'曾经写下的愿望，还在这里。':'朋友写给你的礼物，还在这里。')+(n?'<br>有 <b>'+e(n)+'</b> 份礼物可以拆。':'')+'</div>',[action(v.sealed_wish_id?'打开我的愿望':'拆开收到的礼物',h.open,true)]);p.querySelector('.ff-bar span').append(action('历史记录',h.back));return p;}
  function revisit(w,root,h){const p=surface('29',bar('仅自己可见')+'<div class="fa-paper"><p>还记得这道题吗？</p><h2>'+e(w.revisit_question)+'</h2><label>今天的回答<textarea id="revisit-ans" maxlength="500" rows="4" placeholder="写下现在的想法"></textarea></label></div>');p.id='j-unlock-screen';
    const run=async(kind)=>{const ans=p.querySelector('textarea').value.trim();if(kind==='ANSWER'&&!ans){p.querySelector('textarea').focus();return;}
     const bs=[...p.querySelectorAll('button')];bs.forEach(b=>b.disabled=true);try{await h.submit(kind,ans)}catch(err){if(p.isConnected)h.fail(err)}finally{bs.forEach(b=>b.disabled=false)}};
@@ -40,7 +42,7 @@ window.HopeAlbum=(()=>{
     const keep=w.original_input||w.qa_history?.length||(w.ai_analysis&&w.analysis_valid!==false);
     const html=bar('仅自己可见')+'<section class="fa-paper fa-wish"><small>一年留给自己</small><h2>'+e(w.final_wish)+'</h2>'+
       (cmp?'<div class="fa-compare"><div><b>去年的回答</b><p>'+e(w.revisit_old_answer)+'</p></div><div><b>今天的回答</b><p>'+e(w.revisit_new_answer||'已跳过')+'</p></div></div>':'')+
-      (keep?'<details><summary>展开当时的对话</summary>'+(w.original_input?'<p>原话：'+e(w.original_input)+'</p>':'')+(w.qa_history||[]).map(t=>'<p>'+e(t.role==='AI_ASK'?'当时的提问：':t.role==='USER_FEEDBACK'?'你的补充：':'当时的记录：')+e(t.content)+'</p>').join('')+(w.ai_analysis&&w.analysis_valid!==false?'<p>当时的简析（AI 辅助）：'+e(w.ai_analysis)+'</p>':'')+'</details>':'')+'</section>';
+      (keep?'<details><summary>展开当时的对话</summary>'+(w.original_input?'<p>原话：'+e(w.original_input)+'</p>':'')+(w.qa_history||[]).map(t=>'<p>'+e(t.role==='AI_ASK'?'当时的提问：':t.role==='USER_FEEDBACK'?'你的补充：':'当时的记录：')+e(t.content)+'</p>').join('')+(w.ai_analysis&&w.analysis_valid!==false?'<p>当时的简析（AI 辅助）：'+e(w.ai_analysis)+'</p>':'')+'</details>':'')+art('seal')+'</section>';
     mount('30',html,[letters.length? action(n?'拆朋友的礼物 · '+n+' 份未拆':'再读朋友的礼物',list,true):null,action(w.outcome?'查看或修改后来记录':'记下后来的事',outcome,!letters.length),action('历史记录',h.back),action('再给未来写一份',h.restart)]);
   }
   function list(){if(!h.valid())return;const p=mount('31',bar('')+'<h2>'+(letters.length?'先拆谁的礼物？':'还没有收到礼物')+'</h2><p>'+(letters.length?'一年后的今天，有人给你留了话。':'没有来自朋友的来信。')+'</p><div class="fa-gift-list"></div>',[w&&action('回到我的存折',wish),action('历史记录',h.back),action('再许一个愿',h.restart)]);

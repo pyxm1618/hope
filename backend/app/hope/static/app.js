@@ -55,7 +55,7 @@
     // rebuilding a capability URL in a link, history, or browser storage.
     entryToken=null;
     $('session-reenter').href=entryView==='vendor' ? '/vendor' : '/h5';
-    $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '去固定首页找回已有订单';
+    $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '用原微信找回历史记录';
     if(privateLanding)$('session-message').textContent+=' 请在原消息中重新打开私密卡片。';
     $('copy-public-home').onclick=async()=>{
       const url=new URL('/h5',location.origin).href;
@@ -1076,6 +1076,8 @@
     return window.HopeFolio.reminder(item,{valid:ok,mock:session.mock,
       state:()=>api(path+'/wechat-reminder','GET',undefined,undefined,'inline'),
       wechat:()=>wechatReminder(item),
+      smsStatus:async()=>{const data=await api('/api/hope/wishes/mine?experience_id='+item.experience_id,'GET',undefined,undefined,'inline');
+        return data.items.find(x=>x.experience_id===item.experience_id)?.sms_reminder_status??null; },
       request:phone=>api('/api/hope/sms/verify-code','POST',{phone,experience_id:item.experience_id},undefined,'inline'),
       save:(phone,code)=>api(path+'/sms-reminder','POST',{phone,code},undefined,'inline'),
       cancelSms:()=>api(path+'/sms-reminder','DELETE',undefined,undefined,'inline')});
@@ -1145,13 +1147,19 @@
     $('share-acquire-out').textContent = '普通产品介绍，不含私人邀请。';
     showShareCard('明年的你，还想要同一件事吗？','/api/hope/cards/qr.png?kind=product_intro',url,'和 AI 聊聊真正想做的事，给一年后的自己留一份礼物。');
     const dlg=$('share-card-modal');dlg.dataset.design='42';
+    const intro=document.createElement('section'),row=document.createElement('div'),caption=document.createElement('span');
+    intro.className='fa-intro-paper';intro.innerHTML=window.HopeFolio.bar('');
+    row.className='fa-qr-row';caption.textContent='扫码了解时光存折';
+    const title=$('share-card-title'),meta=$('share-card-meta'),qr=$('share-card-qr');
+    title.before(intro);intro.append(title,meta,row);row.append(qr,caption);
+    
     const launch=document.createElement('button');launch.type='button';launch.className='ff-main';launch.textContent='转发介绍卡';
     dlg.querySelector('#btn-copy-card').before(launch);
     const hint=dlg.querySelector('p.muted.small');const prev=hint?.textContent;
     if(hint)hint.textContent='朋友自行购买，不占你的赠送名额。';
     launch.onclick=async()=>{if(navigator.share){try{await navigator.share({title:'时光存折',text:'给一年后的自己留一份礼物',url});}catch(err){if(err.name!=='AbortError')toast('可复制下方介绍链接。');}}
       else toast('可在微信右上角转发，或复制介绍链接。');};
-    resetJShare=()=>{delete dlg.dataset.design;launch.remove();if(hint)hint.textContent=prev;};
+    resetJShare=()=>{delete dlg.dataset.design;intro.before(title,meta);$('share-card-url').before(qr);intro.remove();launch.remove();if(hint)hint.textContent=prev;};
   };
   const renewWish=()=>location.assign('/h5/renew');
   $('btn-renew-wish').onclick=renewWish;
@@ -1292,7 +1300,14 @@
       save:!guideBusy?async root=>{capture(root);await $('btn-save-draft').onclick();if(isCurrent())renderJStudio();}:null,
       feedback:canGuide?root=>{capture(root);current.input=current.feedback||'';show('feedback');$('j-feedback')?.focus();}:null,
       inspire:root=>{capture(root);current.starter=(current.starter+1)%guideStarters.length;renderJStudio();$('j-idea')?.focus();},
+      leaveCorrection:root=>{
+        if(!current.revisingPrevious)return;
+        const text=root.querySelector('#j-followup')?.value.trim()||current.input?.trim();
+        if(text)rememberPhrase(text);
+        current.revisingPrevious=false;current.input='';current.selectedAnswer=null;
+      },
       other:root=>{
+        if(current.revisingPrevious){h.leaveCorrection(root);const note=root.querySelector('.folio-correction');if(note)note.hidden=true;const input=root.querySelector('#j-followup');if(input)input.value='';}
         const box=root.querySelector('.j-other-answer');
         box.hidden=false;
         current.selectedAnswer=null;
@@ -1324,7 +1339,7 @@
       seal:!needsGuide&&!guideBusy?root=>{capture(root);return $('btn-confirm-seal').onclick();}:null,
     };
     const root=journey[stage]({
-      modern:current.modern,consented:current.consented,gifts:current.gifts,needsGuide,needsReply:!!current.inviteId,date:seenDate,when:current.when,starter:current.starter===0
+      modern:current.modern,consented:current.consented,revisingPrevious:current.revisingPrevious,gifts:current.gifts,needsGuide,needsReply:!!current.inviteId,date:seenDate,when:current.when,starter:current.starter===0
         ? (current.when==='明年'?'明年这个时候':'到开封那天')+'，你最希望有什么不一样，或者有什么能一直不变？'
         : guideStarters[current.starter],input:current.input,previous:current.previous,echoLabel:current.echoLabel,
       unsaved:$('draft-text').value.trim()!==seenText,
@@ -1852,7 +1867,7 @@
     const valid=()=>myEpoch===studioEpoch&&mySeat===activeSeatId&&!studioSealed&&!guideBusy&&state===jStudio;
     const targets = wishText.trim() === seenText ? seenTargets : [];
     try {
-      let replySummary='';
+      let replySummary='',reviewVersion=null;
       if(state?.modern){
         if(!state.guideReceived&&!state.exhausted)return toast('请先完成这份愿望的 AI 梳理');
         if(changedText){
@@ -1860,6 +1875,7 @@
           if(!valid()||seenText!==wishText.trim())return;
         }
         if(state.inviteId){
+          while(valid()){
           const values=await window.HopeFolio.form('24','明年，你想让对方读到什么？',[
             field('回赠（仅邀请人明年可读）',{long:true,max:120,required:true,value:state.reply.body}),
             field('你的署名',{max:12,required:true,value:state.reply.signature})],
@@ -1871,12 +1887,18 @@
           if(!valid())return;
           state.replyVersion=saved.reply_version;
           replySummary='\n写给 '+state.inviter+' 的回赠：'+values[0]+'\n我的署名：'+values[1];
+          let backTo='wish';reviewVersion=seenVersion;
+          const confirmed=await window.HopeFolio.form('25','两份心意，一起锁好',[],'一起锁上礼盒',
+        '锁上后不能改写，也不能提前看。',{back:'修改愿望',secondary:[['修改祝福',()=>{backTo='reply';}]],lead:window.HopeFolio.art('small-box'),upper:window.HopeFolio.block('只给自己','<p>'+esc(wishText)+'</p>')+
+          window.HopeFolio.block('给赠礼的人','<b>'+esc(state.inviter)+'</b><p>'+esc(state.reply.body)+'</p><p>'+esc(state.reply.signature)+'</p>')+'<p>'+esc(seenDate)+' 拆礼物</p>'});
+          if(confirmed)break;
+          if(!valid()||backTo!=='reply'){if(valid())$('j-wish')?.focus();return;}
+          }
         }
       }
-      const reviewed=seenVersion;
-      const verified=state?.modern&&state.inviteId?await window.HopeFolio.form('25','两份心意，一起锁好',[],'一起锁上礼盒',
-        '锁上后不能改写，也不能提前看。',{back:'返回修改',lead:window.HopeFolio.art('small-box'),upper:window.HopeFolio.block('只给自己','<p>'+esc(wishText)+'</p>')+
-          window.HopeFolio.block('给赠礼的人','<b>'+esc(state.inviter)+'</b><p>'+esc(state.reply.body)+'</p><p>'+esc(state.reply.signature)+'</p>')+'<p>'+esc(seenDate)+' 拆礼物</p>'}):
+      if(!valid())return;
+      const reviewed=reviewVersion??seenVersion;
+      const verified=state?.modern&&state.inviteId?true:
         await decide('确认并封存','愿望：'+wishText+'\n读者：'+(targets.map(t=>t.target_name).join('、')||'仅本人')+
         replySummary+'\n开封日：'+seenDate+'\n封存后不能修改、追加或提前查看。',state?.inviteId?'一起封存':'确认并封存');
       if(!verified)return;
@@ -2146,8 +2168,9 @@
     if(data.product_version===2){
       const f=window.HopeFolio;book.dataset.design='26';book.classList.add('ff-surface');
       const count=data.available_count||0, head=$('sent-heading');
-      head.innerHTML=(count?'<h2>还有 <b>'+f.e(count)+'</b> 份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+
+      head.innerHTML=f.bar('')+(count?'<h2>还有 <b>'+f.e(count)+'</b> 份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+
         f.art('envelopes')+'<p class="ff-dates">请在 '+f.e(bjTime(data.write_deadline_at))+' 前领取并锁上礼盒。</p>';
+      head.querySelector('.ff-bar span').append(f.action('历史记录',loadHome));
       if(count){const c=document.createElement('button');c.type='button';c.className='ff-main';c.textContent='写祝福，送礼物';
         c.onclick=()=>list.querySelector('[data-available=true] .ff-record-action')?.click();head.insertBefore(c,head.lastElementChild);}
       const mark=document.createElement('h3');mark.textContent='邀请记录';head.append(mark);

@@ -8,7 +8,7 @@ await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.
 p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/ai/turn'))turns.push(r.postDataJSON())});
 const act=id=>p.locator('#j-studio-screen [data-j-act="'+id+'"]:visible').click();
 const stage=id=>p.locator('#j-studio-screen[data-design="'+id+'"]');
-const snap=async id=>{await stage(id).waitFor();await p.evaluate(()=>document.fonts.ready);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});};
+const snap=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});};
 await p.goto(origin+'/h5?mock_openid=folio-author');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
 await p.locator('#j-confirm:enabled').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();await stage('08').waitFor();
 assert.match(await p.locator('.folio-gift-link').innerText(),/1 份/);await snap('08');

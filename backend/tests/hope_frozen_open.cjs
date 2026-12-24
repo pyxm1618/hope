@@ -5,7 +5,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 try{const errors=[],outside=[];const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'});p.setDefaultTimeout(5000);p.on('pageerror',e=>errors.push(e.message));
 await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.push(r.request().url());return r.abort()}return r.continue()});
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
-const shot=async id=>{await stage(id).waitFor();await p.evaluate(()=>document.fonts.ready);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
+const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 await p.goto(base+'/h5?mock_openid=receiver-gift');await shot('27');await p.getByRole('button',{name:'朋友送的'}).click();await p.getByRole('button',{name:'打开',exact:true}).click();await shot('28');
 await p.getByRole('button',{name:'打开我的愿望'}).click();await shot('29');const question=await stage('29').locator('h2').innerText();assert(question.includes('牺牲'));
 await p.locator('#revisit-ans').fill('仍然要留出和家人相处的时间。');await p.getByRole('button',{name:'看看去年的答案'}).click();
