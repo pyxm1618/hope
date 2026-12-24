@@ -6,7 +6,16 @@ try{const errors=[],outside=[],viewport=process.env.HOPE_GIFT_SMALL==='1'?{width
 await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.push(r.request().url());return r.abort()}return r.continue()});
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
-await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('分享、隐私与记录').click();await p.getByRole('button',{name:'把时光存折介绍给朋友'}).click();await shot('42');assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');await p.locator('#share-card-qr').evaluate(i=>i.decode());await p.locator('#btn-close-card').click();
+await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('分享、隐私与记录').click();
+const intro=p.getByRole('button',{name:'把时光存折介绍给朋友'});
+for(const warm of [false,true]){
+ await intro.scrollIntoViewIfNeeded();
+ await intro.click();await stage('42').waitFor();
+ const placement=await stage('42').evaluate(d=>{const r=d.getBoundingClientRect(),brand=d.querySelector('.ff-bar').getBoundingClientRect(),title=d.querySelector('#share-card-title').getBoundingClientRect();return {y:r.y,x:r.x,w:r.width,h:r.height,brand:brand.y,title:title.y,viewport:innerHeight,docY:window.scrollY,internal:d.scrollTop};});
+ assert(Math.abs(placement.y)<1&&placement.h+1>=placement.viewport&&placement.brand>=0&&placement.title>=0&&placement.internal===0,JSON.stringify(placement));
+ if(!warm)await shot('42');assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');await p.locator('#share-card-qr').evaluate(i=>i.decode());await p.locator('#btn-close-card').click();
+ await stage('42').waitFor({state:'hidden'});
+}
 const late=await b.newPage({viewport,hasTouch:true,isMobile:true,reducedMotion:'reduce'});await late.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());const u=new URL(require('node:fs').readFileSync(process.env.HOPE_UNUSED_INVITE,'utf8'));u.searchParams.set('mock_openid','late-recipient');await late.goto(u.href);
 const expired=late.locator('[data-design="41"]');await expired.waitFor();assert.equal(await expired.getByRole('button',{name:/看看怎么领取|确认领取/}).count(),0);assert(!(await expired.innerText()).includes('祝你平安'));
 await require('./hope_frozen_capture.cjs')(late);if(process.env.HOPE_VISUAL_DIR)await late.screenshot({path:process.env.HOPE_VISUAL_DIR+'/41-'+viewport.width+'x'+viewport.height+'.png'});// A real terminal receipt can intentionally expose status only. Never reconstruct identities or dates.

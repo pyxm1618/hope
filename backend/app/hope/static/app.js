@@ -1193,7 +1193,7 @@
     title.before(intro);intro.append(title,meta,row);row.append(qr,caption);const link=$('share-card-url'),wasHidden=link.hidden;link.hidden=true;
 
     const launch=document.createElement('button');launch.type='button';launch.className='ff-main';launch.textContent='转发介绍卡';
-    dlg.querySelector('#btn-copy-card').before(launch);
+    dlg.querySelector('#btn-copy-card').before(launch);dlg.scrollTop=0;
     const hint=dlg.querySelector('p.muted.small');const prev=hint?.textContent;
     if(hint)hint.textContent='朋友自行购买，不占你的赠送名额。';
     launch.onclick=async()=>{if(navigator.share){try{await navigator.share({title:'时光存折',text:'给一年后的自己留一份礼物',url});}catch(err){if(err.name!=='AbortError')toast('可复制下方介绍链接。');}}

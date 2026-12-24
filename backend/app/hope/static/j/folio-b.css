@@ -173,7 +173,9 @@
 .hope-j #invite-detail article[data-design="41"] .paper>p:not(.explain){font-size:15px}
 .hope-j #invite-detail article[data-design="41"] .ff-art{position:absolute;pointer-events:none;inset:calc(16.7*var(--bw)) 0 auto;width:100%;height:calc(128.2*var(--bw));max-height:none;margin:0;background:url(assets/folio-b/expired.webp) center/100% 100% no-repeat;mask:none;mix-blend-mode:normal;z-index:-1}
 .hope-j #invite-detail article[data-design="41"]>.actions{margin:4px auto 0}
-.hope-j #share-card-modal[data-design="42"][open]{position:relative;background:var(--redcloth);padding:calc(7.8*var(--bw)) 4.8% 12px;gap:0}
+/* Full-height introduction is a true viewport overlay even when the
+   longer history underneath is scrolled; internal overflow remains usable. */
+.hope-j #share-card-modal[data-design="42"][open]{position:fixed;inset:0;margin:0 auto;background:var(--redcloth);padding:calc(7.8*var(--bw)) 4.8% 12px;gap:0;overscroll-behavior:contain}
 .hope-j #share-card-modal[data-design="42"]>.fa-intro-paper{width:100%;box-sizing:border-box;isolation:isolate;position:relative;margin:0;padding:10px 5% 12px;background:var(--parch);color:var(--bi);border:1px solid #c0a27b;border-radius:6px 42px 6px 6px}
 .hope-j #share-card-modal[data-design="42"] .fa-intro-paper>.ff-bar{min-height:43px;color:var(--br);margin-bottom:12px}
 .hope-j #share-card-modal[data-design="42"] #share-card-title{margin:0 0 5px 2%;font:650 calc(8.15*var(--bw))/1.32 var(--f-serif);color:var(--br);letter-spacing:.015em}
