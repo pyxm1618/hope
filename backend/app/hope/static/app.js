@@ -50,6 +50,7 @@
     $('mobile-back').hidden=true;$('toast').hidden=true;$('mock-mark').hidden=true;
     document.body.removeAttribute('data-checking-identity');
     mobile.wait('');$('page-feedback').hidden=true;$('session-stop').hidden=false;$('session-stop').dataset.recoveryKind=entryView==='vendor'?'vendor':'consumer';
+    if(entryView!=='vendor')window.HopeFolio?.prepareArt('recovery-paper',$('ff-recovery-material'));
     $('session-message').textContent=entryView==='vendor'?message:'换了手机，或删了聊天？用当时的微信打开，就能找回原来的记录。';
     $('session-recovery-detail').textContent=entryView==='vendor'?'':message;
     $('session-recovery-hint').hidden=entryView==='vendor';

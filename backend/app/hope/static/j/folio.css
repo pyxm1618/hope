@@ -702,3 +702,14 @@
  .hope-j #j-studio-screen[data-design="11"][data-answer-mode="free"] .folio-field textarea{min-height:35cqi;height:clamp(125px,37cqi,165px)}
  body.hope-j:not(:has(#input-sheet[open][data-design="36"])) #j-studio-screen[data-design="13"] .folio-box-open{width:106%;max-width:calc(100% + 19px);margin:4cqi -3% 0;aspect-ratio:280/170}
 }
+
+/* Keep quiet, immediately visible stationery even while the complete artwork
+   is in flight or fails. The illustration is an independent layer and cannot
+   delay reconnecting to the existing private session. */
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]:not([hidden]){background:#6b1023}
+.hope-j #session-stop #ff-recovery-material{display:none}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] #ff-recovery-material{display:block;position:absolute;inset:0;z-index:0;pointer-events:none}
+.hope-j #ff-recovery-material .ff-recovery-draft,.hope-j #ff-recovery-material .folio-decoded-art{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
+.hope-j #ff-recovery-material[data-art-status="ready"] .ff-recovery-draft{visibility:hidden}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar,.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.fa-paper{position:relative;z-index:1}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]:has(#ff-recovery-material:not([data-art-status="ready"])) .ff-bar .folio-mark{mask:none;background:#eac487;clip-path:polygon(0 25%,22% 3%,46% 20%,96% 0,82% 33%,96% 39%,37% 94%,0 75%)}
