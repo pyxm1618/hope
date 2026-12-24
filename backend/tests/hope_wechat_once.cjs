@@ -30,13 +30,11 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const archive=p.locator('[data-j-page="21"]'),sheet=p.locator('#input-sheet');
    const view=async()=>{
      await archive.getByLabel('更多操作').click();
-     await archive.getByRole('button',{name:'微信开封提醒',exact:true}).click();
+     await archive.getByRole('button',{name:'开封时微信提醒我',exact:true}).click();
    };
    for(const choice of ['cancel','confirm']){
      action=choice;
      await view();
-     await sheet.getByText(/无需关注/).waitFor();
-     await sheet.getByRole('button',{name:'去微信确认'}).click();
      await sheet.getByText(action==='confirm'?/已记录你的同意/:/已取消本次申请/).waitFor();
      assert.equal(p.url(),origin+'/h5/app?view=home');
      await p.locator('#sheet-submit').click();

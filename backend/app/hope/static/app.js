@@ -961,7 +961,7 @@
       }
       if(item.has_unlockable_content&&!item.is_unlocked){
         const wx=document.createElement('button');
-        wx.className='btn small';wx.textContent=session.wx_reminder_once?'微信开封提醒':'查看微信提醒状态';
+        wx.className='btn small';wx.textContent=session.wx_reminder_once?'开封时微信提醒我':'查看微信提醒状态';
         wx.onclick=()=>wechatReminder(item);
         actions.append(wx);
       }
@@ -1074,12 +1074,12 @@
       const ready=state.available&&(once||state.following===true);
       const message=active?(ready?'已开启开封日微信提醒，开封当天只提醒你一次。':'已记录你的选择，目前无法确认能否发送。'):
         !state.available?'微信提醒暂未开放。请保存凭证，也可单独选择短信提醒。':
-        ready&&once?'无需关注。请在微信确认，仅在开封日（'+item.unlock_date+'）提醒一次。':
         ready?'开封当天（'+item.unlock_date+'），仅通过服务号提醒你一次。':'关注不会自动开启提醒。';
       if(!active&&!ready){
         await decide('微信提醒',follow+message,'知道了');return;
       }
-      if(!await decide('微信提醒',follow+message,active?'取消微信提醒':once?'去微信确认':'开封时用微信提醒我')||!valid())return;
+      if((active||!once)&&!await decide('微信提醒',follow+message,active?'取消微信提醒':'开封时用微信提醒我'))return;
+      if(!valid())return;
       saving=true;
       const updated=await api(path,active?'DELETE':'POST',active?undefined:{once_on_unlock_day:true},undefined,'inline');
       if(!active&&once){
@@ -1219,7 +1219,7 @@
       await button.onclick();
       if(isCurrent())renderJStudio();
     };
-    const needsGuide=current.modern&&!current.guideReceived;
+    const needsGuide=current.modern&&!current.guideReceived&&!current.exhausted;
     const status=needsGuide&&!guideAvailable?'尚未完成梳理，暂时无法继续。请从原单求助。':stage==='paused'?current.failure?.message:current.message;
     const canGuide=guideAvailable&&!guideBusy&&!current.needsReload;
     const h={
@@ -1265,7 +1265,7 @@
           renderJStudio();
         }
       }:null,
-      tone:!guideBusy&&!current.needsReload&&!$('btn-tone-gentle').disabled&&$('draft-text').value.trim()?tone:null,
+      tone:(!current.modern||current.guideReceived)&&!guideBusy&&!current.needsReload&&!$('btn-tone-gentle').disabled&&$('draft-text').value.trim()?tone:null,
       audience:!current.modern&&!guideBusy?async root=>{capture(root);return audience();}:null,
       restart:guideAvailable&&!guideBusy&&!current.needsReload&&(guideStep||seenText)?restartGuide:null,
       history:current.history.length?()=>decide('最近的问答',current.history.map(t=>t[0]+'：'+t[1]).join('\n\n'),'返回'):null,
@@ -1414,13 +1414,13 @@
     guideStep=d.guide_step||0;
     guideAvailable=d.guide_available!==false&&d.guide_runtime_available!==false;
     if(journey)jStudio={
-      paidOrder,modern:d.product_version===2,guideReceived:d.guide_received,inviteId:d.invite_id,inviter:d.inviter,
+      paidOrder,modern:d.product_version===2,guideReceived:d.guide_received,exhausted:d.guide_exhausted,inviteId:d.invite_id,inviter:d.inviter,
       reply:d.reply||{},replyVersion:d.reply_version,consented:false,
-      stage:d.product_version===2&&!d.guide_received?'opening':d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
+      stage:d.guide_exhausted?'ready':d.product_version===2&&!d.guide_received?'opening':d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
       candidate:d.ai_candidate||'',phrases:[],message:guideAvailable?'':d.guide_available===false
-        ?'这份愿望的 AI 用量已用完，还可以用原话或自己写。':'AI 暂不可用，还可以用原话或自己写。',
+        ?'梳理次数用完了。你的话还在，可以自己改完。':'AI 暂不可用，还可以用原话或自己写。',
       starter:0,
-      input:d.product_version===2&&!d.guide_received?(d.current_wish||d.original_input||''):'',previous:d.original_input||'',question:d.pending_question?.question||'',
+      input:!d.guide_exhausted&&d.product_version===2&&!d.guide_received?(d.current_wish||d.original_input||''):'',previous:d.original_input||'',question:d.pending_question?.question||'',
       options:d.pending_question?.options||[],echoLabel:d.followup_count>1?'你最初说':'你刚才说',
       analysis:d.current_wish===d.ai_candidate?(d.ai_analysis||''):'',deadline:d.write_deadline_at,
       unsavedOriginal:!!d.current_wish&&d.current_wish!==d.ai_candidate,
@@ -1648,6 +1648,7 @@
       rememberPhrase(text);
       if(current&&text)current.history.push(['你说',text]);
       guideStatus('');
+      if(current)current.exhausted=res.guide_exhausted===true;
       if(current&&['ask','draft'].includes(res.type))current.guideReceived=true;
       if(res.type==='ask'){
         legacyFeedback=false;
@@ -1672,7 +1673,7 @@
           else if(useNewTrial&&unsaved)guideStatus('新试写还未封存。上次手改的正文仍可在本页选回。');
         }
       }else{
-        const code=res.error_code,message=current?.modern&&!current.guideReceived
+        const code=res.error_code,message=current?.modern&&!current.guideReceived&&!current.exhausted
           ?'还没有完成这次梳理，已保留你的输入。请重试，或从我的存折求助。'
           :res.message||'AI 暂时无法继续，可以自己写。';
         guideStatus(message);
@@ -1686,7 +1687,7 @@
       }
       if(!guideAvailable&&res.type==='ask'&&current){
         current.stage='paused';
-        current.failure={message:'这份愿望的 AI 用量已用完。可以挑一句原话，也可以自己写完。',retry:false};
+        current.failure={message:'梳理次数用完了。你的话还在，接下来自己写吧。',retry:false};
       }else if(!guideAvailable&&res.type==='draft'){
         guideStatus('这份愿望的 AI 用量已用完，仍可以亲手修改并封存。');
       }
@@ -1767,7 +1768,7 @@
     try {
       let replySummary='';
       if(state?.modern){
-        if(!state.guideReceived)return toast('请先完成这份愿望的 AI 梳理');
+        if(!state.guideReceived&&!state.exhausted)return toast('请先完成这份愿望的 AI 梳理');
         if(changedText){
           await $('btn-save-draft').onclick();
           if(!valid()||seenText!==wishText.trim())return;

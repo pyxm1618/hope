@@ -8,7 +8,9 @@ from ..config import Settings, load_settings, validate_production_settings
 from .crypto import FieldCipher
 
 MAX_TONE_ATTEMPTS = 2
-MAX_GUIDE_ATTEMPTS = 10  # Per-seat external attempts, including retries and topic changes.
+MAX_GUIDE_ATTEMPTS = 20  # Per-seat external attempts, including retries and topic changes.
+ATTEMPTS_PER_PERSON = MAX_GUIDE_ATTEMPTS + MAX_TONE_ATTEMPTS
+MAX_AI_DAY_BUDGET = 220_000
 KIMI_CN_BASE = "https://api.moonshot.cn/v1"
 FIXED_COMMISSION_FEN = 300
 COMMISSION_RULE_VERSION = "FIXED_300_V1"
@@ -139,8 +141,8 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         raise ValueError("KIMI_TIMEOUT_SECONDS 必须为 1.0 至 120.0 之间的有限数值")
     if cfg.ai_max_concurrency < 1 or cfg.ai_max_concurrency > 100:
         raise ValueError("AI_MAX_CONCURRENCY 必须在 1-100 之间")
-    if not 0 <= cfg.ai_day_attempt_budget <= 10000:
-        raise ValueError("AI_DAY_ATTEMPT_BUDGET 必须在 0-10000 之间")
+    if not 0 <= cfg.ai_day_attempt_budget <= MAX_AI_DAY_BUDGET:
+        raise ValueError("AI_DAY_ATTEMPT_BUDGET 必须在 0-220000 之间")
     if not cfg.database_url.startswith(("postgresql://", "postgres://")):
         raise ValueError("HOPE V1 必须配置 PostgreSQL DATABASE_URL")
     if cfg.order_expire_minutes != 15 and not cfg.mock_mode:

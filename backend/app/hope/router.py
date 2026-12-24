@@ -31,6 +31,7 @@ from .admin import (
     get_funnel_metrics,
     get_vendor_dashboard,
 )
+from .ai_capacity import CapacityChange, capacity_report
 from .admin_session import ADMIN_API, AdminSessions
 from .ai_guide import AIGuideProvider, AIGuideService
 from .wechat_reminder import WechatReminders
@@ -1597,6 +1598,14 @@ def create_hope_app(
     @app.post(ADMIN_API + "/logout")
     def api_admin_logout(admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
         return admin_sessions.logout(admin)
+
+    @app.get(ADMIN_API + "/ai-capacity")
+    def api_capacity(_admin: dict = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(capacity_report(pg, cfg, app_clock))
+
+    @app.post(ADMIN_API + "/ai-capacity")
+    def api_set_capacity(req: CapacityChange, admin: dict = Depends(_require_admin)) -> JSONResponse:
+        return _json_no_store(capacity_report(pg, cfg, app_clock, req, admin["sub"]))
 
     @app.post("/api/hope/admin/promo-batches")
     def api_admin_create_batch(req: PromoBatchReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:

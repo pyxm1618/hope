@@ -43,6 +43,18 @@
       <div class="op-content">
         <section data-panel="ops-summary" data-j-page="ops-summary" hidden>
           <header><div><small>项目方　/　运营工作台</small><h2>经营概览</h2></div></header>
+          <details class="op-card" id="capacity-panel">
+            <summary><span>Kimi · 每日可服务人数</span>　<strong id="capacity-seats" role="status"></strong></summary>
+            <p id="capacity-totals"></p>
+            <p>上线目标为每天 1,000 人。按每个名额 20 次梳理和 2 次润色估算，不统计独立用户。每日按北京时间计算。</p>
+            <form id="capacity-form" class="op-filters">
+              <label>每日可服务人数 <input id="capacity-people" type="number" min="0" max="10000" step="1" required></label>
+              <button type="button" id="capacity-recommend">填入 1,000 人</button>
+              <button type="submit" id="capacity-save" disabled>保存</button>
+            </form>
+            <p>保存即生效，每天沿用，不改变个人上限。最多 10000 人，0 暂停调用及新购。下调需保障已付及待支付订单。</p>
+            <p role="status" id="capacity-message"></p>
+          </details>
           <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与范围 <span class="op-filter-description">全站</span></summary><form id="ops-summary-query" class="op-filters op-range">
             <label>开始日 <input type="date" name="start"></label>
             <label>结束日（含） <input type="date" name="end"></label>

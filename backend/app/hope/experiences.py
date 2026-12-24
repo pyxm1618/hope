@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window, remaining_days_to_unlock
+from .ai_capacity import current_setting, lock_capacity
 from .config import MAX_GUIDE_ATTEMPTS
 from .crypto import FieldCipher
 from .pg import PgDatabase
@@ -1064,6 +1065,13 @@ def _has_guidance(conn, seat_id):
         AND role IN ('AI_ASK','AI_DRAFT') AND content_encrypted<>'' LIMIT 1""", (seat_id,)).fetchone())
 
 
+def _may_finish_wish(conn, seat_id):
+    return _has_guidance(conn, seat_id) or bool(conn.execute(
+        "SELECT 1 FROM ai_seat_budgets WHERE seat_id=%s AND guide_attempts>=%s",
+        (seat_id, MAX_GUIDE_ATTEMPTS),
+    ).fetchone())
+
+
 def save_reply(pg, cipher, clock, *, seat_id, user_id, invite_id, expected_reply_version,
                expected_draft_version, body, signature):
     body, signature = body.strip(), signature.strip()
@@ -1076,7 +1084,7 @@ def save_reply(pg, cipher, clock, *, seat_id, user_id, invite_id, expected_reply
             raise HTTPException(403, "只有领取人可以写回赠")
         exp = _require_experience(conn, seat["experience_id"])
         inv = _claimed_invite(conn, seat_id, user_id)
-        if exp["product_version"] != 2 or inv["id"] != invite_id or not _has_guidance(conn, seat_id):
+        if exp["product_version"] != 2 or inv["id"] != invite_id or not _may_finish_wish(conn, seat_id):
             raise HTTPException(409, "请核对邀请并先梳理本人愿望")
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id=%s FOR UPDATE", (seat_id,)).fetchone()
         now = clock.now_utc()
@@ -1204,6 +1212,7 @@ def get_or_init_draft(
         last_turn = conn.execute("SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no DESC LIMIT 1", (seat_id,)).fetchone()
         pending = None
         budget = conn.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id = %s", (seat_id,)).fetchone()
+        guide_day_budget = current_setting(conn, guide_day_budget)["day_limit"]
         daily = None if guide_day_budget is None else conn.execute(
             "SELECT attempts FROM ai_daily_budgets WHERE budget_date = %s",
             (now.astimezone(BJ_TZ).date(),),
@@ -1215,7 +1224,8 @@ def get_or_init_draft(
                WHERE seat_id = %s AND role IN ('USER_INITIAL', 'USER_ANSWER')
                ORDER BY step_no DESC LIMIT %s""", (seat_id, MAX_GUIDE_ATTEMPTS),
         ).fetchall()
-        if last_turn and last_turn["role"] == "AI_ASK":
+        exhausted = bool(budget and budget["guide_attempts"] >= MAX_GUIDE_ATTEMPTS)
+        if not exhausted and last_turn and last_turn["role"] == "AI_ASK":
             step = last_turn["step_no"]
             pending = {"question": cipher.decrypt_text(last_turn["content_encrypted"], aad=f"ai_turns:{seat_id}:{step}:content"),
                        "options": cipher.decrypt_json(last_turn["options_encrypted"], default=[], aad=f"ai_turns:{seat_id}:{step}:options")}
@@ -1273,7 +1283,8 @@ def get_or_init_draft(
             "followup_count": int(draft["followup_count"]),
             "tone_switch_used": bool(draft["tone_switch_used"]),
             "guide_step": last_turn["step_no"] if last_turn else 0,
-            "guide_available": not budget or budget["guide_attempts"] < MAX_GUIDE_ATTEMPTS,
+            "guide_exhausted": exhausted,
+            "guide_available": not exhausted,
             "guide_runtime_available": runtime_available,
             "recent_guide_history": [
                 {"role": guide_turn_role(cipher, seat_id, t), "content": cipher.decrypt_text(
@@ -1345,6 +1356,10 @@ def restart_wish_topic(
         now = clock.now_utc()
         exp = _require_experience(conn, int(seat["experience_id"]))
         _check_write_window(exp, now)
+        lock_capacity(conn)
+        now = clock.now_utc()
+        _check_write_window(exp, now)
+        guide_day_budget = current_setting(conn, guide_day_budget)["day_limit"]
         if exp["product_version"] == 2 and (guide_day_budget == 0 or conn.execute("""SELECT 1 WHERE EXISTS (
             SELECT 1 FROM ai_seat_budgets WHERE seat_id=%s AND guide_attempts>=%s) OR EXISTS (
             SELECT 1 FROM ai_daily_budgets WHERE budget_date=%s AND attempts>=%s)""",
@@ -1722,7 +1737,7 @@ def confirm_seal_wish(
         now = clock.now_utc()
         _check_write_window(exp, now)
         if exp["product_version"] == 2:
-            if not _has_guidance(conn, seat_id):
+            if not _may_finish_wish(conn, seat_id):
                 raise HTTPException(409, "请先让 AI 帮你梳理当前愿望，再核对封存")
             if expected_target_ids or final_wish_override is not None:
                 raise HTTPException(409, "请先保存正文再确认，仅本人可读")

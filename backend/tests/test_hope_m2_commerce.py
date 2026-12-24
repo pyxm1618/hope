@@ -100,7 +100,7 @@ def test_pricing_fixed_300_split_and_single_use_entitlement():
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
     with _env(start) as (pg, pay_gw, cfg, clock):
         # Cover exactly the seats in this multi-order test.
-        cfg = replace(cfg, ai_day_attempt_budget=(2 + 6 + 3 * 3 + 2) * 12)
+        cfg = replace(cfg, ai_day_attempt_budget=(2 + 6 + 3 * 3 + 2) * 22)
         vendor = _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_vendor_1", "HOPE001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_buyer_1", now=clock.now_utc())
@@ -282,6 +282,7 @@ def test_midnight_crossing_and_delayed_notify_immediate_split():
 def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_first_request):
     start = datetime(2026, 12, 24, 20, 0, 0, tzinfo=BJ_TZ)
     with _env(start) as (pg, pay_gw, cfg, clock):
+        cfg = replace(cfg, ai_day_attempt_budget=4 * 2 * 22)
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_ref", "REF001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_b_ref", now=clock.now_utc())

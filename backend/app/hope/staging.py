@@ -26,7 +26,7 @@ from .ai_guide import MockAIGuideProvider
 from .bill_jobs import run_local_daily_check, run_operational_alert_scan
 from .config import AFTER_SALES_TERMS_VERSION
 from .clock import BJ_TZ, Clock, checkout_unlock_date_window
-from .config import HopeSettings, load_hope_settings, validate_hope_settings
+from .config import ATTEMPTS_PER_PERSON, HopeSettings, load_hope_settings, validate_hope_settings
 from .crypto import CryptoError
 from .pg import MIGRATIONS_DIR, PgDatabase
 from .router import create_hope_app
@@ -103,6 +103,7 @@ def stage_settings() -> HopeSettings:
                    support_phone="", support_wechat="", allow_self_purchase_split=False, split_delay_seconds=65)
     cfg = replace(load_hope_settings(base, validate=False), app_env="test", database_url=url,
                   encryption_keys_raw=field_keys, split_delay_seconds=65,
+                  ai_day_attempt_budget=(2 + 6) * ATTEMPTS_PER_PERSON,  # API and browser orders in staging-smoke
                   api_pool_min=1, api_pool_max=6, notify_pool_max=2, worker_pool_max=3,
                   kimi_api_key="", kimi_base_url="https://unused.invalid",
                   sms_provider="mock", sms_secret_id="", sms_secret_key="", sms_app_id="")

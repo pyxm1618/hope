@@ -187,7 +187,7 @@ window.HopeJJourney = (() => {
       '<span class="j-ticket-qr"><img src="'+e(p.ticketUrl)+'" width="160" height="205" alt="固定首页回访二维码"></span></div>')+
       '<p class="quiet">可在微信搜索并关注服务号「元漫科技」。'+
       (p.wxOnce?'微信提醒无需关注，需本人确认一次。':p.wxConfigured?'关注后需单独开启微信提醒。':'微信提醒暂未开放。')+'不关注也能免费开封。</p>'+
-      '<div class="extras">'+button('wechat',p.wxOnce?'微信开封提醒':'查看微信提醒状态','','bell')+button('reminder',p.canCancelReminder?'取消短信提醒':'开封时发短信提醒我','','bell')+button('invite','送给朋友','','gift')+'</div>'+
+      '<div class="extras">'+button('wechat',p.wxOnce?'开封时微信提醒我':'查看微信提醒状态','','bell')+button('reminder',p.canCancelReminder?'取消短信提醒':'开封时发短信提醒我','','bell')+button('invite','送给朋友','','gift')+'</div>'+
       actions(primary('save','保存凭证','download',''),secondary('bless','请朋友留句祝福')),h);
     const full=screen?.querySelector('.j-ticket-number input');
     if(full)full.addEventListener('focus',()=>full.select());

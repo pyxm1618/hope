@@ -68,11 +68,27 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  let turns=0;f.on('request',r=>{if(r.url().includes('/ai/turn'))turns++});
  await f.locator('#j-idea').fill('我想在舞台上唱一首自己的歌');await act(f,'finish');await sheet(f,[],false);assert.equal(turns,0);
  await act(f,'finish');await sheet(f);
+ if(process.env.HOPE_PHASE==='exhausted'){
+   for(let n=1;n<10;n++){
+     await f.locator('[data-j-act="retry"]:visible:enabled').click();
+   }
+   await f.locator('[data-j-page="30"]').getByText(/你的话还在/).first().waitFor();
+   await act(f,'hand');
+   assert.equal(await f.locator('#j-wish').inputValue(),'我想在舞台上唱一首自己的歌');
+   await f.locator('#j-wish').fill('自己写的愿望');
+   const saved=f.waitForResponse(r=>r.url().endsWith('/draft')&&r.request().method()!=='GET');
+   await act(f,'save');assert.ok((await saved).ok());
+   await f.goto(origin+'/h5/app?view=home');
+   await f.getByRole('button',{name:'继续写',exact:true}).click();
+   await f.locator('#j-wish').waitFor();
+   assert.equal(await f.locator('#j-wish').inputValue(),'自己写的愿望');
+ }
  await act(f,'seal');await sheet(f,['愿你有一整个不用工作的周末','阿宁']);
  await f.locator('#input-sheet').waitFor();
  const confirm=await f.locator('#input-sheet').innerText();assert(confirm.includes('阿宁')&&confirm.includes('小林')&&confirm.includes('周末'));
  await sheet(f);
- assert.equal(turns,1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
+ assert.equal(turns,process.env.HOPE_PHASE==="exhausted"?10:1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
+ if(process.env.HOPE_PHASE==="exhausted")return;
  await f.locator("#input-sheet").waitFor();
  const guidance=await f.locator("#input-sheet").innerText();
  for(const text of ['保存回访凭证','原微信','长按保存二维码','保存凭证'])assert(guidance.includes(text));

@@ -19,12 +19,12 @@ from .clock import (
     end_of_bj_day_utc,
     is_unlock_date_valid_for_paid_at,
 )
+from .ai_capacity import commitments, current_setting, lock_capacity
 from .config import (
     AFTER_SALES_TERMS_VERSION,
     COMMISSION_RULE_VERSION,
     FIXED_COMMISSION_FEN,
-    MAX_GUIDE_ATTEMPTS,
-    MAX_TONE_ATTEMPTS,
+    ATTEMPTS_PER_PERSON,
     PRICING_VERSION,
     HopeSettings,
     price_fen_for_seats,
@@ -344,28 +344,9 @@ def _has_wish_capacity(conn, cfg: HopeSettings, now: datetime, new_seats: int = 
     """One snapshot sees either an unpaid order or its fulfilled seats, and both
     sides of each AI reservation. Never debit attempts just to open a cashier.
     """
-    per_seat = MAX_GUIDE_ATTEMPTS + MAX_TONE_ATTEMPTS
-    required = conn.execute(
-        """
-        SELECT COALESCE((SELECT attempts FROM ai_daily_budgets WHERE budget_date=%(day)s), 0)
-             + (%(new)s + COALESCE((SELECT SUM(seat_count) FROM orders
-                  WHERE pay_status='UNPAID'
-                    -- Cashier parameters are persisted before delivery. A payment
-                    -- may have succeeded before expiry with notification still pending.
-                    AND (order_expires_at>%(now)s OR pay_params_json IS NOT NULL)), 0)) * %(per_seat)s
-             + COALESCE((SELECT SUM(
-                    GREATEST(0, %(guide)s - COALESCE(b.guide_attempts, 0))
-                  + GREATEST(0, %(tone)s - COALESCE(b.tone_attempts, 0)))
-                FROM experiences e JOIN seats s ON s.experience_id=e.id
-                LEFT JOIN ai_seat_budgets b ON b.seat_id=s.id
-                WHERE e.write_deadline_at>%(now)s AND s.status IN ('AVAILABLE','INVITED','CLAIMED')
-                  AND NOT EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.seat_id=s.id)), 0)
-             AS required
-        """,
-        {"day": now.astimezone(BJ_TZ).date(), "now": now, "new": new_seats,
-         "per_seat": per_seat, "guide": MAX_GUIDE_ATTEMPTS, "tone": MAX_TONE_ATTEMPTS},
-    ).fetchone()["required"]
-    return required <= cfg.ai_day_attempt_budget
+    limit = current_setting(conn, cfg.ai_day_attempt_budget)["day_limit"]
+    totals = commitments(conn, now)
+    return totals["used"] + totals["protected"] + new_seats * ATTEMPTS_PER_PERSON <= limit
 
 
 def _checkout_with_capacity(conn, row, cfg, clock):
@@ -649,7 +630,7 @@ def create_order(
 
             # Serialize admissions across API replicas and midnight. At READ COMMITTED
             # the next statement includes every prior admission after its commit.
-            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('hope:checkout:ai', 0))")
+            lock_capacity(conn)
             # All relevant row locks have been obtained. Validate the same instant
             # used in the newly persisted quote, independent of an earlier lock wait.
             now = clock.now_utc()
