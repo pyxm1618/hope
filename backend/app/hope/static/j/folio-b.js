@@ -1,0 +1,60 @@
+'use strict';
+// Only the twelve approved gift-journey layouts. All submits, identity checks
+// and server state remain owned by the original flow; no mock account or URL.
+window.HopeGiftFolio=(()=>{
+ const by=id=>document.getElementById(id),root=new URL('assets/folio-b/',document.currentScript.src);
+ const ready=new Map();const files={'22':['arrival','arrival-silk','paper','velvet'],'41':['expired','paper']};
+ function readyArt(id){const names=files[id]||[];return Promise.all(names.map(name=>{
+   if(!ready.has(name)){
+     const img=new Image(),url=new URL(name+'.webp',root);img.src=url.href;
+     const task=(img.decode?img.decode():new Promise((resolve,reject)=>{if(img.complete&&img.naturalWidth)resolve();else{img.onload=resolve;img.onerror=reject}}))
+       .then(()=>img).catch(()=>{ready.delete(name);return null});ready.set(name,task);
+   }return ready.get(name);
+ }));}
+ function form(id,title,fields,submit,note,opt={}){
+   const task=window.HopeFolio.form(id,title,fields,submit,note,opt);
+   const dlg=by('input-sheet'),f=by('sheet-form'),lead=f.querySelector('.ff-lead'),cancel=by('sheet-cancel'),row=cancel.parentElement;
+   const upper=f.querySelector('.ff-upper'),after=f.querySelector('.ff-after'),details=by('sheet-fields').querySelector('details');
+   const titleParts={'18':['明年的今天，','想让对方读到什么？'],'19':['礼物上，','写谁的名字？']};
+   if(titleParts[id])by('sheet-title').replaceChildren(document.createTextNode(titleParts[id][0]),document.createElement('br'),document.createTextNode(titleParts[id][1]));
+   const extra=[],moved=[];const move=(node,into)=>{if(!node||!into)return;const marker=document.createComment('folio-return');node.before(marker);into.append(node);moved.push([marker,node])};
+   const add=(parent,tag,cl,txt)=>{const n=document.createElement(tag);n.className=cl;n.textContent=txt;parent.append(n);extra.push(n);return n};
+   if(['18','19','20','24','25'].includes(id)){
+     const back=add(lead,'button','fb-back',id==='19'?'返回修改祝福':id==='20'?'返回修改':'返回');
+     back.type='button';back.onclick=()=>cancel.click();
+   }
+   if(id==='19'){if(details)move(details,after);move(by('sheet-note'),lead);}
+   if(id==='23'){move(by('sheet-note'),upper);}
+   if(id==='24'){
+     const label=by('sheet-fields').querySelectorAll('label')[1],input=label?.querySelector('input');
+     if(label&&input){const edit=add(label,'button','fb-edit-signature','修改落款');edit.type='button';edit.onclick=()=>{input.focus();input.select()};}
+   }
+   if(id==='25'){
+     const [own,recipient]=upper.querySelectorAll('section');
+     // Preserve the real cancel and secondary controls, including their
+     // original handlers and field-state retention on either return path.
+     move(cancel,own);move(after.querySelector('.ff-extras button'),recipient);
+   }
+   if(id==='40'){
+     by('sheet-note').replaceChildren(document.createTextNode('旧卡和原来的祝福都会作废。'),document.createElement('br'),document.createTextNode('截止前，这一份可以重新送给别人。'));
+     const [who,when]=upper.querySelectorAll('p');
+     if(who)move(who,lead);
+     if(when){when.className='fb-deadline';move(when,after);}
+   }
+   return task.finally(()=>{
+     for(const [marker,node] of moved.reverse()){if(node===cancel && !marker.parentNode)row.prepend(cancel);else marker.replaceWith(node);}
+     extra.forEach(node=>node.remove());
+     // The note is a shared live node; the folio's temporary head and upper
+     // wrappers are removed first. The marker keeps its true insertion point.
+   });
+ }
+ function due(iso){if(!iso)return '';const d=new Date(iso);if(!Number.isFinite(+d))return '';
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(d).map(x=>[x.type,x.value]));
+  return Number(parts.month)+' 月 '+Number(parts.day)+' 日 '+parts.hour+':'+parts.minute;
+ }
+ function date(s){const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s??'');return m?m[1]+' 年 '+Number(m[2])+' 月 '+Number(m[3])+' 日':''}
+ function dates(t,o){const e=window.HopeFolio.e;return '<p class="ff-dates"><time datetime="'+e(t)+'">'+e(due(t))+'</time> 前锁上礼盒<br><time datetime="'+e(o)+'">'+e(date(o))+'</time> 拆礼物</p>';}
+ function price(){const raw=document.querySelector('meta[name="hope-public-base-price-fen"]')?.content;
+  if(!/^[1-9]\d*$/.test(raw??''))return '';const v=Number(raw);return Number.isSafeInteger(v)?' · ¥'+(v/100).toLocaleString('zh-CN',{useGrouping:false,maximumFractionDigits:2})+' 起':''}
+ return {form,due,date,dates,price,readyArt};
+})();

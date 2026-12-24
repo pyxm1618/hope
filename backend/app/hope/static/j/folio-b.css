@@ -1,0 +1,244 @@
+/* The 390px reference is a scale, not a clipped viewport: real long text and
+   native inputs may extend the paper. Data, private codes and labels are DOM. */
+.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]),article.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--bw:min(1vw,4.8px);--bp:#f9eee0;--bi:#4c291e;--br:#740919;--redcloth:#510616 url(assets/folio-b/velvet.webp) 50% 30%/100% auto;--parch:#faf0e4 url(assets/folio-b/paper.webp) repeat 0 0/130px 68px}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]) #sheet-form{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:stretch;gap:0;min-height:100%;width:100%;padding:0 calc(4*var(--bw)) 18px;color:var(--bi);background:var(--parch);text-align:left;border:0;border-radius:0}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"],[data-design="40"]) #sheet-form>*{flex:none}
+.hope-j #input-sheet.ff-dialog .fb-back,.hope-j .ff-invite .fb-report{appearance:none;background:none;box-shadow:none;border:0;border-radius:0;padding:0 4px;min-height:36px;color:inherit;text-align:left;font:500 14px/1.4 var(--f-serif);text-decoration:underline;text-underline-offset:5px;}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.ff-lead{position:static;min-height:0}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.row>#sheet-cancel{display:none}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"],[data-design="40"]) .ff-lead .ff-bar {height:calc(11.5*var(--bw));min-height:40px;color:#f2d9ab;font:600 calc(3.8*var(--bw))/1.35 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"]) .fb-back{color:#f2dec5}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"]) #sheet-form::before{content:"";position:absolute;inset:0 0 auto;height:calc(70*var(--bw));background:var(--redcloth);z-index:-1}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"],[data-design="40"]) .ff-lead .ff-art{display:block;position:absolute;inset:0 0 auto auto;width:100%;height:calc(48*var(--bw));margin:0;pointer-events:none;mask:none;mix-blend-mode:normal;background-repeat:no-repeat;background-size:100% 100%;z-index:-1}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields{border:0;border-radius:9px;box-shadow:0 4px 8px #6c432e42;background:var(--parch);position:relative}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields:before,.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields>.field:before{content:"";position:absolute;inset:0;border:22px solid transparent;border-image:url(assets/folio-b/write-frame.webp) 44 / 22px / 0 stretch;pointer-events:none;z-index:1;border-radius:9px;clip-path:inset(0 round 9px)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-title{font:650 calc(7.6*var(--bw))/1.32 var(--f-serif);color:#fae6cc;min-height:0;margin:0;max-width:none;text-align:left;letter-spacing:.015em}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"]) #sheet-form>.row {width:94%;margin:0 auto;gap:0;padding:0}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"]) #sheet-submit{min-height:46px;border:0;background:linear-gradient(105deg,#640619,#800b23,#640619);font:650 calc(5.05*var(--bw))/1.35 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields .ff-count{color:#876855;font:400 12px/1.35 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="24"]) #sheet-fields textarea{border:0;border-radius:0;box-shadow:none;width:100%;font:550 calc(4.7*var(--bw))/calc(7.9*var(--bw)) var(--f-serif);color:#39251e;resize:vertical;background:repeating-linear-gradient(transparent 0 calc(7.9*var(--bw) - 1px),#bcaa9585 calc(7.9*var(--bw) - 1px) calc(7.9*var(--bw)));padding:0 3px}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-form:before{height:calc(131*var(--bw));clip-path:polygon(0 0,100% 0,100% 80%,0 99%)}
+.hope-j #input-sheet.ff-dialog[data-design="18"] .ff-lead .ff-art{background-image:url(assets/folio-b/quill.webp);width:52.31%;height:calc(48*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-title{margin:calc(2.9*var(--bw)) 0 calc(6.9*var(--bw)) 2%;line-height:1.32;max-width:88%;font-size:calc(7.25*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields{display:grid;min-height:calc(93.6*var(--bw));padding:calc(13*var(--bw)) calc(5.5*var(--bw)) calc(5*var(--bw));box-sizing:border-box}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields .field,.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:first-child{font-size:0;gap:0;display:flex;flex-direction:column;min-height:0;margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{height:calc(70*var(--bw));min-height:calc(70*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-note{order:3;text-align:center;padding:calc(4.6*var(--bw)) 0 calc(3.6*var(--bw));line-height:1.45}
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-form:before{height:calc(27*var(--bw));clip-path:polygon(0 0,100% 0,100% 86%,73% 73%,56% 57%,34% 94%,21% 100%,0 87%)}
+.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-lead .ff-art{inset:calc(11.3*var(--bw)) 0 auto;width:100%;height:calc(59.5*var(--bw));background-image:url(assets/folio-b/corner-present.webp)}
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-title{margin:calc(14.6*var(--bw)) 0 calc(13.7*var(--bw)) 1%;font:650 calc(8.05*var(--bw))/1.3 var(--f-serif);color:var(--br);min-height:0}
+.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-lead #sheet-note{position:absolute;top:calc(59.2*var(--bw));left:5%;width:49%;color:var(--bi);font:500 calc(3.35*var(--bw))/1.45 var(--f-serif);margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-fields{min-height:calc(70*var(--bw));padding:calc(12.4*var(--bw)) calc(5*var(--bw)) calc(5*var(--bw));gap:calc(6.1*var(--bw));box-sizing:border-box}
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-fields label{gap:3px;font:650 18px/1.4 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-fields input{height:40px;min-height:40px;background:transparent}
+.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after summary,.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after details>label{color:var(--bi);text-align:center;margin:2px 0;min-height:48px;padding:12px 4px;font:500 15px/1.5 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after input{max-width:100%;min-height:44px}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form{padding-inline:5%}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form:before{height:calc(37*var(--bw));clip-path:polygon(0 0,100% 0,100% 94%,80% 87%,44% 90%,24% 99%,12% 98%,0 88%)}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-title{font-size:calc(6.9*var(--bw));margin:0 0 calc(9.5*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-upper,.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-upper{border:0;border-radius:0;box-shadow:none;padding:0;background:none;color:var(--bi)}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block{border:0;padding:0 0 0 6px;margin:0;background:none}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block h3{position:relative;margin:0 0 7px;color:var(--br);font:650 calc(5.7*var(--bw))/1.45 var(--f-serif);padding:0 0 0 18px;border:0}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block h3:before{content:"";position:absolute;inset:0 auto auto -6px;width:12px;height:36px;background:#84152b;clip-path:polygon(0 0,100% 0,100% 100%,50% 85%,0 100%)}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block:first-child h3:after{content:"";width:53px;height:48px;position:absolute;right:0;top:-11px;background:url(assets/folio-b/present-mini.webp) center/contain no-repeat;mix-blend-mode:multiply}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block p{font:500 15px/1.42 var(--f-serif);margin:0 0 6px 18px;white-space:pre-wrap}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block .ff-dates{margin:3px 0 0;padding:10px 0 0;border-top:1px solid #c4aa84;color:var(--bi);font-size:14px}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block:nth-child(2){margin-top:calc(9*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block:nth-child(2)>p{font:600 18px/1.6 var(--f-serif);padding:10px 0}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block small{display:block;border-top:1px solid #bea888;padding-top:9px;font:500 13px/1.55 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-note{margin:6px 0 22px;font-size:13px}
+.hope-j #input-sheet.ff-dialog[data-design="23"]{color:var(--bi);border-radius:25px 25px 0 0}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-form{padding:3px 6% 10px;text-align:center;min-height:min(53svh,385px)}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-title{margin:12px 0 4px;font-size:calc(6.9*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-upper #sheet-note{font:500 14px/1.6 var(--f-serif);color:var(--bi)}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields{text-align:left;margin-top:12px}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields label{display:block;margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields input{display:block;height:38px;min-height:38px}
+.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-count{font-size:11px;min-height:12px}
+.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-after .fb-claim-note{font-size:13px;margin:0 0 7px}
+.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-dates{border-top:1px solid #c4ac81;padding:8px 0 10px;font-size:15px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-form{padding-inline:4%;border-left:5px double #78172c}
+.hope-j #input-sheet.ff-dialog[data-design="24"] .ff-lead .ff-bar{color:var(--br)}
+.hope-j #input-sheet.ff-dialog[data-design="24"] .ff-lead:after{content:"";position:absolute;top:0;right:0;width:28%;aspect-ratio:107/68;background:url(assets/folio-b/ribbon-loop.webp) right top/100% auto no-repeat;pointer-events:none}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-title{font-size:calc(6.15*var(--bw));color:var(--br);margin:0 0 8px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] .ff-upper{border-bottom:1px solid #ccb594;margin:4px 3% 13px;font:600 18px/1.5 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="24"] .ff-upper p{margin:0 0 5px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields{display:grid;background:transparent;box-shadow:none;padding:0;gap:9px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields:before{display:none}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field{position:relative;border:1px solid #d5c0a7;border-radius:8px;box-shadow:0 3px 6px #5c422b33;background:var(--parch);padding:calc(9.8*var(--bw)) 5% 12px;margin:0}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:nth-child(2){display:block;padding:5px 18px 6px;min-height:85px;font-size:14px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:nth-child(2):before{display:none}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields input{display:block;border:0;border-bottom:1px solid #bba78d;background:transparent;height:35px;min-height:35px;font:650 21px/1.25 var(--f-serif);padding:0}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields textarea{height:calc(60*var(--bw));min-height:calc(60*var(--bw));line-height:calc(6.4*var(--bw));background:repeating-linear-gradient(transparent 0 calc(6.4*var(--bw) - 1px),#bba998 calc(6.4*var(--bw) - 1px) calc(6.4*var(--bw)))}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-note{text-align:center;font-size:13px;margin:10px 0}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form{padding:0 6% 18px}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form:before{height:calc(31*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-lead .ff-art{inset:calc(12.3*var(--bw)) 4% auto auto;width:28.5%;height:calc(19.2*var(--bw));background-image:url(assets/folio-b/open-lid.webp)}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-title{font:650 calc(6.2*var(--bw))/1.5 var(--f-serif);margin:-2px 0 calc(9.3*var(--bw));max-width:76%}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-upper{flex:1}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block{position:relative;border:0;border-radius:0;padding:0 2%;margin:0 0 20px;background:none;color:var(--bi)}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block h3{margin:0 0 12px;color:var(--br);font:650 calc(6.1*var(--bw))/1.5 var(--f-serif);max-width:63%}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block:nth-child(1){min-height:calc(37*var(--bw));border-bottom:1px dashed #d4bc9a}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block p{font:550 19px/1.62 var(--f-serif);padding:7px 0;margin:0;overflow-wrap:anywhere}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block:nth-child(2) b{display:block;max-width:64%;font:650 20px/1.5 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block:nth-child(2)>p:first-of-type,.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block:first-child p{margin-top:6px;border-top:1px solid #cfb99a}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-upper>p{border-top:1px solid #c5a987;padding:12px 0 0;margin:12px 0 0;text-align:center;color:var(--br);font:650 18px/1.5 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-block :is(#sheet-cancel,button){position:absolute;top:0;right:2%;width:auto;min-height:36px;padding:5px 1px;text-align:right;text-decoration:underline;font:550 16px/1.4 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-block:nth-child(2)>button{top:44px;background:transparent;border:0;color:var(--bi)}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-note{text-align:center;margin:0 0 8px;font-size:14px}
+/* Private physical invite, publicly shareable introduction, and the receipt of
+   an expired invitation are deliberately three different surfaces. */
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]{padding:0 5% 12px;min-height:100svh;background:var(--redcloth);color:#f9e7ce;gap:0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]:before,.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]:after,.hope-j #invite-detail article:is([data-design="22"],[data-design="41"]):before,.hope-j #invite-detail article:is([data-design="22"],[data-design="41"]):after{display:none}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]>.paper{position:relative;isolation:isolate;padding:0;border:0;background:none;box-shadow:none;overflow:visible}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .paper:before{content:"";display:block;position:absolute;inset:-2px -6% auto auto;width:41%;height:calc(34*var(--bw));background:url(assets/folio-b/quill.webp) right/100% 100% no-repeat;z-index:-1;pointer-events:none}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-bar{color:#f4daae;min-height:35px}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .paper>h2{font:650 calc(7*var(--bw))/1.3 var(--f-serif);margin:calc(6.5*var(--bw)) 3% 0;letter-spacing:.04em}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .paper>small{display:block;margin:0 3%;font:500 13px/1.4 var(--f-serif)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card{position:relative;isolation:isolate;width:92%;margin:6px auto 0;padding:calc(4.9*var(--bw)) 5% calc(4.4*var(--bw));border:0;border-radius:16px;box-shadow:0 4px 8px #26020e70;background:var(--parch);color:var(--br);box-sizing:border-box}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card:before{content:"";position:absolute;inset:0;border:26px solid transparent;border-image:url(assets/folio-b/card-frame.webp) 52 / 26px / 0 stretch;pointer-events:none;clip-path:inset(0 round 14px);z-index:-1}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card p{margin:0;line-height:1.4}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card h3{font:650 calc(6.8*var(--bw))/1.25 var(--f-serif);color:var(--br);margin:5px 0 0;text-align:center}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .ff-art{height:calc(26.2*var(--bw));width:86%;background:url(assets/folio-b/private-present.webp) center/contain no-repeat;mix-blend-mode:normal;mask:none;margin:0 auto}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .fb-paid{font:650 18px/1.35 var(--f-serif)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .fb-paid small{display:block;text-align:right;font:500 14px/1.4 var(--f-serif);color:var(--bi)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .fb-card-explain{border-block:1px solid #cdb89a;font:500 13px/1.5 var(--f-serif);color:var(--bi);margin:4px 0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-dates{font:500 14px/1.5 var(--f-serif);padding:0;margin:0;color:var(--bi)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .coded .j-qr-square{width:60px;height:60px;min-width:60px;min-height:60px;flex:none}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .coded{padding:3px 0 0;margin:0;gap:14px}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .coded>small{font:500 14px/1.4 var(--f-serif);max-width:5em;text-align:left}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]>.actions{gap:2px;text-align:center;margin:5px 0 0;padding:0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-private-notice{display:block;max-width:100%;margin:auto;text-align:center;color:#f7e1c5;font:500 13px/1.5 var(--f-serif);order:0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-sharing-help{color:#6a0e20;margin:0;order:1}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-sharing-help summary{display:flex;align-items:center;justify-content:center;background:var(--parch);border:1px solid #cdb48f;border-radius:100px;min-height:43px;font:650 20px/1.35 var(--f-serif);color:var(--br)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-sharing-help u{text-decoration:none}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-sharing-help p{color:#fbe6c7;font-size:14px}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] #btn-copy-card{display:block;order:2;border:0;background:none;box-shadow:none;color:#ffe3b8;font:500 15px/1.4 var(--f-serif);text-decoration:underline;min-height:39px;padding:7px 0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .j-share-actions{order:3}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .j-share-actions :is(button,summary){min-height:36px;color:#f5dabe;font-size:13px}
+.hope-j #invite-detail article[data-design="22"]{position:relative;isolation:isolate;min-height:100svh;margin:0;padding:0 0 12px;gap:0;background:var(--parch);color:var(--bi);overflow:visible}
+.hope-j #invite-detail article[data-design="22"] .paper{position:relative;isolation:isolate;padding:0 6%;margin:0;overflow:visible;color:#f5dfbd;min-height:0}
+.hope-j #invite-detail article[data-design="22"] .paper:before{content:"";display:block;position:absolute;top:0;left:0;right:0;height:calc(101*var(--bw));z-index:-2;background:var(--redcloth);clip-path:polygon(0 0,100% 0,100% 78%,87% 72%,66% 68%,34% 73%,13% 77%,0 85%)}
+.hope-j #invite-detail article[data-design="22"] .paper .ff-bar{color:#f8dcb5;height:calc(12*var(--bw));min-height:40px;font:600 calc(4.05*var(--bw))/1.3 var(--f-serif)}
+.hope-j #invite-detail article[data-design="22"] .fb-report{font-size:14px;text-decoration:none;color:#f1d7b1;min-height:42px}
+.hope-j #invite-detail article[data-design="22"] .paper h3{position:relative;z-index:1;font:650 calc(8.25*var(--bw))/1.21 var(--f-serif);color:#ffe7c7;margin:5px 0 7px;letter-spacing:.06em}
+.hope-j #invite-detail article[data-design="22"] .paper>h3+p{font:550 calc(4.4*var(--bw))/1.55 var(--f-serif);margin:0 0 0 6px;color:#f5dcba;max-width:77%;position:relative;z-index:1}
+.hope-j #invite-detail article[data-design="22"] .ff-art{position:relative;display:block;width:113.64%;height:calc(65.9*var(--bw));max-height:none;margin:calc(-8.9*var(--bw)) -6.82% 0;background:url(assets/folio-b/arrival.webp) center/100% 100% no-repeat;mix-blend-mode:normal;mask:none}
+.hope-j #invite-detail article[data-design="22"] h4{font:650 calc(6.05*var(--bw))/1.45 var(--f-serif);margin:0;text-align:center;color:var(--br)}
+.hope-j #invite-detail article[data-design="22"] p.explain{font:550 calc(3.8*var(--bw))/1.55 var(--f-serif);text-align:center;margin:4px 0 12px;color:var(--bi)}
+.hope-j #invite-detail article[data-design="22"] p.ff-dates{font:550 calc(4*var(--bw))/1.5 var(--f-serif);text-align:center;padding:10px 0 0;border-top:1px solid #b99f7b;color:var(--bi);margin:2px 4%}
+.hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions{width:88%;padding:0;margin:12px auto 0;gap:0}
+.hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions>button.primary,.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-main{min-height:48px;background:linear-gradient(105deg,#70071d,#890b26,#660416);color:#fff0d4;font:650 calc(5.5*var(--bw))/1.35 var(--f-serif);border-radius:99px;border:0;box-shadow:0 2px 4px #531a2229}
+.hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions>button.secondary{display:block;margin:auto;text-align:center;background:none;border:0;box-shadow:none;min-height:38px;color:var(--bi);font:550 15px/1.4 var(--f-serif);text-decoration:underline}
+.hope-j #view-sent article[data-design="26"]{padding:0 4.8% 18px;display:block;background:var(--parch);min-height:100svh;overflow:visible;isolation:isolate}
+.hope-j #view-sent article[data-design="26"] :is(.postmark,.slipbottom),.hope-j #view-sent article[data-design="26"]>.hint,.hope-j #view-sent article[data-design="26"]:before,.hope-j #view-sent article[data-design="26"]:after{display:none}
+.hope-j #view-sent article[data-design="26"] #sent-heading{position:relative;isolation:isolate;padding:0}
+.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-bar{height:calc(11.6*var(--bw));min-height:42px;color:var(--br)}
+.hope-j #view-sent article[data-design="26"] #sent-heading h2{font:650 calc(10.9*var(--bw))/1.09 var(--f-serif);padding:0;margin:calc(3.8*var(--bw)) 0 0;color:var(--br);letter-spacing:0}
+.hope-j #view-sent article[data-design="26"] #sent-heading b{font:550 calc(25*var(--bw))/.72 Georgia,serif;vertical-align:-.02em}
+.hope-j #view-sent article[data-design="26"] #sent-heading>h2+p{font:550 calc(4.7*var(--bw))/1.5 var(--f-serif);margin:calc(6.4*var(--bw)) 0 0;color:var(--bi)}
+.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-art{position:relative;width:110.6%;height:calc(54.6*var(--bw));max-height:none;margin:calc(-24.3*var(--bw)) -5.3% 0;mix-blend-mode:normal;mask:none;background:url(assets/folio-b/envelopes.webp) center/100% 100% no-repeat;z-index:-1}
+.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-main{display:block;width:98%;margin:1px auto;min-height:50px}
+.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-dates{text-align:center;font:500 14px/1.55 var(--f-serif);margin:6px 0 17px}
+.hope-j #view-sent article[data-design="26"] #sent-heading>h3{font:650 calc(6.1*var(--bw))/1.3 var(--f-serif);border-top:1px solid #ccb28e;margin:0;color:var(--br);padding:17px 0 8px;text-align:left}
+.hope-j #view-sent article[data-design="26"] .ff-record:not([data-available=true]){position:relative;display:grid;grid-template-columns:minmax(0,43fr) minmax(0,57fr);grid-template-rows:auto auto;align-items:center;min-height:70px;color:var(--bi);margin:8px 0;padding:6px 11px;border:3px double #ba9a74;border-radius:7px;background:#f9eddd url(assets/folio-b/paper.webp);box-shadow:0 3px 5px #673d272b;isolation:isolate}
+.hope-j #view-sent article[data-design="26"] .ff-record h4{grid-column:1;grid-row:1/span 2;align-self:stretch;display:grid;align-content:center;text-align:center;margin:6px 0;padding:1px 9px;border-right:1px solid #ba9d7c;font:600 calc(6.9*var(--bw))/1.25 var(--f-serif);color:var(--br);overflow-wrap:anywhere}
+.hope-j #view-sent article[data-design="26"] .ff-record p.fb-status{grid-column:2;grid-row:1;justify-self:center;font:650 18px/1.35 var(--f-serif);color:var(--br);margin:2px;padding:1px 10px;border:1px solid #981b30;border-radius:99px}
+.hope-j #view-sent article[data-design="26"] .ff-record[data-claimed=true] p.fb-status{color:#746536;border:0;grid-row:1/span 2}
+.hope-j #view-sent article[data-design="26"] .ff-record[data-claimed=true] p.fb-status:before{content:'✓';display:inline-block;font-family:sans-serif;color:#fff;background:#766938;border-radius:50%;padding:0 4px;margin-right:6px;font-size:13px}
+.hope-j #view-sent article[data-design="26"] .ff-record>.row{grid-column:2;grid-row:2;display:flex;justify-content:center;gap:0 5px;margin:0}
+.hope-j #view-sent article[data-design="26"] .ff-record-action{border:0;background:transparent;box-shadow:none;text-decoration:underline;font:500 14px/1.45 var(--f-serif);min-height:36px;padding:2px 3px}
+.hope-j #view-sent article[data-design="26"] .fb-memo{grid-column:1/-1;font:500 13px/1.5 var(--f-serif)}
+.hope-j #view-sent article[data-design="26"] .ff-record:before,.hope-j #view-sent article[data-design="26"] .ff-record:after{display:none}
+.hope-j #input-sheet.ff-dialog[data-design="40"]{background:var(--redcloth)}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form{padding:0 8% calc(15*var(--bw));background:var(--redcloth);align-items:stretch;text-align:center;justify-content:flex-start}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form:before{content:"";position:absolute;top:calc(38*var(--bw));bottom:calc(31*var(--bw));min-height:calc(108*var(--bw));left:4.8%;right:4.8%;border-radius:23px;background:var(--parch);box-shadow:0 5px 16px #18000999;outline:1px solid #c3a077;outline-offset:-9px;z-index:-1}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.ff-lead{position:static;min-height:0;padding:0}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead .ff-bar{margin-left:-4%;height:calc(12*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead .ff-art{inset:calc(15.65*var(--bw)) auto auto 0;width:63%;height:calc(41*var(--bw));background-image:url(assets/folio-b/revoke.webp);z-index:0}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead>p{position:relative;z-index:1;margin:calc(36.1*var(--bw)) 0 0;font:600 calc(4.35*var(--bw))/1.5 var(--f-serif);color:var(--bi)}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead>p:after{content:'✦';color:#bb915b;display:block;letter-spacing:.25em;font-size:16px;padding:4px 0}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-title{margin:calc(4.4*var(--bw)) 0 10px;font:650 calc(7.9*var(--bw))/1.35 var(--f-serif);color:var(--br);text-align:center}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-note{order:1;margin:0 auto 12px;max-width:96%;text-align:center;font:550 calc(4.35*var(--bw))/1.55 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-after{order:2}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline{border-top:1px solid #c3aa85;padding:10px 0;margin:0 auto;color:var(--bi);text-align:center;font:550 16px/1.45 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row{order:3;margin:6px auto 0;width:88%;padding:0;gap:7px}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row>#sheet-cancel{font-size:21px;min-height:44px;background:#72091b}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row>#sheet-submit{color:var(--bi);font:600 19px/1.5 var(--f-serif);min-height:40px}
+.hope-j #invite-detail article[data-design="41"]{min-height:100svh;background:var(--parch);padding:0;align-items:stretch}
+.hope-j #invite-detail article[data-design="41"] .paper{margin:0;padding:0 7.5%;position:relative;background:none;isolation:isolate;min-height:calc(145*var(--bw))}
+.hope-j #invite-detail article[data-design="41"] .paper>.ff-bar{color:var(--br);text-decoration:none;min-height:42px;margin-left:-4%}
+.hope-j #invite-detail article[data-design="41"] .paper>h3{position:relative;font:650 calc(9.9*var(--bw))/1.26 var(--f-serif);color:var(--br);margin:calc(13*var(--bw)) 0 calc(7.8*var(--bw));text-align:left}
+.hope-j #invite-detail article[data-design="41"] .paper>p{position:relative;max-width:82%;font:550 calc(4.55*var(--bw))/1.55 var(--f-serif);color:var(--bi);margin:1px 0 16px;text-align:left;z-index:1}
+.hope-j #invite-detail article[data-design="41"] .paper>p:not(.explain){font-size:15px}
+.hope-j #invite-detail article[data-design="41"] .ff-art{position:absolute;pointer-events:none;inset:calc(16.7*var(--bw)) 0 auto;width:100%;height:calc(128.2*var(--bw));max-height:none;margin:0;background:url(assets/folio-b/expired.webp) center/100% 100% no-repeat;mask:none;mix-blend-mode:normal;z-index:-1}
+.hope-j #invite-detail article[data-design="41"]>.actions{margin:4px auto 0}
+.hope-j #share-card-modal[data-design="42"][open]{position:relative;background:var(--redcloth);padding:calc(7.8*var(--bw)) 4.8% 12px;gap:0}
+.hope-j #share-card-modal[data-design="42"]>.fa-intro-paper{width:100%;box-sizing:border-box;isolation:isolate;position:relative;margin:0;padding:10px 5% 12px;background:var(--parch);color:var(--bi);border:1px solid #c0a27b;border-radius:6px 42px 6px 6px}
+.hope-j #share-card-modal[data-design="42"] .fa-intro-paper>.ff-bar{min-height:43px;color:var(--br);margin-bottom:12px}
+.hope-j #share-card-modal[data-design="42"] #share-card-title{margin:0 0 5px 2%;font:650 calc(8.15*var(--bw))/1.32 var(--f-serif);color:var(--br);letter-spacing:.015em}
+.hope-j #share-card-modal[data-design="42"] #share-card-meta{font:500 calc(3.9*var(--bw))/1.4 var(--f-serif);color:var(--bi);margin:0 0 0 2%}
+.hope-j #share-card-modal[data-design="42"] #share-card-meta:after{content:"";position:relative;display:block;height:calc(55.1*var(--bw));width:114%;margin:0 -8%;background:url(assets/folio-b/intro.webp) center/100% 100% no-repeat;mix-blend-mode:normal;mask:none}
+.hope-j #share-card-modal[data-design="42"] .fa-qr-row{gap:16px;border:0;padding:1px 0 3px}
+.hope-j #share-card-modal[data-design="42"] #share-card-qr{width:calc(23*var(--bw));height:calc(23*var(--bw));border:1px solid #baa989;padding:5px;background:white}
+.hope-j #share-card-modal[data-design="42"] .fa-qr-row span{border-left:1px solid #c0a486;padding:8px 0 8px 13px;font:650 calc(4.6*var(--bw))/1.5 var(--f-serif)}
+.hope-j #share-card-modal[data-design="42"] .ff-main{order:2;min-height:47px;margin:7px auto 0;width:94%;background:#810b21;border:1px solid #a75458}
+.hope-j #share-card-modal[data-design="42"]>p.muted.small{order:1;margin:10px 0 3px;color:#f3dac3;font:500 14px/1.5 var(--f-serif)}
+.hope-j #share-card-modal[data-design="42"] #btn-copy-card{order:3}
+.hope-j #share-card-modal[data-design="42"] #btn-close-card{order:5}
+.hope-j #share-card-modal[data-design="42"] #share-card-url{order:4;font:12px/1.35 var(--f-text);margin:0 auto}
+.hope-j #share-card-modal[data-design="42"] :is(#btn-close-card,#btn-copy-card){border:0;background:none;box-shadow:none}
+@media(max-height:580px){.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-form{min-height:0}.hope-j #input-sheet.ff-dialog[data-design="23"]{max-height:90dvh}.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) textarea:focus{scroll-margin-block:12vh}}
+/* Calibrated against the same-input 390px run; decorative perimeters never carry text. */
+.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]),.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--redcloth:radial-gradient(ellipse at 68% 3%,#790e2644,transparent 43%),linear-gradient(123deg,#38000c70,transparent 33%,#87163344 70%,#2e000c45),#530618 url(assets/folio-b/velvet.webp) repeat 0 0/400px auto;--parch:linear-gradient(138deg,#fff5e973,transparent 34%,#e8c6ac28 78%,#fff9ef30),#fbf0e2 url(assets/folio-b/paper.webp) repeat 0 0/158px auto}
+.hope-j #share-card-modal article[data-design="21"] .paper>.frame,.hope-j #invite-detail article:is([data-design="22"],[data-design="41"]) .paper>.frame{display:none}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"]) .ff-bar>span{font:550 calc(3.85*var(--bw))/1.4 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="24"]) #sheet-fields textarea{font-size:calc(5*var(--bw));resize:none}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="23"],[data-design="24"]) :is(input,textarea):focus-visible{outline:2px solid #ab8760;outline-offset:2px}
+.hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-fields{gap:6px;padding-bottom:12px}
+.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after summary{list-style:none}
+.hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after summary::-webkit-details-marker{display:none}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form:before{background-image:url(assets/folio-b/ribbon-edge.webp),url(assets/folio-b/velvet.webp);background-size:100% 100%,350px auto;background-repeat:no-repeat,repeat}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-title{font-size:calc(7.5*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block .fb-intro-line{margin:4px 0 0;padding:7px 0 0;border-top:1px solid #c4aa84;font-size:14px}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block .ff-dates{border:0;margin-top:0;padding:0}
+.hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block p:first-of-type{margin-top:4px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-title{font-size:min(6.9vw,32px);margin-top:-5px;letter-spacing:0}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:nth-child(2){padding-block:5px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] .fb-edit-signature{display:block;padding:1px 0;min-height:26px;border:0;box-shadow:none;background:none;text-decoration:underline;font:500 13px/1.35 var(--f-serif);color:var(--bi)}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:nth-child(2) .ff-count{position:absolute;bottom:9px;right:12px}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-title{margin-top:-12px}
+.hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-upper>.ff-block:nth-of-type(2)>button{top:40px}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block p{font-size:calc(5.3*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block:nth-child(2) p:last-of-type{padding-top:12px}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .fb-return-private{border:0;box-shadow:none;background:none;color:#fbe4c6;text-decoration:underline;display:block;min-height:26px;padding:2px 4px;font:500 13px/1.3 var(--f-serif)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .paper>h2{margin-top:0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card:after{content:"";position:absolute;right:7%;bottom:-10px;width:58px;height:50px;background:url(assets/folio-b/gold-bow.webp) center/contain no-repeat;pointer-events:none}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-dates{line-height:1.78}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .fb-card-explain{margin:8px 0 2px}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-private-notice{padding:2px 8px 0}
+.hope-j #invite-detail article[data-design="22"] .paper:before{background-image:url(assets/folio-b/arrival-silk.webp),url(assets/folio-b/velvet.webp);background-position:right top,center;background-repeat:no-repeat,repeat;background-size:39.2% auto,390px auto}
+.hope-j #invite-detail article[data-design="22"] .paper h3{font-size:calc(8.8*var(--bw))}
+.hope-j #invite-detail article[data-design="22"]>.actions{margin-top:0}
+.hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions button.primary{font-size:calc(6.15*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-count{position:absolute;right:11px;bottom:2px;background:#fcf3e8}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields label{position:relative}
+.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields input{padding-right:62px}
+.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-after .fb-claim-note{margin:5px 0 9px}
+.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-main{font-size:calc(7*var(--bw))}
+.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-art{margin-top:calc(-26.4*var(--bw))}
+.hope-j #view-sent article[data-design="26"] .ff-record:not([data-available=true]){box-sizing:border-box;min-height:66px;padding:4px 9px;margin:6px 0;}
+.hope-j #view-sent article[data-design="26"] .ff-record :is(h4,p.fb-status){margin-block:0}
+.hope-j #view-sent article[data-design="26"] .ff-record:not([data-available=true]) .row{min-height:0}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-title{font-size:calc(8.45*var(--bw));margin-top:calc(3.3*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-note{margin-bottom:18px}
+.hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline{padding:12px 0}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form:before{background:var(--parch);border:1px solid #dbc7aa;box-sizing:border-box}
+.hope-j #invite-detail article[data-design="41"] .paper>h3{font-size:calc(10.8*var(--bw));letter-spacing:.018em}
+.hope-j #invite-detail article[data-design="41"]>.actions{margin-top:-23px;position:relative}
+.hope-j #share-card-modal[data-design="42"]>.fa-intro-paper:after{content:"";position:absolute;pointer-events:none;right:-5.7%;top:calc(-8*var(--bw));width:81.5%;height:calc(26.4*var(--bw));background:url(assets/folio-b/corner-fold.webp) right top/100% 100% no-repeat;z-index:0}
+.hope-j #share-card-modal[data-design="42"] #share-card-title{font-size:calc(8.2*var(--bw));margin-left:3.5%}
+.hope-j #share-card-modal[data-design="42"] #share-card-url[hidden]{display:none}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form .ff-upper>.ff-block>h3{padding-left:20px;text-indent:0}
+.hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form .ff-upper>.ff-block>h3:before{left:-4px}
+.hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block p{font-size:calc(5.65*var(--bw));line-height:1.5}

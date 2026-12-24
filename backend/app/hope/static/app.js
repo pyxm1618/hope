@@ -1176,13 +1176,17 @@
   $('btn-share-acquire').onclick = () => {
     const url = new URL('/h5/share', location.origin).href;
     $('share-acquire-out').textContent = '普通产品介绍，不含私人邀请。';
-    showShareCard('明年的你，还想要同一件事吗？','/api/hope/cards/qr.png?kind=product_intro',url,'和 AI 聊聊真正想做的事，给一年后的自己留一份礼物。');
+    showShareCard('明年的你，还想要同一件事吗？','/api/hope/cards/qr.png?kind=product_intro',url,'和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。');
     const dlg=$('share-card-modal');dlg.dataset.design='42';
     const intro=document.createElement('section'),row=document.createElement('div'),caption=document.createElement('span');
     intro.className='fa-intro-paper';intro.innerHTML=window.HopeFolio.bar('');
-    row.className='fa-qr-row';caption.textContent='扫码了解时光存折';
+    row.className='fa-qr-row';caption.textContent='扫码了解'+window.HopeGiftFolio.price();
     const title=$('share-card-title'),meta=$('share-card-meta'),qr=$('share-card-qr');
-    title.before(intro);intro.append(title,meta,row);row.append(qr,caption);
+    title.replaceChildren(document.createTextNode('明年的你，'),document.createElement('br'),document.createTextNode('还想要同一件事吗？'));
+    meta.replaceChildren(document.createTextNode('和 AI 聊清真正想要的，锁上礼盒。'),document.createElement('br'),document.createTextNode('一年后，拆开看看今天的自己。'));
+    // The public introduction uses the tariff, never someone's private order.
+    $('share-copy-label').textContent='复制介绍链接';
+    title.before(intro);intro.append(title,meta,row);row.append(qr,caption);const link=$('share-card-url'),wasHidden=link.hidden;link.hidden=true;
 
     const launch=document.createElement('button');launch.type='button';launch.className='ff-main';launch.textContent='转发介绍卡';
     dlg.querySelector('#btn-copy-card').before(launch);
@@ -1190,7 +1194,7 @@
     if(hint)hint.textContent='朋友自行购买，不占你的赠送名额。';
     launch.onclick=async()=>{if(navigator.share){try{await navigator.share({title:'时光存折',text:'给一年后的自己留一份礼物',url});}catch(err){if(err.name!=='AbortError')toast('可复制下方介绍链接。');}}
       else toast('可在微信右上角转发，或复制介绍链接。');};
-    resetJShare=()=>{delete dlg.dataset.design;intro.before(title,meta);$('share-card-url').before(qr);intro.remove();launch.remove();if(hint)hint.textContent=prev;};
+    resetJShare=()=>{delete dlg.dataset.design;intro.before(title,meta);$('share-card-url').before(qr);intro.remove();launch.remove();link.hidden=wasHidden;if(hint)hint.textContent=prev;};
   };
   const renewWish=()=>location.assign('/h5/renew');
   $('btn-renew-wish').onclick=renewWish;
@@ -1913,7 +1917,7 @@
         }
         if(state.inviteId){
           while(valid()){
-          const values=await window.HopeFolio.form('24','明年，你想让对方读到什么？',[
+          const values=await window.HopeGiftFolio.form('24','明年，你想让对方读到什么？',[
             field('回赠（仅邀请人明年可读）',{long:true,max:120,required:true,value:state.reply.body}),
             field('你的署名',{max:12,required:true,value:state.reply.signature})],
             '核对愿望和祝福','回赠不发送给 AI；明年只有对方能读到。',{upper:'<p>送给：'+esc(state.inviter)+'</p>',back:'返回愿望'});
@@ -1925,9 +1929,9 @@
           state.replyVersion=saved.reply_version;
           replySummary='\n写给 '+state.inviter+' 的回赠：'+values[0]+'\n我的署名：'+values[1];
           let backTo='wish';reviewVersion=seenVersion;
-          const confirmed=await window.HopeFolio.form('25','两份心意，一起锁好',[],'一起锁上礼盒',
+          const confirmed=await window.HopeGiftFolio.form('25','两份心意，一起锁好',[],'一起锁上礼盒',
         '锁上后不能改写，也不能提前看。',{back:'修改愿望',secondary:[['修改祝福',()=>{backTo='reply';}]],lead:window.HopeFolio.art('small-box'),upper:window.HopeFolio.block('只给自己','<p>'+esc(wishText)+'</p>')+
-          window.HopeFolio.block('给赠礼的人','<b>'+esc(state.inviter)+'</b><p>'+esc(state.reply.body)+'</p><p>'+esc(state.reply.signature)+'</p>')+'<p>'+esc(seenDate)+' 拆礼物</p>'});
+          window.HopeFolio.block('给赠礼的人','<b>'+esc(state.inviter)+'</b><p>'+esc(state.reply.body)+'</p><p>'+esc(state.reply.signature)+'</p>')+'<p>'+esc(window.HopeGiftFolio.date(seenDate))+' 拆礼物</p>'});
           if(confirmed)break;
           if(!valid()||backTo!=='reply'){if(valid())$('j-wish')?.focus();return;}
           }
@@ -1996,6 +2000,7 @@
       if(stillHere())$('share-copy-label').textContent='已复制链接';
     } catch(_) {
       if(!stillHere())return;
+      if($('share-card-modal').dataset.design==='42')target.hidden=false;
       const more=target.closest('details');if(more)more.open=true;
       const r=document.createRange();r.selectNodeContents(target);
       const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);
@@ -2062,21 +2067,21 @@
             while(step<=20){
               if(epoch!==viewEpoch)return;
               if(step===18){
-                const fields=await f.form('18','明年的今天，想让对方读到什么？',
+                const fields=await window.HopeGiftFolio.form('18','明年的今天，想让对方读到什么？',
                   [field('写给朋友的祝福',{max:120,long:true,required:true,value:message[0]})],'写上称呼和落款',
                   '这句祝福，对方明年才能读到。',{side:'我的邀请',lead:f.art('pen')});
                 if(!fields)return;message=fields;step=19;
               }else if(step===19){
-                const fields=await f.form('19','礼物上，写谁的名字？',[field('送给',{max:12,required:true,value:names[0]}),
+                const fields=await window.HopeGiftFolio.form('19','礼物上，写谁的名字？',[field('送给',{max:12,required:true,value:names[0]}),
                   field('我的落款',{max:12,required:true,value:names[1]}),field('只有我能看到的备注',{max:32,value:names[2]})],
                   '预览邀请卡','这两个名字会出现在邀请卡上。',{lead:f.art('gift-corner'),side:'我的邀请',back:'返回修改祝福',
                     optional:{index:2,label:'加一条只给自己看的备注'}});
                 if(!fields){step=18;continue;}names=fields;step=20;
               }else{
                 const copy='<p><b>'+E(names[0])+'</b><br>一起许个愿吧。<br>这份我已经付好了。<br>—— '+E(names[1])+'</p>';
-                const fields=await f.form('20','做成邀请卡前，再看一眼',[],'锁上祝福，生成邀请卡',
+                const fields=await window.HopeGiftFolio.form('20','做成邀请卡前，再看一眼',[],'锁上祝福，生成邀请卡',
                   '制卡会用掉一份可送礼物，祝福之后不能重读或改写。制作后请自己私发给对方。',{back:'返回修改',side:'我的邀请',
-                    upper:f.block('现在，对方会看到',copy+f.dates(bjTime(data.write_deadline_at),data.unlock_date))+
+                    upper:f.block('现在，对方会看到',copy+'<p class="fb-intro-line">各自许个愿，再给对方留一句祝福。</p>'+window.HopeGiftFolio.dates(data.write_deadline_at,data.unlock_date))+
                     f.block('明年，对方才能读到','<p>'+E(message[0])+'</p><small>对方写好愿望和回赠、锁上礼盒后，这句祝福才会生效。</small>')});
                 if(!fields){step=19;continue;}step=21;
               }
@@ -2107,15 +2112,16 @@
                 '发件人：'+info.sender_display_name+' · 填写截止：'+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date,true,friends.inviteMeta(info,null,info.recipient_label));
             } catch(e) { toast(e.message); }
           };
+          if(data.product_version===2)bShow.textContent='查看邀请卡';
           bShow.dataset.seatMain='card';row.append(bShow);
 
           const bRev = document.createElement('button');
           bRev.className = 'btn small'; bRev.textContent = '撤回邀请';
           bRev.onclick = async () => {
             const epoch=viewEpoch;
-            const accepted=data.product_version===2?await window.HopeFolio.form('40','要撤回这份邀请吗？',[],'确认撤回',
+            const accepted=data.product_version===2?await window.HopeGiftFolio.form('40','要撤回这份邀请吗？',[],'确认撤回',
               '旧卡和原来的祝福都会作废。截止前，这一份可以重新送给别人。',{back:'保留邀请',lead:window.HopeFolio.art('envelope-tab'),
-                upper:'<p>给 '+esc(s.display_label)+' 的邀请 · 待领取</p><p>'+esc(bjTime(data.write_deadline_at))+' 截止</p>'}):
+                upper:'<p>给 '+esc(s.display_label)+' 的邀请 · 待领取</p><p>'+esc(window.HopeGiftFolio.due(data.write_deadline_at))+' 截止</p>'}):
               await decide('撤回邀请','这张旧卡及其中的祝愿会立即作废。','撤回');
             if(!accepted||epoch!==viewEpoch)return;
             await api(`/api/hope/seats/${s.seat_id}/invite/revoke${data.product_version===2?'?expected_seat_version='+s.seat_version:''}`, 'POST', {});
@@ -2206,7 +2212,7 @@
       const f=window.HopeFolio;book.dataset.design='26';book.classList.add('ff-surface');
       const count=data.available_count||0, head=$('sent-heading');
       head.innerHTML=f.bar('')+(count?'<h2>还有 <b>'+f.e(count)+'</b> 份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+
-        f.art('envelopes')+'<p class="ff-dates">请在 '+f.e(bjTime(data.write_deadline_at))+' 前领取并锁上礼盒。</p>';
+        f.art('envelopes')+'<p class="ff-dates">朋友需在 '+f.e(window.HopeGiftFolio.due(data.write_deadline_at))+' 前领取并锁上礼盒。</p>';
       head.querySelector('.ff-bar span').append(f.action('历史记录',loadHome));
       if(count){const c=document.createElement('button');c.type='button';c.className='ff-main';c.textContent='写祝福，送礼物';
         c.onclick=()=>list.querySelector('[data-available=true] .ff-record-action')?.click();head.insertBefore(c,head.lastElementChild);}
@@ -2241,11 +2247,17 @@
       try {
         const box=$('invite-detail'), path='/api/hope/invites/'+encodeURIComponent(token);
         const info=infoAtEntry;
+        if(skipEnvelope && ['CLAIMABLE','ALREADY_MINE','EXPIRED'].includes(info.status)){
+          // Use exactly the same content-addressed public asset as CSS. Keep the
+          // loading indicator while decoding (bounded so asset failure cannot
+          // lock a person out of the claim). No private QR/content is prefetched.
+          await Promise.race([window.HopeGiftFolio.readyArt(info.status==='EXPIRED'?'41':'22'),new Promise(done=>setTimeout(done,2000))]);
+          if(epoch!==viewEpoch||$('view-invite').hidden)return;
+        }
         velvet?.previewReset();$('invite-unbox').hidden=true;
         const claim=async (firstNote=false)=>{
-          const F=window.HopeFolio;
-          const values=info.product_version===2?await F.form('23','用这个微信收下礼物？',[field('我的落款',{value:info.recipient_label,max:12})],
-            '确认免费领取','确认后，这份礼物就绑定当前微信，不能换人。',{back:'先不领',after:F.dates(bjTime(info.write_deadline_at),info.unlock_date)}):
+          const values=info.product_version===2?await window.HopeGiftFolio.form('23','用这个微信收下礼物？',[field('我的落款',{value:info.recipient_label,max:12})],
+            '确认免费领取','确认后，这份礼物就绑定当前微信，不能换人。',{back:'先不领',after:'<p class="fb-claim-note">先许自己的愿，再给赠礼的人写一句祝福。</p>'+window.HopeGiftFolio.dates(info.write_deadline_at,info.unlock_date)}):
             await mobile.form('领取这份已付名额',[field('你的署名（可选）',{value:info.recipient_label,max:40})],'确认领取','不会收款。领取后该席位不能换人。');
           if(!values||epoch!==viewEpoch)return;
           const reply=await api(path+'/claim','POST',{claimer_display_name:values[0]});
@@ -2264,7 +2276,11 @@
         };
         const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:info.product_version===2?null:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
-        if(['CLAIMABLE','ALREADY_MINE'].includes(info.status))box.append(reportControl('INVITE_CARD',info.invite_id,'邀请卡',token));
+        if(['CLAIMABLE','ALREADY_MINE'].includes(info.status)){
+          const report=reportControl('INVITE_CARD',info.invite_id,'邀请卡',token);
+          const slot=invitation.dataset.design==='22'&&invitation.querySelector('.ff-bar span');
+          if(slot){report.className='fb-report';report.textContent='举报';report.setAttribute('aria-label','举报邀请卡');slot.append(report);}else box.append(report);
+        }
         if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
