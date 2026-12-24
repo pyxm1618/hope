@@ -13,13 +13,7 @@ from .profit_sharing import _compute_committed_refund_fen, submit_after_sales_ap
 Status = Literal["SUBMITTED", "IN_REVIEW", "WAITING_EXTERNAL", "CLOSED"]
 
 
-class CaseText(BaseModel):
-    @field_validator("message","assignee",check_fields=False)
-    @classmethod
-    def valid_db_text(cls,value):
-        if "\x00" in value or any(0xD800<=ord(ch)<=0xDFFF for ch in value):
-            raise ValueError("文字包含无法保存的字符，请修改后再提交")
-        return value
+from .request_text import DatabaseTextModel as CaseText
 
 class BuyerCase(CaseText):
     reason: Literal["DELIVERY", "DUPLICATE", "REFUND", "OTHER"]

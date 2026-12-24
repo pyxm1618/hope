@@ -210,7 +210,7 @@ def _compute_committed_refund_fen(conn: Any, order_id: int, *, exclude_refund_id
             CASE
                 WHEN status IN ('SUCCESS', 'MANUAL_COMPLETED') THEN COALESCE(actual_refund_fen, requested_fen)
                 WHEN status IN ('PENDING', 'PROCESSING', 'UNKNOWN_PENDING_QUERY', 'SHORT_REFUND_REVIEW') THEN requested_fen
-                WHEN status = 'CLOSED' AND EXISTS (SELECT 1 FROM after_sales_appeals a WHERE a.id=refunds.appeal_id AND a.status='APPROVED_REFUND') THEN requested_fen
+                WHEN status = 'CLOSED' AND EXISTS (SELECT 1 FROM after_sales_appeals a WHERE a.id=refunds.appeal_id AND a.status IN ('APPROVED_REFUND','MANUAL_CHANNEL_REQUIRED')) THEN requested_fen
                 WHEN status = 'ABNORMAL' AND external_dispatched = TRUE THEN requested_fen
                 ELSE 0
             END
@@ -1403,6 +1403,20 @@ def apply_refund_fact_in_tx(
     slow_dedupe_key = f"refund_slow:{ref['out_refund_no']}"
 
     # Fix C02 & R03: Never regress finalized SUCCESS/MANUAL_COMPLETED or verified terminal CLOSED!
+    # Both offline voucher and later WeChat disbursement are cash facts.
+    # Keep them independently; never treat two routes as one payment.
+    if (ref["status"]=="MANUAL_COMPLETED" and ref["closed_manual_authorized_at"] and norm_status=="SUCCESS"
+        and not _validate_refund_attribution(source=source,norm_status=norm_status,order=order,ref=ref,cfg=cfg,
+          wx_mchid=wx_mchid,wx_refund_id=wx_refund_id,wx_out_refund_no=wx_out_refund_no,wx_tx_id=wx_tx_id,
+          wx_out_trade_no=wx_out_trade_no,wx_currency=wx_currency,wx_total_fen=wx_total_fen,wx_refund_fen=wx_refund_fen)):
+        newly=conn.execute("""UPDATE refunds SET overlapping_wx_refund_fen=%s,overlapping_wx_seen_at=%s
+              WHERE id=%s AND overlapping_wx_refund_fen IS NULL RETURNING id""",(wx_refund_fen,now,ref["id"])).fetchone()
+        if newly:
+            conn.execute("UPDATE orders SET anomaly_reason='REFUND_FACT_OVERCOMMITTED_MANUAL_REVIEW' WHERE id=%s",(order["id"],))
+            conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+              VALUES('SYSTEM',%s,'OVERLAPPING_CHANNEL_REFUND','ORDER',%s,'REFUND_FACT_OVERCOMMITTED_MANUAL_REVIEW',%s)""",(source,order["out_trade_no"],now))
+        if job: complete_job_in_tx(conn,job,now=now)
+        return {"outcome":"OVERLAPPING_CHANNEL_REFUND","idempotent":not newly}
     if ref["status"] in ("SUCCESS", "MANUAL_COMPLETED"):
         if (ref["status"] == "SUCCESS" and norm_status == "SUCCESS"
                 and ref["channel"] == "WECHAT_API" and wx_refund_id == ref["wx_refund_id"]
@@ -1743,7 +1757,7 @@ def _approve_original_delivery(pg, cfg, clock, appeal_no, reviewer, note):
 
 
 def _require_original_paid_order(order, cfg, pay_gw=None):
-    if not order["channel_payment_verified"] or order["paid_at"] is None:
+    if not order["channel_payment_verified"] or order["paid_at"] is None or order.get("historical_payment_clock_review"):
         raise HTTPException(409,"尚未确认原单实付，请先核对订单，不可执行退款")
     if order["anomaly_reason"] == "REFUND_FACT_OVERCOMMITTED_MANUAL_REVIEW":
         raise HTTPException(409,"该单资金凭证冲突，不可继续退款")
@@ -2491,7 +2505,10 @@ def recheck_original_split(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
             expected_out_order_no=intent["out_order_no"],expected_openid=intent["receiver_openid"],expected_amount=intent["amount_fen"])
         if outcome not in ("SUCCESS","FAILED"):
             raise HTTPException(409,"原分账凭证未核清或尚在途")
+        c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                VALUES('ADMIN',%s,'RECHECK_ORIGINAL_SPLIT','ORDER',%s,%s,%s)""",(operator_id,out_trade_no,outcome,clock.now_utc()))
         return apply_profit_share_fact_in_tx(c,order_id=order["id"],source="ADMIN_RECONCILE",outcome=outcome,
+            channel_event_at=_receiver_event_time(res.data,detail,intent["receiver_openid"]) if outcome=="SUCCESS" else None,
             wx_order_id=provider,detail_id=detail,reason=reason,channel_details=res.data,now=clock.now_utc())
 
 
@@ -2504,7 +2521,7 @@ def authorize_closed_refund_followup(pg, pay_gw, cfg, clock, *, out_refund_no, o
             raise HTTPException(404,"退款单不存在")
         order=c.execute("SELECT * FROM orders WHERE id=%s",(ref["order_id"],)).fetchone()
         _require_original_paid_order(order,cfg,pay_gw)
-        if ref["channel"]=="MANUAL_OFFLINE" and ref["wx_refund_id"] and ref["status"]=="PENDING":
+        if ref["closed_manual_authorized_at"] and ref["status"]=="CLOSED":
             return {"outcome":"MANUAL_CHANNEL_REQUIRED"}
         if (ref["channel"],ref["status"])!=("WECHAT_API","CLOSED") or not ref["external_dispatched"] or not ref["attribution_verified_at"]:
             raise HTTPException(409,"须先核实原退款已在微信关闭")
@@ -2521,7 +2538,7 @@ def authorize_closed_refund_followup(pg, pay_gw, cfg, clock, *, out_refund_no, o
         order=c.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(ref["order_id"],)).fetchone()
         intent=c.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s FOR UPDATE",(order["id"],)).fetchone()
         ref=c.execute("SELECT * FROM refunds WHERE out_refund_no=%s FOR UPDATE",(out_refund_no,)).fetchone()
-        if ref["channel"]=="MANUAL_OFFLINE" and ref["wx_refund_id"] and ref["status"]=="PENDING":
+        if ref["closed_manual_authorized_at"] and ref["status"]=="CLOSED":
             return {"outcome":"MANUAL_CHANNEL_REQUIRED"}
         _require_original_paid_order(order,cfg,pay_gw)
         if (ref["channel"],ref["status"])!=("WECHAT_API","CLOSED") or not ref["wx_refund_id"] or not ref["attribution_verified_at"] or _validate_refund_attribution(
@@ -2541,8 +2558,8 @@ def authorize_closed_refund_followup(pg, pay_gw, cfg, clock, *, out_refund_no, o
             VALUES('ADMIN',%s,'VERIFIED_CLOSED_TO_MANUAL','REFUND',%s,'ORIGINAL_CHANNEL_CLOSED',%s::jsonb,%s)""",
             (operator_id,out_refund_no,json.dumps({"original_channel":"WECHAT_API","wx_refund_id":ref["wx_refund_id"],
                 "original_status":"CLOSED","verified_at":ref["attribution_verified_at"].isoformat(),"amount_fen":ref["requested_fen"]}),now))
-        c.execute("""UPDATE refunds SET channel='MANUAL_OFFLINE',status='PENDING',last_error='',updated_at=%s
-                     WHERE id=%s""",(now,ref["id"]))
+        c.execute("""UPDATE refunds SET closed_manual_authorized_at=%s,updated_at=%s
+                     WHERE id=%s""",(now,now,ref["id"]))
         c.execute("UPDATE after_sales_appeals SET status='MANUAL_CHANNEL_REQUIRED',updated_at=%s WHERE id=%s",(now,approval["id"]))
     return {"outcome":"MANUAL_CHANNEL_REQUIRED"}
 
@@ -2572,8 +2589,8 @@ def complete_manual_offline_refund(
         ref = conn.execute("SELECT * FROM refunds WHERE id = %s FOR UPDATE", (ref_meta["id"],)).fetchone()
         assert order is not None and ref is not None
 
-        if ref["channel"] != "MANUAL_OFFLINE":
-            raise HTTPException(400, "仅人工渠道退款单可执行线下结案")
+        if ref["channel"] != "MANUAL_OFFLINE" and not (ref["closed_manual_authorized_at"] and ref["status"] in ("CLOSED","MANUAL_COMPLETED")):
+            raise HTTPException(409, "仅人工渠道退款单可执行线下结案")
         if ref["status"] in ("MANUAL_COMPLETED", "SUCCESS"):
             if int(ref["actual_refund_fen"] or 0) == int(actual_refund_fen) and ref["manual_voucher"] == voucher:
                 return _serialize_refund(ref)

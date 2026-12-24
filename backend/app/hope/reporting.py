@@ -62,7 +62,7 @@ def _order_base(paid_verified_sql: str) -> str:
       p.inventory_batch_id AS batch_id, o.promo_code AS code,
       o.vendor_case_ref::text AS case_ref,
       o.entry_source AS source,o.seat_count AS seats,o.pay_status AS payment,o.anomaly_reason,
-      o.paid_at,o.created_at, o.first_confirmed_at,
+      CASE WHEN o.historical_payment_clock_review THEN NULL ELSE o.paid_at END AS paid_at,o.created_at, o.first_confirmed_at,
       o.amount_fen,o.payer_total_fen AS customer_fen,s.out_order_no AS split_no,
       s.wx_detail_id AS receiver_detail_no,s.channel_event_at AS split_at,s.receiver_success_at,
       s.status AS raw_split_status,s.amount_fen AS actual_split_raw,s.unfreeze_executed,
@@ -86,7 +86,7 @@ def _order_base(paid_verified_sql: str) -> str:
     FROM orders o LEFT JOIN promo_codes p ON p.code=o.promo_code
     LEFT JOIN profit_sharing_intents s ON s.order_id=o.id
     LEFT JOIN LATERAL (
-      SELECT sum(actual_refund_fen) AS refund_fen,
+      SELECT sum(actual_refund_fen+CASE WHEN overlapping_wx_seen_at<=%(asof)s THEN overlapping_wx_refund_fen ELSE 0 END) AS refund_fen,
           sum(actual_refund_fen) FILTER (WHERE status IN ('SUCCESS','MANUAL_COMPLETED')) AS settled_full_fen FROM refunds
       WHERE order_id=o.id AND ((attribution_verified_at <= %(asof)s AND
           (status='SUCCESS' OR (status='SHORT_REFUND_REVIEW' AND channel_event_at IS NOT NULL)))
@@ -303,7 +303,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         WHERE e.product_version=2 AND n.status='BOUND' AND n.updated_at<=%(asof)s
         GROUP BY n.experience_id,n.recipient_user_id
       ), facts AS (
-        SELECT s.role,s.mode,s.status,e.product_version,w.id IS NOT NULL AS sealed,
+        SELECT s.experience_id,s.holder_user_id,s.role,s.mode,s.status,e.product_version,w.id IS NOT NULL AS sealed,
             e.write_deadline_at<=%(asof)s AS expired,
             i.id IS NOT NULL AS invited,i.claimed_at<=%(asof)s AS claimed,
             e.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
@@ -318,11 +318,14 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
             AND (revoked_at IS NULL OR revoked_at>%(asof)s) ORDER BY seat_version DESC LIMIT 1
         ) i ON e.product_version=2
       )
-      SELECT count(*) FILTER(WHERE role='BUYER' AND sealed) AS buyer_sealed,
+      SELECT count(*) FILTER(WHERE role='BUYER') AS buyer_total,
+         count(*) FILTER(WHERE role='COMPANION') AS companion_total,
+         (SELECT count(*) FROM orders o WHERE {ORDER_CONFIRMED_CASH} AND o.paid_at<=%(asof)s AND coalesce(o.first_confirmed_at,o.paid_at)<=%(asof)s) AS paid_total,
+         count(*) FILTER(WHERE role='BUYER' AND sealed) AS buyer_sealed,
          count(*) FILTER(WHERE role='COMPANION' AND sealed) AS invited_sealed,
          count(*) FILTER(WHERE mode='GIFT_BY_BUYER' AND status='GIFT_SEALED') AS gifted_sealed,
-         count(*) FILTER(WHERE due) AS due,
-         count(*) FILTER(WHERE due AND opened) AS opened,
+         count(DISTINCT (experience_id,holder_user_id)) FILTER(WHERE due AND holder_user_id IS NOT NULL) AS due,
+         count(DISTINCT (experience_id,holder_user_id)) FILTER(WHERE due AND opened AND holder_user_id IS NOT NULL) AS opened,
          count(*) FILTER(WHERE role='COMPANION' AND mode='UNASSIGNED' AND status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
          count(*) FILTER(WHERE expired AND NOT sealed AND (mode='SELF_WRITE' OR status='INVITED')) AS expired_incomplete,
          count(*) FILTER(WHERE product_version=2 AND role='BUYER' AND expired AND NOT sealed) AS buyer_expired,
@@ -340,7 +343,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
     """, {"asof": asof}).fetchone()
     usage = None
     if row is not None:
-        usage = {key: (value if value >= 10 else None) for key, value in row.items()}
+        usage = {key: (value if value >= 10 else None) for key, value in row.items() if key not in ("buyer_total","companion_total","paid_total")}
         # Suppress totals that would expose a small component by subtraction.
         if any(row[k] < 10 for k in ("claimed_editing", "claimed_expired", "active_pairs")):
             usage["claimed"] = None
@@ -351,8 +354,20 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         # Due is a union of due self-writers, companions and letter-only
         # readers. Never expose a small difference by juxtaposing either
         # published sealed subtotal and the due population (even for V1).
-        if any(usage[k] is not None and 0 < abs(row["due"]-row[k]) < 10
-               for k in ("buyer_sealed","invited_sealed")):
+        # Protect complementary cells even if the denominator is visible in
+        # an independent financial report. These are cohort partitions, not
+        # arbitrary arithmetic on unrelated financial and usage quantities.
+        if min(abs(row[k]-row["buyer_sealed"]) for k in ("paid_total","buyer_total"))<10:
+            usage["buyer_sealed"]=None
+        if abs(row["invited_sealed"]-row["active_pairs"])<10:
+            usage["active_pairs"]=None
+        if 0<=row["companion_total"]-sum(row[k] for k in ("expired_unused","expired_unclaimed","active_pairs"))<10:
+            usage["active_pairs"]=None
+            if row["claimed"]==row["active_pairs"]: usage["claimed"]=None
+            if row["invited_sealed"]==row["active_pairs"]: usage["invited_sealed"]=None
+        if any(0<=abs(row["due"]-row[k])<10 for k in ("buyer_sealed","invited_sealed") if row[k]>=10) or (
+            row["buyer_sealed"]>=10 and row["active_pairs"]>=10 and
+            abs(row["due"]-row["buyer_sealed"]-row["active_pairs"])<10):
             usage["due"]=None
         unopened = row["due"] - row["opened"]
         if usage["due"] is not None and usage["opened"] is not None and unopened < 10:

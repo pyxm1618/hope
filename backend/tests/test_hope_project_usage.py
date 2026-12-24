@@ -67,7 +67,7 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
             assert "no-store" in {part.strip() for part in actual.headers["Cache-Control"].split(",")}
             assert set(actual.json()) == {"as_of", "timezone", "usage"}
             assert actual.json()["usage"] == {
-                "buyer_sealed":10,"invited_sealed":10,"gifted_sealed":None,"due":20,"opened":10,
+                "buyer_sealed":None,"invited_sealed":10,"gifted_sealed":None,"due":20,"opened":10,
                 "empty_companion":None,"expired_incomplete":None,"open_rate":0.5,
                 "available":None,"pending_claim":None,"claimed":None,"expired_unused":None,
                 "expired_unclaimed":None,"claimed_editing":None,"claimed_expired":None,

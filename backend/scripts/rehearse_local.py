@@ -142,7 +142,7 @@ def app_for(dsn, key, clock, *, migrations):
     sms = MockSmsProvider()
     cfg = make_test_hope_settings(
         dsn, encryption_keys_raw=f"rehearsal={key}", sms_provider="mock",
-        kimi_api_key="", api_pool_max=16, api_pool_min=2,
+        kimi_api_key="", ai_day_attempt_budget=100, api_pool_max=16, api_pool_min=2,
     )
     app = create_hope_app(cfg, clock=clock, sms_provider=sms, ai_provider=MockAIGuideProvider(), run_migrations=migrations)
     return app, cfg, sms

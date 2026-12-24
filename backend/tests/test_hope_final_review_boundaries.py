@@ -91,9 +91,9 @@ def test_11_12():
             with pg.transaction() as conn:
                 x=project_usage_for_connection(conn,clock.now_utc())
                 return {k:x[k] for k in ['due','buyer_sealed','invited_sealed']}|dict(actual=conn.execute('select count(*) n from sealed_wishes where not deleted_by_owner').fetchone()['n'])
-        first=read();assert first['buyer_sealed']==10 and first['invited_sealed'] is None and first['due'] is None
+        first=read();assert first['buyer_sealed'] is None and first['invited_sealed'] is None and first['due'] is None
         ex.delete_own_private_content(pg,clock,user_id=b['id'],impact_acknowledged=True)
-        second=read();assert second['actual']==10 and second['buyer_sealed']==10
+        second=read();assert second['actual']==10 and second['buyer_sealed'] is None
 
 def test_16_17():
     with _env(START) as (pg,gw,cfg,clock):

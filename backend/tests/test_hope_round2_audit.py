@@ -113,6 +113,7 @@ def test_ai_label_requires_a_real_assisted_turn(fixture,feature):
         begun=save_wish_draft(pg,cipher,clock,user_id=b['id'],seat_id=seat,wish_text='写得很好，现在想换个语气',expected_draft_version=draft['draft_version'])
         change=service.switch_tone_once(user_id=b['id'],seat_id=seat,request_id='tone-synthetic',target_tone='gentle',observed_draft_version=begun['draft_version'])
         draft['draft_version']=change['draft_version']
+        draft=save_wish_draft(pg,cipher,clock,user_id=b['id'],seat_id=seat,wish_text=change['candidate_wish'],expected_draft_version=draft['draft_version'],adopt_tone_step=change['guide_step'])
         if feature=='tone-then-confirmed-new-topic':
             draft=restart_wish_topic(pg,clock,user_id=b['id'],seat_id=seat,expected_draft_version=draft['draft_version'],
                         expected_step=change['guide_step'],confirmed_explicitly=True)

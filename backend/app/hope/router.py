@@ -17,7 +17,8 @@ from urllib.parse import parse_qsl, quote, urlsplit
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
+from .request_text import DatabaseTextModel as BaseModel
 
 from ..wechat_auth import AuthError, verify_token
 from ..wechat_pay import WeChatPayError, WeChatPayGateway
@@ -175,6 +176,7 @@ class ConfirmGiftClaimReq(BaseModel):
 
 class SaveDraftReq(BaseModel):
     expected_draft_version: int = Field(ge=1)
+    adopt_tone_step: int | None = Field(default=None,ge=1)
     wish_text: str = Field(max_length=500)
     original_input: str | None = None
     mode: str | None = None
@@ -1160,6 +1162,7 @@ def create_hope_app(
                 wish_text=req.wish_text,
                 original_input=req.original_input,
                 mode=req.mode,
+                adopt_tone_step=req.adopt_tone_step,
             )
         )
 

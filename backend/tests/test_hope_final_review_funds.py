@@ -127,7 +127,8 @@ def test_wrong_future_time_is_not_validated_just_by_waiting(order):
         assert not c.execute("select id from experiences").fetchone()
 
 
-def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order):
+@pytest.mark.parametrize("late",["none","before","after"])
+def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order,late):
     from fastapi import HTTPException
     from app.hope.profit_sharing import authorize_closed_refund_followup,complete_manual_offline_refund
     pg,gw,cfg,clock,buyer,obj,pay=order
@@ -145,7 +146,20 @@ def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order):
         assert c.execute("select status from after_sales_appeals").fetchone()["status"]=="MANUAL_CHANNEL_REQUIRED"
         assert c.execute("select count(*) n from refunds").fetchone()["n"]==1
     record=lambda: complete_manual_offline_refund(pg,clock,out_refund_no=ref,actual_refund_fen=1000,manual_voucher="fixture-receipt-R1",operator_id="fixture",cfg=cfg)
+    success=lambda: handle_refund_notify_resource(pg,cfg,clock,resource={**closed,"refund_status":"SUCCESS"})
+    if late=="before":
+        success()
+        with pytest.raises(HTTPException): record()
+        with pg.transaction() as c:
+            assert c.execute('select status,manual_voucher from refunds').fetchone()["status"]=="SUCCESS"
+        return
     assert record()["status"]=="MANUAL_COMPLETED" and record()["status"]=="MANUAL_COMPLETED"
+    if late=="after":
+        success();success()
+        with pg.transaction() as c:
+            r=c.execute("select * from refunds").fetchone()
+            assert (r["actual_refund_fen"],r["manual_voucher"],r["overlapping_wx_refund_fen"],r["channel"])==(1000,"fixture-receipt-R1",1000,"WECHAT_API")
+            assert c.execute("select count(*) n from audit_events where event_type='OVERLAPPING_CHANNEL_REFUND'").fetchone()["n"]==1
     with pg.transaction() as c:
         assert c.execute("select status from after_sales_appeals").fetchone()["status"]=="COMPLETED"
         assert c.execute("select pay_status from orders").fetchone()["pay_status"]=="REFUNDED"

@@ -1222,7 +1222,7 @@ def get_or_init_draft(
         runtime_available = guide_day_budget is None or (daily["attempts"] if daily else 0) < guide_day_budget
         # This private picker contains only the writer's own words, never a companion's.
         phrases = conn.execute(
-            """SELECT step_no, content_encrypted FROM ai_turns
+            """SELECT step_no, role,request_id,metadata_encrypted,content_encrypted FROM ai_turns
                WHERE seat_id = %s AND role IN ('USER_INITIAL', 'USER_ANSWER')
                ORDER BY step_no DESC LIMIT %s""", (seat_id, MAX_GUIDE_ATTEMPTS),
         ).fetchall()
@@ -1282,6 +1282,8 @@ def get_or_init_draft(
             "current_wish": cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")),
             "ai_analysis": cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")),
             "ai_candidate": cipher.decrypt_text(draft["ai_candidate_encrypted"], aad=_draft_aad(seat_id, "ai_candidate")),
+            "analysis_valid": bool(draft["ai_analysis_encrypted"]),
+            "revisit_valid": draft["revisit_question_turn_id"] is not None,
             "followup_count": int(draft["followup_count"]),
             "tone_switch_used": bool(draft["tone_switch_used"]),
             "guide_step": last_turn["step_no"] if last_turn else 0,
@@ -1295,7 +1297,7 @@ def get_or_init_draft(
             ],
             "my_phrases": [
                 cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
-                for t in reversed(phrases)
+                for t in reversed(phrases) if guide_turn_role(cipher,seat_id,t)!="USER_FEEDBACK"
             ],
             "unlock_date": exp["unlock_date"].isoformat(),
             "write_deadline_at": exp["write_deadline_at"].isoformat(),
@@ -1382,7 +1384,7 @@ def restart_wish_topic(
         conn.execute(
             """UPDATE wish_drafts SET draft_version = draft_version + 1, mode = 'AI_GUIDED',
                    original_input_encrypted = '', current_wish_encrypted = '', ai_analysis_encrypted = '',
-                   ai_candidate_encrypted = '', ai_cited_turn_ids = '[]', revisit_question_turn_id = NULL,
+                   ai_candidate_encrypted = '', tone_adopted=FALSE, ai_cited_turn_ids = '[]', revisit_question_turn_id = NULL,
                    slots_encrypted = '', followup_count = 0, ai_finished = FALSE, updated_at = %s
                WHERE id = %s""", (now, draft["id"]),
         )
@@ -1404,6 +1406,7 @@ def save_wish_draft(
     expected_draft_version: int | None = None,
     original_input: str | None = None,
     mode: str | None = None,
+    adopt_tone_step: int | None = None,
 ) -> dict[str, Any]:
     wish_text = wish_text.strip()
     if len(wish_text) > 500:
@@ -1434,6 +1437,11 @@ def save_wish_draft(
         _check_write_window(exp, now)
         if expected_draft_version is not None and expected_draft_version != (int(draft["draft_version"]) if draft else 1):
             raise HTTPException(409, "草稿已在其他页面更新，请重新打开核对；未覆盖新稿")
+        if adopt_tone_step is not None:
+            turn = conn.execute("SELECT request_id,metadata_encrypted FROM ai_turns WHERE seat_id=%s AND step_no=%s AND role='AI_TONE_REWRITE'",(seat_id,adopt_tone_step)).fetchone()
+            proposal = cipher.decrypt_json(turn["metadata_encrypted"],default={},aad=f"ai_turns:{seat_id}:{turn['request_id']}:meta") if turn else {}
+            if not draft or expected_draft_version is None or proposal.get("draft_version")!=expected_draft_version or proposal.get("candidate_wish")!=wish_text:
+                raise HTTPException(409,"草稿或候选已变化，未覆盖正文")
         if draft is None:
             enc_wish = cipher.encrypt_text(wish_text, aad=_draft_aad(seat_id, "current_wish"))
             orig_val = (original_input if original_input is not None else wish_text).strip()[:1000]
@@ -1451,7 +1459,7 @@ def save_wish_draft(
                 (seat_id, exp["id"], user_id, new_mode, enc_orig, enc_wish, now, now),
             ).fetchone()
             assert row is not None
-            return {"seat_id": seat_id, "draft_version": int(row["draft_version"]), "shares_invalidated": False}
+            return {"seat_id": seat_id, "draft_version": int(row["draft_version"]), "shares_invalidated": False,"analysis_valid":False,"revisit_valid":False}
 
         if draft["status"] != "EDITING":
             raise HTTPException(409, "草稿已关闭，不可修改")
@@ -1479,17 +1487,20 @@ def save_wish_draft(
                 mode = %s,
                 original_input_encrypted = %s,
                 current_wish_encrypted = %s,
+                tone_adopted = tone_adopted OR %s,
                 revisit_question_turn_id = CASE WHEN %s THEN NULL ELSE revisit_question_turn_id END,
                 ai_analysis_encrypted = CASE WHEN %s THEN '' ELSE ai_analysis_encrypted END,
                 updated_at = %s
             WHERE id = %s
             """,
-            (new_version, new_mode, enc_orig, enc_wish, changed_meaning, changed_meaning, now, draft["id"]),
+            (new_version, new_mode, enc_orig, enc_wish, adopt_tone_step is not None, changed_meaning, changed_meaning, now, draft["id"]),
         )
         return {
             "seat_id": seat_id,
             "draft_version": new_version,
             "shares_invalidated": shares_invalidated,
+            "analysis_valid": not changed_meaning and bool(draft["ai_analysis_encrypted"]),
+            "revisit_valid": not changed_meaning and draft["revisit_question_turn_id"] is not None,
         }
 
 
@@ -1816,7 +1827,7 @@ def confirm_seal_wish(
 
         orig_text = cipher.decrypt_text(draft["original_input_encrypted"], aad=_draft_aad(seat_id, "original_input")) or wish_text
         ai_analysis = cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")) if wish_text == cur_saved else ""
-        ai_assisted = any(t["role"] in ("AI_ASK", "AI_DRAFT", "AI_TONE_REWRITE") and t["content"] for t in qa_history) or (
+        ai_assisted = bool(draft["tone_adopted"]) or any(t["role"] in ("AI_ASK", "AI_DRAFT") and t["content"] for t in qa_history) or (
             draft["mode"] == "AI_GUIDED" and bool(ai_analysis or (wish_text == cur_saved and draft["ai_candidate_encrypted"]))
         )
 

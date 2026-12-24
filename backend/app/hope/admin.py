@@ -318,12 +318,14 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             UNION ALL
             SELECT 'CLOCK:'||o.out_trade_no,'PAYMENT_REVIEW',o.out_trade_no,o.distributor_id,live.first_confirmed_at,
                    'PAYMENT_DATE_UNVERIFIED','#admin-work-items' FROM order_scope o JOIN orders live ON live.id=o.id
-            WHERE live.pay_status='ANOMALY_REVIEW' AND live.channel_payment_verified AND live.paid_at IS NULL
+            WHERE (live.pay_status='ANOMALY_REVIEW' AND live.channel_payment_verified AND live.paid_at IS NULL) OR live.historical_payment_clock_review
             UNION ALL
             SELECT 'SPLITID:'||a.id,'SPLIT_REVIEW',o.out_trade_no,o.distributor_id,a.created_at,
                    'CHANNEL_SPLIT_ID_MISMATCH','#admin-work-items'
             FROM audit_events a JOIN order_scope o ON o.out_trade_no=a.resource_id
             WHERE a.event_type='SPLIT_TERMINAL_ID_CONFLICT' AND a.resource_type='ORDER'
+            UNION ALL
+            SELECT 'OVERLAP:'||a.id,'REFUND',o.out_trade_no,o.distributor_id,a.created_at,'MANUAL_AND_WX_REFUND','#admin-refunds' FROM audit_events a JOIN order_scope o ON o.out_trade_no=a.resource_id WHERE a.event_type='OVERLAPPING_CHANNEL_REFUND' AND a.resource_type='ORDER'
             UNION ALL
             SELECT 'WATCH:'||f.id,f.signal,o.out_trade_no,o.distributor_id,f.first_seen_at,f.local_state,'/h5/admin/bills'
             FROM hope_financial_watch f LEFT JOIN order_scope o ON o.out_trade_no=f.order_ref
@@ -341,7 +343,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         ORDER BY seen DESC,key DESC LIMIT 101""",p).fetchall()
         refunds = conn.execute(
             """
-            SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
+            SELECT r.out_refund_no,r.closed_manual_authorized_at, r.channel, r.requested_fen, r.actual_refund_fen,
                    r.status, r.last_error, r.updated_at, o.out_trade_no, o.channel_payment_verified,
                    r.external_dispatched AS can_query_original,
                    (r.channel='WECHAT_API' AND r.status='PENDING' AND NOT r.external_dispatched

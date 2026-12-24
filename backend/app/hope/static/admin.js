@@ -305,7 +305,7 @@
         const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/reconcile`, 'POST', {});
         message('原退款单查询结果：' + label(out.outcome));
       }));
-      else if (ref.channel === 'MANUAL_OFFLINE') card.append(button('录入已执行的线下凭证', async () => {
+      if (ref.channel === 'MANUAL_OFFLINE' || (ref.closed_manual_authorized_at && ref.status==='CLOSED')) card.append(button('录入已执行的线下凭证', async () => {
         const voucher = prompt('线下退款已实际完成后，填写凭证号及处理说明：');
         if (!voucher || !confirm(`确认已向顾客退还完整 ${yuan(ref.requested_fen)}？`)) return;
         await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/manual-complete`, 'POST', {
