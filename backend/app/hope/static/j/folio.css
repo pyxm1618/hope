@@ -690,3 +690,15 @@
 }
 .hope-j #j-studio-screen[data-design="38"] .folio-gift-link{margin-top:2.5cqi}
 .hope-j #j-studio-screen[data-design="38"] .folio-more-tools{margin-top:0}
+
+/* Final three proven spacing deltas at the reference-height family. Keep
+   dynamic controls in normal flow: a long answer, a smaller keyboard viewport
+   or extra genuine status naturally scroll, rather than clipping underneath. */
+@media(min-height:630px){
+ .hope-j #j-studio-screen[data-design="38"] .folio-gift-link{min-height:104px;margin-top:0}
+ .hope-j #j-studio-screen[data-design="38"] .folio-gift-link i{width:44%}
+ .hope-j #j-studio-screen[data-design="38"] .folio-cutoff{margin-top:1cqi}
+ .hope-j #j-studio-screen[data-design="11"][data-answer-mode="free"]{min-height:calc(100svh + 60px)}
+ .hope-j #j-studio-screen[data-design="11"][data-answer-mode="free"] .folio-field textarea{min-height:35cqi;height:clamp(125px,37cqi,165px)}
+ body.hope-j:not(:has(#input-sheet[open][data-design="36"])) #j-studio-screen[data-design="13"] .folio-box-open{width:106%;max-width:calc(100% + 19px);margin:4cqi -3% 0;aspect-ratio:280/170}
+}
