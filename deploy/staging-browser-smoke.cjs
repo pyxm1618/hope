@@ -57,11 +57,10 @@ async function main() {
     await navigate('checkout');
     const front = page.locator('#j-front');
     await front.locator('#j-confirm:enabled').waitFor();
-    await front.locator('[data-party="group"]').tap();
-    await page.locator('#j-group-choices').getByRole('button', {name: /^请 5 位/}).tap();
-
-    phase = 'confirm quote and pay';
     await front.locator('#j-confirm').tap();
+    await page.locator('[data-scene=choose]').tap();
+    for(let i=1;i<5;i++)await page.locator('#j-plus:enabled').tap();
+    phase = 'confirm quote and pay';
     const confirmation = page.locator('#j-order');
     await confirmation.waitFor();
     const consent = confirmation.locator('#agree-terms');

@@ -139,8 +139,9 @@ window.HopeJCheckout=(()=>{
       }else if(n.tagName!=='P'){n.classList.remove('banner');msg.append(n);}
     }
     if(pending&&secondary.children.length)footer.append(secondary);
+    if(pending){const wrap=document.createElement('div');wrap.innerHTML=window.HopeFolio.bar('');const brand=wrap.firstElementChild;brand.querySelector('span').append(window.HopeFolio.action('返回',()=>subpage('front')));el.prepend(brand);}
     box.replaceChildren(el);subpage('result');
-    const heading=item('h2');heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);
+    const heading=item(pending?'h3':'h2');heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);
   }
   return {reset,quote,redraw,payment,dismiss,subpage,orderNotice};
 })();

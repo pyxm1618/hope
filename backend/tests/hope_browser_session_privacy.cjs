@@ -114,10 +114,9 @@ const handoff='fixtureInvite001';
           await archive.getByRole('button',{name:'历史邀请'}).waitFor();
         }else if(record.has_unlockable_content){
           assert.match(copy,/来信待开封/);
-          await archive.getByLabel('更多操作').click();
-          await archive.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
+          await archive.getByRole('button',{name:'设置提醒'}).waitFor();
         }else{
-          await archive.locator('footer').getByRole('button',{name:'我的邀请'}).waitFor();
+          await archive.getByRole('button',{name:'送礼物给朋友',exact:true}).waitFor();
           assert.doesNotMatch(copy,/订阅短信|开封时发短信提醒我|查看微信提醒状态/);
         }
         const shares=await f.page.evaluate(()=>{

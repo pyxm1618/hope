@@ -1436,7 +1436,7 @@
             if(count>0&&valid()){
               const yes=await F.form('17','这份礼物，你想送给谁？',[],'写祝福',
                 '朋友需在 '+bjTime(item.write_deadline_at)+' 前写完愿望并锁上礼盒。',{back:'稍后再送',upper:F.art('family')+
-                '<p>想一个你惦记的人，<br>给明年的他留一句祝福。</p><b>还有 '+F.e(count)+' 份礼物可以送</b>'});
+                '<p>想一个你惦记的人，<br>给明年的他留一句祝福。等你们都写完并锁上礼盒，明年也能收到他的回赠。</p><b>还有 '+F.e(count)+' 份礼物可以送</b>'});
               if(yes&&valid())return loadSentSeats(expId);
             }
             if(valid()&&item.can_save_return_card&&await decide('请保存回访凭证','开封日 '+item.unlock_date+'，长按保存后可用原微信扫一扫找回。','保存纪念卡')&&valid())save();

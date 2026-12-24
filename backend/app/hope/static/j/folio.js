@@ -45,7 +45,7 @@ window.HopeFolio=(()=>{
   const b=document.createElement('button');b.type='button';b.className=major?'ff-main':'ff-link';b.textContent=label;b.onclick=callback;return b;
  }
  function surface(id,html,buttons=[]){
-  prepare(id);const page=document.createElement('article');page.className='j-screen ff-surface';page.dataset.design=id;page.innerHTML=html;
+  prepare(id);const page=document.createElement('article');page.className='j-screen ff-surface';page.dataset.design=id;const legacy={'15':'06','27':'21','28':'23','29':'07','30':'08','31':'08','32':'08','33':'24'}[id];if(legacy)page.dataset.jPage=legacy;page.innerHTML=html;
   const foot=document.createElement('footer');foot.className='ff-actions';foot.append(...buttons.filter(Boolean));page.append(foot);return page;
  }
  async function reminder(item,controls){

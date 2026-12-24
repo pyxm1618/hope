@@ -292,3 +292,44 @@
 .hope-j #session-stop[data-design="44"]:not([hidden]){display:flex;flex-direction:column;justify-content:flex-start;padding:24px 6%;border:0;background:linear-gradient(150deg,#380a1b 2%,#74142a 28%,#531020 43%,#8f2f42 74%,#3c0718)}
 .hope-j #session-stop .ff-bar{color:#fce8c5}.hope-j #session-stop .fa-paper{position:relative;margin-top:13svh;padding:10cqi 6cqi;background:linear-gradient(123deg,#e0c3a4,#fff0da 27%,#f1d9ba 90%);border-radius:0 16px 0 0;transform:rotate(-1deg);box-shadow:4px 4px 0 #c29776,7px 7px 0 #e8cdb2,9px 9px 2px #3f051667}
 @media(max-height:720px){.hope-j .ff-invite [data-art=gift-arrival]{max-height:24svh}.hope-j .ff-invite .ff-dates{margin-block:5px}.hope-j .ff-invite h2{margin:4px 0}.hope-j #share-card-modal[data-design="42"]>.fa-intro-paper{padding:11px 15px}}
+.hope-j #j-front.folio-front{padding-top:max(16px,var(--hope-safe-top))}.hope-j #j-front.folio-front .folio-bar{padding-top:0}
+/* Stage-specific elements are real links/buttons; older j-* panels may bring their own
+   flex spacers. The primary action stays in flow rather than covering private text. */
+.hope-j #share-card-modal.j-friends-overlay .ff-private,.hope-j #view-invite .ff-invite,.hope-j .j-screen.ff-invite{gap:4px;justify-content:flex-start;padding-block:6px 12px}
+.hope-j #share-card-modal.j-friends-overlay .ff-private>.paper,.hope-j .j-screen.ff-invite>.paper{display:block;flex:0 0 auto;padding:0;margin:0;min-height:0}
+.hope-j .j-screen.ff-private .paper>h2,.hope-j .j-screen.ff-invite .paper>h3{margin:5px 0 8px}
+.hope-j .j-screen.ff-private .ff-card{margin:6px auto;padding:8px 12px}
+.hope-j .j-screen.ff-private .ff-card p,.hope-j .j-screen.ff-invite .paper>p{margin:4px 0;line-height:1.5}
+.hope-j .j-screen.ff-private .ff-card h3{font-size:clamp(22px,7cqi,35px);margin:3px 0}
+.hope-j .j-screen.ff-private>.actions,.hope-j .j-screen.ff-invite>.actions{display:flex;flex-direction:column;min-height:0;height:auto;flex:0 0 auto;gap:3px;padding:4px 0;margin:9px 0 0;justify-content:flex-start}
+.hope-j .j-screen.ff-invite .paper :is(.ornament,.explain,h4){margin-block:7px;line-height:1.45}
+.hope-j .j-screen.ff-invite .paper .ff-art{margin:4px 0}
+.hope-j .j-screen.ff-invite .ff-dates{padding:0}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-form{gap:6px;padding-bottom:10px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields label{margin:0;gap:3px;padding-block:2px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields textarea{height:clamp(105px,23svh,170px);min-height:105px;resize:vertical}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields{padding:10px;gap:7px}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-form>.row{padding-top:3px}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row>#sheet-cancel{display:block;order:-1;color:#fff1da;background:#862239;border:1px solid #6e172a;border-radius:999px;min-height:48px;box-shadow:0 2px 4px #4b16253b;text-decoration:none;font:650 20px/1.3 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row>#sheet-submit{display:block;order:1;background:none;border:0;border-radius:0;box-shadow:none;color:#692f32;text-decoration:underline;font:500 15px/1.4 var(--f-serif)}
+.hope-j #view-sent article[data-design="26"]>header.bar{display:none}
+.hope-j #view-sent article[data-design="26"] :is(.hint,.explain,#sent-meta,.ff-dates){color:#6b4635}
+.hope-j #view-home [data-design="27"] .j-privacy>summary,.hope-j #view-home [data-design="27"] .j-privacy button{background:none;color:#6b2632;text-shadow:none}
+.hope-j [data-design="33"] .fa-paper>textarea{min-height:115px;height:clamp(115px,23svh,185px)}
+.hope-j [data-design="33"] .fa-paper{gap:8px}
+.hope-j .ff-lock{mask-image:linear-gradient(90deg,transparent,#000 5%,#000 96%,transparent),linear-gradient(0deg,transparent,#000 10%,#000 91%,transparent);mask-composite:intersect}
+.hope-j .ff-surface[data-design="28"]>[data-art="anniversary"]{mask-image:linear-gradient(0deg,transparent,#000 10%,#000 86%,transparent)}
+.hope-j #pay-result>[data-design="43"]{display:flex;flex-flow:column;gap:6px;justify-content:flex-start;min-height:100svh;max-width:480px;margin:auto;padding:12px 6cqi}
+.hope-j #pay-result [data-design="43"]>.bar,.hope-j #pay-result [data-design="43"]>.paper .seam,.hope-j #pay-result [data-design="43"]>.paper::before,.hope-j #pay-result [data-design="43"]>.paper::after{display:none}
+.hope-j #pay-result [data-design="43"] .paper{display:flex;flex-flow:column;align-items:stretch;position:static;width:100%;min-height:0;flex:0 0 auto;margin:0;padding:0;gap:7px}
+.hope-j #pay-result [data-design="43"] .impression{width:100%;max-width:none;height:clamp(85px,18svh,150px);min-height:0;max-height:none;border:0;border-radius:0;background:url(assets/folio/ribbon.webp) center/contain no-repeat;margin:0;order:-2;mask-image:linear-gradient(0deg,transparent,#000 10%,#000 90%,transparent)}
+.hope-j #pay-result [data-design="43"] .impression::before,.hope-j #pay-result [data-design="43"] .impression::after{display:none}
+.hope-j #pay-result [data-design="43"] .ornament,.hope-j #pay-result [data-design="43"] .order-detail,.hope-j #pay-result [data-design="43"] .receipt-message,.hope-j #pay-result [data-design="43"] h3{margin:0;text-align:left}
+.hope-j #pay-result [data-design="43"]>.actions,.hope-j #pay-result [data-design="43"] .j-pending-actions{display:flex;flex-flow:column;align-items:stretch;justify-content:flex-start;gap:4px;margin:0;padding:4px 0;min-height:0;height:auto}
+.hope-j #pay-result [data-design="43"] .j-pending-actions>button[data-original=true]{order:-1;display:block;color:#fff0de;background:#891e34;border:1px solid #712339;border-radius:50px;min-height:48px;font:600 20px/1.35 var(--f-serif)}
+.hope-j #pay-result [data-design="43"] .j-pending-actions>button:not([data-original]),.hope-j #pay-result [data-design="43"]>.actions>button{color:#713e36;text-decoration:underline;background:none;min-height:44px;border:0;box-shadow:none}
+.hope-j #input-sheet[data-design="17"] .ff-upper b{color:#942a41}
+.hope-j [data-design="41"] .paper{padding:5%;position:relative;color:#612d2c;border:1px solid #c4a080;border-radius:2px;background:linear-gradient(138deg,#e3c6a9,#fff0dc 30%,#f2dcc4)}
+.hope-j [data-design="41"].ff-invite{background:linear-gradient(145deg,#551020,#851d34 45%,#622033)}
+.hope-j [data-design="41"].ff-invite .ff-art{max-height:24svh;background-size:contain;background-position:right center;mix-blend-mode:multiply;mask-image:radial-gradient(ellipse closest-side,#000 77%,transparent 100%)}
+.hope-j [data-design="41"]>.actions>.secondary{color:#fff0dd}

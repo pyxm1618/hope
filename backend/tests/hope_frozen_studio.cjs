@@ -19,7 +19,12 @@ assert((await p.locator('[name=j-answer]').count())>=2);await snap('11');await a
 await p.locator('#sheet-fields textarea').fill(corrected);await p.locator('#sheet-submit').click();assert.equal(turns.length,2);assert.match(await p.locator('#j-followup').inputValue(),/和家人好好吃饭/);await act('ask');await stage('13').waitFor();
 assert.match(await p.locator('#j-wish').inputValue(),/和家人好好吃饭/);await snap('13');
 assert.equal(turns.length,3);assert.equal(turns[2].user_input,corrected);assert.equal(turns[2].editor_feedback,true);assert.equal(await p.locator('#page-feedback').isHidden(),true);assert(!(await p.locator('#j-wish').inputValue()).includes('更正上一答：'));assert.equal(turns[2].processing_consent,true);
+const toneReq=[];p.on('request',r=>{if(r.url().includes('/tone'))toneReq.push(r.url())});
+await act('tone');await p.locator('#input-sheet[data-design="36"]').waitFor();await require('./hope_frozen_capture.cjs')(p);
+if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/36-390x693.png'});await p.locator('#sheet-cancel').click();assert.equal(toneReq.length,0);
 const long='我希望明年可以与家人一起享受安静的周末'.repeat(30).slice(0,500);
 await p.locator('#j-wish').fill(long);assert.equal(await p.locator('#j-wish').inputValue(),long);assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+await Promise.all([p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/draft')),act('save')]);await act('seal');await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="17"]').waitFor();
+assert.match(await p.locator('#input-sheet').innerText(),/1 份礼物可以送/);await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/17-390x693.png'});
+await p.locator('#sheet-cancel').click();if(await p.locator('#input-sheet').isVisible())await p.locator('#sheet-cancel').click();await p.locator('[data-design="15"]').getByRole('button',{name:/送礼物给朋友/}).waitFor();assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1;});

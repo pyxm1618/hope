@@ -17,4 +17,8 @@ module.exports=async(p)=>{
   await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
  });
  await p.waitForTimeout(120);
+ if(process.env.HOPE_VIEW_BOXES){
+ const rows=await p.evaluate(()=>{const actual=[...document.querySelectorAll('[data-design]')].filter(n=>n.checkVisibility()&&n.getBoundingClientRect().width).at(-1);
+ return actual&&[actual.dataset.design,...[actual,...actual.querySelectorAll('h2,h3,p,form,label,.paper,footer,.ff-art,.ff-bar,button,textarea,.row')].filter(x=>x.checkVisibility()&&x.getBoundingClientRect().width).map(x=>{const r=x.getBoundingClientRect(),c=getComputedStyle(x);return [x.tagName,x.className,x.id||'',Math.round(r.y),Math.round(r.height),c.color,c.backgroundColor]})];});
+ if(rows)require('fs').appendFileSync(process.env.HOPE_VIEW_BOXES,JSON.stringify(rows)+'\n');}
 };

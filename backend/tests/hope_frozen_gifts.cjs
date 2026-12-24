@@ -16,6 +16,11 @@ await p.locator('#sheet-fields input').nth(0).fill(name);await p.locator('#sheet
 assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
 await p.locator('#sheet-submit').click();await shot(p,'21');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
 await p.locator('#btn-close-card').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
+// A separate unused invitation is still pending when the 72 hour window closes.
+await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
+await p.locator('#sheet-fields input').nth(0).fill('晚到的朋友');await p.locator('#sheet-fields input').nth(1).fill('阿宁');await p.locator('#sheet-submit').click();
+await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();
+require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 await q.getByRole('button',{name:'看看怎么领取'}).click();await shot(q,'23');await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('#folio-consent').check();await q.locator('[data-j-act=ask]:visible').click();
