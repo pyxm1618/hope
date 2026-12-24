@@ -301,3 +301,11 @@
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{font-size:calc(4.95*var(--bw))}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-note{font-size:calc(4.14*var(--bw))}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-upper>.ff-block:nth-of-type(2)>p:first-of-type{max-width:92%}
+/* Restore the spacing of the lower invitation, not the first-fold actions.
+   The legacy suite adds thirty mandatory pixels to all additional footers. */
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .fb-card-explain{margin:8px 0 0;padding:0}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .ff-dates{margin:0;padding:5px 0 0;font:500 13px/27px var(--f-serif)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .coded{display:flex;align-items:center;justify-content:center;gap:29px;margin:0;padding:2px 0 0 12px}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .coded small{max-width:none;flex:0 0 76px;white-space:nowrap;font:500 14px/19px var(--f-serif)}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]>.actions{padding-top:0!important}
+.hope-j #share-card-modal.j-friends-overlay article[data-design="21"]>.actions .ff-private-notice{padding:1px 0 3px;font:500 12.8px/17px var(--f-serif)}

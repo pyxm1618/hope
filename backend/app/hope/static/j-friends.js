@@ -295,7 +295,7 @@ window.HopeJFriends=(()=>{
       page.querySelector('.paper').innerHTML=window.HopeFolio.bar('',true)+'<button type="button" class="fb-return-private">返回</button><h2>只发给这位朋友</h2><small>邀请卡已做好。</small><div class="ff-card">'+
         '<p>邀请 '+e(meta.inviteId)+'</p><h3>'+e(meta.recipient||'朋友')+'<br>一起许个愿吧。</h3>'+window.HopeFolio.art('gift-single')+
         '<p class="fb-paid">这份我已经付好了。<small>—— '+e(meta.sender||'朋友')+'</small></p><p class="fb-card-explain">各自许个愿，再给对方留一句祝福。</p>'+window.HopeGiftFolio.dates(meta.deadline,meta.unlockDate)+
-        '<div class="coded"><small>长按识别，免费收下</small></div></div>';
+        '<div class="coded"><small>长按识别，<br>免费收下</small></div></div>';
     }
     const backPrivate=page.querySelector('.fb-return-private');if(backPrivate)backPrivate.onclick=()=>$('btn-close-card').click();
     const retained=[...dlg.children];
@@ -347,7 +347,7 @@ window.HopeJFriends=(()=>{
     if(meta.frozen){
       $('share-copy-label').textContent='复制邀请链接';
       const personal=document.createElement('span');personal.className='ff-private-notice';
-      personal.textContent='别发到群里。首位符合条件并确认领取的人会用掉这一份。';
+      personal.append(document.createTextNode('请只私发给对方，不要发到群里。'),document.createElement('br'),document.createTextNode('第一个符合条件并确认收下的人，会收到这份礼物。'));
       const guidance=document.createElement('details'),how=document.createElement('summary'),steps=document.createElement('p');
       const toggle=document.createElement('u');toggle.textContent='怎么私发邀请卡';how.append(toggle);steps.textContent='复制邀请，在微信里打开对方的聊天窗口，粘贴并发送。也可以打开完整原图，长按保存后单独发给对方。';
       guidance.className='ff-sharing-help';guidance.append(how,steps);foot.append(personal,guidance,copy,secondary);

@@ -17,4 +17,3 @@ assert(!(await late.locator('[data-design="41"]').innerText()).match(/待确认|
 assert.equal(await late.getByRole('button',{name:/确认领取|免费领取/}).count(),0);
 await late.close();assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
-
