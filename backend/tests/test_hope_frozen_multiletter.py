@@ -3,6 +3,7 @@ import pytest
 from datetime import datetime
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
+from app.hope.config import ATTEMPTS_PER_PERSON
 from app.hope.ai_guide import AIGuideService, MockAIGuideProvider
 from app.hope import experiences as ex
 from app.hope.orders import create_order, confirm_payment_from_wx_payload
@@ -15,7 +16,7 @@ from tests.test_hope_h5_browser_smoke import local_browser_server
     os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="requires local Chromium"
 )
 def test_frozen_multiple_letters_and_empty_gifts():
-    with local_browser_server() as (clock, run):
+    with local_browser_server(ai_day_attempt_budget=16 * ATTEMPTS_PER_PERSON) as (clock, run):
         start = datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ)
         clock.set(start)
         state = run.app.state
@@ -145,10 +146,39 @@ def test_frozen_multiple_letters_and_empty_gifts():
                 expected_reply_version=reply["reply_version"],
                 confirmed_explicitly=True,
             )
+        # One and three actual replies, independently of the preserved exact
+        # two-reply/report fixture and the zero-reply buyer above.
+        for label, count in (("single", 1), ("triple", 3)):
+            with pg.transaction("api") as conn:
+                owner = resolve_or_create_user(conn, cfg, openid=f"folio-{label}-buyer", now=clock.now_utc())
+                friends = [resolve_or_create_user(conn, cfg, openid=f"folio-{label}-friend-{i}", now=clock.now_utc()) for i in range(count)]
+            oid = purchase(owner, count + 1)
+            own_seal(owner, oid)
+            for i, friend in enumerate(friends, 1):
+                row = next(x for x in ex.list_sent_seats(pg, clock, buyer_user_id=owner["id"], experience_id=oid)["seats"] if x["available"])
+                name = f"同学{i}"
+                card = ex.create_self_write_invite(
+                    pg, enc, clock, buyer_user_id=owner["id"],
+                    seat_id=row["seat_id"], sender_display_name="小林",
+                    recipient_label=name, attached_note_body="测试祝愿",
+                    expected_seat_version=row["seat_version"], confirmed_explicitly=True,
+                )
+                sid, uid = card["seat_id"], friend["id"]
+                ex.confirm_claim_invite(pg, enc, clock, token=card["token"], claimer_user_id=uid, claimer_display_name=name)
+                guide.submit_turn(seat_id=sid,user_id=uid,request_id="count_guide",user_input="我想多留一点时间给自己",finish_now=True)
+                version = observed_draft_version(pg, sid)
+                reply = ex.save_reply(pg,enc,clock,seat_id=sid,user_id=uid,invite_id=card["invite_id"],
+                    expected_reply_version=0,expected_draft_version=version,body=f"合成独立回信{i}",signature=name)
+                ex.confirm_seal_wish(pg,enc,clock,seat_id=sid,user_id=uid,
+                    expected_draft_version=version,expected_invite_id=card["invite_id"],
+                    expected_reply_version=reply["reply_version"],confirmed_explicitly=True)
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="sent", HOPE_XID=str(xid))
         clock.set(datetime(2027, 12, 31, 0, 0, tzinfo=BJ_TZ))
         # No external calls: fail only the public high-resolution image.
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="gift-degraded", HOPE_XID=str(xid))
+        run("hope_frozen_multiletter.cjs", HOPE_PHASE="gift-degraded-right", HOPE_XID=str(xid))
+        run("hope_frozen_multiletter.cjs", HOPE_PHASE="gift-degraded-both", HOPE_XID=str(xid))
+        run("hope_frozen_multiletter.cjs", HOPE_PHASE="gift-counts", HOPE_XID=str(xid))
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="read", HOPE_XID=str(xid))
         with pg.transaction("api") as conn:
             reports = conn.execute("""SELECT reporter_user_id,target_type,target_id FROM content_reports ORDER BY id""").fetchall()
