@@ -645,6 +645,23 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
+            "folio-b.css", "folio-b.js",
+            "assets/folio-b/arrival.webp",
+            "assets/folio-b/card-frame.webp",
+            "assets/folio-b/corner-present.webp",
+            "assets/folio-b/envelopes.webp",
+            "assets/folio-b/expired.webp",
+            "assets/folio-b/intro.webp",
+            "assets/folio-b/open-lid.webp",
+            "assets/folio-b/paper.webp",
+            "assets/folio-b/present-mini.webp",
+            "assets/folio-b/private-present.webp",
+            "assets/folio-b/quill.webp",
+            "assets/folio-b/revoke.webp",
+            "assets/folio-b/ribbon-edge.webp",
+            "assets/folio-b/ribbon-loop.webp",
+            "assets/folio-b/velvet.webp",
+            "assets/folio-b/write-frame.webp",
             "folio.css", "folio-album.js", "assets/folio/film-scene.webp", "assets/folio/folio-edge-ribbon.webp",
             "assets/folio/folio-letter-ribbon.webp", "assets/folio/folio-lifted-page.webp", "assets/folio/anniversary.webp", "assets/folio/history-lock.webp", "assets/folio/intro-art.webp", "assets/folio/family.webp", "assets/folio/lock-top.webp", "assets/folio/lock-bottom.webp", "assets/folio/lock-left.webp", "assets/folio/lock-right.webp", "folio.js", "assets/folio/pen.webp", "assets/folio/gift-corner.webp", "assets/folio/gift-single.webp", "assets/folio/gift-arrival.webp", "assets/folio/envelopes.webp", "assets/folio/closed-envelope.webp", "assets/folio/ribbon.webp", "assets/folio/seal.webp", "assets/folio/small-box.webp", "assets/folio/envelope-tab.webp", "folio-studio.js", "assets/folio/open-box.webp", "assets/folio/mark.webp", "assets/folio/pair.webp", "assets/folio/friend.webp",
             "assets/folio/parents.webp", "assets/folio/custom.webp",
@@ -703,6 +720,8 @@ def create_hope_app(
     def h5_app_page() -> HTMLResponse:
         sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
+        from .config import price_fen_for_seats
+        html = html.replace("{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
         return HTMLResponse(html.replace("/h5/static/", f"/h5/static/v/{ui_version}/"), headers=SECURITY_HEADERS)
 
     @app.get("/admin")
