@@ -10,9 +10,9 @@ window.HopeGiftFolio=(()=>{
  const files={
   18:[...basic,'quill','write-frame'],19:[...basic,'corner-present','write-frame'],
   20:[...basic,'ribbon-edge','present-mini','mini-lock'],21:[...basic,'quill','private-present','gold-bow','card-frame'],
-  22:[...basic,'arrival','arrival-silk'],23:['paper'],24:['paper','ribbon-loop','write-frame'],
+  22:[...basic,'arrival','arrival-silk','../folio/mark'],23:['paper'],24:['paper','ribbon-loop','write-frame'],
   25:[...basic,'open-lid'],26:['paper','envelopes'],40:[...basic,'revoke','revoke-frame','sprig','floret'],
-  41:['paper','expired'],42:[...basic,'intro','corner-fold']
+  41:['paper','expired','../folio/mark'],42:[...basic,'intro','corner-fold']
  };
  const routeInk={
    21:'返回只发给这位朋友邀请卡已做好一起许个愿吧这份我已经付好了各自许个愿再给对方留一句祝福前锁上礼盒拆礼物长按识别免费收下请只私发给对方不要发到群里第一个符合条件并确认收下的人会收到这份礼物怎么私发邀请卡复制邀请链接关闭查看转发链接',
