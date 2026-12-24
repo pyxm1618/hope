@@ -92,7 +92,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 command.execute(sql.SQL("""GRANT SELECT ON gift_claim_confirmation_windows,
                     hope_h5_sessions,hope_high_cost_windows TO {}""").format(ident(runtime)))
                 command.execute(sql.SQL("""GRANT SELECT ON oauth_nonces,hope_h5_sessions,
-                    hope_high_cost_windows,experiences,background_jobs TO {}""").format(ident(tasks)))
+                    hope_high_cost_windows,hope_admin_login_limits,experiences,background_jobs TO {}""").format(ident(tasks)))
             check_database(migrate_cfg, migration=True, expected_role=owner, post_migration=True)
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 with pytest.raises(RuntimeError, match="runtime table privilege missing"):
@@ -100,7 +100,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("""GRANT INSERT,UPDATE ON gift_claim_confirmation_windows,hope_h5_sessions,
                     hope_high_cost_windows TO {}""").format(ident(runtime)))
-                command.execute(sql.SQL("GRANT DELETE ON oauth_nonces,hope_h5_sessions,hope_high_cost_windows TO {}").format(ident(tasks)))
+                command.execute(sql.SQL("GRANT DELETE ON oauth_nonces,hope_h5_sessions,hope_high_cost_windows,hope_admin_login_limits TO {}").format(ident(tasks)))
                 command.execute(sql.SQL("""GRANT UPDATE (status,attempts,lease_owner,lease_until,lease_version,
                     needs_escalation,last_error,updated_at) ON background_jobs TO {}""").format(ident(tasks)))
                 assert command.execute("SELECT to_regclass('hope_high_cost_windows_expiry') IS NOT NULL").fetchone()==(True,)
@@ -156,9 +156,9 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 command.execute("""INSERT INTO background_jobs(job_type,dedupe_key,payload_json,run_after,created_at,updated_at)
                     VALUES ('EXPERIENCE_DEADLINE_CLEANUP','test-worker-first-claim','{"experience_id":99999}',%s,%s,%s)""",
                     (old,old,old))
-                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at"),("hope_admin_login_limits","window_started_at")):
                     command.execute(sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(ident(col),ident(table),ident(tasks)))
-            for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+            for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at"),("hope_admin_login_limits","window_started_at")):
                 with psycopg.connect(target(owner)) as command:
                     command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
                 with pytest.raises(RuntimeError,match="runtime cleanup column privilege missing"):
@@ -183,7 +183,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     assert cleaner.execute("SELECT status,attempts FROM background_jobs WHERE dedupe_key='test-worker-first-claim'").fetchone()==('SUCCEEDED',1)
                 lock.commit()
                 with psycopg.connect(target(tasks)) as cleaner:
-                    assert cleanup_expired_rows(cleaner,now=now,session_cutoff=now)==(0,1,0)
+                    assert cleanup_expired_rows(cleaner,now=now,session_cutoff=now)==(0,1,0,0)
                     assert cleaner.execute("SELECT session_ref FROM hope_h5_sessions").fetchall()==[('active',)]
             for statement in ("UPDATE hope_high_cost_windows SET used=2", "UPDATE oauth_nonces SET entry='other'"):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as bounded:
@@ -238,9 +238,9 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             assert release.run("alerts")==2 and cycles==[]
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("""REVOKE ALL PRIVILEGES ON oauth_nonces,hope_h5_sessions,
-                    hope_high_cost_windows,experiences,background_jobs FROM {}""").format(ident(tasks)))
+                    hope_high_cost_windows,hope_admin_login_limits,experiences,background_jobs FROM {}""").format(ident(tasks)))
                 # Explicitly remove the worker's previously granted columns.
-                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at"),("hope_admin_login_limits","window_started_at")):
                     command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
                 for table,grants in ALERT_SCAN_COLUMNS.items():
                     for verb,columns in grants.items():

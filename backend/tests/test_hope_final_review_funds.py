@@ -110,3 +110,75 @@ def test_hold_release_queries_original_split_only(order):
         job=c.execute("SELECT status,payload_json FROM background_jobs WHERE job_type='PROFIT_SHARE'").fetchone()
         assert job["payload_json"]["reconcile_dispatched_hold"] is True
         assert job["status"] not in {"PAUSED","SUCCEEDED"}
+
+
+def test_wrong_future_time_is_not_validated_just_by_waiting(order):
+    pg,gw,cfg,clock,buyer,obj,pay=order
+    wrong={**pay,"success_time":(START+timedelta(days=1)).isoformat()}
+    for _ in range(2):
+        assert confirm_payment_from_wx_payload(pg,cfg,clock,resource=wrong)["pay_status"]=="ANOMALY_REVIEW"
+        with pg.transaction() as c:
+            row=c.execute("select channel_payment_verified,channel_reported_paid_at,paid_at from orders").fetchone()
+            assert row["channel_payment_verified"] and row["channel_reported_paid_at"]==START+timedelta(days=1) and row["paid_at"] is None
+        clock.advance(seconds=86401)
+    confirm_payment_from_wx_payload(pg,cfg,clock,resource=pay,source="QUERY")
+    with pg.transaction() as c:
+        assert c.execute("SELECT paid_at FROM orders").fetchone()["paid_at"]==START
+        assert not c.execute("select id from experiences").fetchone()
+
+
+def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order):
+    from fastapi import HTTPException
+    from app.hope.profit_sharing import authorize_closed_refund_followup,complete_manual_offline_refund
+    pg,gw,cfg,clock,buyer,obj,pay=order
+    confirm_payment_from_wx_payload(pg,cfg,clock,resource=pay)
+    ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=obj["out_trade_no"],appellant_user_id=buyer["id"],reason_code="REFUND",reason_detail="核对")
+    ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",decision="APPROVE_REFUND",approved_refund_fen=1000,resolution_note="fixture")["refund"]["out_refund_no"]
+    closed=dict(mchid=cfg.wxpay_mchid,out_trade_no=obj["out_trade_no"],transaction_id=pay["transaction_id"],out_refund_no=ref,refund_id="fixture-R1",status="CLOSED",amount=dict(currency="CNY",total=1000,refund=1000))
+    handle_refund_notify_resource(pg,cfg,clock,resource={**closed,"refund_status":"CLOSED"})
+    auth=lambda: authorize_closed_refund_followup(pg,gw,cfg,clock,out_refund_no=ref,operator_id="fixture")
+    gw.query_refund=lambda **kw: PayResult(200,"{}",{**closed,"refund_id":"other"})
+    with pytest.raises(HTTPException): auth()
+    gw.query_refund=lambda **kw: PayResult(200,"{}",closed)
+    assert auth()["outcome"]=="MANUAL_CHANNEL_REQUIRED" and auth()["outcome"]=="MANUAL_CHANNEL_REQUIRED"
+    with pg.transaction() as c:
+        assert c.execute("select status from after_sales_appeals").fetchone()["status"]=="MANUAL_CHANNEL_REQUIRED"
+        assert c.execute("select count(*) n from refunds").fetchone()["n"]==1
+    record=lambda: complete_manual_offline_refund(pg,clock,out_refund_no=ref,actual_refund_fen=1000,manual_voucher="fixture-receipt-R1",operator_id="fixture",cfg=cfg)
+    assert record()["status"]=="MANUAL_COMPLETED" and record()["status"]=="MANUAL_COMPLETED"
+    with pg.transaction() as c:
+        assert c.execute("select status from after_sales_appeals").fetchone()["status"]=="COMPLETED"
+        assert c.execute("select pay_status from orders").fetchone()["pay_status"]=="REFUNDED"
+
+
+def test_missing_receipt_recovers_only_on_matching_original_query(order):
+    from app.hope.orders import verify_legacy_paid_order
+    from fastapi import HTTPException
+    pg,gw,cfg,clock,buyer,obj,pay=order
+    no_payer={**pay,"amount":{k:v for k,v in pay["amount"].items() if k!="payer_total"}}
+    confirm_payment_from_wx_payload(pg,cfg,clock,resource=no_payer)
+    assert split(order)=="MANUAL_REVIEW"
+    verify=lambda:verify_legacy_paid_order(pg,gw,cfg,clock,out_trade_no=obj["out_trade_no"],operator_id="fixture")
+    gw.query_order=lambda **kw:PayResult(200,"{}",{**pay,"transaction_id":"another"})
+    with pytest.raises(HTTPException):verify()
+    gw.query_order=lambda **kw:PayResult(200,"{}",pay)
+    assert verify()["status"]=="VERIFIED_ORIGINAL" and verify()["status"]=="ALREADY_VERIFIED"
+    assert split(order)=="SUCCESS"
+
+
+def test_conflicting_later_split_does_not_replace_paid_commission(order):
+    from app.hope.profit_sharing import recheck_original_split
+    pg,gw,cfg,clock,buyer,obj,pay=order
+    confirm_payment_from_wx_payload(pg,cfg,clock,resource=pay)
+    assert split(order)=="SUCCESS"
+    original=gw.query_profitsharing
+    def conflicting(**kw):
+        data=original(**kw)
+        data.data["order_id"]="other-id"
+        return data
+    gw.query_profitsharing=conflicting
+    recheck_original_split(pg,gw,cfg,clock,out_trade_no=obj["out_trade_no"],operator_id="fixture")
+    with pg.transaction() as c:
+        r=c.execute("SELECT status,wx_order_id FROM profit_sharing_intents").fetchone()
+        assert r["status"]=="SUCCESS" and r["wx_order_id"]!="other-id"
+        assert c.execute("SELECT count(*) n FROM audit_events WHERE event_type='SPLIT_TERMINAL_ID_CONFLICT'").fetchone()["n"]==1

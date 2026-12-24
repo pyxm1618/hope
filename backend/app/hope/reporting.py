@@ -307,7 +307,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
             e.write_deadline_at<=%(asof)s AS expired,
             i.id IS NOT NULL AS invited,i.claimed_at<=%(asof)s AS claimed,
             e.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
-              AND (w.id IS NOT NULL OR l.recipient_user_id IS NOT NULL) AS due,
+              AND ((w.id IS NOT NULL AND NOT w.deleted_by_owner) OR l.recipient_user_id IS NOT NULL) AS due,
             wo.opened_at<=%(asof)s OR l.opened AS opened
         FROM cohort e JOIN seats s ON s.experience_id=e.id
         LEFT JOIN sealed_wishes w ON w.seat_id=s.id AND w.sealed_at<=%(asof)s
@@ -348,12 +348,18 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
             usage["empty_companion"] = None
         if min(row["buyer_expired"], row["expired_unclaimed"], row["claimed_expired"]) < 10:
             usage["expired_incomplete"] = None
+        # Due is a union of due self-writers, companions and letter-only
+        # readers. Never expose a small difference by juxtaposing either
+        # published sealed subtotal and the due population (even for V1).
+        if any(usage[k] is not None and 0 < abs(row["due"]-row[k]) < 10
+               for k in ("buyer_sealed","invited_sealed")):
+            usage["due"]=None
         unopened = row["due"] - row["opened"]
         if usage["due"] is not None and usage["opened"] is not None and unopened < 10:
             # Releasing both counts would reveal the suppressed complement
             # by subtraction, even if the ratio itself were omitted.
             usage["opened"] = None
-        if min(row["due"], row["opened"], unopened) >= 10:
+        if usage["due"] is not None and min(row["due"], row["opened"], unopened) >= 10:
             usage["open_rate"] = round(row["opened"] / row["due"], 2)
     return usage
 

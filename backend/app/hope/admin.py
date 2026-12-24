@@ -316,6 +316,15 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
             UNION ALL
+            SELECT 'CLOCK:'||o.out_trade_no,'PAYMENT_REVIEW',o.out_trade_no,o.distributor_id,live.first_confirmed_at,
+                   'PAYMENT_DATE_UNVERIFIED','#admin-work-items' FROM order_scope o JOIN orders live ON live.id=o.id
+            WHERE live.pay_status='ANOMALY_REVIEW' AND live.channel_payment_verified AND live.paid_at IS NULL
+            UNION ALL
+            SELECT 'SPLITID:'||a.id,'SPLIT_REVIEW',o.out_trade_no,o.distributor_id,a.created_at,
+                   'CHANNEL_SPLIT_ID_MISMATCH','#admin-work-items'
+            FROM audit_events a JOIN order_scope o ON o.out_trade_no=a.resource_id
+            WHERE a.event_type='SPLIT_TERMINAL_ID_CONFLICT' AND a.resource_type='ORDER'
+            UNION ALL
             SELECT 'WATCH:'||f.id,f.signal,o.out_trade_no,o.distributor_id,f.first_seen_at,f.local_state,'/h5/admin/bills'
             FROM hope_financial_watch f LEFT JOIN order_scope o ON o.out_trade_no=f.order_ref
             WHERE f.present AND f.mchid=%(mch)s AND f.appid=%(app)s
@@ -339,7 +348,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
                     AND r.wx_refund_id='' AND r.attribution_verified_at IS NULL AND initial.status='FAILED'
                     AND initial.last_error=r.last_error
                     AND r.last_error IN ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED')) IS TRUE AS needs_original_resume,
-                   ap.appeal_no, slow.status AS slow_job_status, slow.run_after AS next_query_at,
+                   ap.appeal_no, ap.status AS appeal_status, slow.status AS slow_job_status, slow.run_after AS next_query_at,
                    slow.attempts AS query_attempts, slow.max_attempts AS max_query_attempts
             FROM refunds r JOIN orders o ON o.id = r.order_id
             LEFT JOIN after_sales_appeals ap ON ap.id = r.appeal_id

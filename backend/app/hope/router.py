@@ -89,7 +89,7 @@ from .http_privacy import WECHAT_SDK, browser_policy, request_finished
 from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
-    complete_manual_offline_refund,
+    complete_manual_offline_refund, authorize_closed_refund_followup, recheck_original_split,
     handle_refund_notify_resource,
     reconcile_refund_now,
     resume_original_refund,
@@ -533,7 +533,7 @@ def create_hope_app(
             raise HTTPException(400, "网页授权已过期，请重新扫码或重新打开链接") from exc
         if (
             not code
-            or not state
+            or not state or not state.isascii() or not code.isascii()
             or not hmac.compare_digest(str(flow.get("state", "")), state)
             or flow.get("appid") != cfg.wx_appid
         ):
@@ -1661,6 +1661,16 @@ def create_hope_app(
                 resolution_note=req.resolution_note,
             )
         )
+
+    @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-original-split")
+    def api_recheck_original_split(out_trade_no: str, admin=Depends(_require_admin)):
+        return _json_no_store(recheck_original_split(pg,pay_gw,cfg,app_clock,
+                out_trade_no=out_trade_no,operator_id=str(admin["sub"])))
+
+    @app.post("/api/hope/admin/refunds/{out_refund_no}/closed-followup")
+    def api_closed_followup(out_refund_no: str, admin=Depends(_require_admin)):
+        return _json_no_store(authorize_closed_refund_followup(pg,pay_gw,cfg,app_clock,
+                out_refund_no=out_refund_no,operator_id=str(admin["sub"])))
 
     @app.post("/api/hope/admin/refunds/{out_refund_no}/manual-complete")
     def api_admin_manual_refund(out_refund_no: str, req: ManualRefundCompleteReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:

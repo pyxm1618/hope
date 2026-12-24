@@ -38,7 +38,7 @@ def issue_token(payload: dict[str, Any], secret: str, ttl_seconds: int = 86400 *
 
 
 def verify_token(token: str, secret: str, expected_role: str | None = None) -> dict[str, Any]:
-    if not token or "." not in token:
+    if not token or not token.isascii() or "." not in token:
         raise AuthError("无效的登录凭证")
     encoded, sig_part = token.split(".", 1)
     expected_sig = _b64url_encode(

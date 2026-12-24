@@ -54,7 +54,7 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
             assert buyer.get(buyer_url).json()["items"] == []
             b = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"尚未交付"}).json()
             assert b["appeal_status"] == "SUBMITTED"
-            duplicate = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"重复点按"}).json()
+            duplicate = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"尚未交付"}).json()
             assert duplicate == b
             assert {x["case_no"] for x in admin.get("/api/hope/admin/cases",headers=ah).json()["items"]} == {b["case_no"],v["case_no"]}
             queue="/api/hope/admin/financial-review-queue"

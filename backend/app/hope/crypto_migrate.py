@@ -31,8 +31,10 @@ def _try_reencrypt(
     if not raw_ct:
         return "", False
     try:
-        cipher.decrypt_text(raw_ct, aad=new_aad)
-        return raw_ct, False
+        plain=cipher.decrypt_text(raw_ct, aad=new_aad)
+        if raw_ct.startswith("v1:"+cipher.primary_key_id+":"):
+            return raw_ct,False
+        return cipher.encrypt_text(plain,aad=new_aad),True
     except CryptoError:
         pass
     for old_aad in legacy_aads:
@@ -41,7 +43,7 @@ def _try_reencrypt(
             return cipher.encrypt_text(plain, aad=new_aad), True
         except CryptoError:
             continue
-    raise CryptoError(f"Failed to decrypt ciphertext with new_aad={new_aad} or legacy_aads={legacy_aads}")
+    raise CryptoError("字段密文未能用受控密钥验证；未记录字段上下文或用户标识") from None
 
 
 def _cas_update_cols(
@@ -131,8 +133,12 @@ def migrate_legacy_ciphertexts_to_field_aad(
             """)
         # Vendor phone/name AADs were already field-specific in the early layout.
         for dist in conn.execute("SELECT * FROM distributors").fetchall():
+            updates={}
             for col, field in [("phone_encrypted", "phone"), ("real_name_encrypted", "name")]:
-                _try_reencrypt(cipher, dist[col], legacy_aads=[], new_aad=f"dist:{dist['openid']}:{field}")
+                value,changed=_try_reencrypt(cipher, dist[col], legacy_aads=[], new_aad=f"dist:{dist['openid']}:{field}")
+                if changed: updates[col]=value
+            if apply_update(conn,"distributors",dist["id"],dist,updates,now=now):
+                counts["distributors"]+=1
 
         # 1) seats: legacy plaintext `buyer_private_memo` OR old `seat_memo:{sid}:{buyer_uid}` -> `seats:{sid}:{buyer_uid}:memo`
         has_old_memo = conn.execute(

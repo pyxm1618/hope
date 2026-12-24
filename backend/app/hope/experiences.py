@@ -253,6 +253,8 @@ def create_self_write_invite(
         if seat is None:
             raise HTTPException(404, "席位不存在")
         exp = _require_experience(conn, int(seat["experience_id"]))
+        if int(exp["buyer_user_id"]) != int(buyer_user_id):
+            raise HTTPException(403, "仅购买人可发出席位邀请")
         now = clock.now_utc()
         if exp["product_version"] == 2:
             if not confirmed_explicitly or not (1 <= len(sender_display_name) <= 12 and 1 <= len(recipient_label) <= 12):
@@ -262,8 +264,6 @@ def create_self_write_invite(
             if seat["status"] != "AVAILABLE" or expected_seat_version != seat["version"]:
                 raise HTTPException(409, "名额已变更，请查看原卡或重新选择空位")
         sender_display_name = sender_display_name or "朋友"
-        if int(exp["buyer_user_id"]) != int(buyer_user_id):
-            raise HTTPException(403, "仅购买人可发出席位邀请")
         if seat["role"] != "COMPANION":
             raise HTTPException(400, "购买人本人席位不可送出")
         _check_write_window(exp, now)
@@ -359,11 +359,11 @@ def revoke_self_write_invite(
         if seat is None:
             raise HTTPException(404, "席位不存在")
         exp = _require_experience(conn, int(seat["experience_id"]))
+        if int(exp["buyer_user_id"]) != int(buyer_user_id):
+            raise HTTPException(403, "仅购买人可撤回邀请")
         now = clock.now_utc()
         if exp["product_version"] == 2 and expected_seat_version != seat["version"]:
             raise HTTPException(409, "邀请已变化，请重新核对原卡")
-        if int(exp["buyer_user_id"]) != int(buyer_user_id):
-            raise HTTPException(403, "仅购买人可撤回邀请")
         _check_write_window(exp, now)
 
         if seat["status"] == "CLAIMED":
@@ -431,14 +431,15 @@ def preview_self_write_invite(
             "already_paid_notice": "这份我已经付好了，领取无须付款",
             "has_attached_note": has_note,
         }
+        safe = base if inv["sender_user_id"] == viewer_user_id else {}
         if inv["status"] == "CLAIMED":
             if inv["claimed_by_user_id"] == viewer_user_id:
                 return {**base, "status": "ALREADY_MINE", "seat_id": int(inv["seat_id"]), "experience_id": int(exp["id"])}
-            return {**base, "status": "ALREADY_CLAIMED", "reason": "这份邀请已被领取（不会扣费）"}
+            return {**safe, "status": "ALREADY_CLAIMED", "reason": "这份邀请已被领取（不会扣费）"}
         if inv["status"] == "REVOKED":
-            return {**base, "status": "REVOKED", "reason": "发送人已撤回或更换此邀请（不会扣费）"}
+            return {**safe, "status": "REVOKED", "reason": "发送人已撤回或更换此邀请（不会扣费）"}
         if inv["status"] == "EXPIRED" or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"]):
-            return {**base, "status": "EXPIRED", "reason": "已超过填写期，该邀请已失效（不会扣费）"}
+            return {**safe, "status": "EXPIRED", "reason": "已超过填写期，该邀请已失效（不会扣费）"}
         if int(inv["sender_user_id"]) == int(viewer_user_id):
             return {**base, "status": "SELF_SENDER", "reason": "这是你自己发出的邀请卡，请转发给朋友领取"}
         return {**base, "status": "CLAIMABLE"}
@@ -809,12 +810,13 @@ def preview_gift_card(
             "recipient_label": gift["recipient_label"],
             "unlock_date": exp["unlock_date"].isoformat(),
         }
+        safe = base if gift["author_user_id"] == viewer_user_id else {}
         if gift["recipient_user_id"] is not None:
             if int(gift["recipient_user_id"]) == int(viewer_user_id):
                 return {**base, "status": "BOUND_TO_ME"}
-            return {**base, "status": "BOUND_TO_OTHER", "reason": "该礼物已绑定给收件人"}
+            return {**safe, "status": "BOUND_TO_OTHER", "reason": "该礼物已绑定给收件人"}
         if gift["active_card_expires_at"] and gift["active_card_expires_at"] <= now:
-            return {**base, "status": "EXPIRED", "reason": "礼物卡已过期，请通知赠送人重发一张"}
+            return {**safe, "status": "EXPIRED", "reason": "礼物卡已过期，请通知赠送人重发一张"}
         if int(gift["author_user_id"]) == int(viewer_user_id):
             return {**base, "status": "SELF_AUTHOR", "reason": "这是你封存的礼物卡，请转发给收件人"}
         return {**base, "status": "APPLICABLE"}
