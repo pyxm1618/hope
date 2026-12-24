@@ -34,6 +34,7 @@ from .admin import (
 from .admin_session import ADMIN_API, AdminSessions
 from .ai_guide import AIGuideProvider, AIGuideService
 from .wechat_reminder import WechatReminders
+from . import wechat_once
 from .auth import (
     H5_OAUTH_COOKIE,
     H5_SESSION_COOKIE,
@@ -732,6 +733,7 @@ def create_hope_app(
                 "appid": cfg.wx_appid,
                 "mock": cfg.mock_mode,
                 "wx_reminder_configured": app.state.wechat_reminders.provider is not None,
+                "wx_reminder_once": app.state.wechat_reminders.one_time,
                 "has_promo_entitlement": bool(user.get("promo_entitlement")),
                 "promo_error": user.get("promo_error", ""),
                 "is_vendor": is_vendor,
@@ -1436,7 +1438,28 @@ def create_hope_app(
         if not choice.once_on_unlock_day:
             raise HTTPException(422, "请本人明确选择开封当日一次微信提醒")
         _budget_read(user["uid"], "wechat-reminder", 12)
-        return _json_no_store(app.state.wechat_reminders.enable(int(user["uid"]), experience_id, user["openid"]))
+        service = app.state.wechat_reminders
+        if service.one_time:
+            state = service.inspect(int(user["uid"]), experience_id, user["openid"])
+            if not state["available"]:
+                raise HTTPException(503, "微信提醒暂未开放")
+            return _json_no_store(wechat_once.start(service, user, experience_id))
+        return _json_no_store(service.enable(int(user["uid"]), experience_id, user["openid"]))
+
+    @app.get(wechat_once.CALLBACK)
+    @app.get(wechat_once.CALLBACK + "/", include_in_schema=False)
+    def wechat_once_callback(request: Request):
+        try:
+            user = _current_user(request)
+        except HTTPException:
+            return RedirectResponse("/h5/app?view=home#reminder=unknown", status_code=303, headers=SECURITY_HEADERS)
+        receipt = wechat_once.finish(app.state.wechat_reminders, user, request.query_params)
+        return RedirectResponse("/h5/app?view=home#reminder=" + (receipt or "unknown"),
+                                status_code=303, headers=SECURITY_HEADERS)
+
+    @app.post("/api/hope/wechat-reminder/result")
+    def wechat_once_result(body: dict[str, str], user=Depends(_current_user)):
+        return _json_no_store(wechat_once.result(app.state.wechat_reminders, user, body.get("receipt", "")))
 
     @app.delete("/api/hope/experiences/{experience_id}/wechat-reminder")
     def cancel_wechat_reminder(experience_id: int, user=Depends(_current_user)):
