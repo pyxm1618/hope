@@ -59,7 +59,7 @@
 .hope-j .ff-surface[data-design="31"]>p{margin:1cqi 5.9cqi 0;font:500 4.05cqi/1.55 var(--c-serif);letter-spacing:.075em}
 .hope-j .fa-gift-list{margin:6.5cqi 3.4cqi 0;gap:2.1cqi}.hope-j .fa-letter{padding:.7cqi 0;grid-template-columns:59% 39%;gap:2%;min-width:0;min-height:53.7cqi;}
 .hope-j .fa-letter:nth-child(even){grid-template-columns:36% 62%;}.fa-letter:nth-child(even) .fc-gift{grid-column:2;grid-row:1}
-.fa-letter .fc-gift{position:relative;width:100%;aspect-ratio:670/637;background:url(assets/visual-c/gift-closed.webp) center/100% 100% no-repeat;container-type:inline-size}
+.fa-letter .fc-gift{position:relative;width:100%;aspect-ratio:670/637;background:none;container-type:inline-size}
 .fc-gift time{position:absolute;display:block;left:48%;top:70.1%;transform:translate(-50%,-50%) rotate(1.7deg);font:600 7.4cqi/1 Georgia,serif;color:#79152a;white-space:nowrap}
 .hope-j .fa-letter strong{font:500 12.7cqi/1.13 var(--c-script);letter-spacing:.005em;color:#513524;white-space:normal;overflow-wrap:anywhere}
 .hope-j .fa-letter small{font:550 4.0cqi/1.35 var(--c-serif);padding:2.8cqi 0 0;letter-spacing:.07em}
@@ -91,8 +91,7 @@
 .hope-j .fc-question h2{font-size:7.5cqi;letter-spacing:.01em}.hope-j .fc-question textarea{font-size:6.22cqi;letter-spacing:.10em;padding-right:10cqi}
 .hope-j .fa-letter .fc-gift time{font-weight:500;font-size:5.05cqi}
 .fa-letter:nth-child(even) .fc-gift{background:none;isolation:isolate}
-.fa-letter:nth-child(even) .fc-gift:before{content:"";position:absolute;inset:0;background:url(assets/visual-c/gift-closed.webp) center/100% 100% no-repeat;transform:scaleX(-1)}
-.fa-letter:nth-child(even) .fc-gift time{left:52%;transform:translate(-50%,-50%) rotate(-1.7deg)}
+.fa-letter:nth-child(even) .fc-gift time{left:42.75%;top:72.7%;transform:translate(-50%,-50%) rotate(6deg)}
 .hope-j .fa-gift-list{margin-top:5.55cqi}.hope-j .fa-letter:nth-child(odd)>span{transform:translateY(-2.4cqi)}
 .hope-j .fa-letter strong{font-size:13.3cqi}.hope-j .fa-letter[data-long-name] strong{font-size:6.8cqi}
 .hope-j .ff-surface[data-design="31"]>.ff-actions{margin-top:6.75cqi}
@@ -159,20 +158,21 @@
 .hope-j .ff-surface[data-design="33"] .fc-journal h2{font-size:10.12cqi;line-height:1.13;margin-bottom:4.34cqi}
 .hope-j .fc-journal textarea{font-size:5.93cqi;letter-spacing:.018em;background:repeating-linear-gradient(transparent 0 calc(9cqi - 1px),#e8d4c1 calc(9cqi - 1px) 9cqi)}
 @media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter-page p{-webkit-text-stroke:0}}
-/* The second parcel is the same physical asset lit from the warm side.
-   Its live date and label are outside this color treatment. */
-.hope-j .fa-letter:nth-child(even) .fc-gift{transform:translate(-6.35cqi,-3.9cqi) rotate(7deg) scale(.96)}
+/* The second parcel retains its own physical right-facing source silhouette. */
+.hope-j .fa-letter:nth-child(even) .fc-gift{width:95%;aspect-ratio:1;transform:translate(-1.8cqi,-6.45cqi);filter:drop-shadow(6cqi 7.1cqi 6.8cqi #70472e66)}
 .hope-j .ff-surface[data-design="33"] .fc-journal h2{letter-spacing:.073em}
 .hope-j .fa-letter:nth-child(odd) strong.fc-fine-signature{position:relative}
 .hope-j .fa-letter:nth-child(odd) strong.fc-fine-signature:after{content:"";position:absolute;right:7%;bottom:-.025em;width:54%;height:.12em;box-sizing:border-box;border:solid currentColor;border-width:1.3px 1.3px 0 0;border-radius:100% 75% 0 0;transform:rotate(-12deg);pointer-events:none}
-/* One decoded image for both parcels: a color transfer on the painted
-   pixels (including alpha) needs no second stylesheet-mask image request. */
-.fa-letter:nth-child(even) .fc-gift:before{background-image:url(assets/visual-c/gift-closed.webp);background-blend-mode:normal;mask:none;filter:url(#fc-warm-paper)}
+
 .fc-color-plate{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 .hope-j .fa-letter strong{font-family:'Kaiti SC',STKaiti,KaiTi,var(--c-serif)}
 .hope-j .fa-letter strong.fc-signature-face{font-family:"Hope Album Signature",'Kaiti SC',STKaiti,KaiTi,var(--c-serif);font-weight:400}
 .fc-gift-draft{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.fa-letter:nth-child(even) .fc-gift-draft{transform:scaleX(-1);filter:url(#fc-warm-paper)}
-[data-design="31"][data-art-state="ready"] .fc-gift-draft{visibility:hidden}
 .hope-j .fa-letter strong.fc-fine-signature{transform:translateY(-.055em) scale(.97,1.16);transform-origin:center;letter-spacing:.005em;paint-order:fill stroke;-webkit-text-stroke:.012em #f7e8dc}
 @media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:0}}
+
+/* No mirrored artwork. Individual assets decode over their own right-sized fallback. */
+.fc-gift-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;visibility:hidden}
+.fc-gift[data-gift-art="ready"] .fc-gift-photo{visibility:visible}
+.fc-gift[data-gift-art="ready"] .fc-gift-draft{visibility:hidden}
+.fc-gift time{z-index:1}
