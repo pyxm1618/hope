@@ -170,7 +170,7 @@ window.HopeJFriends=(()=>{
       const F=window.HopeFolio,expired=info.status==='EXPIRED',claimable=info.status==='CLAIMABLE';
       const page=mount(target,{id:expired?'31':'13',style:'ff-surface ff-invite',heading:expired?'邀请状态':'时光存折',onBack:home,
         body:expired?F.bar()+title('这份邀请已到期')+explain(info.product_version===2?['领取和填写都已截止。','这次没有留下彼此的祝福。','不会向你收费。']:['领取和填写都已截止。','不会向你收费。'])+
-          (info.write_deadline_at&&shortTime(info.write_deadline_at)?'<p>'+e(window.HopeGiftFolio.due(info.write_deadline_at))+' 截止</p>':'')+F.art('closed-envelope'):
+          (window.HopeGiftFolio.due(info.write_deadline_at)?'<p>'+e(window.HopeGiftFolio.due(info.write_deadline_at))+' 截止</p>':'')+F.art('closed-envelope'):
           F.bar('',true)+title('有一句祝福，<br>明年才能读到。').replace('&lt;br&gt;','<br>')+
           '<p>送给：'+e(info.recipient_label)+'<br>来自：'+e(info.sender_display_name)+'</p>'+F.art('gift-arrival')+
           '<h4>这份礼物，已经为你付好了。</h4>'+explain(['和 AI 聊聊自己的愿望，再回赠对方一句祝福。','你的愿望只有你能看。'])+
@@ -378,7 +378,7 @@ window.HopeJFriends=(()=>{
   }
   function sentItem(s){
     if(s.product_version===2)return '<h4>'+e(s.display_label)+'</h4><p class="fb-status">'+
-      e(!s.write_window_ended && s.active_invite_token && !s.is_used?'待领取':s.is_used?'已领取':s.usage_status)+'</p>'+
+      e(s.usage_status)+'</p>'+
       (s.buyer_private_memo?'<details class="fb-memo"><summary>我的备注</summary>'+explain(s.buyer_private_memo)+'</details>':'');
     const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;
     const em=s.gift||withdrawn?'gift':s.mode==='SELF_WRITE'&&s.is_used?'quill':'mail';

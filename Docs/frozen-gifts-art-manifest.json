@@ -391,12 +391,12 @@
         380,
         205
       ],
-      "polygon": null,
-      "sha": "2c6fe95360ad9de4c6e845a8b6e9a93c8aa5c9b042d23e9923342ad5ee65e29d",
-      "size": 6104,
+      "processing": "Source gift with colour-derived soft paper matte, dimensions held at natural CSS size.",
+      "sha": "1d9395459a31e24cd6f7eb99b072d6734510e15f1535d409416eb592f2684f39",
+      "size": 11834,
       "dimensions": [
-        157,
-        147
+        130,
+        122
       ]
     },
     "private-present": {
@@ -1284,13 +1284,14 @@
         375,
         555
       ],
-      "margin": 22,
+      "margin": 38,
       "center": "transparent",
-      "sha": "50dac7fed49974fcd455b548bf3443c02d6a9720b244544c9e7c3561fe504aa1",
-      "size": 13012,
+      "processing": "Nine-slice text-free decorative edges.",
+      "sha": "703394f135f5ffa1e073ddb1eafe49dd5a4f12d8e156a3f1328775d37244cd0f",
+      "size": 13164,
       "dimensions": [
-        102,
-        102
+        172,
+        172
       ]
     },
     "gold-bow": {
@@ -1503,6 +1504,108 @@
         369,
         376
       ]
+    },
+    "revoke-frame": {
+      "ref": 40,
+      "rect": [
+        15,
+        145,
+        376,
+        576
+      ],
+      "margin": 43,
+      "center": "transparent",
+      "processing": "Nine-slice text-free decorative edges, retaining the source ornament and grain; top-left reflected from right only when the original is covered by the envelope.",
+      "sha": "5f5015bce031426cb7e5656a6fc4067e6299474178282db00fe924396319f12f",
+      "size": 18270,
+      "dimensions": [
+        256,
+        256
+      ]
+    },
+    "claimed-slip": {
+      "ref": 26,
+      "rect": [
+        13,
+        505,
+        370,
+        575
+      ],
+      "margin": 12,
+      "center": "transparent",
+      "processing": "Nine-slice text-free decorative edges.",
+      "sha": "f03745a3d978a3bd4727c495a5003009de68ed635b94bd6adbe71845d0ba340e",
+      "size": 1514,
+      "dimensions": [
+        74,
+        74
+      ]
+    },
+    "pending-slip": {
+      "ref": 26,
+      "rect": [
+        13,
+        588,
+        370,
+        665
+      ],
+      "margin": 12,
+      "center": "transparent",
+      "processing": "Nine-slice text-free decorative edges.",
+      "sha": "68e9bfa0b6e83a521398f5456d873839678aa65c8e4e8a6c7b421d6419087eb0",
+      "size": 1542,
+      "dimensions": [
+        74,
+        74
+      ]
+    },
+    "sprig": {
+      "ref": 40,
+      "rect": [
+        138,
+        219,
+        253,
+        241
+      ],
+      "processing": "Only gold pigment isolated from the original paper, no background or labels.",
+      "dimensions": [
+        230,
+        44
+      ],
+      "size": 3248,
+      "sha": "e2be3d1699e68d1bb44615bb58ecba16fef8278a8e4d226b34babba55d95bf83"
+    },
+    "floret": {
+      "ref": 40,
+      "rect": [
+        183,
+        379,
+        205,
+        397
+      ],
+      "processing": "Only gold pigment isolated from the original paper, no background or labels.",
+      "dimensions": [
+        44,
+        36
+      ],
+      "size": 634,
+      "sha": "1f14310b607a68db9ecc34fd12273fb932859aa9ba19a47c869fc18591ec71fd"
+    },
+    "mini-lock": {
+      "ref": 20,
+      "rect": [
+        350,
+        392,
+        375,
+        423
+      ],
+      "processing": "Only gold pigment isolated from the original paper, no background or labels.",
+      "dimensions": [
+        50,
+        62
+      ],
+      "size": 728,
+      "sha": "355d4b137495a82e8666acf1e110da6630918958e8c40b20a4488f57699a67b2"
     }
   }
 }

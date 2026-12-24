@@ -13,7 +13,7 @@ window.HopeGiftFolio=(()=>{
  }));}
  function form(id,title,fields,submit,note,opt={}){
    const task=window.HopeFolio.form(id,title,fields,submit,note,opt);
-   const dlg=by('input-sheet'),f=by('sheet-form'),lead=f.querySelector('.ff-lead'),cancel=by('sheet-cancel'),row=cancel.parentElement;
+   const f=by('sheet-form'),lead=f.querySelector('.ff-lead'),cancel=by('sheet-cancel'),row=cancel.parentElement;
    const upper=f.querySelector('.ff-upper'),after=f.querySelector('.ff-after'),details=by('sheet-fields').querySelector('details');
    const titleParts={'18':['明年的今天，','想让对方读到什么？'],'19':['礼物上，','写谁的名字？']};
    if(titleParts[id])by('sheet-title').replaceChildren(document.createTextNode(titleParts[id][0]),document.createElement('br'),document.createTextNode(titleParts[id][1]));
@@ -53,7 +53,11 @@ window.HopeGiftFolio=(()=>{
   return Number(parts.month)+' 月 '+Number(parts.day)+' 日 '+parts.hour+':'+parts.minute;
  }
  function date(s){const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s??'');return m?m[1]+' 年 '+Number(m[2])+' 月 '+Number(m[3])+' 日':''}
- function dates(t,o){const e=window.HopeFolio.e;return '<p class="ff-dates"><time datetime="'+e(t)+'">'+e(due(t))+'</time> 前锁上礼盒<br><time datetime="'+e(o)+'">'+e(date(o))+'</time> 拆礼物</p>';}
+ function dates(t,o){const e=window.HopeFolio.e,dt=due(t),opened=date(o),lines=[];
+  if(dt)lines.push('<time datetime="'+e(t)+'">'+e(dt)+'</time> 前锁上礼盒');
+  if(opened)lines.push('<time datetime="'+e(o)+'">'+e(opened)+'</time> 拆礼物');
+  return lines.length?'<p class="ff-dates">'+lines.join('<br>')+'</p>':'';
+ }
  function price(){const raw=document.querySelector('meta[name="hope-public-base-price-fen"]')?.content;
   if(!/^[1-9]\d*$/.test(raw??''))return '';const v=Number(raw);return Number.isSafeInteger(v)?' · ¥'+(v/100).toLocaleString('zh-CN',{useGrouping:false,maximumFractionDigits:2})+' 起':''}
  return {form,due,date,dates,price,readyArt};

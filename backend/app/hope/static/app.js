@@ -2211,7 +2211,7 @@
     if(data.product_version===2){
       const f=window.HopeFolio;book.dataset.design='26';book.classList.add('ff-surface');
       const count=data.available_count||0, head=$('sent-heading');
-      head.innerHTML=f.bar('')+(count?'<h2>还有 <b>'+f.e(count)+'</b> 份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+
+      head.innerHTML=f.bar('')+(count?'<h2>还有<b>'+f.e(count)+'</b>份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+
         f.art('envelopes')+'<p class="ff-dates">朋友需在 '+f.e(window.HopeGiftFolio.due(data.write_deadline_at))+' 前领取并锁上礼盒。</p>';
       head.querySelector('.ff-bar span').append(f.action('历史记录',loadHome));
       if(count){const c=document.createElement('button');c.type='button';c.className='ff-main';c.textContent='写祝福，送礼物';
