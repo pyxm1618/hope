@@ -11,6 +11,14 @@ const records=await stage('26').innerText();assert(records.includes('阿宁')&&r
 }else{
  await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').waitFor();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();await stage('30').waitFor();
  await stage('30').getByRole('button',{name:/2\s*份未拆/}).click();await shot('31','31-two');
+ // Deliberately different from the frozen board's December 25. The two
+ // dates inside the gift plaques must be live DOM, not the sprite's text.
+ assert.equal(await stage('31').locator('.ff-bar span').textContent(),'2027.12.31');
+ assert.deepEqual(await stage('31').locator('.fa-letter time').evaluateAll(ns=>ns.map(n=>[n.dateTime,n.textContent])),[
+   ['2027-12-31','2027.12.31'],['2027-12-31','2027.12.31']]);
+ for(const width of [320,390]){await p.setViewportSize({width,height:693});
+  assert.deepEqual(await p.evaluate(()=>[innerWidth,document.documentElement.scrollWidth]),[width,width]);
+ }
  assert.equal(await stage('31').locator('.fa-letter').count(),2);assert.equal(await stage('31').getByRole('button',{name:/举报/}).count(),0);assert(!(await stage('31').innerText()).includes('合成回信'));
  const reads=[],reports=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/read'))reads.push(r.url());if(r.method()==='POST'&&r.url().endsWith('/reports'))reports.push(r.postDataJSON());});
  const reportNow=async()=>{const report=stage('32').getByRole('button',{name:'举报这封信',exact:true});assert.equal(await report.count(),1);
