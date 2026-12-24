@@ -336,7 +336,7 @@
 .hope-j [data-design="41"].ff-invite{color:#6f2937;background:linear-gradient(138deg,#f3dac6,#fdf0dc 36%,#f9e6d2 85%,#ead0b9)}
 .hope-j [data-design="41"] .paper{position:relative;background:none;color:#702d35;border:0;box-shadow:none;padding:0}
 .hope-j [data-design="41"].ff-invite .ff-art{width:100%;height:clamp(135px,34svh,330px);max-height:none;background-position:center;background-size:contain;mix-blend-mode:multiply;mask-image:linear-gradient(180deg,transparent,#000 8%,#000 88%,transparent)}
-.hope-j [data-design="41"] .ff-bar,.hope-j [data-design="41"]>.actions>.secondary{color:#702032}
+.hope-j [data-design="41"] .ff-bar,.hope-j #invite-detail article[data-design="41"]>.actions>button.secondary{color:#702032;text-decoration:underline;text-underline-offset:3px}
 .hope-j [data-design="21"] .ff-private-notice,.hope-j [data-design="21"] .ff-sharing-help{font:500 14px/1.45 var(--f-serif);text-align:center;color:#f8e2ca;margin:2px 0}
 .hope-j [data-design="21"] .ff-sharing-help summary{min-height:44px;display:grid;place-items:center;text-decoration:underline;cursor:pointer;}
 .hope-j #input-sheet[data-design="36"] #sheet-fields fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:none}
