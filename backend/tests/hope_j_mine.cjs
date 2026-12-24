@@ -40,6 +40,40 @@ async function shot(p,id){
 const tap=(p,t)=>p.getByRole('button',{name:t,exact:true}).first().click();
 const text=(p,t)=>p.getByText(t,{exact:false}).first().waitFor();
 try{
+ if(E.PHASE==='mixed-privacy'){
+   const p=await page('/h5','mixed-browser');
+   const archive=p.locator('[data-j-page="21"]'),requests=[];
+   p.on('request',r=>{if(r.url().endsWith('/privacy/delete-mine'))requests.push(r.postDataJSON());});
+   const verifyNoGlobal=async()=>{
+     await archive.getByText('分享、隐私与记录',{exact:true}).click();
+     assert.equal(await archive.getByRole('button',{name:'删除我的私密愿望内容'}).count(),0);
+     assert.equal(await p.locator('#btn-delete-mine').evaluate(el=>el.hidden),true);
+   };
+   const next=async()=>{
+     await tap(p,'下一页');
+     await archive.getByRole('button',{name:'上一页'}).waitFor();
+     assert.equal(await archive.locator('.slip').count(),1);
+     await verifyNoGlobal();
+     await archive.getByLabel('更多操作').click();
+   };
+   await verifyNoGlobal();
+   assert.equal(await archive.locator('.slip').count(),40);
+   await next();
+   const remove=archive.getByRole('button',{name:'申请删除本笔私密内容',exact:true});
+   await remove.click();await p.locator('#sheet-cancel').click();
+   assert.deepEqual(requests,[]);
+   await remove.click();
+   const submitted=p.waitForResponse(r=>r.url().endsWith('/privacy/delete-mine'));
+   await p.locator('#sheet-submit').click();
+   const result=await submitted;assert.equal(result.status(),200);
+   const receipt=await result.json();
+   assert.equal(receipt.status,'PENDING');assert.match(receipt.request_no,/^DEL/);
+   const pending=archive.getByRole('button',{name:'已受理删除申请 '+receipt.request_no,exact:true});
+   await pending.waitFor();assert(await pending.isDisabled());
+   await tap(p,'上一页');await next();
+   await pending.waitFor();assert(await pending.isDisabled());
+   assert.deepEqual(requests,[{impact_acknowledged:true,experience_id:Number(E.OLDEST)}]);
+ }
  if(E.PHASE==='case-history'){
    const p=await page('/h5','mine-j-buyer');
    const url=new URL('/h5/cases',base);url.search=new URLSearchParams({role:'buyer',mode:'progress',ref:E.REF});

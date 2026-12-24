@@ -807,9 +807,12 @@
     };
   }
   async function loadHome(panel='',expId=null,offset=0) {
+    $('btn-delete-mine').hidden=true;
     showView('home',panel,expId);
     if(window.HopeJAssets)await activateScreen('home');
     const data = await api('/api/hope/wishes/mine'+(expId?'?experience_id='+expId:offset?'?offset='+offset:''));
+    const allowWholeAccount=data.can_delete_all_private_content===true;
+    $('btn-delete-mine').hidden=!allowWholeAccount;
     const list = $('my-wishes-list');
     const j=window.HopeJMine;
     const homeBack=()=>loadHome();
@@ -1001,6 +1004,8 @@
           };
           actions.append(help);
         }
+      }
+      if(item.product_version===2 || data.can_delete_all_private_content===false){
         const remove=document.createElement('button');remove.className='btn small';remove.textContent=item.deletion_request_no?'已受理删除申请 '+item.deletion_request_no:'申请删除本笔私密内容';
         remove.disabled=!!item.deletion_request_no;
         remove.onclick=async()=>{
@@ -1042,7 +1047,7 @@
         j.button('分享给朋友来许愿（无佣）',()=>{
           $('btn-share-acquire').onclick();shareLink.textContent=$('share-acquire-out').textContent;
         },'secondary'),shareLink,
-        !data.items.some(x=>x.product_version===2)&&j.button('删除我的私密愿望内容',()=>$('btn-delete-mine').onclick(),'secondary')));
+        allowWholeAccount&&j.button('删除我的私密愿望内容',()=>$('btn-delete-mine').onclick(),'secondary')));
     list.replaceChildren(j.archive(cards,{modern:buyer?.product_version===2,orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
       sent:buyer?()=>loadSentSeats(buyer.experience_id):null,
       history:history?()=>loadSentSeats(history.experience_id):null,canSubscribe:data.items.some(canSubscribe),

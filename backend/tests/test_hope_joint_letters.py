@@ -229,3 +229,43 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
         assert (
             mine(owner)["unread_letters"] == 1 and len(read(0)["received_notes"]) == 2
         )
+
+
+def test_mixed_archive_deletion_is_scoped_even_on_legacy_only_page():
+    from tests.test_hope_m3_experiences import _buy_legacy_experience
+    from tests.test_hope_m4_ai_sms_ops import _buy_paid
+    from tests.pg_test_helper import seal_test_buyer
+
+    with _env(datetime(2026, 12, 24, 20, tzinfo=BJ_TZ)) as (pg, gateway, cfg, clock):
+        with pg.transaction() as conn:
+            owner, stranger = [resolve_or_create_user(conn, cfg, openid=name, now=clock.now_utc())
+                               for name in ("mixed_archive", "legacy_archive")]
+        uid = owner["id"]
+        old = _buy_legacy_experience(pg, gateway, cfg, clock, owner, intent="old_private")["experience_id"]
+        theirs = _buy_legacy_experience(pg, gateway, cfg, clock, stranger, intent="other_private")["experience_id"]
+        assert ex.list_my_wishes(pg, clock, user_id=uid)["can_delete_all_private_content"]
+        clock.advance(seconds=5)
+        modern = _buy_paid(pg, gateway, cfg, clock, owner, intent="modern_private")["experience_id"]
+        for user, eid in [(uid, old), (uid, modern), (stranger["id"], theirs)]:
+            seal_test_buyer(pg, cfg, clock, user, eid)
+
+        legacy_page = ex.list_my_wishes(pg, clock, user_id=uid, offset=1, limit=1)
+        assert [r["experience_id"] for r in legacy_page["items"]] == [old]
+        assert not legacy_page["can_delete_all_private_content"]
+        assert not ex.list_my_wishes(pg, clock, user_id=uid, experience_id=old)["can_delete_all_private_content"]
+        assert ex.list_my_wishes(pg, clock, user_id=stranger["id"])["can_delete_all_private_content"]
+
+        def request(eid=None):
+            return ex.delete_own_private_content(pg, clock, user_id=uid, impact_acknowledged=True, experience_id=eid)
+
+        denied("mixed whole-account deletion", request)
+        denied("another owner's legacy record", lambda: request(theirs))
+        with pg.transaction() as conn:
+            before = conn.execute("SELECT * FROM sealed_wishes ORDER BY id").fetchall()
+        receipt = request(old)
+        assert receipt["status"] == "PENDING" and request(old) == receipt
+        assert ex.list_my_wishes(pg, clock, user_id=uid, experience_id=old)["items"][0]["deletion_request_no"] == receipt["request_no"]
+        with pg.transaction() as conn:
+            assert conn.execute("SELECT user_id,experience_id,status FROM deletion_requests").fetchall() == [
+                {"user_id": uid, "experience_id": old, "status": "PENDING"}]
+            assert conn.execute("SELECT * FROM sealed_wishes ORDER BY id").fetchall() == before

@@ -2005,6 +2005,13 @@ def can_save_return_card(conn, experience_id: int, user_id: int, now: datetime |
       """,{"exp":experience_id,"uid":user_id}).fetchone())
 
 
+def _can_delete_all_private_content(conn, user_id: int) -> bool:
+    """The archive page and the mutation share the same account-wide eligibility rule."""
+    return conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
+        JOIN orders o ON o.id=e.order_id
+        WHERE s.holder_user_id=%s AND o.product_version=2 LIMIT 1""", (user_id,)).fetchone() is None
+
+
 def list_my_wishes(
     pg: PgDatabase,
     clock: Clock,
@@ -2113,7 +2120,8 @@ def list_my_wishes(
                     ),
                 }
             )
-        return {"items":items,"next_offset":offset+limit if len(exps)>limit else None}
+        return {"items": items, "next_offset": offset+limit if len(exps)>limit else None,
+                "can_delete_all_private_content": _can_delete_all_private_content(conn, user_id)}
 
 
 def open_my_wish(
@@ -2607,8 +2615,7 @@ def delete_own_private_content(
                 ON CONFLICT(user_id,experience_id) WHERE status='PENDING' AND experience_id IS NOT NULL
                 DO UPDATE SET status='PENDING' RETURNING request_no,status""",(req_no,user_id,experience_id,now)).fetchone()
             return dict(row)
-        if conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id JOIN orders o ON o.id=e.order_id
-            WHERE s.holder_user_id=%s AND o.product_version=2 LIMIT 1""",(user_id,)).fetchone():
+        if not _can_delete_all_private_content(conn, user_id):
             raise HTTPException(409, "请从对应存折按笔申请删除，受理不会立即删除")
         result=delete_own_private_content_in_tx(conn, now=now, user_id=user_id, req_no=req_no)
         conn.execute("DELETE FROM hope_h5_sessions WHERE user_id=%s",(user_id,))

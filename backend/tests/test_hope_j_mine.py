@@ -98,3 +98,30 @@ def test_j_archive_four_actual_states_keep_compact_actions():
 
 def test_j_reminder_error_feedback_without_providers():
     subprocess.run(["node", str(Path(__file__).with_name("hope_sms_feedback.cjs"))], check=True, timeout=120)
+
+
+def test_mixed_archive_legacy_page_deletion_request():
+    from tests.test_hope_m4_ai_sms_ops import _buy_paid
+    from tests.pg_test_helper import seal_test_buyer
+
+    with local_browser_server() as (clock, run):
+        state = run.app.state
+        pg, gateway, cfg = state.hope_pg, state.hope_pay_gw, state.hope_cfg
+        clock.set(datetime(2026, 11, 14, 20, tzinfo=BJ_TZ))
+        with pg.transaction() as conn:
+            owner = resolve_or_create_user(conn, cfg, openid="mixed-browser", now=clock.now_utc())
+        # Forty legacy experiences plus one modern experience exercise the actual page boundary.
+        for i in range(40):
+            order = _buy_legacy_experience(pg, gateway, cfg, clock, owner, intent=f"old-browser-{i}")
+            if i == 0:
+                oldest = order["experience_id"]
+                seal_test_buyer(pg, cfg, clock, owner["id"], oldest)
+            clock.advance(days=1)
+        modern = _buy_paid(pg, gateway, cfg, clock, owner, intent="new-browser")["experience_id"]
+        run("hope_j_mine.cjs", PHASE="mixed-privacy", OLDEST=str(oldest))
+        with pg.transaction() as conn:
+            assert conn.execute("SELECT user_id,experience_id,status FROM deletion_requests").fetchall() == [
+                {"user_id": owner["id"], "experience_id": oldest, "status": "PENDING"}]
+            assert conn.execute("SELECT NOT deleted_by_owner AS intact FROM sealed_wishes WHERE experience_id=%s",
+                                (oldest,)).fetchone()["intact"]
+            assert conn.execute("SELECT count(*) AS n FROM seats WHERE experience_id=%s", (modern,)).fetchone()["n"] == 2
