@@ -162,8 +162,9 @@ def _apply(c, doc: Manifest, e: Event, manifest_hash: str) -> str:
                  OR EXISTS(SELECT 1 FROM sealed_wishes WHERE owner_user_id=%s AND sealed_at>%s)
                  OR EXISTS(SELECT 1 FROM wish_openings WHERE owner_user_id=%s AND updated_at>%s)
                  OR EXISTS(SELECT 1 FROM wish_outcomes WHERE owner_user_id=%s AND updated_at>%s)
-                 OR EXISTS(SELECT 1 FROM sms_subscriptions WHERE user_id=%s AND consented_at>%s) AS found""",
-                 (e.user_id,e.confirmed_at)*5).fetchone()["found"]
+                 OR EXISTS(SELECT 1 FROM sms_subscriptions WHERE user_id=%s AND consented_at>%s)
+                 OR EXISTS(SELECT 1 FROM wechat_unlock_reminders WHERE user_id=%s AND status='ACTIVE' AND consent_at>%s) AS found""",
+                 (e.user_id,e.confirmed_at)*6).fetchone()["found"]
             if newer:
                 raise Refusal("存在事件确认后产生的私密数据，拒绝扩大删除范围")
             delete_own_private_content_in_tx(c,now=e.confirmed_at,user_id=e.user_id,req_no=e.deletion_receipt)

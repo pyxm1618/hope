@@ -2490,7 +2490,7 @@ def record_wish_outcome(
 # ---------------- 9. Cleanup, Content Reports & Private Content Deletion ----------------
 
 
-def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: int) -> dict[str, int]:
+def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: int) -> dict[str, int | datetime]:
     """
     Fix B06: Strictly lock seats (ORDER BY id ASC FOR UPDATE) FIRST before touching
     seat_invites, sealed_notes, shared_sentences, or wish_drafts — eliminates deadlock with confirm_claim_invite!
@@ -2498,8 +2498,10 @@ def cleanup_expired_experience(pg: PgDatabase, clock: Clock, *, experience_id: i
     now = clock.now_utc()
     with pg.transaction("worker") as conn:
         exp = conn.execute("SELECT * FROM experiences WHERE id = %s", (experience_id,)).fetchone()
-        if exp is None or now < exp["write_deadline_at"]:
+        if exp is None:
             return {"purged_drafts": 0, "expired_invites": 0, "voided_notes": 0, "invalidated_shares": 0}
+        if now < exp["write_deadline_at"]:
+            return {"retry_at": exp["write_deadline_at"]}
 
         # Global lock order: seats (ascending id) -> seat_invites -> sealed_notes -> wish_drafts
         conn.execute("SELECT id FROM seats WHERE experience_id = %s ORDER BY id ASC FOR UPDATE", (experience_id,))
@@ -2748,6 +2750,12 @@ def delete_own_private_content_in_tx(conn: Any, *, now: datetime, user_id: int, 
         """,
         (now, now, now, user_id),
     )
+    # Legacy whole-account deletion revokes the owner's *authorization*,
+    # even if another person's independent gift/letter remains readable.
+    # A durable SENDING or terminal channel fact must never be rewritten.
+    conn.execute("""UPDATE wechat_unlock_reminders
+         SET status='CANCELLED',cancelled_at=COALESCE(cancelled_at,%s),updated_at=%s
+         WHERE user_id=%s AND status='ACTIVE'""",(now,now,user_id))
     summary = {"deleted_sealed_wishes": sw_cur.rowcount, "purged_drafts": len(draft_rows),
                "withdrawn_notes": notes.rowcount, "withdrawn_gifts": len(gifts), "withdrawn_shares": len(shares)}
     conn.execute(

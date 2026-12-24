@@ -130,8 +130,20 @@ class TemplateProvider:
             self._verify_template()
             self.template_expires = now + 600
 
+    def _checked_read(self, path, params=None):
+        # Only read-only preflight checks use this bounded refresh. Ambiguous
+        # errors never qualify; the dispatch path retains its send-once rule.
+        for attempt in range(2):
+            token=self._token()
+            reply=self._request(path, {**(params or {}), "access_token":token})
+            if type(reply.get("errcode")) is not int or reply["errcode"] not in (40014,42001):
+                return reply
+            self._token_rejected(token)
+            if attempt:
+                raise ChannelUnavailable
+
     def _verify_template(self):
-        reply = self._request("template/get_all_private_template", {"access_token": self._token()})
+        reply = self._checked_read("template/get_all_private_template")
         items = reply.get("template_list")
         if (reply.get("errcode", 0) != 0 or not isinstance(items, list)
                 or not any(isinstance(item, dict) and all(item.get(k) == self.profile[k]
@@ -139,7 +151,7 @@ class TemplateProvider:
             raise ChannelUnavailable
 
     def follows(self, openid):
-        reply = self._request("user/info", {"access_token": self._token(), "openid": openid, "lang": "zh_CN"})
+        reply = self._checked_read("user/info", {"openid": openid, "lang": "zh_CN"})
         flag = reply.get("subscribe")
         if (reply.get("errcode", 0) != 0 or type(flag) is not int or flag not in (0, 1)
                 or (flag and reply.get("openid") != openid)):

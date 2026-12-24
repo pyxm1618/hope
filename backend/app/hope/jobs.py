@@ -399,6 +399,20 @@ def complete_job_in_tx(
     return cur.rowcount == 1
 
 
+def defer_experience_cleanup(pg: PgDatabase, job: ClaimedJob, *, run_after: datetime, clock: Clock) -> bool:
+    """An early claim performs no cleanup and must not consume the retry budget."""
+    if job.job_type != "EXPERIENCE_DEADLINE_CLEANUP":
+        raise ValueError("only expiry cleanup can be deferred without counting an attempt")
+    with pg.transaction("worker") as conn:
+        return conn.execute("""UPDATE background_jobs
+              SET status='PENDING',run_after=%s,attempts=GREATEST(0,attempts-1),
+                  lease_until=NULL,lease_owner='',needs_escalation=FALSE,last_error='',updated_at=%s
+              WHERE id=%s AND job_type='EXPERIENCE_DEADLINE_CLEANUP'
+                AND dedupe_key=%s AND lease_version=%s AND lease_owner=%s AND status='RUNNING'""",
+             (require_aware_utc(run_after,name="run_after"),clock.now_utc(),job.id,job.dedupe_key,
+              job.lease_version,job.lease_owner)).rowcount==1
+
+
 def reschedule_job_in_tx(
     conn: psycopg.Connection[dict[str, Any]],
     job: ClaimedJob,

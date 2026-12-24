@@ -9,7 +9,7 @@ from threading import Event
 import time
 import psycopg
 from psycopg_pool import PoolTimeout
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..wechat_pay import WeChatPayGateway
@@ -17,7 +17,7 @@ from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import cleanup_expired_experience
 from .http_privacy import SafeHttpFormatter
-from .jobs import claim_due_jobs, complete_job, escalate_exhausted_job, reschedule_job
+from .jobs import claim_due_jobs, complete_job, defer_experience_cleanup, escalate_exhausted_job, reschedule_job
 from .orders import expire_and_close_order_job
 from .pg import PgDatabase
 from .profit_sharing import execute_profit_share_job, execute_refund_job, execute_residual_unfreeze_job
@@ -87,7 +87,13 @@ def run_worker_cycle(
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
                 out = cleanup_expired_experience(pg, clock, experience_id=int(job.payload["experience_id"]))
-                complete_job(pg, job, clock=clock)
+                if "retry_at" in out:
+                    run_after=out["retry_at"]
+                    assert isinstance(run_after,datetime)
+                    defer_experience_cleanup(pg,job,run_after=run_after,clock=clock)
+                    out={"deferred_until":run_after.isoformat()}
+                else:
+                    complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             else:
                 logger.warning("WORKER_UNKNOWN_JOB")

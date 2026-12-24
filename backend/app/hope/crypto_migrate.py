@@ -100,6 +100,7 @@ def migrate_legacy_ciphertexts_to_field_aad(
         "ai_turns": 0,
         "sealed_wishes": 0,
         "gifted_wishes": 0,
+        "gift_claim_requests": 0,
         "sealed_notes": 0,
         "shared_sentences": 0,
         "shared_responses": 0,
@@ -126,7 +127,7 @@ def migrate_legacy_ciphertexts_to_field_aad(
             # writers fail safely instead of restoring content that a deletion just erased.
             conn.execute("SET LOCAL lock_timeout = '5s'")
             conn.execute("""
-                LOCK TABLE ai_turns, distributors, experiences, free_blessings, gifted_wishes,
+                LOCK TABLE ai_turns, distributors, experiences, free_blessings, gift_claim_requests, gifted_wishes,
                     sealed_notes, sealed_wishes, seats, shared_responses, shared_sentences,
                     sms_subscriptions, wish_drafts, wish_openings, wish_outcomes
                 IN EXCLUSIVE MODE
@@ -292,6 +293,26 @@ def migrate_legacy_ciphertexts_to_field_aad(
             )
             if changed and apply_update(conn, "gifted_wishes", int(g["id"]), g, {"body_encrypted": new_ct}, now=now):
                 counts["gifted_wishes"] += 1
+
+        # A claim's ciphertext and HMAC must rotate together. Preserve the
+        # currently issued six-digit code, failed-attempt budget and expiry.
+        # Expired/invalidated requests cannot verify; historical backups
+        # still require their original key rings, as described in the runbook.
+        for q in conn.execute("""SELECT id,gifted_wish_id,applicant_user_id,card_token,verify_code,verify_code_encrypted
+              FROM gift_claim_requests WHERE status='PENDING' AND expires_at>%s""",(now,)).fetchall():
+            salt = f"gift-verify:{q['gifted_wish_id']}:{q['applicant_user_id']}:{q['card_token']}"
+            try:
+                plain=cipher.decrypt_text(q["verify_code_encrypted"],aad=salt)
+                if not plain or not cipher.verify_code_hash(plain,salt,q["verify_code"]):
+                    raise CryptoError("活动礼物核对凭据不一致")
+                expected=cipher.hash_code(plain,salt)
+                encrypted,changed=_try_reencrypt(cipher,q["verify_code_encrypted"],legacy_aads=[],new_aad=salt)
+            except CryptoError:
+                raise CryptoError("活动礼物核对凭据未能验证；请保留原钥并核对或重签有效申请") from None
+            if changed or expected!=q["verify_code"]:
+                if apply_update(conn,"gift_claim_requests",int(q["id"]),q,
+                       {"verify_code":expected,"verify_code_encrypted":encrypted},now=now,has_updated_at=False):
+                    counts["gift_claim_requests"]+=1
 
         # 6) sealed_notes: `note:{eid}:{sender}:{recip}` / `note_inv:{inv}` -> `sealed_notes:...:body`
         for n in conn.execute("SELECT * FROM sealed_notes WHERE body_encrypted <> ''").fetchall():

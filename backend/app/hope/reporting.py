@@ -351,7 +351,10 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         # Suppress totals that would expose a small component by subtraction.
         if any(row[k] < 10 for k in ("claimed_editing", "claimed_expired", "active_pairs")):
             usage["claimed"] = None
-        if min(row["available"], row["expired_unused"]) < 10:
+        # The all-version empty-seat cell also reveals legacy participants
+        # if published with both V2 components. Protect that complement.
+        empty_legacy = row["empty_companion"] - row["available"] - row["expired_unused"]
+        if min(row["available"], row["expired_unused"]) < 10 or 0 <= empty_legacy < 10:
             usage["empty_companion"] = None
         if min(row["buyer_expired"], row["expired_unclaimed"], row["claimed_expired"]) < 10:
             usage["expired_incomplete"] = None
