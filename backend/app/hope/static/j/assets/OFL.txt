@@ -112,7 +112,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 Folio visual restoration subsets (assets/folio/serif-regular.woff2,
-serif-emphasis.woff2, handwriting-core.woff2, handwriting-extra.woff2):
+serif-emphasis.woff2, serif-regular-extra.woff2, serif-emphasis-extra.woff2,
+handwriting-core.woff2, handwriting-extra.woff2):
 Noto Serif SC: (c) 2017-2024 Adobe (http://www.adobe.com/).
 Ma Shan Zheng: Copyright 2018 The MaShanZheng Project Authors
 (https://github.com/googlefonts/mashanzheng).
