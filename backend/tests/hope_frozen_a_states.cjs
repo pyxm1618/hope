@@ -16,7 +16,9 @@ const shot=async(id)=>{
  for(const sel of ['[data-design] h2','[data-design] h3','[data-design] textarea','[data-design] .folio-echo','[data-design] .folio-kept','[data-design] .folio-primary','[data-design] .ff-main','[data-design] .ff-lock time']){
    const els=await cd.send('DOM.querySelectorAll',{nodeId:node.root.nodeId,selector:sel}); for(const nodeId of els.nodeIds){try{const f=await cd.send('CSS.getPlatformFontsForNode',{nodeId});if(f.fonts?.length)fonts.push({sel,fonts:f.fonts})}catch{}}
  }
- const fn=process.env.HOPE_VISUAL_DIR;await p.screenshot({path:fn+'/'+id+'.png'});fs.appendFileSync(fn+'/platform-fonts.jsonl',JSON.stringify({state:id,fonts})+'\n');
+ const fn=process.env.HOPE_VISUAL_DIR;
+ if(fn){await p.screenshot({path:fn+'/'+id+'.png'});fs.appendFileSync(fn+'/platform-fonts.jsonl',JSON.stringify({state:id,fonts})+'\n');}
+ else await p.screenshot(); // CI still exercises paint, never attempts a root-directory output.
  const dim=await p.evaluate(()=>({w:innerWidth,h:innerHeight,doc:document.documentElement.scrollWidth})); assert.equal(dim.w,390,JSON.stringify(dim)); assert(dim.doc<=390,JSON.stringify(dim));
 };
 await p.goto(origin+'/h5?mock_openid=fixture-owner');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
