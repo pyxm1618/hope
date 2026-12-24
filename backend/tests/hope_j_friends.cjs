@@ -667,7 +667,16 @@ try{
    assert.equal(await p.locator('#gift-letter-content').evaluate(el=>el.childElementCount),0);
  }
  if(env.PHASE==='late'){
-  const guest=await page('/h5/c/'+env.OLD,'late');await guest.locator('#btn-unbox-skip').click();await shot(guest,'31');
+  // A minimally disclosed EXPIRED response goes directly to the approved
+  // unavailable screen. Do not require the old decorative envelope click
+  // before explaining that this invitation cannot be claimed.
+  const guest=await page('/h5/c/'+env.OLD,'late');
+  const expired=guest.locator('[data-design="41"]:visible');await expired.waitFor();
+  assert(await guest.locator('#invite-unbox').isHidden());
+  assert(await expired.getByText('这份邀请已到期',{exact:true}).isVisible());
+  assert.equal(await expired.getByRole('button',{name:/领(?:取|下)|确认免费/}).count(),0);
+  assert.equal(await expired.getByText('朋友不能提前看到的便笺',{exact:true}).count(),0);
+  await shot(guest,'31');
  }
  if(env.PHASE==='open'){
   const gift=await page('/h5','gift');

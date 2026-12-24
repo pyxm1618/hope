@@ -39,7 +39,9 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    if(w!==430){
     await shot('29');
     const pending=p.locator('[data-j-page="29"]:visible');
-    await pending.getByText(/已扣款无需再付/).waitFor();
+    // Frozen confirmation uses one precise, visible safety notice (no
+    // duplicate legacy banner). Keep the original no-repeat and lookup checks.
+    await pending.getByText('如果微信已经扣款，请不要再付一次。查询原单不会扣款。',{exact:true}).waitFor();
     assert.equal(await pending.getByRole('button',{name:'继续这笔原单支付'}).isVisible(),true);
     const primary=await pending.getByRole('button',{name:'只查询原单'}).boundingBox();assert(primary.height>=44&&primary.y+primary.height<=(w===320?693:844));
     const openRef=pending.locator('.j-pending-reference > summary');await openRef.press('Enter');
