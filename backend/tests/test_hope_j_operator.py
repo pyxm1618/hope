@@ -38,7 +38,7 @@ def test_real_operator_code_inventory_scope_and_trade_period(monkeypatch):
     from app.hope.profit_sharing import execute_refund_job, review_appeal_and_decide, submit_after_sales_appeal
     from app.wechat_pay import PayResult
 
-    with local_browser_server() as (clock, run_case):
+    with local_browser_server(ai_day_attempt_budget=5 * 2 * 22) as (clock, run_case):
         clock.set(datetime(2026,12,25,11,tzinfo=BJ_TZ))
         state = run_case.app.state
         pg, gw, cfg = state.hope_pg, state.hope_pay_gw, state.hope_cfg

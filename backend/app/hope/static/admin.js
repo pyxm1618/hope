@@ -112,6 +112,54 @@
     return request;
   }
   document.addEventListener('hope:code-inventory-change',refreshOverview);
+  let capacity=null,capacityGeneration=0;
+  const people=$('capacity-people'),saveCapacity=$('capacity-save');
+  const remaining=$('capacity-seats');
+  function clearCapacity(){
+    capacityGeneration++;capacity=null;people.value='';saveCapacity.disabled=true;
+    $('capacity-panel').open=false;
+    remaining.textContent='';$('capacity-totals').textContent='';$('capacity-message').textContent='';
+  }
+  async function requestCapacity(change){
+    const generation=++capacityGeneration;
+    saveCapacity.disabled=true;
+    remaining.textContent=change?'正在保存…':'正在读取…';
+    $('capacity-totals').textContent='';
+    $('capacity-message').textContent='';
+    try{
+      const report=await api(adminPrefix+'ai-capacity',change?'POST':'GET',change);
+      if(generation!==capacityGeneration)return;
+      const {day,day_limit,used,protected:held,available,available_seats:seats,attempts_per_person:unit}=report;
+      if(!day||![day_limit,used,held,available,seats,unit,report.revision,report.max_people].every(
+        value=>Number.isSafeInteger(value)&&value>=0)||!unit||!report.max_people)throw new Error('无法核对名额');
+      capacity=report;
+      remaining.textContent='还可接 '+seats+' 个名额'+(seats<2?' · 新购已暂停':'');
+      people.max=report.max_people;
+      people.value=day_limit%unit===0?day_limit/unit:'';
+      $('capacity-totals').textContent=day+' · 上限 '+day_limit+' 次 · 已用 '+used+' 次 · 需保障 '+held+' 次 · 可用 '+available+' 次';
+      $('capacity-message').textContent=change?'已保存，下次请求起生效。':report.revision?'当前使用后台设置。':'当前沿用环境配置。';
+      saveCapacity.disabled=false;
+    }catch(err){
+      if(generation!==capacityGeneration)return;
+      remaining.textContent='名额待核对，请刷新';
+      if(change&&capacity){
+        saveCapacity.disabled=false;
+        $('capacity-message').textContent=err.message;
+        return;
+      }
+      $('capacity-message').textContent=err.message+'。请刷新核对后再调整。';
+      $('capacity-totals').textContent='';
+      capacity=null;
+    }
+  }
+  $('capacity-recommend').onclick=()=>{people.value=1000;};
+  $('capacity-form').onsubmit=event=>{
+    event.preventDefault();
+    if(!capacity||saveCapacity.disabled)return;
+    const count=people.valueAsNumber;
+    if(!confirm('将全站每日容量设为 '+count+' 人（'+count*capacity.attempts_per_person+' 次），立即生效并每天沿用？'))return;
+    return requestCapacity({people:count,revision:capacity.revision,day:capacity.day});
+  };
   async function refresh(closeWorkFilter=false, refreshCodes=false) {
     const myEpoch = epoch;
     const generation = ++refreshGeneration;
@@ -122,6 +170,7 @@
     }
     const inventoryScope=new URLSearchParams(refreshCodes?window.HopeCodeInventory?.scope()||{}:{});
     const metricsRequest=refreshOverview();
+    if(!capacity||refreshCodes)requestCapacity();
     if(refreshCodes)document.dispatchEvent(new CustomEvent('hope:code-inventory-refresh',
       {detail:{totals:inventoryScope.size?null:metricsRequest.then(data=>data.funnel.promo_codes)}}));
     const [queue, ledger] = await Promise.all([
@@ -262,6 +311,7 @@
   }
   function acceptAdminSession(data) {
     if (typeof data.csrf_token !== 'string' || !data.csrf_token) throw new Error('无法确认管理会话');
+    clearCapacity();
     csrf = data.csrf_token;
     if($('admin-synthetic'))$('admin-synthetic').hidden=!data.mock;
     epoch += 1;
@@ -313,6 +363,7 @@
     $('work-filter')?.reset();
     $('admin-message').textContent='';
     ledgerNext=null; ledgerOffset=0;
+    clearCapacity();
     csrf = ''; epoch += 1; codeOverviewGeneration++;
     const overviewStamp=$('ops-code-meter-updated');
     overviewStamp.hidden=true;overviewStamp.dateTime='';overviewStamp.textContent='';

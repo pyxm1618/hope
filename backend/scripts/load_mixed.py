@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 os.environ["HOPE_SKIP_DOTENV"] = "1"
 from rehearse_local import LocalPostgres, START, require
 
-from app.hope.config import AFTER_SALES_TERMS_VERSION, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS
+from app.hope.config import AFTER_SALES_TERMS_VERSION, ATTEMPTS_PER_PERSON, MAX_AI_DAY_BUDGET
 from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import Clock
 from app.hope.router import create_hope_app
@@ -334,10 +334,10 @@ def main():
     # Queued scenarios have no order yet. Each running order needs both seats'
     # full capacity until sealing, including the two calls already planned.
     in_flight = min(a.clients, max(orders.values()))
-    reserve = in_flight * (2 * (MAX_GUIDE_ATTEMPTS + MAX_TONE_ATTEMPTS) - 2)
+    reserve = in_flight * (2 * ATTEMPTS_PER_PERSON - 2)
     budget = attempts + reserve
-    if budget > 10000:
-        p.error(f"模拟调用 {attempts} 次加在途预留 {reserve} 次，共需 {budget} 次，超过单日上限 10000，未启动演练")
+    if budget > MAX_AI_DAY_BUDGET:
+        p.error(f"模拟调用 {attempts} 次加在途预留 {reserve} 次，共需 {budget} 次，超过单日上限 {MAX_AI_DAY_BUDGET}，未启动演练")
     required_clients = max(1, math.ceil(2 * a.slow_ai_seconds * max(orders.values()) / seconds))
     if required_clients > a.clients:
         p.error(f"仅模拟 AI 延迟就至少需要 {required_clients} 个并发客户端，当前 {a.clients}，未启动演练")

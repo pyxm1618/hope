@@ -410,3 +410,38 @@ def test_kimi_only_maps_current_answer_labels_and_preserves_options(monkeypatch)
     for invalid in ["R3", 8005, "8005", ["R1", "R2"]]:
         with pytest.raises(AIProviderError):
             run({**draft, "revisit": invalid})
+
+
+@pytest.mark.parametrize("mode", ["bad_json", "timeout", "always_ask", ""])
+def test_twentieth_attempt_unlocks_only_manual_completion(writer, mode):
+    pg, cipher, cfg, clock, who = writer
+    provider = MockAIGuideProvider(fail_mode="bad_json")
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=provider)
+    assert MAX_GUIDE_ATTEMPTS == 20
+    for i in range(19):
+        result = svc.submit_turn(**who, request_id=f"failure-{i}", user_input=f"第{i+1}句")
+        assert not result["guide_exhausted"] and not result["can_handwrite"]
+    with pytest.raises(HTTPException, match="梳理"):
+        confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                          expected_draft_version=result["draft_version"])
+    provider.fail_mode = mode
+    last = svc.submit_turn(**who, request_id="last", user_input="早起看日出", finish_now=not mode)
+    assert last["guide_exhausted"] and not last["guide_available"]
+    draft = get_or_init_draft(pg, cipher, clock, **who)
+    assert draft["guide_exhausted"] and not draft["pending_question"]
+    assert draft["my_phrases"][-1] == "早起看日出"
+    assert draft["guide_received"] == (mode in ("", "always_ask"))
+    assert draft["current_wish"] == ("第1句" if mode else last["candidate_wish"])
+    assert provider.call_count == 20
+    with pytest.raises(HTTPException, match="保留原稿"):
+        restart_wish_topic(pg, clock, **who, expected_draft_version=draft["draft_version"],
+                           expected_step=draft["guide_step"], confirmed_explicitly=True)
+    saved = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=draft["draft_version"],
+                            wish_text="我想看一场日出")
+    with pytest.raises(HTTPException):
+        confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=False,
+                          expected_draft_version=saved["draft_version"])
+    confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                      expected_draft_version=saved["draft_version"])
+    assert get_or_init_draft(pg, cipher, clock, **who)["status"] == "SEALED"
+    assert provider.call_count == 20

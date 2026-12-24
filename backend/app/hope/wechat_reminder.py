@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
+from .clock import anniversary
 from .experiences import require_participant_experience
 from .sms import _user_has_unlockable_content
 
@@ -39,6 +40,13 @@ def approved_profile(cfg):
             raise ValueError
         if not all(isinstance(profile.get(k), str) and profile[k].strip()
                    for k in ("template_id", "title", "content")):
+            raise ValueError
+        if profile.get("mode") == "one_time":
+            if (profile["title"] != "订阅模板消息" or profile["content"].strip() != "{{content.DATA}}"
+                    or not re.fullmatch("[a-zA-Z0-9_-]+", profile["template_id"]) or "fields" in profile):
+                raise ValueError
+            return profile
+        if profile.get("mode", "ordinary") != "ordinary":
             raise ValueError
         fields = profile.get("fields")
         keys = re.findall(r"\{\{([A-Za-z0-9_]+)\.DATA\}\}", profile["content"])
@@ -127,6 +135,22 @@ class TemplateProvider:
             raise ChannelUnavailable
         return flag == 1
 
+    def send_once(self, openid, scene, *, annual):
+        if type(scene) is not int or not 0 <= scene <= 10000:
+            return "FAILED", None
+        question = "一年前的心愿，后来实现了吗？" if annual else "当时许下的心愿，后来实现了吗？"
+        reply = self._request("message/template/subscribe", {"access_token": self._token()}, {
+            "touser": openid, "template_id": self.profile["template_id"], "scene": str(scene),
+            "url": self.cfg.public_base_url.rstrip("/") + "/h5", "title": "时光存折开封提醒",
+            "data": {"content": {"value": question + "你的时光存折今天可以开封了。点这里，用原微信打开「我的存折」。"}},
+        })
+        code = reply.get("errcode")
+        if type(code) is int and code == 0 and reply.get("errmsg") == "ok":
+            return "ACCEPTED", None
+        if code == 48001:
+            self.permission_denied = True
+        return ("FAILED" if type(code) is int and code > 0 else "UNKNOWN"), None
+
     def send(self, openid, day):
         values = {"date": day.isoformat(), "time": day.isoformat() + " 00:00", "product": "时光存折"}
         result = self._request("message/template/send", {"access_token": self._token()}, {
@@ -150,6 +174,10 @@ class WechatReminders:
         profile = approved_profile(cfg)
         self.provider = TemplateProvider(cfg, profile) if profile else None
 
+    @property
+    def one_time(self):
+        return bool(self.provider and self.provider.profile.get("mode") == "one_time")
+
     def _owner(self, conn, uid, eid):
         exp = require_participant_experience(conn, eid, uid)
         if exp["unlock_date"] <= self.clock.today_bj() or not _user_has_unlockable_content(conn, eid, uid):
@@ -165,28 +193,37 @@ class WechatReminders:
     def inspect(self, uid, eid, openid):
         with self.pg.transaction() as conn:
             self._owner(conn, uid, eid)
-            row = conn.execute("SELECT status,profile FROM wechat_unlock_reminders WHERE user_id=%s AND experience_id=%s",
+            row = conn.execute("SELECT status,profile,scene FROM wechat_unlock_reminders WHERE user_id=%s AND experience_id=%s",
                                (uid, eid)).fetchone()
             ready = self._ready(conn) and conn.execute("""
                 SELECT has_table_privilege('wechat_unlock_reminders','INSERT') AND
                        has_table_privilege('wechat_unlock_reminders','UPDATE') AS writable
             """).fetchone()["writable"]
+            if ready and self.one_time:
+                ready = conn.execute("""SELECT has_table_privilege('wechat_once_requests','SELECT') AND
+                    has_table_privilege('wechat_once_requests','INSERT') AND
+                    has_table_privilege('wechat_once_requests','UPDATE') AS writable""").fetchone()["writable"]
         follows = None
         if self.provider:
             try:
-                follows = self.provider.follows(openid)
+                if not self.one_time:
+                    follows = self.provider.follows(openid)
                 if ready:
                     self.provider.verify_template()
             except ChannelUnavailable:
                 ready = False
         active = bool(row and row["status"] == "ACTIVE")
-        return {"status": row["status"] if row else "OFF", "following": follows,
+        once = self.one_time or (active and row["scene"] is not None)
+        return {**({"mode": "one_time"} if once else {}),
+                "status": row["status"] if row else "OFF", "following": follows,
                 "available": ready and (not active or row["profile"] == self.provider.key)}
 
     def enable(self, uid, eid, openid):
         state = self.inspect(uid, eid, openid)
         if not state["available"]:
             raise HTTPException(503, "微信提醒暂不可用，请保存回访凭证")
+        if self.one_time:
+            raise HTTPException(409, "请在微信确认本次提醒")
         if not state["following"]:
             raise HTTPException(409, "请先在微信关注服务号「元漫科技」，再回来核对")
         with self.pg.transaction() as conn:
@@ -197,7 +234,7 @@ class WechatReminders:
             row = conn.execute("""INSERT INTO wechat_unlock_reminders
                 (user_id,experience_id,unlock_date,profile,consent_at,updated_at,status)
                 VALUES(%s,%s,%s,%s,%s,%s,'ACTIVE') ON CONFLICT(user_id,experience_id)
-                DO UPDATE SET status='ACTIVE',cancelled_at=NULL,next_check_at=NULL,profile=excluded.profile,
+                DO UPDATE SET status='ACTIVE',scene=NULL,cancelled_at=NULL,next_check_at=NULL,profile=excluded.profile,
                     consent_at=excluded.consent_at,updated_at=excluded.updated_at
                 WHERE wechat_unlock_reminders.status='CANCELLED' RETURNING status""",
                 (uid, eid, day, self.provider.key, now, now)).fetchone()
@@ -241,7 +278,7 @@ class WechatReminders:
             conn.execute("""UPDATE wechat_unlock_reminders SET status='UNKNOWN',updated_at=%s,
                 reason='INTERRUPTED' WHERE status='SENDING' AND started_at<%s""",
                 (now, now - timedelta(minutes=5)))
-            row = conn.execute("""SELECT r.*,u.openid,u.appid,e.unlock_date AS actual_day
+            row = conn.execute("""SELECT r.*,u.openid,u.appid,e.paid_at,e.unlock_date AS actual_day
                 FROM wechat_unlock_reminders r JOIN users u ON u.id=r.user_id
                 JOIN experiences e ON e.id=r.experience_id
                 WHERE r.status='ACTIVE' AND r.unlock_date<=%s AND r.profile=%s
@@ -284,7 +321,7 @@ class WechatReminders:
             follows = False
             if row["unlock_date"] == self.clock.today_bj() and row["appid"] == self.cfg.wx_appid:
                 self.provider.verify_template()
-                follows = self.provider.follows(row["openid"])
+                follows = self.one_time or self.provider.follows(row["openid"])
         except ChannelUnavailable:
             logger.warning("WX_REMINDER_PREFLIGHT_DELAYED")
             return False
@@ -293,7 +330,11 @@ class WechatReminders:
         # The SENDING transaction is durable before network I/O. Even a crash
         # immediately after this point must never reopen a second send.
         try:
-            status, msgid = self.provider.send(row["openid"], row["unlock_date"])
+            if self.one_time:
+                status, msgid = self.provider.send_once(
+                    row["openid"], row["scene"], annual=anniversary(row["paid_at"]) == row["unlock_date"])
+            else:
+                status, msgid = self.provider.send(row["openid"], row["unlock_date"])
         except ChannelUnavailable:
             status, msgid = "UNKNOWN", None
         reason = {"ACCEPTED": None, "FAILED": "REJECTED", "UNKNOWN": "UNCONFIRMED"}[status]

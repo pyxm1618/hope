@@ -13,9 +13,10 @@ import httpx
 from fastapi import HTTPException
 
 from .clock import BJ_TZ, Clock, is_within_write_window
+from .ai_capacity import current_setting, lock_capacity
 from .config import KIMI_CN_BASE, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS, HopeSettings
 from .crypto import FieldCipher
-from .experiences import _acquire_user_privacy_barrier, _draft_aad, answered_pairs, guide_turn_role, invalidate_active_shares_in_tx
+from .experiences import _acquire_user_privacy_barrier, _has_guidance, _require_experience, _draft_aad, answered_pairs, guide_turn_role, invalidate_active_shares_in_tx
 from .pg import PgDatabase
 
 SYSTEM_PROMPT_GUIDE = """你陪一个人写下一句他愿意封存的愿望。只给可推翻的试写，永远不能替人确认。
@@ -501,11 +502,15 @@ class AIGuideService:
                 or (operation == "tone" and draft["tone_switch_used"])
             ):
                 raise HTTPException(409, "草稿已更新、封存或过期，未调用 AI")
-            return self._reserve_budget_in_tx(conn,seat_id=seat_id,operation=operation,token=token,retry=retry,now=now)
+            return self._reserve_budget_in_tx(conn,seat_id=seat_id,operation=operation,token=token,retry=retry,exp=exp)
 
-    def _reserve_budget_in_tx(self,conn,*,seat_id,operation,token,retry,now):
+    def _reserve_budget_in_tx(self,conn,*,seat_id,operation,token,retry,exp):
         """The caller already holds author, seat and draft, in that order."""
         budget=conn.execute("SELECT * FROM ai_seat_budgets WHERE seat_id=%s FOR UPDATE",(seat_id,)).fetchone()
+        lock_capacity(conn)
+        now = self.clock.now_utc()
+        if not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"]):
+            raise HTTPException(403, "填写期已结束")
         if retry and (not budget or budget["lease_token"]!=token or budget["lease_until"] is None or budget["lease_until"]<=now):
             return "AI_BUSY"
         if not retry and budget and budget["lease_until"] is not None and budget["lease_until"]>now:
@@ -513,7 +518,7 @@ class AIGuideService:
         per_seat_limit=MAX_GUIDE_ATTEMPTS if operation=="guide" else MAX_TONE_ATTEMPTS
         if budget and budget[f"{operation}_attempts"]>=per_seat_limit:
             return "AI_SEAT_BUDGET"
-        day_limit=self.cfg.ai_day_attempt_budget
+        day_limit = current_setting(conn, self.cfg.ai_day_attempt_budget)["day_limit"]
         if day_limit<=0:
             return "AI_DAILY_BUDGET"
         reserved=conn.execute("""INSERT INTO ai_daily_budgets(budget_date,attempts) VALUES(%s,1)
@@ -616,23 +621,25 @@ class AIGuideService:
                 raise HTTPException(409, "草稿已变更，请重新打开")
             if dr["status"] != "EDITING" or int(dr["draft_version"]) != expected_draft_version:
                 raise HTTPException(409, "愿望草稿已封存或过期")
-            exp = c.execute("SELECT paid_at,write_deadline_at FROM experiences WHERE id=%s", (seat["experience_id"],)).fetchone()
+            exp = _require_experience(c, seat["experience_id"])
             if not exp or not is_within_write_window(exp["paid_at"], self.clock.now_utc(), exp["write_deadline_at"]):
                 raise HTTPException(403, "填写期已结束，无法继续查看或编辑草稿")
             budget = c.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id=%s", (seat_id,)).fetchone()
-            available = error_code != "AI_DAILY_BUDGET" and (not budget or budget["guide_attempts"] < MAX_GUIDE_ATTEMPTS)
+            exhausted = bool(budget and budget["guide_attempts"] >= MAX_GUIDE_ATTEMPTS)
+            available = error_code != "AI_DAILY_BUDGET" and not exhausted
             step = c.execute("SELECT COALESCE(MAX(step_no),0) AS n FROM ai_turns WHERE seat_id=%s", (seat_id,)).fetchone()["n"]
             return {
                 "type": "fallback_handwritten",
                 "guide_step": step,
                 "guide_available": available,
+                "guide_exhausted": exhausted,
                 "retryable": available and retryable,
                 "error_code": error_code,
-                "message": message,
+                "message": "梳理次数用完了。你的话还在，接下来自己写吧。" if exhausted else message,
                 "preserved_input": orig_plain,
                 "current_wish": self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")),
                 "draft_version": expected_draft_version,
-                "can_handwrite": True,
+                "can_handwrite": exp["product_version"] != 2 or exhausted or _has_guidance(c, seat_id),
                 "followup_count": followup_count,
             }
 
@@ -753,7 +760,7 @@ class AIGuideService:
                 raise HTTPException(409, "对话已更新，请重新打开核对")
             # Reserve the first actual attempt before writing any conversation.
             # A peer taking the last slot cannot leave a partial AI thread.
-            unavailable=(self._reserve_budget_in_tx(conn,seat_id=seat_id,operation="guide",token=token,retry=False,now=self.clock.now_utc())
+            unavailable=(self._reserve_budget_in_tx(conn,seat_id=seat_id,operation="guide",token=token,retry=False,exp=exp)
                          if acquired else "AI_BUSY")
             if unavailable:
                 if user_input and not draft["original_input_encrypted"] and not draft["current_wish_encrypted"]:
@@ -1020,6 +1027,7 @@ class AIGuideService:
                 response_obj = {
                     "type": "ask",
                     "guide_step": ai_step,
+                    "guide_exhausted": not guide_available,
                     "guide_available": guide_available,
                     "question": question,
                     "draft_version": expected_draft_version,
@@ -1086,6 +1094,7 @@ class AIGuideService:
             response_obj = {
                 "type": "draft",
                 "guide_step": ai_step,
+                "guide_exhausted": not guide_available,
                 "guide_available": guide_available,
                 "analysis": analysis,
                 "candidate_wish": candidate,

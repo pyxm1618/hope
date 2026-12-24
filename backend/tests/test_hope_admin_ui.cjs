@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const el=new Map(), requests=[], listeners={};
-let expired=false,reloads=0,seedAppeal=false;
+let invalidCapacity=false,expired=false,reloads=0,seedAppeal=false;
 const answers=[];
 function node(){return {value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
 function find(id){if(!el.has(id))el.set(id,node());return el.get(id);}
@@ -15,6 +15,10 @@ async function fetch(url,opt={}) {
  requests.push({url,opt});
  const fake={ok:true,json:async()=>({}),blob:async()=>({})};
  if(expired || url.endsWith('/session'))return {ok:false,status:401,json:async()=>({})};
+ if(url.endsWith('/ai-capacity'))fake.json=async()=>invalidCapacity?{}:{
+   day:'2026-12-24',day_limit:12,used:0,protected:0,available:12,available_seats:0,
+   attempts_per_person:22,max_people:10000,revision:0,
+ };
  if(url.endsWith('/login'))fake.json=async()=>({csrf_token:'synthetic_csrf'});
  if(url.endsWith('/financial-review-queue'))fake.json=async()=>({appeals:seedAppeal?[{
    appeal_no:'A-MOCK',out_trade_no:'O-MOCK',status:'SUBMITTED',reason_code:'DUPLICATE_CHARGE',
@@ -32,6 +36,15 @@ const evt={preventDefault(){}};
  find('admin-password').value='fixture only'; await find('admin-login').onsubmit(evt);
  assert(!find('admin-workspace').hidden);
  assert.equal(find('admin-message').textContent,'已登录；管理会话最多保留 30 分钟');
+ assert.match(find('capacity-seats').textContent,/新购已暂停/);
+ assert.equal(find('capacity-people').value,'');
+ find('capacity-recommend').onclick();
+ assert.equal(find('capacity-people').value,1000);
+ invalidCapacity=true;
+ await find('admin-refresh').onclick();
+ assert.equal(find('capacity-seats').textContent,'名额待核对，请刷新');
+ assert(find('capacity-save').disabled);
+ invalidCapacity=false;
  seedAppeal=true;
  await find('admin-refresh').onclick();
  const approve=find('admin-appeals').children[0].children.find(btn=>btn.textContent==='核准退款');
@@ -51,6 +64,8 @@ const evt={preventDefault(){}};
  expired=true;await find('admin-query').onsubmit(evt);
  assert(find('admin-workspace').hidden);
  assert.equal(find('admin-refund-no').value,'');
+ assert.equal(find('capacity-seats').textContent,'');
+ assert.equal(find('capacity-people').value,'');
  expired=false;find('admin-password').value='fixture only';
  await find('admin-login').onsubmit(evt);
  await find('admin-logout').onclick();

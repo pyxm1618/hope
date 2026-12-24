@@ -135,7 +135,7 @@ def test_h5_mobile_vendor(tmp_path):
 
 def test_h5_mobile_checkout_consent_and_recovery():
     # Two paid orders, six terminal-state probes and three bridge timing cases.
-    with local_browser_server(ai_day_attempt_budget=(2 + 6 + 3) * 2 * 12) as (_, run_case):
+    with local_browser_server(ai_day_attempt_budget=(2 + 6 + 3) * 2 * 22) as (_, run_case):
         run_case("hope_mobile_checkout.cjs")
         with run_case.app.state.hope_pg.transaction() as conn:
             assert conn.execute("SELECT count(*) AS n FROM orders").fetchone()["n"] == 11
@@ -182,3 +182,27 @@ def test_new_checkout_joint_letters_and_return_without_buyer_wish():
         state = run_case.app.state
         _seed_bound_vendor(state.hope_pg, state.hope_pay_gw, state.hope_cfg, clock, "renew-vendor", "RENEW_ABCDEFGHJK")
         run_case("hope_joint_letters.cjs", HOPE_PHASE="read")
+
+
+def test_guest_can_finish_after_twenty_failed_attempts():
+    from app.hope.ai_guide import MockAIGuideProvider
+
+    with local_browser_server() as (_, run_case):
+        state = run_case.app.state
+        provider = MockAIGuideProvider(fail_mode="timeout")
+        state.hope_ai.provider = provider
+        run_case("hope_joint_letters.cjs", HOPE_PHASE="exhausted")
+        assert provider.call_count == 20
+        with state.hope_pg.transaction() as conn:
+            assert conn.execute("SELECT attempts FROM ai_daily_budgets").fetchone()["attempts"] == 20
+            assert conn.execute("SELECT count(*) AS n FROM sealed_wishes").fetchone()["n"] == 1
+
+
+def test_admin_browser_persistent_capacity_and_protected_minimum():
+    with local_browser_server(ai_day_attempt_budget=44) as (_, run_case):
+        run_case("hope_mobile_checkout.cjs", HOPE_EXPIRY_STAGE="create")
+        state = run_case.app.state
+        run_case("hope_capacity.cjs", HOPE_LOCAL_ADMIN_FIXTURE=state.hope_cfg.admin_password)
+        with state.hope_pg.transaction() as conn:
+            assert conn.execute("SELECT day_limit FROM ai_capacity_changes ORDER BY revision").fetchall() == [
+                {"day_limit": 22000}, {"day_limit": 66}, {"day_limit": 44}]

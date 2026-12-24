@@ -105,3 +105,26 @@ def test_rate_limit_is_shared_and_recovers_at_the_end_of_the_window():
             assert denied.status_code == 429 and denied.headers["Retry-After"] == "300"
             clock.advance(minutes=5)
             assert a.post(API + "/login", headers=LOGIN_HEADERS, json={"password": cfg.admin_password}).status_code == 200
+
+
+def test_capacity_admin_only_csrf_stale_changes_and_limits():
+    path = API + "/ai-capacity"
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn, base_overrides={"public_base_url": ORIGIN}, ai_day_attempt_budget=0)
+        with TestClient(create_hope_app(cfg), base_url=ORIGIN) as client:
+            assert client.get(path).status_code == 401
+            login = client.post(API + "/login", headers=LOGIN_HEADERS, json={"password": cfg.admin_password})
+            auth = {**LOGIN_HEADERS, "X-CSRF-Token": login.json()["csrf_token"]}
+            report = client.get(path).json()
+            assert report["day_limit"] == report["revision"] == 0
+            req = dict(people=1000, day=report["day"], revision=0)
+            assert client.post(path, headers=LOGIN_HEADERS, json=req).status_code == 403
+            for value in (-1, True, 10001, "1000", 1.1):
+                assert client.post(path, headers=auth, json={**req, "people": value}).status_code == 422
+            assert client.post(path, headers=auth, json={**req, "day": "2000-01-01"}).status_code == 409
+            result = client.post(path, headers=auth, json=req).json()
+            assert result["day_limit"] == result["available"] == 22000
+            assert result["available_seats"] == 1000
+            assert client.post(path, headers=auth, json=req).status_code == 409
+            req.update(people=0, revision=result["revision"])
+            assert client.post(path, headers=auth, json=req).json()["day_limit"] == 0
