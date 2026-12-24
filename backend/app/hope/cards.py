@@ -62,14 +62,17 @@ def render_commemorative_ticket_png(
 
     # Ticket border
     draw.rectangle([(24, 24), (width - 24, height - 24)], outline="#D4A373", width=3)
-    f_title = _load_font(34)
-    f_sub = _load_font(22)
-    f_meta = _load_font(20)
+    def ticket_font(size):
+        try:
+            return ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", size, index=2)
+        except OSError:
+            return ImageFont.truetype("/System/Library/Fonts/STHeiti Light.ttc", size)
+    f_title, f_sub, f_meta = ticket_font(34), ticket_font(22), ticket_font(20)
 
-    draw.text((56, 56), "HOPE NEW YEAR WISH", fill="#18181B", font=f_title)
-    draw.text((56, 110), f"TICKET NO: {ticket_no}", fill="#52525B", font=f_sub)
-    draw.text((56, 152), f"UNLOCK DATE: {unlock_date} 00:00 (Beijing)", fill="#18181B", font=f_sub)
-    draw.text((56, 194), f"DAYS REMAINING {'AT CARD CREATION' if generated else 'AT SEAL'}: {remaining_days} DAYS", fill="#B45309", font=f_sub)
+    draw.text((56, 56), "时光存折 · 回访凭证", fill="#18181B", font=f_title)
+    draw.text((56, 110), f"编号  {ticket_no}", fill="#52525B", font=f_sub)
+    draw.text((56, 152), f"开封日  {unlock_date} 00:00（北京时间）", fill="#18181B", font=f_sub)
+    draw.text((56, 194), f"{'制卡' if generated else '封存'}时距开封还有 {remaining_days} 天", fill="#B45309", font=f_sub)
 
     draw.line([(56, 248), (width - 56, 248)], fill="#E4E4E7", width=2)
 
@@ -77,9 +80,9 @@ def render_commemorative_ticket_png(
     qr_y = 285
     canvas.paste(qr_img, (qr_x, qr_y))
 
-    draw.text((56, 600), "Scan in WeChat to open My Wishes on unlock day.", fill="#3F3F46", font=f_meta)
-    draw.text((56, 636), "Free to open. Private to your original WeChat.", fill="#71717A", font=f_meta)
-    draw.text((56, 740), f"HOME: {home_url}", fill="#A1A1AA", font=_load_font(16))
+    draw.text((56, 600), "开封当天用原微信扫一扫，进入「我的存折」免费开封。", fill="#3F3F46", font=f_meta)
+    draw.text((56, 636), "换手机也请登录原微信，从相册选择这张图识别二维码。", fill="#71717A", font=f_meta)
+    draw.text((56, 740), home_url, fill="#A1A1AA", font=_load_font(16))
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
@@ -211,13 +214,10 @@ class JsapiTicketCache:
 
             try:
                 with httpx.Client(timeout=6.0, trust_env=False, follow_redirects=False) as client:
-                    tok_resp = client.get(
-                        "https://api.weixin.qq.com/cgi-bin/token",
-                        params={
-                            "grant_type": "client_credential",
-                            "appid": self.cfg.wx_appid,
-                            "secret": self.cfg.base.wx_appsecret,
-                        },
+                    tok_resp = client.post(
+                        "https://api.weixin.qq.com/cgi-bin/stable_token",
+                        json={"grant_type": "client_credential", "appid": self.cfg.wx_appid,
+                              "secret": self.cfg.base.wx_appsecret, "force_refresh": False},
                     )
                     if tok_resp.status_code != 200:
                         raise JsapiTicketError(f"WX_TOKEN_HTTP_{tok_resp.status_code}")

@@ -18,7 +18,7 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    await p.emulateMedia({reducedMotion:w===320?'reduce':'no-preference'});
    await p.locator('[data-party=group]').tap();
    assert.equal(await p.locator('#j-group').evaluate(e=>getComputedStyle(e).animationName),w===320?'none':'j-drawer');
-   await p.locator('#j-group-choices button').filter({hasText:'共 4 人'}).tap();
+   await p.locator('#j-group-choices button').filter({hasText:'请 3 位'}).tap();
    const shot=async id=>{
     const root=p.locator('[data-j-page="'+id+'"]:visible').first();await root.waitFor();await p.evaluate(()=>document.fonts.ready);
     assert.equal(await root.evaluate(e=>e.getBoundingClientRect().width),w);
@@ -29,17 +29,18 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    assert.match(await p.locator('#j-front .price').innerText(),/20/);await shot('01');
    await p.locator('#j-confirm').tap();assert.equal(calls.length,0);await shot('02');
    // Changing a confirmed selection is a new consent, not payment.
-   await p.locator('#agree-terms').check();await p.locator('#j-edit-order').tap();await p.locator('[data-party="2"]').tap();
-   await p.locator('#j-date').tap();await p.locator('#unlock-date').fill('2027-12-30');await p.locator('#j-calendar .j-close').tap();
+   await p.locator('#agree-terms').check();await p.locator('#j-edit-order').tap();await p.locator('[data-party="1"]').tap();
+   assert(await p.locator('#j-date').isDisabled());
+   assert(await p.locator('#unlock-date').evaluate(input=>input.readOnly));
    await p.locator('#j-confirm').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
-   assert.match(await p.locator('#j-order .timeline').innerText(),/2027.12.30/);
+   assert.match(await p.locator('#j-order .timeline').innerText(),/2027\.12\.31/);
    if(w!==430){
     // A stale or unknowable payment is still the original order. Withhold the local
     // mock acknowledgement; no actual provider request can leave this browser.
     await p.route('**/api/hope/mock/pay-success/*',route=>route.fulfill({json:{}}));
    }
    await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();
-   await p.locator('#pay-result article').waitFor();assert.equal(calls.length,1);assert.equal(calls[0].seat_count,2);
+   await p.locator(w===430?'#j-idea':'#pay-result article').waitFor();assert.equal(calls.length,1);assert.equal(calls[0].seat_count,2);
    if(w!==430){
     await shot('29');
     const pending=p.locator('[data-j-page="29"]:visible');
@@ -47,13 +48,13 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     assert.equal(await pending.getByRole('button',{name:'继续这笔原单支付'}).isVisible(),true);
     const actions=await pending.locator('.actions').boundingBox();assert.equal(actions.height,138);
     const openRef=pending.locator('.j-pending-reference > summary');await openRef.press('Enter');
-    await pending.getByText('2 人 · ¥10 · 开封日 2027-12-30',{exact:true}).waitFor();
+    await pending.getByText('2 人 · ¥10 · 开封日 2027-12-31',{exact:true}).waitFor();
     await pending.getByText('只查原单不会扣款；若想继续原笔支付，请先核对。',{exact:true}).waitFor();
     const ref=await pending.getByRole('textbox',{name:'完整原单编号'}).inputValue();
     const checked=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/orders/'+encodeURIComponent(ref));
     await p.getByRole('button',{name:'只查询原单'}).tap();await checked;assert.equal(calls.length,1);
    }
-   else{assert.match(await p.locator('#pay-result').innerText(),/支付成功/);}
+   else{assert.match(await p.locator('#j-studio-screen').innerText(),/付款成功/);}
    console.log(JSON.stringify({w,errs,external,assets}));
    assert.deepEqual(errs,[]);assert.deepEqual(external,[]);assert(assets.every(x=>x[1]===200));
    assert(assets.some(x=>x[0]==='body.woff2'&&x[2]==='font/woff2'));

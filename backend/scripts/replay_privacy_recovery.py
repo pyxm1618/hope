@@ -130,6 +130,14 @@ def _apply(c, doc: Manifest, e: Event, manifest_hash: str) -> str:
             if (receipt["user_id"],receipt["scope"],receipt["status"]) != (e.user_id,"OWN_PRIVATE_CONTENT","COMPLETED"):
                 raise Refusal("原删除回执冲突")
         else:
+            # Version 1 receipts authorize an account-wide legacy operation only.
+            # Fail closed on mixed accounts instead of erasing another contract.
+            mixed = c.execute("""SELECT 1 FROM experiences e JOIN orders o ON o.id=e.order_id
+                WHERE o.product_version IS DISTINCT FROM 1 AND (e.buyer_user_id=%s OR EXISTS (
+                    SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%s))
+                LIMIT 1""", (e.user_id, e.user_id)).fetchone()
+            if mixed:
+                raise Refusal("旧删除事件涉及新版体验，须按笔核对，拒绝整户回放")
             newer=c.execute("""SELECT EXISTS(SELECT 1 FROM wish_drafts WHERE owner_user_id=%s AND updated_at>%s)
                  OR EXISTS(SELECT 1 FROM sealed_wishes WHERE owner_user_id=%s AND sealed_at>%s)
                  OR EXISTS(SELECT 1 FROM wish_openings WHERE owner_user_id=%s AND updated_at>%s)

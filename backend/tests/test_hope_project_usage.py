@@ -10,7 +10,7 @@ from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
 from tests.pg_test_helper import observed_draft_version
 from tests.test_hope_h5_browser_smoke import local_browser_server
-from tests.test_hope_m3_experiences import _buy_experience
+from tests.test_hope_m3_experiences import _buy_legacy_experience
 
 
 @pytest.mark.parametrize("browser",[False,pytest.param(True,marks=pytest.mark.skipif(
@@ -35,7 +35,7 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
                         resolve_or_create_user(con, cfg, openid=f"cumulative-usage-{n}-{k}", now=clock.now_utc())
                         for k in ("buyer", "guest")
                     ]
-                exp = _buy_experience(pg, app.hope_pay_gw, cfg, clock, buyer)["experience_id"]
+                exp = _buy_legacy_experience(pg, app.hope_pay_gw, cfg, clock, buyer)["experience_id"]
                 invite_seat = experiences.list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]["seat_id"]
                 invite = experiences.create_self_write_invite(pg, cipher, clock, buyer_user_id=buyer["id"],
                     seat_id=invite_seat, sender_display_name="模拟购者", recipient_label="模拟受邀者")
@@ -69,6 +69,9 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
             assert actual.json()["usage"] == {
                 "buyer_sealed":10,"invited_sealed":10,"gifted_sealed":None,"due":20,"opened":10,
                 "empty_companion":None,"expired_incomplete":None,"open_rate":0.5,
+                "available":None,"pending_claim":None,"claimed":None,"expired_unused":None,
+                "expired_unclaimed":None,"claimed_editing":None,"claimed_expired":None,
+                "buyer_expired":None,"active_pairs":None,
             }
             for name in ("start", "vendor_id", "search", "cursor", "snapshot", "ignored"):
                 assert c.get(usage_url, params={name:"1"}).status_code == 422

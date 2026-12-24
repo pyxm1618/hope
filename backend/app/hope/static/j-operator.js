@@ -263,7 +263,10 @@
       $('ops-open-rate').replaceChildren(node('p','当前不披露。','op-hint'));
       return;
     }
-    const names=[['购买人自填','buyer_sealed'],['受邀人自填','invited_sealed'],['代写','gifted_sealed'],['超时未完成','expired_incomplete']];
+    const names=[['购买人自填','buyer_sealed'],['受邀人自填','invited_sealed'],['历史代写','gifted_sealed'],
+      ['可邀请','available'],['制卡待领','pending_claim'],['已领取','claimed'],['空置到期','expired_unused'],
+      ['逾期未领','expired_unclaimed'],['领取后仍可写','claimed_editing'],['已领未封到期','claimed_expired'],
+      ['买家未封到期','buyer_expired'],['生效祝愿对数','active_pairs'],['超时未完成','expired_incomplete']];
     // Bars do not reconstruct a suppressed cell via the width of a
     // complementary category. Widths use only disclosed quantities.
     const max=Math.max(0,...names.map(([,k])=>usage[k]||0));
@@ -275,7 +278,7 @@
     opened.append(node('strong',usage.open_rate==null?'不披露':percent(usage.open_rate)),due);
     $('ops-open-rate').replaceChildren(opened,
       usage.opened==null?line('已打开','不披露'):meter('已打开',usage.opened,usage.due,' 份','safe'),
-      node('p','同一份愿望打开两次，仍然只计一份。','op-hint'));
+      node('p','新版按每人每单首次读到愿望或来信计一次，历史单保留原口径。','op-hint'));
   }
   function scopedReport(view, params='') {
     const suffix=String(params);

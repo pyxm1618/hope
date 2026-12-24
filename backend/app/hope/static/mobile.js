@@ -3,7 +3,7 @@
 // card tokens and wish text are not copied into new entries or storage.
 window.HopeMobile = (() => {
   const $ = id => document.getElementById(id);
-  const titles = {checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
+  const titles = {checkout:'许愿选购',home:'我的存折',orders:'订单售后',vendor:'我的摊位',
     sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封',giftletter:'读礼物'};
   const entries = new Map();
   let next=0, current=null, restoring=null, cancelSheet=null, serial=0, forgotten=false, headingObserver=null;
@@ -59,7 +59,7 @@ window.HopeMobile = (() => {
   function closeSheet(){if(cancelSheet)cancelSheet();}
   function focusViewHeading(name){
     headingObserver?.disconnect();
-    const focus=$('mobile-route-focus');focus.textContent=titles[name]||'HOPE';
+    const focus=$('mobile-route-focus');focus.textContent=titles[name]||'时光存折';
     focus.focus({preventScroll:true});
     const host=$('view-'+name), generation=serial;
     if(!host)return;
@@ -95,8 +95,8 @@ window.HopeMobile = (() => {
     }
     active().reload=reload;
     $('mobile-back').hidden=active().parent==null;
-    $('screen-title').textContent=titles[name]||'HOPE';
-    document.title=(titles[name]||'愿望')+' · HOPE';
+    $('screen-title').textContent=titles[name]||'时光存折';
+    document.title=(titles[name]||'愿望')+' · 时光存折';
     for(const el of document.querySelectorAll('nav [data-nav]')){
       const selected=el.dataset.nav===(['studio','sent','unlock','giftletter'].includes(name)?'home':name);
       if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');

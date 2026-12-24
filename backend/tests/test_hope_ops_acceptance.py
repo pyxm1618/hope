@@ -1,6 +1,7 @@
 """Independent example from Docs/operations-acceptance.md; all accounts/facts are synthetic."""
 import csv
 import io
+from dataclasses import replace
 from datetime import date, datetime
 
 from app.hope.auth import issue_promo_entitlement_for_scan, resolve_or_create_user
@@ -21,6 +22,8 @@ def bj(value):
 def test_operations_acceptance_document_example():
     day1, day2 = date(2026, 12, 24), date(2026, 12, 25)
     with _env(bj("2026-12-24T20:59:00")) as (pg, gateway, cfg, clock):
+        # Cover exactly the seats in this multi-order test.
+        cfg = replace(cfg, ai_day_attempt_budget=(2 + 2 + 6 + 3) * 12)
         batch = make_batch(pg, clock, request_id="test-acceptance-batch", name="模拟五张码", location="模拟东门",
                            prefix="ACC", count=5, actor="operator")
         batch_id = batch["batch_id"]

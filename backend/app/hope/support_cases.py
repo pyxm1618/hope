@@ -18,6 +18,11 @@ class BuyerCase(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
 
 
+class CompanionCase(BaseModel, extra="forbid"):
+    reason: Literal["EXPERIENCE_HELP"] = "EXPERIENCE_HELP"
+    message: str = Field(min_length=1, max_length=300)
+
+
 class VendorCase(BaseModel):
     reason: Literal["NOT_RECEIVED", "AMOUNT_MISMATCH", "OTHER"]
     message: str = Field(min_length=1, max_length=1000)
@@ -34,6 +39,12 @@ def _order(conn, ref, role, user, lock=False):
     suffix = " FOR UPDATE OF o" if lock else ""
     if role == "BUYER":
         sql = "SELECT o.* FROM orders o WHERE o.out_trade_no=%s AND o.buyer_user_id=%s"
+        args = (ref, int(user["uid"]))
+    elif role == "COMPANION":
+        sql = """SELECT o.* FROM orders o JOIN experiences e ON e.order_id=o.id
+                 JOIN seats s ON s.experience_id=e.id
+                 WHERE e.id=%s AND o.product_version=2 AND s.role='COMPANION'
+                   AND s.holder_user_id=%s AND s.status='CLAIMED'"""
         args = (ref, int(user["uid"]))
     else:
         try:
@@ -86,11 +97,14 @@ def _submit(pg, clock, ref, role, user, req):
     with pg.transaction("api") as conn:
         now = clock.now_utc()
         o = _order(conn, ref, role, user, lock=True)
+        if role == "BUYER" and o["product_version"] == 2 and len(message) > 300:
+            raise HTTPException(422, "申诉说明最多 300 字")
         if o["pay_status"] not in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
             raise HTTPException(400, "当前订单不支持提交")
         row = conn.execute(
-            "SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s AND reason=%s FOR UPDATE",
-            (o["id"], role, req.reason)
+            """SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s AND reason=%s
+               AND (author_role<>'COMPANION' OR author_user_id=%s) FOR UPDATE""",
+            (o["id"], role, req.reason, int(user["uid"]))
         ).fetchone()
         if row and int(row["author_user_id"]) != int(user["uid"]):
             raise HTTPException(404, "找不到该工单")
@@ -145,7 +159,10 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
             o = _order(conn, ref, role, user)
             rows = conn.execute("""SELECT * FROM support_cases WHERE order_id=%s AND author_role=%s
                  AND author_user_id=%s ORDER BY updated_at DESC,id DESC""", (o["id"],role,int(user["uid"]))).fetchall()
-            return no_store({"items": [_serialize(conn,row) for row in rows]})
+            result = {"items": [_serialize(conn,row) for row in rows]}
+            if role == "BUYER":
+                result["product_version"] = o["product_version"]
+            return no_store(result)
 
     @router.get("/api/hope/orders/{ref}/case")
     def buyer_cases(ref: str, user=Depends(current_user)):
@@ -154,6 +171,14 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
     @router.post("/api/hope/orders/{ref}/case")
     def buyer_submit(ref: str, req: BuyerCase, user=Depends(current_user)):
         return no_store(_submit(pg,clock,ref,"BUYER",user,req))
+
+    @router.get("/api/hope/experiences/{experience_id}/help")
+    def companion_cases(experience_id: int, user=Depends(current_user)):
+        return mine(experience_id, "COMPANION", user)
+
+    @router.post("/api/hope/experiences/{experience_id}/help")
+    def companion_submit(experience_id: int, req: CompanionCase, user=Depends(current_user)):
+        return no_store(_submit(pg, clock, experience_id, "COMPANION", user, req))
 
     @router.get("/api/hope/vendor/orders/{ref}/case")
     def vendor_cases(ref: str, user=Depends(current_user)):

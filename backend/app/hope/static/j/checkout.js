@@ -26,14 +26,14 @@ window.HopeJCheckout=(()=>{
   }
   function quote(q,seats,cb,mock){
     terms=q;selectTier=cb;
-    if(party!==1||seats!==2)party=seats;
+    party=seats;
     for(const b of many('[data-party]')){
-      b.disabled=!q.tiers.some(t=>b.dataset.party==='group'?t.seat_count>2:t.seat_count===2);
+      b.disabled=!q.tiers.some(t=>b.dataset.party==='group'?t.seat_count>3:t.giftable_count===Number(b.dataset.party));
       b.onclick=()=>{
-        if(b.dataset.party!=='group')return select(Number(b.dataset.party));
+        if(b.dataset.party!=='group')return select(Number(b.dataset.party)+1);
         const list=$('j-group-choices');list.replaceChildren();
-        q.tiers.filter(t=>t.seat_count>2).forEach(t=>{
-          const b=document.createElement('button');b.type='button';b.textContent=t.label+' · ¥'+fd(t.amount_fen);
+        q.tiers.filter(t=>t.seat_count>3).forEach(t=>{
+          const b=document.createElement('button');b.type='button';b.textContent='请 '+t.giftable_count+' 位'+' · ¥'+fd(t.amount_fen);
           b.onclick=()=>{select(t.seat_count);dismiss();};list.append(b);});
         dialog($('j-group'));
       };
@@ -50,19 +50,19 @@ window.HopeJCheckout=(()=>{
   function redraw(){
     if(!terms)return;
     tier=terms.tiers.find(t=>t.seat_count===Math.max(2,party));
-    many('[data-party]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.party===(party>2?'group':String(party)))));
-    text('#j-count',party>2?party+' 人':'多人');text('[data-price]',fd(tier?.amount_fen));
-    text('[data-people]',party===1?'自己用':party+' 人共');
-    text('[data-allocation]',party===1?'另含 '+(tier?.giftable_count??'—')+' 份可赠名额':'含你和 '+(tier?.giftable_count??'—')+' 位朋友');
-    text('#j-edition',party===1?'自己许愿':(['','','两','三','四','五','六'][party]||party)+'人同行');
-    text('#j-benefit',party===1?'自己许愿，也能再请一位朋友。':'各自许愿，彼此保密，还能互留祝福。');
-    text('#j-rule',(party===1?'自己写下愿望，到期免费开封。':'各自写下愿望，同一天免费开封。')+'封存后连自己也不能提前查看或修改。');
+    many('[data-party]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.party===(party>3?'group':String(party-1)))));
+    text('#j-count',party>3?'请 '+(party-1)+' 位':'更多');text('[data-price]',fd(tier?.amount_fen));
+    text('[data-people]','整单');
+    text('[data-allocation]','含自己，可请 '+(party-1)+' 位朋友');
+    text('#j-edition','自己和 '+(party-1)+' 位朋友');
+    text('#j-benefit','每个人都和 AI 梳理自己的愿望，邀请双方互写祝愿。');
+    text('#j-rule','每人须和 AI 梳理自己的愿望。邀请双方互写祝愿，朋友将愿望与回赠一起封好才生效。封后不可修改或提前读，付款后不能加人。按实付日次年同日北京时间零点免费开封，闰日对应 2 月 28 日。');
     const date=$('unlock-date').value;
     text('[data-date]',date?date.replaceAll('-','.'): '待核对');text('[data-year]',date.slice(0,4)||'…');
     const usual=date===terms.unlock_date_default;
-    text('#j-headline',usual?'这份礼物，明年再拆。':'这份礼物，到期再拆。');text('#j-when',usual?'明年':'到期时');
+    text('#j-headline','明年的你，最想实现什么？');text('#j-when',usual?'明年':'到期时');
   }
-  $('j-date').onclick=()=>{if(terms)dialog($('j-calendar'));};
+  $('j-date').disabled=true;
   $('j-show-terms').onclick=()=>dialog($('j-terms'));
   $('j-confirm').onclick=()=>{
     if(!tier||$('j-confirm').disabled)return;

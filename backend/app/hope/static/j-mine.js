@@ -29,31 +29,33 @@ window.HopeJMine = (() => {
     j.dataset.jPage=String(n);return j;
   }
   function archiveCard(item,main,rest) {
-    const [state,mark]=item.wish_opened?['已开封','bookmark']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
+    const expiredEmpty=!item.write_window_active&&!item.has_unlockable_content&&item.my_wish_status==='EXPIRED';
+    const [state,mark]=expiredEmpty?['填写已截止','clock2']:item.wish_opened?['已开封','bookmark']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
+      :item.product_version===2&&item.my_wish_status==='EXPIRED'&&item.has_unlockable_content?['来信待开封','mail']
       :({SEALED:['已封存','key'],DELETED:['已删除','mail'],EDITING:['待填写','pen'],EXPIRED:['未完成，已到截止','clock2'],NONE:['收到的礼物与便笺','mail']})[item.my_wish_status]||['愿望记录','mail'];
-    const when=item.my_wish_status==='EDITING'?dateTime(item.write_deadline_at).slice(5)+' 截止':date(item.unlock_date)+(item.is_unlocked?'':' 开封');
-    const info=[];
+    const when=expiredEmpty?dateTime(item.write_deadline_at).slice(0,10):item.my_wish_status==='EDITING'?dateTime(item.write_deadline_at).slice(5)+' 截止':date(item.unlock_date)+(item.is_unlocked?'':' 开封');
+    const info=expiredEmpty?['未封存，暂无可读内容']:[];
     if(item.blessing_count)info.push('收到 '+item.blessing_count+' 份祝福');
-    if(item.received_notes_count)info.push(item.received_notes_count+' 张便笺');
+    if(item.received_notes_count)info.push(item.product_version===2?item.received_notes_count+' 封来信'+(item.unread_letters?' · '+item.unread_letters+' 封未读':''):item.received_notes_count+' 张便笺');
     if(item.received_gifts_count)info.push(item.received_gifts_count+' 份礼物');
     if(!info.length)info.push(item.is_buyer?'自己购买':item.my_seat_id?'来自好友的邀请':'收礼或便笺');
     if(main){main.className='j-inline-link';main.append(icon('right'));}
-    const meta=({ACTIVE:'已订阅开封短信',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',FAILED:'短信发送失败',CANCELLED:'短信已取消'})[item.sms_reminder_status];
+    const meta=item.has_unlockable_content&&({ACTIVE:'已开启短信提醒',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',FAILED:'短信发送失败',CANCELLED:'短信已取消'})[item.sms_reminder_status];
     const toggle=rest.length?node('summary','','⋯'):null;
     if(toggle)toggle.setAttribute('aria-label','更多操作');
     return slip(div('archive-row',icon(mark),node('span','',state),node('time','',when)),
       div('slipbottom',node('span','',info.join(' · ')),main),meta&&sub(meta),
       toggle?node('details','j-more',toggle,div('row',rest)):null);
   }
-  function archive(cards,{orders,sent,vendor,offer,extra,back}) {
-    return screen(21,'我的愿望',aside('订单',orders),[div('salute',node('h3','','今晚的礼物'),node('p','','用原微信就能找回'),gift()),
-      ...(cards.length?cards:[slip(sub('还没有愿望记录。'))]),hint('可保存回访凭证，也可订阅短信提醒。','bell')],
-      [sent?primary('我送出的愿望',sent):offer,div('j-archive-tools',vendor&&secondary('我的摊位',vendor),extra)],'free archive',back);
+  function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe}) {
+    return screen(21,'我的存折',aside('订单',orders),[div('salute',node('h3','','我的记录'),node('p','','用原微信就能找回'),gift()),
+      ...(cards.length?cards:[slip(sub('还没有愿望记录。'))]),canSubscribe&&hint('请保存回访凭证，也可自愿开启备用短信。','bell')],
+      [sent?primary(modern?'我的邀请':'我送出的愿望',sent):offer,div('j-archive-tools',history&&secondary('我送出的愿望',history),vendor&&secondary('我的摊位',vendor),extra)],'free archive',back);
   }
   function arrival(item,{open,share,back}) {
-    const things=[item.sealed_wish_id?'一份愿望':null,item.received_notes_count===1?'一张便笺':item.received_notes_count?item.received_notes_count+' 张便笺':null,
+    const things=[item.sealed_wish_id?'一份愿望':null,item.product_version===2?(item.received_notes_count?item.received_notes_count+' 封来信':null):item.received_notes_count===1?'一张便笺':item.received_notes_count?item.received_notes_count+' 张便笺':null,
       item.received_gifts_count?item.received_gifts_count+' 份代写礼物':null].filter(Boolean);
-    return screen(23,'我的愿望',window.HopeJSound?.button(true),[label(date(item.unlock_date)),node('h3','','你等的这一天，到了。'),
+    return screen(23,'我的存折',window.HopeJSound?.button(true),[label(date(item.unlock_date)),node('h3','','你等的这一天，到了。'),
       div('gift-stage',div('orbit'),gift(),icon('star'),icon('star')),node('h4','',things.join('，')||'到期内容'),
       sub((item.blessing_count?'还有 '+item.blessing_count+' 份朋友留给你的祝福。\n':'')+'不用等同伴，今天就可以自己拆开。'),
       seam(),hint('开封和以后回看都免费。')],[primary('打开这份礼物',open),share&&secondary('提醒同伴回来',share)],'arrival',back);
@@ -73,7 +75,7 @@ window.HopeJMine = (() => {
       submit.disabled=requesting||saving||verifyFromArchive||!ready();get.disabled=requesting||saving||verifyFromArchive;
       phone.disabled=code.disabled=saving||verifyFromArchive;
     };
-    const submit=primary('确认订阅',async()=>{
+    const submit=primary('开启短信提醒',async()=>{
       if(saving||requesting||verifyFromArchive||!ready())return;
       note.removeAttribute('data-sms-fit');
       saving=true;sync();
@@ -81,18 +83,18 @@ window.HopeJMine = (() => {
       catch(err){
         if(!note.isConnected||err?.name==='StalePage')return;
         if(err?.reason==='SMS_OPEN_NOW'){
-          verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
+          verifyFromArchive=true;status('已到开封日。请返回「我的存折」直接打开，不用开启短信提醒。');
         }else if(err?.reason==='SMS_CODE_LOCKED'){
           currentPhone='';code.value='';code.hidden=true;status('验证码未通过，原码已不能使用。请手动获取新码。');
         }else if(err?.reason==='SMS_FINAL_OR_INFLIGHT'){
-          verifyFromArchive=true;status('原提醒已经发送或仍待确认，不会重复订阅，也未使用验证码。请返回「我的愿望」查看。');
+          verifyFromArchive=true;status('原提醒已经发送或仍待确认，不会重复开启，也未使用验证码。请返回「我的存折」查看。');
         }else if(err?.status===400){
           status('验证码未通过。请核对最新短信；如果已经过期，请重新获取验证码。');
         }else{
           // A lost reply can follow an already-committed subscription. Let
           // the authenticated archive provide the outcome; never retry it for the user.
           verifyFromArchive=true;
-          status('订阅结果未确认。请返回「我的愿望」刷新查看，不要重复提交。');
+          status('短信提醒设置结果未确认。请返回「我的存折」刷新查看，不要重复提交。');
         }
       }finally{saving=false;if(submit.isConnected)sync();}
     });
@@ -114,17 +116,17 @@ window.HopeJMine = (() => {
         }
       }catch(err){
         if(!note.isConnected||edit!==phoneEdit||phone.value!==number||err?.name==='StalePage')return;
-        if(err?.reason==='SMS_DAILY_LIMIT')status('今日验证码请求已达限额。不订阅也能按时开封。');
-        else if(err?.status===429)status('验证码请求已受限，请稍后再试。不订阅也能开封。');
+        if(err?.reason==='SMS_DAILY_LIMIT')status('今日验证码请求已达限额。不开启也能按时开封。');
+        else if(err?.status===429)status('验证码请求已受限，请稍后再试。不开启也能开封。');
         else if(err?.reason==='SMS_OPEN_NOW'){
-          verifyFromArchive=true;status('已到开封日。请返回「我的愿望」直接打开，不用订阅短信。');
+          verifyFromArchive=true;status('已到开封日。请返回「我的存折」直接打开，不用开启短信提醒。');
         }
         else if(err?.status===400){
           currentPhone='';code.hidden=true;status('未发送验证码。请核对本人 11 位中国大陆手机号。');
         }else if(err?.status===403||err?.status===404){
-          verifyFromArchive=true;status('当前不能为这份愿望订阅提醒，请返回「我的愿望」核对。');
+          verifyFromArchive=true;status('当前不能为这份愿望开启提醒，请返回「我的存折」核对。');
         }else if(err?.reason==='SMS_UNAVAILABLE'){
-          status('暂时无法获取验证码。不订阅也能按时开封。');
+          status('暂时无法获取验证码。不开启也能按时开封。');
         }else{
           currentPhone=number;code.value='';code.hidden=false;
           status('未确认验证码是否发出。如已收到，请手动输入最新一条短信的验证码；不会自动重发。');
@@ -135,13 +137,13 @@ window.HopeJMine = (() => {
     return screen(22,'开封提醒',lock(),[label('只在开封日提醒一次'),node('h3','',date(item.unlock_date),node('br'),'记得回来拆礼物。'),
       sub('只提醒你自己。号码不会给同伴或摊主。'),seam(),node('label','fieldline',node('span','','手机号'),phone),
       div('j-sms-code-block',div('fieldline',node('span','','验证码'),div('j-code-input',code,get)),note),
-      block('不留手机号也能打开',ticket?'保存封存纪念票。到那天，用原微信扫码进「我的愿望」就能找到。':'到那天，用原微信进「我的愿望」就能找到。'),
-      sub('可随时取消，拒绝订阅不影响开封。')],
-      [submit,ticket&&secondary('先保存纪念票',ticket)],'reminder j-sms-reminder',back);
+      block('不留手机号也能打开',ticket?'请保存回访凭证。到那天，用原微信扫码进「我的存折」就能找到。':'到那天，用原微信进「我的存折」就能找到。'),
+      sub('可随时取消，不开启提醒不影响开封。')],
+      [submit,ticket&&secondary('先保存凭证',ticket)],'reminder j-sms-reminder',back);
   }
   function outcome({w,unlockDate,save,back}) {
     let current=w.outcome?.outcome_status||'';
-    const reflection=node('textarea','hand');reflection.maxLength=500;reflection.rows=2;reflection.value=w.outcome?.reflection||'';
+    const reflection=node('textarea','hand');reflection.maxLength=300;reflection.rows=2;reflection.value=w.outcome?.reflection||'';
     reflection.setAttribute('aria-label','再给自己留一句话');
     const submit=primary('保存这段后来',()=>save(current,reflection.value.trim()));submit.disabled=!current;
     const bs=Object.entries({ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'}).map(([key,t])=>{
@@ -195,7 +197,7 @@ window.HopeJMine = (() => {
           div('slipbottom',node('strong','',amount),button('查看详情',()=>detail(o),'j-purchase-detail','right')),
           node('p','explain',time,paid?'　·　':null,o.seat_count+' 人'));
       }):[slip(sub('暂无订单记录。'))]),
-      sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的愿望',back)],'free purchases',back);
+      sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的存折',back)],'free purchases',back);
   }
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);

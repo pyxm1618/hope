@@ -52,8 +52,9 @@ def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
         confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=first["draft_version"], confirmed_explicitly=True)
     assert stale.value.status_code == 409
     wording = "答应妈妈的事，我要说到做到。"
-    sw = confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=final["draft_version"],
-                           confirmed_explicitly=True, final_wish_override=wording)
+    updated = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=final["draft_version"], wish_text=wording)
+    sw = confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=updated["draft_version"],
+                           confirmed_explicitly=True)
     assert "my_phrases" not in get_or_init_draft(pg, cipher, clock, **who)
     with pytest.raises(HTTPException):
         restart_wish_topic(pg, clock, **who, expected_draft_version=final["draft_version"],
@@ -138,7 +139,7 @@ def test_budget_never_picks_or_seals_a_wish(writer):
     assert not d["guide_available"] and d["status"] == "EDITING" and len(d["my_phrases"]) == MAX_GUIDE_ATTEMPTS
     save_wish_draft(pg, cipher, clock, **who, expected_draft_version=d["draft_version"], wish_text="这句由我来写")
     assert get_or_init_draft(pg, cipher, clock, **who)["current_wish"] == "这句由我来写"
-    clock.advance(hours=24)
+    clock.advance(hours=72)
     assert "my_phrases" not in get_or_init_draft(pg, cipher, clock, **who)
     with pytest.raises(HTTPException) as expired:
         restart_wish_topic(pg, clock, **who, expected_draft_version=d["draft_version"] + 1,
@@ -174,7 +175,17 @@ def test_late_model_cannot_restore_an_abandoned_topic(writer):
 
 def test_kimi_soft_guidance_and_explicit_request_use_distinct_instructions(monkeypatch):
     provider = KimiAIGuideProvider(None)
-    monkeypatch.setattr(provider, "_call_chat", lambda messages: messages)
+    calls = []
+
+    def capture(messages):
+        calls.append(messages)
+        return AIProviderResult(
+            payload={"type": "draft", "candidate_wish": "我们一家人一起吃饭", "analysis": None,
+                     "revisit": "R1"},
+            provider="mock", model_name="mock-kimi", prompt_tokens=1, completion_tokens=1, latency_ms=1,
+        )
+
+    monkeypatch.setattr(provider, "_call_chat", capture)
     history = [
         {"id": 1, "step_no": 1, "role": "USER_INITIAL", "content": "平安"},
         {"id": 2, "step_no": 2, "role": "AI_DRAFT", "content": "愿平安"},
@@ -182,11 +193,16 @@ def test_kimi_soft_guidance_and_explicit_request_use_distinct_instructions(monke
         {"id": 4, "step_no": 4, "role": "AI_ASK", "content": "你希望什么一直不变？"},
         {"id": 5, "step_no": 5, "role": "USER_ANSWER", "content": "我们一家人一起吃饭"},
     ]
-    normal, requested = [
-        provider.next_step(turns=history, slots={}, followup_count=5, force_draft=finish)
-        for finish in (False, True)
-    ]
-    assert "可引用的回答编号 [5]" in normal[0]["content"]
+    for finish in (False, True):
+        reply = provider.next_step(turns=history, slots={}, followup_count=5, force_draft=finish)
+        assert reply.payload["cited_turn_ids"] == [5] and reply.payload["revisit_question_turn_id"] == 5
+    normal, requested = calls
+    for messages in calls:
+        assert "turn_id" not in str(messages)
+        assert messages[-1]["content"] == "【回答 R1】我们一家人一起吃饭"
+        assert all("【回答 " not in item["content"] for item in messages[:-1])
+    assert "本次可选回答标签：R1。" in requested[0]["content"]
+    assert "本次可选回答标签：R1。" in normal[0]["content"]
     assert "可继续问" in normal[0]["content"] and "只返回 draft" not in normal[0]["content"]
     assert "只返回 draft" in requested[0]["content"]
 
@@ -240,11 +256,14 @@ def test_manual_topic_change_does_not_revisit_abandoned_answer(writer, save_befo
     assert candidate["type"] == "draft" and candidate["revisit_question_turn_id"]
     new_wish = "我想陪外婆学剪纸"
     version = candidate["draft_version"]
-    if save_before_seal:
-        version = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=version,
+    if not save_before_seal:
+        with pytest.raises(HTTPException, match="保存正文"):
+            confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                              expected_draft_version=version, final_wish_override=new_wish)
+    version = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=version,
                                   wish_text=new_wish)["draft_version"]
     sealed = confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
-                               expected_draft_version=version, final_wish_override=new_wish)
+                               expected_draft_version=version)
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
     opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
     assert opened["final_wish"] == new_wish
@@ -362,3 +381,32 @@ def test_default_mock_understands_editor_feedback_without_citing_it(writer):
                                   observed_draft_version=corrected["draft_version"], observed_step=corrected["guide_step"])
     assert updated["type"] == "draft" and updated["candidate_wish"] == "答应妈妈的事都能做到"
     assert updated["revisit_question_turn_id"] is not None
+
+
+def test_kimi_only_maps_current_answer_labels_and_preserves_options(monkeypatch):
+    from app.hope.ai_guide import AIProviderError, validate_guide_payload
+
+    provider = KimiAIGuideProvider(None)
+    turns = [{"id": 8001 + i, "step_no": i, "role": role, "content": text}
+             for i, (role, text) in enumerate([
+                 ("USER_INITIAL", "想旅行"), ("AI_ASK", "去哪？"), ("USER_ANSWER", "海边"),
+                 ("AI_ASK", "什么时候？"), ("USER_ANSWER", "春天"), ("USER_FEEDBACK", "写得短些")])]
+    def run(payload):
+        def capture(messages):
+            assert "本次可选回答标签：R1、R2。" in messages[0]["content"]
+            assert all(str(turn["id"]) not in str(messages) for turn in turns)
+            assert messages[3]["content"] == "【回答 R1】海边"
+            assert messages[5]["content"] == "【回答 R2】春天"
+            assert "纠正" in messages[6]["content"]
+            return AIProviderResult(payload, "mock", "mock", 1, 1, 1)
+        monkeypatch.setattr(provider, "_call_chat", capture)
+        result = provider.next_step(turns=turns, slots={}, followup_count=2, force_draft=False)
+        return validate_guide_payload(result.payload, {8003, 8005})
+    ask = {"type":"ask", "question":"想和谁去？", "options":["自己", "家人"]}
+    assert run(ask) == ask
+    draft = {"type":"draft", "candidate_wish":"春天去海边", "revisit":"R2"}
+    mapped = run(draft)
+    assert mapped["cited_turn_ids"] == [8005] and mapped["revisit_question_turn_id"] == 8005
+    for invalid in ["R3", 8005, "8005", ["R1", "R2"]]:
+        with pytest.raises(AIProviderError):
+            run({**draft, "revisit": invalid})

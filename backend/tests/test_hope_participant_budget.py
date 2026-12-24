@@ -4,6 +4,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from tests.pg_test_helper import seal_test_buyer
 from fastapi import HTTPException
 
 from app.hope.auth import resolve_or_create_user
@@ -21,6 +22,8 @@ def test_verification_is_bound_to_a_participating_future_experience():
                       for k in ("buyer", "visitor")]
         buyer, visitor = people
         a, b = [_buy_paid(pg, pay, cfg, clock, buyer, intent="scope_" + k)["experience_id"] for k in ("one", "two")]
+        for eid in (a, b):
+            seal_test_buyer(pg, cfg, clock, buyer["id"], eid)
         provider = MockSmsProvider()
         service = SmsReminderService(pg, cipher, cfg, clock, provider)
         for exp in (a, b):
@@ -51,6 +54,8 @@ def test_daily_budget_is_reserved_before_provider_io(boundary):
             users = [resolve_or_create_user(conn, cfg, openid="budget_" + k, now=clock.now_utc())
                      for k in ("one", "two")]
         orders = [_buy_paid(pg, pay, cfg, clock, u, intent="order_" + str(i))["experience_id"] for i, u in enumerate(users)]
+        for who, eid in zip(users, orders):
+            seal_test_buyer(pg, cfg, clock, who["id"], eid)
         limits = {"account":"sms_verify_user_day_limit", "phone":"sms_verify_phone_day_limit", "service":"sms_verify_day_budget"}
         cfg = replace(cfg, **{limits[boundary]:1})
         provider = MockSmsProvider()
@@ -104,7 +109,7 @@ def test_prebound_gift_recipient_can_subscribe_and_open_on_the_agreed_date():
         with pg.transaction("api") as conn:
             buyer, recipient = [resolve_or_create_user(conn, cfg, openid="gift_" + role, now=clock.now_utc())
                                 for role in ("buyer", "recipient")]
-        exp = _buy_paid(pg, pay, cfg, clock, buyer, intent="early-gift-test")["experience_id"]
+        exp = _buy_paid(pg, pay, cfg, clock, buyer, intent="early-gift-test", legacy=True)["experience_id"]
         seat = list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]["seat_id"]
         gift = seal_gifted_wish(pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=seat,
                                 author_display_name="测试赠送人", recipient_label="测试接收人",
@@ -135,6 +140,8 @@ def test_last_daily_slot_is_reserved_once_across_two_eligible_accounts():
             users = [resolve_or_create_user(conn, cfg, openid="parallel_" + str(i), now=clock.now_utc())
                      for i in (1, 2)]
         exp = [_buy_paid(pg, pay, cfg, clock, u, intent="parallel_" + str(i))["experience_id"] for i, u in enumerate(users)]
+        for who, eid in zip(users, exp):
+            seal_test_buyer(pg, cfg, clock, who["id"], eid)
         provider = MockSmsProvider()
         service = SmsReminderService(pg, cipher, replace(cfg, sms_verify_day_budget=1), clock, provider)
         waiting = Barrier(2)

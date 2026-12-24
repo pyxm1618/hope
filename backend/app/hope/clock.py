@@ -127,11 +127,19 @@ def is_unlocked(unlock_date: date, now_utc: datetime) -> bool:
     return require_aware_utc(now_utc, name="now_utc").astimezone(BJ_TZ).date() >= unlock_date
 
 
-def is_within_write_window(paid_at_utc: datetime, now_utc: datetime) -> bool:
-    """Allowed write interval: paid_at <= now < paid_at + 24h (computed strictly in UTC)."""
+def order_deadline(order: dict, paid_at: datetime) -> datetime:
+    return require_aware_utc(paid_at) + timedelta(hours={1: 24, 2: 72}[order["product_version"]])
+
+
+def anniversary(paid_at: datetime) -> date:
+    return add_calendar_years(require_aware_utc(paid_at).astimezone(BJ_TZ).date(), 1)
+
+
+def is_within_write_window(paid_at_utc: datetime, now_utc: datetime, deadline_utc: datetime | None = None) -> bool:
+    """Use the persisted deadline. Two-argument calls retain the original 24-hour contract."""
     paid_norm = require_aware_utc(paid_at_utc, name="paid_at_utc")
     now_norm = require_aware_utc(now_utc, name="now_utc")
-    deadline = paid_norm + timedelta(hours=24)
+    deadline = require_aware_utc(deadline_utc) if deadline_utc is not None else paid_norm + timedelta(hours=24)
     return paid_norm <= now_norm < deadline
 
 

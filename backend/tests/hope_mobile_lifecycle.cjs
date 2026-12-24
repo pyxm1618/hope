@@ -146,9 +146,10 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await j(firstSeller,'35').getByText('当前已绑定，尚无推广成交。',{exact:true}).waitFor();
       await firstSeller.context().close();
       const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE);
+      await scan.locator('#daylight-skip').tap();
       await j(scan,'01').locator('#j-confirm:enabled').tap();
       await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
-      await button(scan,'送给朋友').waitFor();
+      await scan.getByRole('button',{name:/先邀请朋友/}).waitFor();
       const seller=await enter('seller','/vendor');
       const dash=j(seller,'34');await dash.getByRole('heading',{name:'测试花摊',exact:true}).waitFor();
       const qr=dash.locator('img[alt="公开推广码"]');await qr.waitFor();
@@ -227,13 +228,12 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
         await capture(buyer,'01-checkout');
         await capture(buyer,'01-checkout',320);await buyer.setViewportSize({width:390,height:844});
       }
-      await j(buyer,'01').locator('[data-party=group]').tap();
-      await buyer.locator('#j-group-choices').getByRole('button',{name:/3 人/}).tap();
+      await j(buyer,'01').locator('[data-party="2"]').tap();
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥15.00');
       await j(buyer,'01').locator('#j-confirm').tap();
       await buyer.locator('#j-show-terms').tap();
       const beforePay=await buyer.locator('#j-terms').innerText();
-      for(const must of ['24 小时','误扣','订单页发起申诉','三年','不会在当天清空','删除自己的私密内容','停止服务','售后'])assert(beforePay.includes(must),must);
+      for(const must of ['72 小时','误扣','订单页发起申诉','次年同月同日','不会在当天清空','删除自己的私密内容','停止服务','售后'])assert(beforePay.includes(must),must);
       await buyer.locator('#j-terms .j-close').tap();
       await buyer.locator('#agree-terms').check();
       await buyer.locator('#btn-pay').tap();await tap(buyer,'送给朋友');
@@ -323,14 +323,14 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await tap(guest,'确认领取，开始写');await form(guest,['阿宁']);await j(guest,'03').waitFor();
       await nav(guest,'home');await tap(guest,'给同伴寄密封便笺');await form(guest,['等明年一起唱歌','阿宁']);
       await text(guest,'已确认寄出');
-      await tap(guest,'订阅开封短信');const reminder=j(guest,'22');
+      await tap(guest,'开封时发短信提醒我');const reminder=j(guest,'22');
       await reminder.getByLabel('本人手机号').fill('13900000123');
       const smsSent=guest.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/sms/verify-code'));
       await tap(guest,'获取验证码');await smsSent;
-      const confirmReminder=reminder.getByRole('button',{name:'确认订阅'});
+      const confirmReminder=reminder.getByRole('button',{name:'开启短信提醒'});
       assert.equal(await confirmReminder.isDisabled(),true);
       await reminder.getByLabel('验证码',{exact:true}).fill(fs.readFileSync(process.env.HOPE_TEST_OTP,'utf8'));
-      await confirmReminder.and(reminder.locator(':enabled')).waitFor();await tap(guest,'确认订阅');
+      await confirmReminder.and(reminder.locator(':enabled')).waitFor();await tap(guest,'开启短信提醒');
       await j(guest,'21').waitFor();await tap(guest,'取消短信提醒');
       await text(guest,'已取消开封短信');
       await j(guest,'21').waitFor();await tap(guest,'保存我的回访凭证');assert.equal(new URL(await card(guest)).pathname,'/h5');

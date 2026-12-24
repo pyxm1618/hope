@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -98,6 +99,8 @@ def _wx_paid_payload(order: dict[str, Any], cfg: HopeSettings, buyer_openid: str
 def test_pricing_fixed_300_split_and_single_use_entitlement():
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
     with _env(start) as (pg, pay_gw, cfg, clock):
+        # Cover exactly the seats in this multi-order test.
+        cfg = replace(cfg, ai_day_attempt_budget=(2 + 6 + 3 * 3 + 2) * 12)
         vendor = _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_vendor_1", "HOPE001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_buyer_1", now=clock.now_utc())
@@ -227,7 +230,7 @@ def test_pricing_fixed_300_split_and_single_use_entitlement():
 
 def test_midnight_crossing_and_delayed_notify_immediate_split():
     # Scenario A: Paid 2026-12-24 23:59:00, notify arrives 2026-12-25 00:02:00 (+180s)
-    # -> write_deadline = 2026-12-25 23:59:00, unlock = 2027-12-24, split queued IMMEDIATELY (no extra 65s wait!)
+    # -> write_deadline = 2026-12-27 23:59:00, unlock = 2027-12-24, split queued IMMEDIATELY (no extra 65s wait!)
     t_create = datetime(2026, 12, 24, 23, 58, 0, tzinfo=BJ_TZ)
     with _env(t_create) as (pg, pay_gw, cfg, clock):
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_mid", "MID001_ABCDEFGHJK")
@@ -238,11 +241,11 @@ def test_midnight_crossing_and_delayed_notify_immediate_split():
             )
             assert ent
 
-        # Scenario B check: 23:59:30 checkout rejects 2027-06-24 (must be >= 2027-06-25)
+        # Scenario B check: 23:59:30 checkout rejects 2027-06-24 (fixed anniversary only)
         clock.set(datetime(2026, 12, 24, 23, 59, 30, tzinfo=BJ_TZ))
         q = get_checkout_quote(pg, cfg, clock, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], entry_source="DIRECT_SCAN", promo_entitlement_token=ent)
         assert q["spans_midnight"] is True
-        assert q["unlock_date_min"] == "2027-06-25"
+        assert q["unlock_date_min"] == q["unlock_date_max"] == "2027-12-24"
         with pytest.raises(HTTPException) as ei:
             create_order(
                 pg, pay_gw, cfg, clock,
@@ -267,7 +270,7 @@ def test_midnight_crossing_and_delayed_notify_immediate_split():
         clock.set(t_notify)
         res = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o1, cfg, buyer["openid"], t_paid))
         assert res["pay_status"] == "PAID"
-        assert datetime.fromisoformat(res["write_deadline_at"]).astimezone(BJ_TZ) == datetime(2026, 12, 25, 23, 59, 0, tzinfo=BJ_TZ)
+        assert datetime.fromisoformat(res["write_deadline_at"]).astimezone(BJ_TZ) == datetime(2026, 12, 27, 23, 59, 0, tzinfo=BJ_TZ)
 
         # Because paid_at + 65s is ALREADY in the past at 00:02:00, split job is claimable IMMEDIATELY!
         due = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_mid", clock=clock)
@@ -489,3 +492,89 @@ def test_new_checkout_crosses_midnight_before_insert_but_not_at_entry(monkeypatc
                          quote_day="2026-12-24", agreed_after_sales=True, entry_source="ORGANIC")
         with pg.transaction("api") as conn:
             assert not conn.execute("SELECT id FROM orders WHERE checkout_intent='midnight_lock_wait'").fetchone()
+
+
+@pytest.mark.parametrize("version, hours, unlock", [(1, 24, "2029-06-15"), (2, 72, "2029-02-28")])
+def test_checkout_crosses_into_leap_day_preserves_order_contract(version, hours, unlock):
+    start = datetime(2028, 2, 28, 23, 58, tzinfo=BJ_TZ)
+    with _env(start) as (pg, gateway, cfg, clock):
+        with pg.transaction("api") as conn:
+            buyer = resolve_or_create_user(conn, cfg, openid="wx_b_leap", now=clock.now_utc())
+        order = create_order(pg, gateway, cfg, clock, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+                             seat_count=2, unlock_date_str="2029-02-28", checkout_intent="leap",
+                             agreed_after_sales=True, entry_source="ORGANIC")
+        assert order["product_version"] == 2
+        if version == 1:
+            with pg.transaction("api") as conn:
+                conn.execute("UPDATE orders SET product_version=1, unlock_date=%s WHERE id=%s", (unlock, order["order_id"]))
+        paid = start + timedelta(minutes=3)
+        clock.set(paid + timedelta(hours=hours - 1))
+        result = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(order, cfg, buyer["openid"], paid))
+        assert result["unlock_date"] == unlock
+        assert datetime.fromisoformat(result["write_deadline_at"]) == paid + timedelta(hours=hours)
+
+
+def test_new_year_cashier_updates_order_and_experience_and_replays_original_quote():
+    start = datetime(2026, 12, 31, 23, 58, tzinfo=BJ_TZ)
+    with _env(start) as (pg, gateway, cfg, clock):
+        with pg.transaction("api") as conn:
+            buyer = resolve_or_create_user(conn, cfg, openid="wx_b_year", now=clock.now_utc())
+        args = dict(buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], seat_count=2,
+                    unlock_date_str="2027-12-31", checkout_intent="year", quote_day="2026-12-31",
+                    agreed_after_sales=True, entry_source="ORGANIC")
+        order = create_order(pg, gateway, cfg, clock, **args)
+        paid = start + timedelta(minutes=3)
+        clock.set(paid + timedelta(hours=26))
+        payload = _wx_paid_payload(order, cfg, buyer["openid"], paid)
+        result = confirm_payment_from_wx_payload(pg, cfg, clock, resource=payload)
+        assert result["unlock_date"] == "2028-01-01"
+        replay = create_order(pg, gateway, cfg, clock, **args)
+        assert replay["out_trade_no"] == order["out_trade_no"]
+        assert replay["pay_status"] == "PAID" and replay["unlock_date"] == result["unlock_date"]
+        assert datetime.fromisoformat(replay["write_deadline_at"]) == paid + timedelta(hours=72)
+        with pg.transaction("api") as conn:
+            rows = conn.execute("""SELECT e.unlock_date,e.write_deadline_at FROM orders o JOIN experiences e
+                ON e.order_id=o.id WHERE o.checkout_intent='year' AND e.unlock_date=o.unlock_date
+                AND e.write_deadline_at=o.write_deadline_at""").fetchall()
+        assert rows == [{"unlock_date": date(2028, 1, 1), "write_deadline_at": paid + timedelta(hours=72)}]
+
+
+@pytest.mark.parametrize("batch,label", [(1,"HP1-051"),(2,"HP2-001")])
+def test_registered_pilot_cannot_issue_or_spend_old_qualification(batch, label):
+    start = datetime(2026,12,24,21,30,tzinfo=BJ_TZ)
+    with _env(start) as (pg, gateway, cfg, clock):
+        code = "SYNTHETIC_ONLY_ABCDE"
+        _seed_bound_vendor(pg, gateway, cfg, clock, "scope-vendor", code)
+        with pg.transaction("api") as conn:
+            buyer = resolve_or_create_user(conn,cfg,openid="scope-buyer",now=clock.now_utc())
+            conn.execute("""INSERT INTO code_batches(id,request_id,name,created_by,created_at)
+                VALUES(%s,'independent-fixture','isolated','test',%s)""",(batch,clock.now_utc()))
+            conn.execute("UPDATE promo_codes SET label=%s,inventory_batch_id=%s,delivered_at=%s WHERE code=%s",
+                         (label,batch,clock.now_utc(),code))
+        identity = dict(buyer_user_id=buyer["id"],buyer_openid=buyer["openid"])
+        def scan():
+            with pg.transaction("api") as conn:
+                return issue_promo_entitlement_for_scan(conn,**identity,promo_code=code,now=clock.now_utc())[0]
+        first, unused = scan(), scan()
+        assert first and unused
+        def purchase(token, intent):
+            return create_order(pg,gateway,cfg,clock,**identity,seat_count=2,unlock_date_str="2027-12-24",
+                                checkout_intent=intent,agreed_after_sales=True,entry_source="DIRECT_SCAN",
+                                promo_entitlement_token=token)
+        original = purchase(first,"independent-scope")
+        confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid_payload(original,cfg,buyer["openid"],start))
+        with pg.transaction("api") as conn:
+            if batch == 1:
+                conn.execute("UPDATE orders SET pricing_version='HOPE_051_ONCE' WHERE id=%s",(original["order_id"],))
+            else:
+                conn.execute("UPDATE code_batches SET request_id='stall-pilot-20261222-b' WHERE id=%s",(batch,))
+        assert not scan()
+        quote = get_checkout_quote(pg,cfg,clock,**identity,entry_source="DIRECT_SCAN",promo_entitlement_token=unused)
+        assert quote["promo_status"] == "INVALID"
+        with pytest.raises(HTTPException, match="不用于购买"):
+            purchase(unused,"blocked-scope")
+        assert purchase(first,"independent-scope")["pay_status"] == "PAID"
+        with pg.transaction("api") as conn:
+            assert conn.execute("SELECT count(*) AS n FROM orders").fetchone()["n"] == 1
+            conn.execute("UPDATE promo_codes SET label='HP1-050' WHERE code=%s",(code,))
+        assert scan()

@@ -9,6 +9,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from tests.pg_test_helper import historical_order, guide_test_wish
 from fastapi import HTTPException
 
 from app.hope.ai_guide import AIGuideService, AIProviderResult, MockAIGuideProvider
@@ -133,7 +134,7 @@ def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
                 agreed_after_sales=True, entry_source="ORGANIC",
             )
             paid_ts = clock.now_bj()
-            clock.advance(hours=25)
+            clock.advance(hours=73)
             r_b05 = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o3, cfg, b["openid"], paid_ts))
             assert r_b05["pay_status"] == "ANOMALY_REVIEW"
             assert "FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM" in r_b05["anomaly_reason"]
@@ -250,6 +251,7 @@ def test_b07_b08_b09_b13_b14_gift_reissue_ai_staleness_and_concurrency():
 
             # Create 3-seat experience
             o = create_order(pg, pay_gw, cfg, clock, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], seat_count=3, unlock_date_str="2027-12-24", checkout_intent="ci_exp3", agreed_after_sales=True, entry_source="ORGANIC")
+            historical_order(pg, o)
             paid = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o, cfg, buyer["openid"], start))
             exp_id = paid["experience_id"]
             sent = list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp_id)["seats"]
@@ -363,6 +365,7 @@ def test_b10_b11_b12_i03_i05_i08_sms_tc3_tz_lease_sanitization_and_guards():
             paid = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o, cfg, u["openid"], start))
             exp_id = paid["experience_id"]
             seat_id = list_my_wishes(pg, clock, user_id=u["id"])["items"][0]["my_seat_id"]
+            guide_test_wish(pg, cfg, clock, u["id"], seat_id)
             save_wish_draft(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, wish_text="我的愿望")
             confirm_seal_wish(pg, cipher, clock, user_id=u["id"], seat_id=seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, seat_id))
 

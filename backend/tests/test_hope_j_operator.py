@@ -56,13 +56,14 @@ def test_real_operator_code_inventory_scope_and_trade_period(monkeypatch):
         with pg.transaction() as c:
             vendor=c.execute("SELECT id FROM distributors WHERE openid=%s", (seller["openid"],)).fetchone()["id"]
         def order(label, *, promoted=False, paid=True):
+            from app.hope.clock import anniversary
             buyer=f"scope-fixture-{label}"
             with pg.transaction() as c:
                 user=resolve_or_create_user(c,cfg,openid=buyer,now=clock.now_utc())
                 token=(issue_promo_entitlement_for_scan(c,buyer_user_id=user["id"],
                     buyer_openid=buyer,promo_code=code,now=clock.now_utc())[0] if promoted else "")
             original=create_order(pg,gw,cfg,clock,buyer_user_id=user["id"],buyer_openid=buyer,seat_count=2,
-                unlock_date_str="2027-12-24",checkout_intent="scope-fixture-"+label,agreed_after_sales=True,
+                unlock_date_str=anniversary(clock.now_utc()).isoformat(),checkout_intent="scope-fixture-"+label,agreed_after_sales=True,
                 entry_source="DIRECT_SCAN" if promoted else "ORGANIC",promo_entitlement_token=token,
                 quote_day=clock.today_bj().isoformat())
             if paid:

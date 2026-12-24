@@ -190,6 +190,7 @@ def migrate_legacy_ciphertexts_to_field_aad(
                 ("ai_analysis_encrypted", "ai_analysis"),
                 ("ai_candidate_encrypted", "ai_candidate"),
                 ("slots_encrypted", "slots"),
+                ("reply_encrypted", "reply"),
             ]:
                 new_ct, changed = _try_reencrypt(cipher, d[col], legacy_aads=[f"draft:{sid}"], new_aad=f"wish_drafts:{sid}:{field}")
                 if changed:

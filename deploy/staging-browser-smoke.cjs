@@ -58,7 +58,7 @@ async function main() {
     const front = page.locator('#j-front');
     await front.locator('#j-confirm:enabled').waitFor();
     await front.locator('[data-party="group"]').tap();
-    await page.locator('#j-group-choices').getByRole('button', {name: /^共 6 人/}).tap();
+    await page.locator('#j-group-choices').getByRole('button', {name: /^请 5 位/}).tap();
 
     phase = 'confirm quote and pay';
     await front.locator('#j-confirm').tap();
@@ -76,7 +76,7 @@ async function main() {
     const order = await purchase.json();
     assert.equal(order.seat_count, 6);
     assert.equal(order.amount_fen, 3000);
-    await page.locator('#pay-result').getByText(/模拟支付成功！填写截止/).waitFor();
+    await page.locator('#j-idea').waitFor();
 
     phase = 'confirm mock order twice';
     const session = await context.request.get(origin + '/api/hope/session', {maxRedirects: 0});
@@ -113,10 +113,11 @@ async function main() {
     await enterStudio();
     const opening = page.locator('article[data-j-page="03"]:visible');
     await opening.locator('#j-idea').fill('我想保留每周一起吃饭的时间');
-    await opening.getByRole('button', {name: '就用这句话'}).tap();
+    await opening.getByRole('button', {name: '先试写一句'}).tap();
+    await page.locator('#sheet-submit').tap();
     const draft = page.locator('article[data-j-page="05"]:visible');
     await draft.locator('#j-wish').waitFor();
-    assert.equal(await draft.locator('#j-wish').inputValue(), '我想保留每周一起吃饭的时间');
+    await draft.locator('#j-wish').fill('我想保留每周一起吃饭的时间');
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith('/draft'));
     await draft.getByRole('button', {name: '保存草稿'}).tap();
     assert.ok((await saved).ok());
@@ -125,7 +126,7 @@ async function main() {
     await draft.locator('#j-wish').waitFor();
     assert.equal(await draft.locator('#j-wish').inputValue(), '我想保留每周一起吃饭的时间');
     assert.equal(await page.locator('article[data-j-page="06"]:visible').count(), 0);
-    assert.equal(modelPosts, 0);
+    assert.equal(modelPosts, 1);
     assert.equal(orderPosts, 1);
     assert.equal(pageErrors, 0);
     assert.equal(attemptedOutside, 0);

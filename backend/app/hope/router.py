@@ -33,6 +33,7 @@ from .admin import (
 )
 from .admin_session import ADMIN_API, AdminSessions
 from .ai_guide import AIGuideProvider, AIGuideService
+from .wechat_reminder import WechatReminders
 from .auth import (
     H5_OAUTH_COOKIE,
     H5_SESSION_COOKIE,
@@ -64,6 +65,7 @@ from .experiences import (
     list_my_wishes,
     list_sent_seats,
     open_experience_items,
+    read_letter,
     open_my_wish,
     preview_blessing_card,
     preview_gift_card,
@@ -74,6 +76,7 @@ from .experiences import (
     restart_wish_topic,
     revoke_self_write_invite,
     save_wish_draft,
+    save_reply,
     seal_gifted_wish,
     send_sealed_note,
     share_sentence_with_companion,
@@ -101,6 +104,10 @@ MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 
 
 # ---------------- Pydantic Request Models ----------------
+
+
+class WechatReminderChoice(BaseModel):
+    once_on_unlock_day: bool = Field(strict=True)
 
 
 class CreateOrderReq(BaseModel):
@@ -131,6 +138,8 @@ class ManualRefundCompleteReq(BaseModel):
 
 
 class CreateInviteReq(BaseModel):
+    expected_seat_version: int | None = None
+    confirmed_explicitly: bool = False
     sender_display_name: str = ""
     recipient_label: str = ""
     buyer_private_memo: str = ""
@@ -176,6 +185,7 @@ class RestartTopicReq(BaseModel):
 
 
 class AITurnReq(BaseModel):
+    processing_consent: bool = Field(default=False, strict=True)
     expected_step: int | None = Field(default=None, ge=0)
     expected_draft_version: int = Field(ge=1)
     request_id: str = Field(min_length=2, max_length=64)
@@ -188,7 +198,7 @@ class AITurnReq(BaseModel):
 class AIToneReq(BaseModel):
     expected_draft_version: int = Field(ge=1)
     request_id: str = Field(min_length=2, max_length=64)
-    target_tone: str = "gentle"
+    target_tone: str
 
 
 class ShareSentenceReq(BaseModel):
@@ -200,7 +210,17 @@ class RespondSharedReq(BaseModel):
     body: str = Field(min_length=1, max_length=500)
 
 
+class ReplyReq(BaseModel):
+    invite_id: int = Field(gt=0)
+    expected_draft_version: int = Field(gt=0)
+    expected_reply_version: int = Field(ge=0)
+    body: str = Field(min_length=1, max_length=120)
+    signature: str = Field(min_length=1, max_length=12)
+
+
 class ConfirmSealReq(BaseModel):
+    expected_reply_version: int | None = None
+    expected_invite_id: int | None = None
     expected_target_ids: list[int] = Field(default_factory=list)
     confirmed_explicitly: bool = False
     expected_draft_version: int = Field(ge=1)
@@ -240,6 +260,7 @@ class ReportReq(BaseModel):
 
 
 class DeleteMineReq(BaseModel):
+    experience_id: int | None = None
     impact_acknowledged: bool = False
 
 
@@ -362,6 +383,7 @@ def create_hope_app(
     app.state.hope_pay_gw = pay_gw
     app.state.hope_ai = ai_svc
     app.state.hope_sms = sms_svc
+    app.state.wechat_reminders = WechatReminders(pg, cfg, app_clock)
     app.state.hope_ticket_cache = ticket_cache
 
     def _current_user(request: Request) -> dict[str, Any]:
@@ -654,6 +676,14 @@ def create_hope_app(
                     break
         return Response(content=payload, media_type=media_types[asset.rsplit(".", 1)[-1]], headers=headers)
 
+    @app.get("/h5/media/daylight.mp4")
+    def intro_film() -> FileResponse:
+        return FileResponse(STATIC_DIR / "j/assets/daylight.mp4", media_type="video/mp4", headers=SECURITY_HEADERS)
+
+    @app.get("/h5/media/daylight.jpg")
+    def intro_cover() -> FileResponse:
+        return FileResponse(STATIC_DIR / "j/assets/daylight.jpg", media_type="image/jpeg", headers=SECURITY_HEADERS)
+
     @app.get("/h5/app")
     def h5_app_page() -> HTMLResponse:
         sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
@@ -701,6 +731,7 @@ def create_hope_app(
                 "csrf": user["csrf"],
                 "appid": cfg.wx_appid,
                 "mock": cfg.mock_mode,
+                "wx_reminder_configured": app.state.wechat_reminders.provider is not None,
                 "has_promo_entitlement": bool(user.get("promo_entitlement")),
                 "promo_error": user.get("promo_error", ""),
                 "is_vendor": is_vendor,
@@ -739,6 +770,21 @@ def create_hope_app(
         )
         return _json_no_store(data)
 
+    @app.post("/api/hope/checkout/intro")
+    def api_begin_intro(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if user["entry"] != "DIRECT_SCAN":
+            raise HTTPException(403, "请从有效摊位码进入")
+        quote = get_checkout_quote(pg, cfg, app_clock, buyer_user_id=int(user["uid"]),
+                                   buyer_openid=str(user["openid"]), entry_source="DIRECT_SCAN",
+                                   promo_entitlement_token=str(user.get("promo_entitlement", "")))
+        if quote["promo_status"] not in {"VALID", "SELF_PURCHASE"}:
+            return _json_no_store({"play": False})
+        with pg.transaction("api") as conn:
+            first = conn.execute("""UPDATE users SET first_scan_intro_at=%s
+                WHERE id=%s AND first_scan_intro_at IS NULL RETURNING id""",
+                (app_clock.now_utc(),int(user["uid"]))).fetchone()
+        return _json_no_store({"play": bool(first)})
+
     def _with_cashier_window(order: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
         # All customer responses recheck the original order before exposing
         # cached cashier parameters. Already recorded payment is not undone.
@@ -749,6 +795,9 @@ def create_hope_app(
         expiry = order.get("order_expires_at")
         ms = max(0, int((datetime.fromisoformat(expiry) - seen).total_seconds() * 1000)) if expiry else 0
         eligible = order["pay_status"] == "UNPAID" and bool(order.get("pay_params")) and ms > 0
+        if order["pay_status"] == "UNPAID" and order.get("product_version") == 2:
+            from .clock import anniversary
+            order["cashier_unlock_date"] = anniversary(seen).isoformat()
         return {**order, "cashier_evaluated_at": seen.isoformat(), "cashier_eligible": eligible,
                 "cashier_ttl_ms": ms if eligible else 0,
                 "prepay_retry_available": ms>0 and order.get("prepay_stage") in {"PREPARING","CHECK_ORIGINAL"}}
@@ -797,7 +846,7 @@ def create_hope_app(
         with pg.transaction("api") as conn:
             rows = conn.execute(
                 """
-                SELECT o.id, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
+                SELECT o.id, o.product_version, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
                        o.payer_total_fen,
                        (o.pay_status='ANOMALY_REVIEW' AND o.channel_payment_verified
                         AND o.anomaly_reason='PAYMENT_AFTER_LOCAL_CLOSE' AND NOT o.profit_sharing_enabled)
@@ -830,6 +879,7 @@ def create_hope_app(
                 items.append(
                     {
                         "out_trade_no": r["out_trade_no"],
+                        "product_version": r["product_version"],
                         "seat_count": int(r["seat_count"]),
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
@@ -992,14 +1042,16 @@ def create_hope_app(
             recipient_label=req.recipient_label,
             buyer_private_memo=req.buyer_private_memo,
             attached_note_body=req.attached_note_body,
+            confirmed_explicitly=req.confirmed_explicitly,
+            expected_seat_version=req.expected_seat_version,
         )
         res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/c/{res['token']}"
         res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=invite&token={res['token']}"
         return _json_no_store(res)
 
     @app.post("/api/hope/seats/{seat_id}/invite/revoke")
-    def api_revoke_invite(seat_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(revoke_self_write_invite(pg, app_clock, buyer_user_id=int(user["uid"]), seat_id=seat_id))
+    def api_revoke_invite(seat_id: int, expected_seat_version: int | None = None, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(revoke_self_write_invite(pg, app_clock, buyer_user_id=int(user["uid"]), seat_id=seat_id, expected_seat_version=expected_seat_version))
 
     @app.get("/api/hope/invites/{token}")
     def api_preview_invite(token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1108,16 +1160,27 @@ def create_hope_app(
             )
         )
 
+    @app.put("/api/hope/seats/{seat_id}/reply")
+    def api_reply(seat_id: int, req: ReplyReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(save_reply(pg, cipher, app_clock, seat_id=seat_id, user_id=int(user["uid"]),
+                                         **req.model_dump()))
+
     @app.post("/api/hope/seats/{seat_id}/ai/restart")
     def api_restart_topic(seat_id: int, req: RestartTopicReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(restart_wish_topic(
             pg, app_clock, user_id=int(user["uid"]), seat_id=seat_id,
-            expected_draft_version=req.expected_draft_version, expected_step=req.expected_step,
+            expected_draft_version=req.expected_draft_version, expected_step=req.expected_step, guide_day_budget=cfg.ai_day_attempt_budget,
             confirmed_explicitly=req.confirmed_explicitly,
         ))
 
     @app.post("/api/hope/seats/{seat_id}/ai/turn")
     def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if not req.processing_consent:
+            with pg.transaction("api") as conn:
+                if conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
+                    JOIN orders o ON o.id=e.order_id WHERE s.id=%s AND s.holder_user_id=%s
+                    AND o.product_version=2""",(seat_id,int(user["uid"]))).fetchone():
+                    raise HTTPException(400, "请先确认 Kimi 处理范围")
         return _json_no_store(
             ai_svc.submit_turn(
                 user_id=int(user["uid"]),
@@ -1134,6 +1197,17 @@ def create_hope_app(
 
     @app.post("/api/hope/seats/{seat_id}/ai/tone")
     def api_ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        with pg.transaction("api") as conn:
+            held = conn.execute("""SELECT o.product_version,EXISTS(
+                    SELECT 1 FROM ai_turns t WHERE t.seat_id=s.id AND t.role IN ('AI_ASK','AI_DRAFT')
+                ) AS guided FROM seats s JOIN experiences e ON e.id=s.experience_id
+                JOIN orders o ON o.id=e.order_id WHERE s.id=%s AND s.holder_user_id=%s""",
+                (seat_id,int(user["uid"]))).fetchone()
+            if held and held["product_version"] == 2:
+                if req.target_tone not in ("gentle", "firm"):
+                    raise HTTPException(400, "请明确选择温柔或坚定")
+                if not held["guided"]:
+                    raise HTTPException(409, "请先完成当前愿望的 AI 梳理")
         return _json_no_store(
             ai_svc.switch_tone_once(
                 user_id=int(user["uid"]),
@@ -1187,12 +1261,15 @@ def create_hope_app(
             seat_id=seat_id,
             confirmed_explicitly=req.confirmed_explicitly,
             expected_target_ids=req.expected_target_ids,
+            expected_reply_version=req.expected_reply_version,
+            expected_invite_id=req.expected_invite_id,
             final_wish_override=req.final_wish_override,
             expected_draft_version=req.expected_draft_version,
         )
         res["ticket_png_url"] = f"/api/hope/tickets/{res['sealed_wish_id']}/png"
-        res["blessing_share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/b/{res['blessing_card_token']}"
-        res["blessing_qr_url"] = f"/api/hope/cards/qr.png?kind=blessing&token={res['blessing_card_token']}"
+        if res["blessing_card_token"]:
+            res["blessing_share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/b/{res['blessing_card_token']}"
+            res["blessing_qr_url"] = f"/api/hope/cards/qr.png?kind=blessing&token={res['blessing_card_token']}"
         return _json_no_store(res)
 
     @app.get("/api/hope/blessings/{token}")
@@ -1228,6 +1305,11 @@ def create_hope_app(
             )
         )
 
+    @app.post("/api/hope/experiences/{experience_id}/letters/{note_id}/read")
+    def api_read_letter(experience_id: int, note_id: int, user: dict[str, Any] = Depends(_current_user)):
+        return _json_no_store(read_letter(pg, cipher, app_clock, experience_id=experience_id,
+                                           user_id=int(user["uid"]), note_id=note_id))
+
     @app.get("/api/hope/experiences/{experience_id}/open-items")
     def api_open_items(experience_id:int,blessing_after:int=Query(0,ge=0),
                        user:dict[str,Any]=Depends(_current_user))->JSONResponse:
@@ -1256,7 +1338,7 @@ def create_hope_app(
 
         _budget_read(user["uid"],"card-render",45)
         with pg.transaction("api") as conn:
-            if not can_save_return_card(conn,experience_id,int(user["uid"])):
+            if not can_save_return_card(conn,experience_id,int(user["uid"]),app_clock.now_utc()):
                 raise HTTPException(404,"该微信没有可回访的凭证")
             row=conn.execute("SELECT experience_no,unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()
         home = f"{cfg.public_base_url.rstrip('/')}/h5"
@@ -1344,6 +1426,22 @@ def create_hope_app(
 
     # ---------------- SMS Reminders, Reports & Privacy Deletion ----------------
 
+    @app.get("/api/hope/experiences/{experience_id}/wechat-reminder")
+    def wechat_reminder_state(experience_id: int, user=Depends(_current_user)):
+        _budget_read(user["uid"], "wechat-reminder", 12)
+        return _json_no_store(app.state.wechat_reminders.inspect(int(user["uid"]), experience_id, user["openid"]))
+
+    @app.post("/api/hope/experiences/{experience_id}/wechat-reminder")
+    def enable_wechat_reminder(experience_id: int, choice: WechatReminderChoice, user=Depends(_current_user)):
+        if not choice.once_on_unlock_day:
+            raise HTTPException(422, "请本人明确选择开封当日一次微信提醒")
+        _budget_read(user["uid"], "wechat-reminder", 12)
+        return _json_no_store(app.state.wechat_reminders.enable(int(user["uid"]), experience_id, user["openid"]))
+
+    @app.delete("/api/hope/experiences/{experience_id}/wechat-reminder")
+    def cancel_wechat_reminder(experience_id: int, user=Depends(_current_user)):
+        return _json_no_store(app.state.wechat_reminders.cancel(int(user["uid"]), experience_id))
+
     @app.post("/api/hope/sms/verify-code")
     def api_sms_code(req: SmsCodeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(sms_svc.request_verification_code(user_id=int(user["uid"]), phone=req.phone, experience_id=req.experience_id))
@@ -1383,10 +1481,10 @@ def create_hope_app(
                 pg,
                 app_clock,
                 user_id=int(user["uid"]),
-                impact_acknowledged=req.impact_acknowledged,
+                impact_acknowledged=req.impact_acknowledged, experience_id=req.experience_id,
             )
         )
-        if not cfg.mock_mode:
+        if req.experience_id is None and not cfg.mock_mode:
             response.delete_cookie(h5_session_cookie_name(cfg),path="/",secure=True,httponly=True,samesite="lax")
         return response
 

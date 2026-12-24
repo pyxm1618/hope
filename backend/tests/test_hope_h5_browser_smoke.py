@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="
 
 
 @contextmanager
-def local_browser_server(provider=None):
+def local_browser_server(provider=None, **settings):
     node = shutil.which("node")
     assert node, "Node is required for the Chromium smoke"
     with isolated_test_schema() as dsn, socket.socket() as listener:
@@ -30,7 +30,7 @@ def local_browser_server(provider=None):
         listener.listen(32)
         port = listener.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
-        cfg = make_test_hope_settings(dsn, base_overrides={"public_base_url": origin})
+        cfg = make_test_hope_settings(dsn, base_overrides={"public_base_url": origin}, **settings)
         clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
         app = create_hope_app(cfg, clock=clock, sms_provider=provider)
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
@@ -66,13 +66,29 @@ def test_deploy_staging_browser_walks_j_and_restores_unsealed_draft():
                                 env=os.environ | {"HOPE_BROWSER_ORIGIN": browser.app.state.hope_cfg.public_base_url})
         assert result.returncode == 0, result.stdout + result.stderr
 
-def test_h5_browser_smoke():
+@pytest.fixture
+def historical_browser_checkout(monkeypatch):
+    """Only legacy journeys exercise the discontinued independent notes and gifts."""
+    from app.hope import router
+    from tests.pg_test_helper import historical_order
+    original = router.create_order
+
+    def pending_order(pg, *args, **kwargs):
+        row = original(pg, *args, **kwargs)
+        if row["pay_status"] == "UNPAID" and row["product_version"] == 2:
+            historical_order(pg, row)
+        return row
+
+    monkeypatch.setattr(router, "create_order", pending_order)
+
+
+def test_h5_browser_smoke(historical_browser_checkout):
     with local_browser_server() as (_, run_case):
         run_case("hope_h5_browser_smoke.cjs")
 
 
 @pytest.mark.parametrize('reduced', (0, 1), ids=('motion', 'reduced-motion'))
-def test_h5_mobile_lifecycle(tmp_path, reduced):
+def test_h5_mobile_lifecycle(tmp_path, reduced, historical_browser_checkout):
     # A synthetic fixture mailbox. No network SMS and no test-only endpoint in the app.
     otp = tmp_path / "sample-sms"
     class FixtureSMS(MockSmsProvider):
@@ -118,8 +134,24 @@ def test_h5_mobile_vendor(tmp_path):
 
 
 def test_h5_mobile_checkout_consent_and_recovery():
-    with local_browser_server() as (_, run_case):
+    # Two paid orders, six terminal-state probes and three bridge timing cases.
+    with local_browser_server(ai_day_attempt_budget=(2 + 6 + 3) * 2 * 12) as (_, run_case):
         run_case("hope_mobile_checkout.cjs")
+        with run_case.app.state.hope_pg.transaction() as conn:
+            assert conn.execute("SELECT count(*) AS n FROM orders").fetchone()["n"] == 11
+
+
+def test_h5_mobile_checkout_capacity_blocks_cashier_but_keeps_original_query():
+    with local_browser_server() as (clock, run_case):
+        run_case("hope_mobile_checkout.cjs", HOPE_EXPIRY_STAGE="create")
+        state = run_case.app.state
+        with state.hope_pg.transaction() as conn:
+            order = conn.execute("SELECT out_trade_no FROM orders WHERE pay_status='UNPAID' AND pay_params_json IS NOT NULL").fetchone()
+            assert order
+            conn.execute("INSERT INTO ai_daily_budgets VALUES (%s,%s)", (clock.today_bj(), state.hope_cfg.ai_day_attempt_budget))
+        run_case("hope_mobile_checkout.cjs", HOPE_CAPACITY_ORDER=order["out_trade_no"])
+        with state.hope_pg.transaction() as conn:
+            assert conn.execute("SELECT pay_status FROM orders").fetchall() == [{"pay_status": "UNPAID"}]
 
 
 def test_h5_handset_slow_cannot_reopen_expired_order(tmp_path):
@@ -140,3 +172,13 @@ def test_h5_handset_slow_cannot_reopen_expired_order(tmp_path):
             run_case("hope_mobile_checkout.cjs", HOPE_CLOCK_SIGNAL=str(tmp_path / "clock"))
         finally:
             advance.join(timeout=15)
+
+
+def test_new_checkout_joint_letters_and_return_without_buyer_wish():
+    with local_browser_server() as (clock, run_case):
+        run_case("hope_joint_letters.cjs", HOPE_PHASE="buy")
+        clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
+        from tests.test_hope_m2_commerce import _seed_bound_vendor
+        state = run_case.app.state
+        _seed_bound_vendor(state.hope_pg, state.hope_pay_gw, state.hope_cfg, clock, "renew-vendor", "RENEW_ABCDEFGHJK")
+        run_case("hope_joint_letters.cjs", HOPE_PHASE="read")

@@ -7,6 +7,7 @@ from typing import Any
 from contextlib import contextmanager
 
 import pytest
+from tests.pg_test_helper import historical_order, guide_test_wish
 from fastapi import HTTPException
 
 from app.hope.admin import (
@@ -44,13 +45,15 @@ def _setup(start_bj: datetime):
             pg.close()
 
 
-def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="", intent="ci_m4") -> dict[str, Any]:
+def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="", intent="ci_m4", legacy=False) -> dict[str, Any]:
     o = create_order(
         pg, pay_gw, cfg, clock,
         buyer_user_id=user["id"], buyer_openid=user["openid"],
         seat_count=2, unlock_date_str="2027-12-24", checkout_intent=intent,
         agreed_after_sales=True, entry_source=entry_source, promo_entitlement_token=promo_ent,
     )
+    if legacy:
+        historical_order(pg, o)
     return confirm_payment_from_wx_payload(
         pg, cfg, clock,
         resource={
@@ -207,7 +210,7 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
             )
             assert ent
 
-        paid = _buy_paid(pg, pay_gw, cfg, clock, buyer, entry_source="DIRECT_SCAN", promo_ent=ent, intent="ci_ops1")
+        paid = _buy_paid(pg, pay_gw, cfg, clock, buyer, entry_source="DIRECT_SCAN", promo_ent=ent, intent="ci_ops1", legacy=True)
         exp_id = paid["experience_id"]
         seat_id = list_my_wishes(pg, clock, user_id=buyer["id"])["items"][0]["my_seat_id"]
 
@@ -294,12 +297,13 @@ def test_ai_provider_attempt_budget_is_shared_and_paid_attempts_include_timeouts
 
     start = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
     with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
-        cfg = replace(cfg, ai_day_attempt_budget=2)
         with pg.transaction("api") as conn:
             u1 = resolve_or_create_user(conn, cfg, openid="wx_budget_one", now=clock.now_utc())
             u2 = resolve_or_create_user(conn, cfg, openid="wx_budget_two", now=clock.now_utc())
         _buy_paid(pg, pay_gw, cfg, clock, u1, intent="ci_budget_one")
         _buy_paid(pg, pay_gw, cfg, clock, u2, intent="ci_budget_two")
+        # Simulate a budget reduction after both purchases.
+        cfg = replace(cfg, ai_day_attempt_budget=2)
         seat1 = list_my_wishes(pg, clock, user_id=u1["id"])["items"][0]["my_seat_id"]
         seat2 = list_my_wishes(pg, clock, user_id=u2["id"])["items"][0]["my_seat_id"]
 
@@ -434,7 +438,7 @@ def test_kimi_wire_limits_output_without_real_provider_contact(monkeypatch):
     )
     [request] = requests
     assert request["max_completion_tokens"] == MAX_COMPLETION_TOKENS
-    assert request["messages"][1]["content"] == "[turn_id=1] " + "愿" * MAX_HISTORY_TURN_CHARS
+    assert request["messages"][1]["content"] == "【最初的想法】" + "愿" * MAX_HISTORY_TURN_CHARS
     assert "temperature" not in request
 
 
@@ -449,6 +453,7 @@ def test_sms_recovers_unsubmitted_claim_and_honors_revoked_consent_before_io():
                 user = resolve_or_create_user(conn, cfg, openid=f"wx_claim_{idx}", now=clock.now_utc())
             paid = _buy_paid(pg, pay_gw, cfg, clock, user, intent=f"ci_claim_{idx}")
             seat = list_my_wishes(pg, clock, user_id=user["id"])["items"][0]["my_seat_id"]
+            guide_test_wish(pg, cfg, clock, user["id"], seat)
             save_wish_draft(pg, cipher, clock, user_id=user["id"], seat_id=seat, wish_text="我想写日记")
             confirm_seal_wish(pg, cipher, clock, user_id=user["id"], seat_id=seat, confirmed_explicitly=True,
                               expected_draft_version=observed_draft_version(pg, seat))
@@ -471,3 +476,86 @@ def test_sms_recovers_unsubmitted_claim_and_honors_revoked_consent_before_io():
         assert service.cancel_unlock_reminder(user_id=user["id"], experience_id=paid["experience_id"])["cancelled"]
         assert not service._begin_reminder_io(second, "worker-incoming", sending=True)
         assert len(p.sent_reminders) == 1
+
+
+@pytest.mark.parametrize("extra", [
+    {"revisit": None}, {"revisit": "R1"}, {"revisit": 71}, {"revisit": True}, {"revisit": ["R1"]},
+    {"cited_turn_ids": [71]}, {"cited_turn_ids": [72]}, {"cited_turn_ids": [71, 72]},
+    {"revisit_question_turn_id": 71}, {"cited_turn_ids": [True]},
+])
+def test_kimi_first_idea_does_not_create_a_revisit(monkeypatch, extra):
+    from app.hope.ai_guide import AIProviderError, AIProviderResult, KimiAIGuideProvider, validate_guide_payload
+    provider = KimiAIGuideProvider(make_test_hope_settings("postgresql://example.invalid/hope_test"))
+    def reply(messages):
+        assert "没有可重答的真实问答" in messages[0]["content"]
+        assert "turn_id" not in str(messages)
+        return AIProviderResult({"type":"draft","candidate_wish":"明年春天去海边看一次日出", **extra},
+                                "mock","mock",601,252,1)
+    monkeypatch.setattr(provider,"_call_chat",reply)
+    def run():
+        return provider.next_step(turns=[{"id":71,"role":"USER_INITIAL","content":"明年春天去海边看一次日出，就这么写。"}],
+                                  slots={},followup_count=0,force_draft=True)
+    if extra == {"revisit": None}:
+        checked = validate_guide_payload(run().payload,set())
+        assert checked["cited_turn_ids"] == [] and checked["revisit_question_turn_id"] is None
+    else:
+        with pytest.raises(AIProviderError) as failure:
+            run()
+        assert failure.value.code == "MODEL_BAD_OUTPUT"
+        assert (failure.value.prompt_tokens, failure.value.completion_tokens) == (601, 252)
+
+
+@pytest.mark.parametrize("blank", ["", "  ", "\t\n", "　" * 160])
+def test_optional_model_text_allows_bounded_blank_values(blank):
+    from app.hope.ai_guide import sanitize_slots, validate_guide_payload
+
+    slots = {"wanted": blank, "must_preserve": None, "success_signal": "看到日出"}
+    ask = validate_guide_payload({"type": "ask", "question": "想去哪里？", "slots": slots}, set())
+    assert sanitize_slots(ask["slots"]) == {**slots, "wanted": None}
+    draft = validate_guide_payload({"type": "draft", "candidate_wish": "去看海", "analysis": blank,
+                                    "cited_turn_ids": []}, set())
+    assert draft["analysis"] == ""
+
+
+@pytest.mark.parametrize("invalid", [
+    {"slots": {"wanted": " " * 161}}, {"slots": False}, {"analysis": " " * 401},
+    {"analysis": 0}, {"candidate_wish": "  "}, {"cited_turn_ids": [7]}, {"revisit_question_turn_id": 7},
+])
+def test_optional_model_blanks_preserve_required_validation(invalid):
+    from app.hope.ai_guide import validate_guide_payload
+
+    with pytest.raises(ValueError):
+        validate_guide_payload({"type": "draft", "candidate_wish": "去看海", "analysis": " ",
+                                "slots": {"wanted": ""}, "cited_turn_ids": [], **invalid}, set())
+
+
+@pytest.mark.parametrize("operation", ["guide", "tone"])
+def test_failed_usage_tracks_injected_kimi_in_isolated_mode(monkeypatch, operation):
+    from app.hope.ai_guide import AIProviderError, KimiAIGuideProvider
+
+    cfg = make_test_hope_settings("postgresql://example.invalid/hope_test")
+    assert cfg.mock_mode
+    provider = KimiAIGuideProvider(cfg)
+    def fail(messages):
+        raise AIProviderError("MODEL_BAD_OUTPUT", "fixture", retryable=False,
+                              prompt_tokens=601, completion_tokens=252)
+    monkeypatch.setattr(provider, "_call_chat", fail)
+    service = AIGuideService(None, None, cfg, Clock(), provider=provider)
+    ledger = []
+    monkeypatch.setattr(service, "_record_usage", lambda **row: ledger.append(row))
+    monkeypatch.setattr(service, "_reserve_attempt", lambda **kwargs: None)
+    common = dict(seat_id=1, user_id=2, draft_id=3, expected_draft_version=1, exp_id=4, request_id="fixture", token="test")
+    if operation == "guide":
+        monkeypatch.setattr(service, "_safe_fallback_response", lambda **kwargs: kwargs)
+        result = service._complete_guide(**common, expected_max_step=1, ai_req_key="guide:test",
+            plain_turns=[{"role": "USER_INITIAL", "content": "想看海", "id": 1}], slots={},
+            followup_count=0, orig_plain="想看海", force_draft=False, carry_saved_editor=False)
+        assert result["error_code"] == "MODEL_BAD_OUTPUT"
+    else:
+        with pytest.raises(HTTPException) as failure:
+            service._complete_tone(**common, expected_step=1, tone_req_key="tone:test",
+                                   current_wish="想看海", target_tone="firm")
+        assert failure.value.status_code == 502
+    [row] = ledger
+    assert row["provider"] == "kimi" and row["success"] is False
+    assert (row["prompt_tokens"], row["completion_tokens"]) == (601, 252)

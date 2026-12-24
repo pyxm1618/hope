@@ -76,7 +76,7 @@ try{
    const p=await page('/h5','mine-j-buyer');await shot(p,'21');
    assert(!await p.getByText('这是只在开封后显示的本地合成愿望',{exact:true}).count());
    await p.locator('[data-j-page="21"] .slip').filter({hasText:'已封存'}).locator('summary').click();
-   await tap(p,'订阅开封短信');await shot(p,'22');
+   await tap(p,'开封时发短信提醒我');await shot(p,'22');
    const reminder=p.locator('[data-j-page="22"]:visible');
    const requests=[];p.on('request',r=>{
      const path=new URL(r.url()).pathname;
@@ -85,7 +85,7 @@ try{
    const phone=reminder.getByLabel('本人手机号',{exact:true});
    const code=reminder.getByLabel('验证码',{exact:true});
    assert.equal(await code.isVisible(),false);
-   assert.equal(await reminder.getByRole('button',{name:'确认订阅'}).isDisabled(),true);
+   assert.equal(await reminder.getByRole('button',{name:'开启短信提醒'}).isDisabled(),true);
    for(const width of [320,390]){
      await p.setViewportSize({width,height:844});
      const chip=await reminder.getByRole('button',{name:'获取验证码',exact:true}).boundingBox();
@@ -105,7 +105,7 @@ try{
    }
    await tap(p,'获取验证码');await text(p,'不发送真实短信');
    assert.equal(requests.length,1);
-   const confirm=reminder.getByRole('button',{name:'确认订阅',exact:true});
+   const confirm=reminder.getByRole('button',{name:'开启短信提醒',exact:true});
    assert.equal(await confirm.isDisabled(),true);
    for(const v of ['1','12345','abcdef']){
      await code.fill(v);
@@ -132,7 +132,7 @@ try{
    await p.setViewportSize({width:390,height:844});
    assert.ok(new URL(requests[0].url()).pathname.endsWith('/verify-code'));
    await code.fill(fs.readFileSync(E.OTP,'utf8'));
-   await tap(p,'确认订阅');await text(p,'已订阅开封短信');
+   await tap(p,'开启短信提醒');await p.locator('[data-j-page="21"]').getByText('已开启短信提醒',{exact:true}).waitFor();
    assert.equal(requests.length,2);
    assert.ok(new URL(requests[1].url()).pathname.endsWith('/sms-reminder'));
    await tap(p,'订单');await shot(p,'25');
@@ -142,7 +142,7 @@ try{
    assert.equal(await row.getByText('支付时间：2026.12.24 21:30（北京时间）',{exact:true}).isVisible(),true);
    assert.equal(await row.getByText('12.24　21:30',{exact:true}).isVisible(),true);
    await row.getByRole('button',{name:'查看详情'}).click();await shot(p,'26');
-   await text(p,'实付');
+   await p.locator('[data-j-page="26"]:visible').getByText('实付',{exact:true}).waitFor();
    const detail=p.locator('[data-j-page="26"]:visible');
    const complaint=detail.getByRole('link',{name:'有疑问，提交申诉',exact:true});
    const progress=detail.getByRole('link',{name:'申诉进度',exact:true});
@@ -247,7 +247,7 @@ try{
    const sealed=cards.filter({has:p.getByText('已封存',{exact:true})});
    const more=sealed.getByLabel('更多操作',{exact:true});
    await more.focus();await p.keyboard.press('Enter');
-   await sealed.getByRole('button',{name:'订阅开封短信'}).waitFor();
+   await sealed.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
    await sealed.getByRole('button',{name:'保存我的回访凭证'}).waitFor();
    await more.press('Space');
    const menus=archive.getByText('分享、隐私与记录',{exact:true});

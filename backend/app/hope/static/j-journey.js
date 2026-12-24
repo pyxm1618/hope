@@ -21,8 +21,8 @@ window.HopeJJourney = (() => {
   const locked = '<span class="locked">'+icon('key')+'仅自己可见</span>';
   const privateAnswers = '<span class="locked">'+icon('key')+'问答仅自己可见</span>';
   const back = '<button type="button" class="back" data-j-act="back">'+icon('back')+'返回</button>';
-  const brand = '<div class="brand">'+icon('brand')+'HOPE</div>';
-  const mine = '<button type="button" data-j-act="mine">'+icon('mail')+'我的愿望</button>';
+  const brand = '<div class="brand">'+icon('brand')+'时光存折</div>';
+  const mine = '<button type="button" data-j-act="mine">'+icon('mail')+'我的存折</button>';
   const button = (action,label,kind='',before='',after='') =>
     '<button type="button" '+(kind?'class="'+kind+'" ':'')+'data-j-act="'+action+'">'+
     (before?icon(before):'')+label+(after?icon(after):'')+'</button>';
@@ -107,7 +107,7 @@ window.HopeJJourney = (() => {
       '<p>不必想好怎么说，先写下一点念头。</p>'+
       lines('j-idea','我的想法','一句话，几个词，都可以',p.input,3)+
       button('inspire','还没想好，给我一点灵感','help','star')+seam()+
-      '<p class="privacy">'+icon('key')+'选择 AI 帮忙时，Kimi 会收到相关问答。别写真实姓名、住址或联系方式；自己写不会发送给模型。</p>'+
+      '<p class="privacy">'+icon('key')+(p.modern?'封存前须和 AI 梳理自己的愿望。首次发送前请确认 Kimi 处理相关输入和问答。别写姓名、住址或联系方式。':'选择 AI 帮忙时，Kimi 会收到相关问答。别写真实姓名、住址或联系方式；自己写不会发送给模型。')+'</p>'+
       status(p)+phrases(p)+deadline(p))+
       actions(primary('ask','陪我想一想'),primary('hand','自己写'),secondary('finish','先试写一句'),secondary('keep','就用这句话')),h);
     if(p.busy)busy(screen);
@@ -146,7 +146,7 @@ window.HopeJJourney = (() => {
     button('audience', '<span>提前分享这一句</span><span>'+e(p.targets?.length ? p.targets.map(t=>t.target_name).join('、') : '未分享')+'</span>','','people','right')+'</div>'+
     '<p class="warning">'+icon('key')+'一旦封存，连自己也不能提前查看或修改。</p>'+
     deadline(p)+phrases(p))+
-    actions(primary('seal','确认并封存','key',''),secondary('feedback','还差一点'),secondary('history','回看刚才的问答'),secondary('restart','换件事，重新想')),h);
+    actions(primary('seal',p.needsReply?'写回赠并核对':'确认并封存','key',''),secondary('feedback','还差一点'),secondary('history','回看刚才的问答'),secondary('restart','换件事，重新想')),h);
   const feedback = (p,h) => {
     const screen=section('studio','05','ready j-guide-feedback',
       bar('还差一点',p.targets?.length?privateAnswers:locked)+paper('manuscript',ornament('还没有封存')+
@@ -160,9 +160,9 @@ window.HopeJJourney = (() => {
   };
   const paused = (p,h) => section('studio','30','additional stationery',
     bar('写下心愿')+paper('',
-    ornament(h.retry?'暂时没能接上':'可以自己继续写')+'<h3>愿望仍未封存。</h3>'+
+    ornament(h.retry||p.needsGuide?'暂时没能接上':'可以自己继续写')+'<h3>愿望仍未封存。</h3>'+
     (p.input?'<div class="message"><h4>你刚才写的'+icon('quill')+'</h4><p class="hand j-private-text">'+e(p.input)+'</p></div>':'')+
-    status(p)+'<div class="info"><b>还可以直接手写</b><p>自己保存和确认不会把内容交给模型。</p></div>'+
+    status(p)+(p.needsGuide?'<div class="info">尚未完成梳理。请重试，或从原单求助。</div>':'<div class="info"><b>还可以直接手写</b><p>自己保存和确认不会把内容交给模型。</p></div>')+
     phrases(p)+deadline(p))+
     actions(primary('hand',p.hasDraft?'回到愿望草稿':'保留原文，自己写'),
       secondary('retry','稍后重试这一问'),secondary('reload','重新打开草稿核对'),
@@ -182,11 +182,13 @@ window.HopeJJourney = (() => {
       '<div class="package" role="img" aria-label="系好酒红丝绒缎带的象牙白礼盒"></div></div>'+
       (days!=null?'<p class="countdown" title="开封日倒计时">还有 <strong>'+e(days)+'</strong> 天开封</p>':'')+
       '<div class="dates"><span>'+e(from)+'</span>'+icon('floret')+'<span>'+e(date(p.unlock_date))+'</span></div>'+
-      '<div class="perforation"></div><div class="stub"><div><h3>HOPE <span>封存纪念票</span></h3>'+
-      number+'<small>用原微信扫码，找回这份心愿</small></div>'+
+      '<div class="perforation"></div><div class="stub"><div><h3>时光存折 <span>封存纪念票</span></h3>'+
+      number+'<small>请一定保存回访凭证，换机也用原微信扫码</small></div>'+
       '<span class="j-ticket-qr"><img src="'+e(p.ticketUrl)+'" width="160" height="205" alt="固定首页回访二维码"></span></div>')+
-      '<div class="extras">'+button('reminder',p.canCancelReminder?'取消短信提醒':'开封短信提醒','','bell')+button('invite','送给朋友','','gift')+'</div>'+
-      actions(primary('save','保存纪念票','download',''),secondary('bless','请朋友留句祝福')),h);
+      '<p class="quiet">请在微信搜索并关注服务号「元漫科技」。'+
+      (p.wxConfigured?'关注后需单独开启微信提醒。':'微信提醒暂未开放。')+'不关注也能免费开封。</p>'+
+      '<div class="extras">'+button('wechat','查看微信提醒状态','','bell')+button('reminder',p.canCancelReminder?'取消短信提醒':'开封时发短信提醒我','','bell')+button('invite','送给朋友','','gift')+'</div>'+
+      actions(primary('save','保存凭证','download',''),secondary('bless','请朋友留句祝福')),h);
     const full=screen?.querySelector('.j-ticket-number input');
     if(full)full.addEventListener('focus',()=>full.select());
     return screen;
@@ -195,11 +197,11 @@ window.HopeJJourney = (() => {
     bar('今天，开封',locked)+paper('revisit',dear(date(w.unlock_date).slice(0,4))+
     (w.sealed_at?'<div class="flight"><span>'+e(chinaDate(w.sealed_at).slice(0,4))+'</span>'+icon('plane')+'<span>'+e(date(w.unlock_date).slice(0,4))+'</span></div>':'')+
     '<p>'+e(anniversary(w)||'封存前')+'，你回答过这样一个问题。</p><h3 class="j-private-text">'+clauses(w.revisit_question)+'</h3>'+
-    lines('revisit-ans','今天，你会怎么回答？','写下今天的答案','',2,1000)+
+    lines('revisit-ans','今天，你会怎么回答？','写下今天的答案','',2,500)+
     '<p class="quiet">'+icon('key')+'打开以后，再看那时的答案。</p>')+
     actions(primary('answer','拆开我的愿望','openletter',''),secondary('skip','跳过，直接开封')),h);
   function reveal(w,items,h){
-    const notes=(items.received_notes||[]).map(n=>
+    const notes=(items.product_version===2?[]:items.received_notes||[]).map(n=>
       '<aside class="note"><div>'+icon('openletter')+e(n.sender_display_name)+'的便笺<time>'+e(chinaDate(n.confirmed_at))+
       '</time></div><p class="j-private-text">'+e(n.body)+'</p>'+icon('heart')+'</aside>').join('');
     const history=w?.ai_analysis||w?.original_input||w?.qa_history?.length;

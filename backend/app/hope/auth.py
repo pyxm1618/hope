@@ -164,6 +164,18 @@ def resolve_or_create_user(
     return dict(row)
 
 
+def reserved_pilot_code(conn, batch_id, label):
+    """Only the recorded pilot identities are excluded from new retail purchases."""
+    if (batch_id, label) == (1, "HP1-051"):
+        return bool(conn.execute("""SELECT 1 FROM promo_codes p JOIN orders o ON o.promo_code=p.code
+            WHERE p.inventory_batch_id=%s AND p.label=%s AND o.pricing_version='HOPE_051_ONCE'
+              AND o.channel_payment_verified LIMIT 1""", (batch_id, label)).fetchone())
+    if (batch_id, label) == (2, "HP2-001"):
+        return bool(conn.execute("""SELECT 1 FROM code_batches WHERE id=%s
+            AND request_id='stall-pilot-20261222-b'""", (batch_id,)).fetchone())
+    return False
+
+
 def issue_promo_entitlement_for_scan(
     conn: Any,
     *,
@@ -180,7 +192,7 @@ def issue_promo_entitlement_for_scan(
     normalized = promo_code.strip().upper()
     row = conn.execute(
         """
-        SELECT p.id, p.code, p.status,p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at, p.distributor_id, p.distributor_openid,
+        SELECT p.id, p.code, p.label, p.status,p.paused_at,p.inventory_batch_id,p.delivered_at,p.expires_at, p.distributor_id, p.distributor_openid,
                d.status AS dist_status, d.receiver_added, d.identity_verified
         FROM promo_codes p
         LEFT JOIN distributors d ON d.id = p.distributor_id
@@ -191,6 +203,8 @@ def issue_promo_entitlement_for_scan(
 
     if row is None:
         return None, "PROMO_NOT_FOUND", "推广码不存在或已失效，请重新扫描有效摊位码（本次不会扣款）"
+    if reserved_pilot_code(conn, row["inventory_batch_id"], row["label"]):
+        return None, "PROMO_DISABLED", "该码不用于购买，请重新扫描有效摊位码"
     if row["status"] == "UNBOUND":
         return None, "PROMO_UNBOUND", "该推广码尚未激活，请摊主通过专用激活通道绑定后再投放"
     if row["status"] != "BOUND" or row["paused_at"] or (row["inventory_batch_id"] and not row["delivered_at"]):

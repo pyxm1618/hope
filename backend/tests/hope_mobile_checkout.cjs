@@ -23,17 +23,61 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const menu=p.locator('#j-navigation');if(!await menu.evaluate(d=>d.open))await menu.locator('summary').tap();
    await menu.locator('nav [data-nav="'+area+'"]').tap();
  }
+ async function checkedOrder(route){
+   const response=await route.fetch();
+   assert.equal(response.status(),200,route.request().method()+' checkout must succeed before fixture changes');
+   const order=await response.json();
+   assert.match(order.out_trade_no,/^HP/);
+   assert.equal(order.pay_status,'UNPAID');
+   if(route.request().method()==='POST'){
+     assert.equal(order.cashier_eligible,true);
+     assert(order.cashier_ttl_ms>0 && order.pay_params && Object.keys(order.pay_params).length);
+   }
+   return order;
+ }
  const pay=async p=>{if(await p.locator('#j-front').isVisible())await p.locator('#j-confirm:enabled').tap();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
  const action=(p,name)=>p.getByRole('button',{name,exact:true});
  const finished=p=>p.waitForFunction(()=>!document.querySelector('#checkout-controls').disabled);
  try{
    const day=86400000;
+   if(process.env.HOPE_CAPACITY_ORDER){
+     const ref=process.env.HOPE_CAPACITY_ORDER;
+     const url=origin+'/api/hope/orders/'+ref;
+     for(const prior of [false,true]){
+       const p=await enter(prior?'slow-phone-expired':'full-new-buyer',true);
+       await p.evaluate(()=>{window.WeixinJSBridge={invoke(k,args,cb){window.bridgeCalls++;cb({err_msg:'cancel'});}};});
+       const response=p.waitForResponse(prior?url:origin+'/api/hope/orders');
+       await pay(p);
+       const result=await response;
+       assert.equal(result.status(),prior?200:503);
+       await p.locator('#pay-result').getByText(prior?/许愿服务暂时满额，已暂停付款/:/许愿服务暂时满额，已暂停新订单/).waitFor();
+       if(prior){
+         const refreshed=p.waitForResponse(url);
+         await action(p,'只查询原单').tap();
+         for(const r of [result,await refreshed]){
+           assert.equal(r.status(),200);
+           const order=await r.json();
+           assert.equal(order.out_trade_no,ref);
+           assert.equal(order.prepay_stage,'AI_CAPACITY');
+           assert.equal(order.cashier_eligible,false);
+           assert.equal(order.prepay_retry_available,false);
+           assert.equal(order.pay_params,null);
+         }
+         assert.equal(await action(p,'继续这笔原单支付').count(),0);
+         assert.equal(await action(p,'重新准备这笔原单').count(),0);
+       }
+       assert.equal(created,1);
+       assert.equal(await p.evaluate(()=>window.bridgeCalls),0);
+       await p.context().close();
+     }
+     assert.deepEqual(errors,[]);return;
+   }
    if(process.env.HOPE_CLOCK_SIGNAL){
      const base=process.env.HOPE_CLOCK_SIGNAL;
      const p=await enter('slow-phone-delayed-bridge',true,-365*day);
      const checks=[];
      await p.route(/\/api\/hope\/orders(?:\/HP[A-Za-z0-9]+)?$/,async r=>{
-       const res=await r.fetch(),d=await res.json();if(r.request().method()==='GET')checks.push(d.cashier_eligible);
+       const d=await checkedOrder(r);if(r.request().method()==='GET')checks.push(d.cashier_eligible);
        await r.fulfill({json:{...d,mock:false}});
      });
      await p.evaluate(()=>{
@@ -79,7 +123,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await pay(returned);await returned.locator('#pay-result').getByText(/刚才已付款的原单/).waitFor();
    assert.equal(created,1,'fresh WeChat browser with no local marker restores the verified paid order');
    await action(returned,'另买一份（新订单）').tap();await returned.locator('#sheet-submit').tap();
-   await pay(returned);await returned.locator('#pay-result').getByText(/模拟支付成功/).waitFor();
+   await pay(returned);await returned.locator('#j-idea').waitFor();
    assert.equal(created,2,'explicitly confirmed second purchase is permitted');
    // A provider-review incident is not an invitation to buy again. This response
    // fixture represents the already-recorded anomaly; no provider is contacted.
@@ -107,7 +151,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      const probe=await enter('test-terminal-'+state,true,-365*day);
      await probe.evaluate(()=>{window.WeixinJSBridge={invoke(name,args,callback){window.bridgeCalls++;callback({err_msg:'cancel'});}};});
      await probe.route('**/api/hope/orders',async r=>{
-       const response=await r.fetch(),ord=await response.json();
+       const ord=await checkedOrder(r);
        ord.mock=false;
        if(state==='EXPIRED_UNPAID'){ord.cashier_eligible=false;ord.cashier_ttl_ms=0;}
        else if(state==='INCOMPLETE_UNPAID')ord.pay_params={};
@@ -123,7 +167,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const positive=await enter('test-valid-bridge',true,365*day);
    await positive.evaluate(()=>{window.WeixinJSBridge={invoke(name,args,callback){window.bridgeCalls++;callback({err_msg:'get_brand_wcpay_request:ok'});}};});
    await positive.route(/\/api\/hope\/orders(?:\/HP[A-Za-z0-9]+)?$/,async r=>{
-     const res=await r.fetch();await r.fulfill({json:{...await res.json(),mock:false}});
+     await r.fulfill({json:{...await checkedOrder(r),mock:false}});
    });
    await pay(positive);await finished(positive);
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
@@ -132,13 +176,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const spent=await enter('test-spent-budget',true,-365*day);
    await spent.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};});
    await spent.route('**/api/hope/orders',async r=>{
-     const res=await r.fetch();await new Promise(resolve=>setTimeout(resolve,120));
-     await r.fulfill({json:{...await res.json(),mock:false,cashier_eligible:true,cashier_ttl_ms:30}});
+     const ord=await checkedOrder(r);await new Promise(resolve=>setTimeout(resolve,120));
+     await r.fulfill({json:{...ord,mock:false,cashier_eligible:true,cashier_ttl_ms:30}});
    });
    await pay(spent);await finished(spent);assert.equal(await spent.evaluate(()=>window.bridgeCalls),0);
    // The WeChat bridge becoming available after the user navigates away cannot open a cashier.
    const late=await enter('test-late-bridge',true);
-   await late.route('**/api/hope/orders',async r=>{const res=await r.fetch();await r.fulfill({json:{...await res.json(),mock:false}});});
+   await late.route('**/api/hope/orders',async r=>{await r.fulfill({json:{...await checkedOrder(r),mock:false}});});
    await late.evaluate(()=>{
      const orig=document.addEventListener.bind(document);
      document.addEventListener=(name,...args)=>{if(name==='WeixinJSBridgeReady')window.waitingBridge=true;return orig(name,...args);};

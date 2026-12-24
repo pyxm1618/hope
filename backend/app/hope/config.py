@@ -7,12 +7,13 @@ from dataclasses import dataclass
 from ..config import Settings, load_settings, validate_production_settings
 from .crypto import FieldCipher
 
+MAX_TONE_ATTEMPTS = 2
 MAX_GUIDE_ATTEMPTS = 10  # Per-seat external attempts, including retries and topic changes.
 KIMI_CN_BASE = "https://api.moonshot.cn/v1"
 FIXED_COMMISSION_FEN = 300
 COMMISSION_RULE_VERSION = "FIXED_300_V1"
 PRICING_VERSION = "HOPE_V1_2026"
-AFTER_SALES_TERMS_VERSION = "HOPE_AFTERSALES_V2_2026"
+AFTER_SALES_TERMS_VERSION = "HOPE_AFTERSALES_V3_2026"
 PROMO_ENTITLEMENT_TTL_SECONDS = 1800
 SESSION_TTL_SECONDS = 1800
 
@@ -62,6 +63,7 @@ class HopeSettings:
     sms_verify_user_day_limit: int = 3
     sms_verify_phone_day_limit: int = 3
     ai_day_attempt_budget: int = 0
+    wx_unlock_profile: str = ""
 
     @property
     def mock_mode(self) -> bool:
@@ -210,6 +212,7 @@ def load_hope_settings(base: Settings | None = None, *, validate: bool = True) -
         sms_verify_day_budget=int(os.getenv("SMS_VERIFY_DAY_BUDGET", "100" if s.mock_mode else "0")),
         sms_verify_user_day_limit=int(os.getenv("SMS_VERIFY_USER_DAY_LIMIT", "3")),
         sms_verify_phone_day_limit=int(os.getenv("SMS_VERIFY_PHONE_DAY_LIMIT", "3")),
+        wx_unlock_profile=os.getenv("HOPE_WX_UNLOCK_PROFILE", "").strip(),
         sms_provider=os.getenv("SMS_PROVIDER", "mock" if s.mock_mode else "tencent").strip().lower(),
         sms_secret_id=os.getenv("SMS_SECRET_ID", "").strip(),
         sms_secret_key=os.getenv("SMS_SECRET_KEY", "").strip(),

@@ -288,9 +288,9 @@ class SmsReminderService:
 
     def request_verification_code(self, *, user_id: int, phone: str, experience_id: int | None = None) -> dict[str, Any]:
         if not self.cfg.sms_verify_day_budget:
-            raise HTTPException(503, "验证码服务暂未开放，可以不订阅短信",headers={"X-Hope-Error":"SMS_UNAVAILABLE"})
+            raise HTTPException(503, "验证码服务暂未开放，可以不开启短信提醒",headers={"X-Hope-Error":"SMS_UNAVAILABLE"})
         if experience_id is None and not self.cfg.mock_mode:
-            raise HTTPException(400, "请先选择要订阅的体验")
+            raise HTTPException(400, "请先选择需要提醒的体验")
         try:
             phone = normalize_cn_phone(phone)
         except Exception as exc:
@@ -306,8 +306,8 @@ class SmsReminderService:
             if experience_id is not None:
                 exp = require_participant_experience(conn, experience_id, user_id)
                 if is_unlocked(exp["unlock_date"], now):
-                    raise HTTPException(400, "已到开封日，无须订阅短信",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
-                if not is_within_write_window(exp["paid_at"], now) and not _user_has_unlockable_content(conn,experience_id,user_id):
+                    raise HTTPException(400, "已到开封日，无须开启短信提醒",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
+                if (exp["product_version"] == 2 or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"])) and not _user_has_unlockable_content(conn,experience_id,user_id):
                     raise HTTPException(409,"暂无待开封内容，无需发送验证码")
             # Reserve a daily slot in the same transaction as the verification, BEFORE provider I/O.
             # Failed/unknown sends still consume one slot. No DB lock is held across the send.
@@ -365,7 +365,7 @@ class SmsReminderService:
                 (self.provider.name, send_res.provider_msg_id, send_res.status, send_res.sanitized_meta[:500], now),
             )
         if send_res.status == "FAILED":
-            raise HTTPException(502, "验证码发送失败，请稍后重试；不订阅短信也不影响按时开封")
+            raise HTTPException(502, "验证码发送失败，请稍后重试；不开启短信提醒也不影响按时开封")
         return {"verification_id": vid, "expires_in_seconds": 300}
 
     def subscribe_unlock_reminder(
@@ -395,9 +395,9 @@ class SmsReminderService:
         with self.pg.transaction("api") as conn:
             exp = require_participant_experience(conn, experience_id, user_id)
             if is_unlocked(exp["unlock_date"], now):
-                raise HTTPException(400, "已到开封日，可直接打开查看，无须订阅过期短信",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
+                raise HTTPException(400, "已到开封日，可直接打开查看，无须开启短信提醒",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
 
-            if not is_within_write_window(exp["paid_at"], now) and not _user_has_unlockable_content(conn,experience_id,user_id):
+            if (exp["product_version"] == 2 or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"])) and not _user_has_unlockable_content(conn,experience_id,user_id):
                 raise HTTPException(409,"暂无待开封内容，不会用掉验证码或保存手机号")
 
             prior=conn.execute("""SELECT id,status,unlock_date,phone_hash,send_started_at FROM sms_subscriptions
@@ -405,7 +405,7 @@ class SmsReminderService:
                 (experience_id,user_id,exp["unlock_date"])).fetchone()
             if prior and (prior["status"] in {"SENT","SENDING","UNKNOWN_PENDING_QUERY"}
                           or (prior["status"]=="CANCELLED" and prior["send_started_at"] is not None)):
-                raise HTTPException(409,"原开封短信已发送或结果待核，不会重复订阅；验证码未使用",headers={"X-Hope-Error":"SMS_FINAL_OR_INFLIGHT"})
+                raise HTTPException(409,"原开封短信已发送或结果待核，不会重复开启；验证码未使用",headers={"X-Hope-Error":"SMS_FINAL_OR_INFLIGHT"})
             same_active_phone=bool(prior and prior["status"]=="ACTIVE" and prior["phone_hash"] in phone_candidates)
             ver = conn.execute(
                 """
@@ -473,7 +473,7 @@ class SmsReminderService:
                 if sub is None:
                     # Another authenticated device/worker finalized the row after
                     # lookup. The rejected attempt must not consume an OTP.
-                    raise HTTPException(409,"原短信状态已变化，不会重复订阅；验证码未使用",headers={"X-Hope-Error":"SMS_FINAL_OR_INFLIGHT"})
+                    raise HTTPException(409,"原短信状态已变化，不会重复开启；验证码未使用",headers={"X-Hope-Error":"SMS_FINAL_OR_INFLIGHT"})
                 conn.execute("UPDATE sms_verifications SET verified_at=%s WHERE id=%s",(now,ver["id"]))
                 result_data = {
                     "subscription_id": int(sub["id"]),

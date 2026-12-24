@@ -9,7 +9,7 @@ from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings, observed_draft_version
-from tests.test_hope_m3_experiences import _buy_experience
+from tests.test_hope_m3_experiences import _buy_legacy_experience
 from tests.test_hope_m5_http_e2e import _csrf, _enter
 
 
@@ -24,7 +24,7 @@ def test_share_configuration_and_author_owned_downloads():
             owner_session = _enter(client, "/h5", "fixture-author")
             with pg.transaction() as conn:
                 owner = resolve_or_create_user(conn, cfg, openid="fixture-author", now=clock.now_utc())
-            result = _buy_experience(pg, app.state.hope_pay_gw, cfg, clock, owner)
+            result = _buy_legacy_experience(pg, app.state.hope_pay_gw, cfg, clock, owner)
             exp = result["experience_id"]
             guest_seat = experiences.list_sent_seats(pg, clock, buyer_user_id=owner["id"], experience_id=exp)["seats"][0]["seat_id"]
             gift = experiences.seal_gifted_wish(pg, cipher, clock, buyer_user_id=owner["id"], seat_id=guest_seat,

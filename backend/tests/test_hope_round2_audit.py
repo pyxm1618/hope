@@ -6,6 +6,7 @@ from datetime import timedelta
 import json
 
 import pytest
+from tests.pg_test_helper import historical_order
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -95,7 +96,7 @@ def test_refund_query_crossing_365_days_settles_lease_without_resending(fixture,
 @pytest.mark.parametrize('feature',['zero-budget','tone-followed-by-manual','tone-then-confirmed-new-topic'])
 def test_ai_label_requires_a_real_assisted_turn(fixture,feature):
     pg,_,cfg,clock,b,create=fixture
-    order=create(); confirmed=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b['openid'],clock.now_bj()))
+    order=historical_order(pg, create()); confirmed=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b['openid'],clock.now_bj()))
     with pg.transaction() as c:
         seat=c.execute("SELECT id FROM seats WHERE experience_id=%s AND role='BUYER'",(confirmed['experience_id'],)).fetchone()['id']
     cipher=cfg.build_cipher(); draft=get_or_init_draft(pg,cipher,clock,user_id=b['id'],seat_id=seat)
