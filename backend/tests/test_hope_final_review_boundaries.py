@@ -44,7 +44,7 @@ def test_09_14_28():
             url='/api/hope/orders/'+key+'/case'
             def send(txt):return c.post(url,json={'reason':'REFUND','message':txt})
             odd=send('资料'+chr(0)+'内容')
-            assert odd.status_code==422
+            assert odd.status_code==422 and "资料" not in odd.text
             first=send('first').json()
             assert send('我的补充🙂\n第二行').status_code==200 and send('我的补充🙂\n第二行').status_code==200
             with pg.transaction() as conn:

@@ -66,14 +66,9 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
                 from .wechat_reminder import approved_profile
                 profile=approved_profile(cfg)
                 if not profile:raise RuntimeError("invalid WeChat unlock template or HTTPS return URL")
-                required={"alerts":{"wechat_unlock_reminders":("experience_id","status","profile","unlock_date"),
-                                  "wechat_reminder_workers":("profile","verified_at")}}.get(role,{})
-                for table,cols in required.items():
-                    if not conn.execute("SELECT bool_and(has_column_privilege(current_user,to_regclass(%s),v,'SELECT')) FROM unnest(%s::text[]) v",(table,list(cols))).fetchone()[0]:
-                        raise RuntimeError("WeChat unlock alert permissions missing")
-                if role!="alerts" and not conn.execute("""SELECT has_table_privilege('wechat_reminder_receipts','INSERT') AND
-                    has_sequence_privilege(pg_get_serial_sequence('wechat_reminder_receipts','id'),'USAGE')""").fetchone()[0]:
-                    raise RuntimeError("WeChat unlock audit permissions missing")
+                from .wechat_permissions import ready
+                if not ready(conn,role,once=profile.get("mode")=="one_time"):
+                    raise RuntimeError("WeChat unlock permissions missing for "+role)
 
 
 def verify_runtime_table_privileges(conn, *, role: str) -> None:

@@ -20,6 +20,22 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
         OR EXISTS(SELECT 1 FROM wish_openings wo JOIN sealed_wishes w ON w.id=wo.sealed_wish_id WHERE w.owner_user_id=%s AND w.experience_id=%s AND wo.updated_at>%s)
       """,(uid,eid,now)*3).fetchone()):
         raise HTTPException(409,"存在确认后产生的内容，维持隔离")
+    if replay:
+        # An older completion receipt cannot erase a newer memo, pending gift
+        # or re-consent. Keep the restore isolated and the transaction intact.
+        predicates = [
+            ("seats s JOIN experiences ex ON ex.id=s.experience_id", "ex.buyer_user_id=%s AND s.experience_id=%s AND s.buyer_private_memo_encrypted<>'' AND s.updated_at>%s"),
+            ("ai_turns a JOIN wish_drafts d ON d.id=a.draft_id", "d.owner_user_id=%s AND d.experience_id=%s AND a.created_at>%s"),
+            ("sealed_notes n", "n.sender_user_id=%s AND n.experience_id=%s AND n.status='PENDING_CLAIM' AND n.updated_at>%s"),
+            ("gifted_wishes g", "g.author_user_id=%s AND g.experience_id=%s AND g.recipient_user_id IS NULL AND g.updated_at>%s"),
+            ("gift_claim_requests q JOIN gifted_wishes g ON g.id=q.gifted_wish_id", "g.author_user_id=%s AND g.experience_id=%s AND g.recipient_user_id IS NULL AND q.status='PENDING' AND q.updated_at>%s"),
+            ("shared_sentences v", "v.author_user_id=%s AND v.experience_id=%s AND v.status IN ('ACTIVE','INVALIDATED') AND v.sentence_encrypted<>'' AND v.updated_at>%s"),
+            ("shared_responses a", "a.responder_user_id=%s AND a.experience_id=%s AND a.status IN ('ACTIVE','INVALIDATED') AND a.body_encrypted<>'' AND a.updated_at>%s"),
+            ("shared_responses a JOIN shared_sentences v ON v.id=a.shared_sentence_id", "v.author_user_id=%s AND v.experience_id=%s AND v.status IN ('ACTIVE','INVALIDATED') AND a.status='ACTIVE' AND a.updated_at>%s"),
+        ]
+        if c.execute("SELECT 1 WHERE "+" OR ".join("EXISTS(SELECT 1 FROM "+tbl+" WHERE "+where+")" for tbl,where in predicates),
+                     (uid,eid,now)*len(predicates)).fetchone():
+            raise HTTPException(409,"存在确认后写入的本笔内容，保持隔离")
     seats=[x["seat_id"] for x in content]
     c.execute("DELETE FROM ai_turns WHERE seat_id=ANY(%s)",(seats,))
     c.execute("""UPDATE wish_drafts SET status='EXPIRED_PURGED',reply_encrypted='',original_input_encrypted='',
@@ -43,6 +59,11 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
     # Reminders may still be wanted for a received, still-readable letter.
     from .sms import _user_has_unlockable_content
     if not _user_has_unlockable_content(c,eid,uid):
+        if replay and c.execute("""SELECT 1 WHERE EXISTS(SELECT 1 FROM sms_subscriptions WHERE
+               user_id=%s AND experience_id=%s AND status='ACTIVE' AND consented_at>%s)
+               OR EXISTS(SELECT 1 FROM wechat_unlock_reminders WHERE
+               user_id=%s AND experience_id=%s AND status='ACTIVE' AND consent_at>%s)""",(uid,eid,now)*2).fetchone():
+            raise HTTPException(409,"存在后续新授权，保持隔离")
         c.execute("""UPDATE sms_subscriptions SET status='CANCELLED',version=version+1,phone_encrypted='',phone_purged_at=%s,cancelled_at=%s,updated_at=%s WHERE experience_id=%s AND user_id=%s AND status='ACTIVE'""",(now,now,now,eid,uid))
         c.execute("""UPDATE wechat_unlock_reminders SET status='CANCELLED',cancelled_at=%s,updated_at=%s WHERE experience_id=%s AND user_id=%s AND status='ACTIVE'""",(now,now,eid,uid))
     summary={"own_drafts":len(seats),"own_seals":len(ids),"retained_delivered_content":True}

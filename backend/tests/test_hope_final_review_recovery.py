@@ -46,6 +46,12 @@ def test_scoped_deletion_resolves_only_one_purchase_with_signed_recovery(setup):
                 request_created_at=created,deletion_receipt=request['request_no'],confirmed_at=now)
             doc=recovery.Manifest(version=1,scope='hope-privacy-recovery',backup_id='synthetic1',backup_at=created,through=now,realm=cfg.realm_key,events=[e])
             assert recovery.replay(c,doc,'x'*64,backup_id='synthetic1',preview=True)['applied']==1
+            with c.transaction(force_rollback=True):
+                c.execute("""UPDATE seats SET buyer_private_memo_encrypted='synthetic-new-content',updated_at=%s
+                    WHERE experience_id=%s AND role='COMPANION'""",(now+timedelta(minutes=1),eid))
+                with pytest.raises(recovery.Refusal):
+                    recovery.replay(c,doc,'x'*64,backup_id='synthetic1',preview=False)
+                assert c.execute("SELECT buyer_private_memo_encrypted FROM seats WHERE experience_id=%s AND role='COMPANION'",(eid,)).fetchone()['buyer_private_memo_encrypted']=='synthetic-new-content'
         for _ in range(2):
             result=admin.post(dest,json={'impact_reviewed':True},headers=ah)
             assert result.status_code==200,result.text
@@ -99,7 +105,7 @@ def test_channel_replay_key_and_unproven_consent_stays_off(setup,mode):
     with pg.transaction() as c:
         with c.transaction(force_rollback=True):
             recovery.replay(c,doc.model_copy(update={'events':[]}),'y'*64,backup_id='fixture',preview=False)
-            assert c.execute('select status from wechat_unlock_reminders').fetchone()['status']=='UNKNOWN'
+            assert c.execute('select status from wechat_unlock_reminders').fetchone()['status']=='CANCELLED'
         for i in [0,1]:
             assert recovery.replay(c,doc,'a'*64,backup_id='fixture',preview=False)['already_applied']==i
         assert c.execute('select status from wechat_unlock_reminders').fetchone()['status']=='ACCEPTED'
@@ -149,3 +155,53 @@ def test_cleanup_outage_does_not_starve_other_work(monkeypatch):
     worker.run_background_lanes(None,None,SimpleNamespace(dispatch_due_reminders=lambda **kw:None),None,None,worker_id='fixture',stop=stop,cleanup=cleanup)
     assert counters=={'cleanup':1,'jobs':3}
 
+
+@pytest.mark.parametrize("mode",["ordinary","once"])
+def test_restored_future_can_only_start_a_new_consent_and_unknown_sending_stays_off(setup,mode):
+    state,client,clock,path=setup
+    pg=state.hope_pg;cfg=state.hope_cfg
+    if mode=='once':
+        service=attach(state,{})
+        def enable():return read(client,back(client,begin(client,path)))=='CONFIRMED'
+    else:
+        service=state.wechat_reminders;service.provider=synthetic_provider(cfg,dict(following=1,tokens=0,sent=0,approved=True))
+        service.heartbeat()
+        def enable():return client.post(path,json=choice).status_code==200
+    assert enable()
+    t=clock.now_utc();clock.advance(seconds=5)
+    d=recovery.Manifest(version=1,scope='hope-privacy-recovery',backup_id='fixture',backup_at=t,through=clock.now_utc(),realm=cfg.realm_key,events=[])
+    with pg.transaction() as c:
+        old=c.execute('select authorization_instance from wechat_unlock_reminders').fetchone()
+        recovery.replay(c,d,'y'*64,backup_id='fixture',preview=False)
+        assert c.execute('select status from wechat_unlock_reminders').fetchone()['status']=='CANCELLED'
+    assert not service.dispatch_one() and enable()
+    with pg.transaction() as c:
+        new=c.execute('select authorization_instance from wechat_unlock_reminders').fetchone()
+        assert new!=old
+        c.execute("update wechat_unlock_reminders set status='SENDING',started_at=%s",(clock.now_utc(),))
+        recovery.replay(c,d,'y'*64,backup_id='fixture',preview=False)
+        assert c.execute('select status from wechat_unlock_reminders').fetchone()['status']=='UNKNOWN'
+    assert client.post(path,json=choice).status_code==409
+    assert not service.dispatch_one()
+
+def test_disabled_transport_can_still_cancel_without_direct_receipt_writes(setup):
+    from psycopg import sql
+    state, client, clock, path=setup; pg=state.hope_pg; cfg=state.hope_cfg
+    provider=synthetic_provider(cfg,dict(following=1,tokens=0,sent=0,approved=True))
+    state.wechat_reminders.provider=provider;state.wechat_reminders.heartbeat()
+    assert client.post(path,json=choice).status_code==200
+    state.wechat_reminders.provider=None
+    with pg.transaction() as c:
+      with c.transaction(force_rollback=True):
+        role=sql.Identifier("optional_off_"+uuid4().hex[:12])
+        sch=sql.Identifier(c.execute("SELECT current_schema() AS s").fetchone()['s'])
+        c.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER").format(role))
+        c.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sch,role))
+        c.execute(sql.SQL("GRANT SELECT,UPDATE ON wechat_unlock_reminders TO {}").format(role))
+        c.execute(sql.SQL("SET LOCAL ROLE {}").format(role))
+        assert not c.execute("""SELECT has_table_privilege('wechat_reminder_receipts','INSERT') p""").fetchone()['p']
+        now=clock.now_utc()
+        assert c.execute("""UPDATE wechat_unlock_reminders SET status='CANCELLED',cancelled_at=%s,updated_at=%s
+                WHERE status='ACTIVE' RETURNING status""",(now,now)).fetchone()['status']=='CANCELLED'
+        c.execute("RESET ROLE")
+        assert c.execute("SELECT status FROM wechat_reminder_receipts").fetchone()['status']=='CANCELLED'

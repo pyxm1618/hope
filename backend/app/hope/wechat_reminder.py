@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
+from .wechat_permissions import ready as role_ready
 from .clock import anniversary
 from .experiences import require_participant_experience
 from .sms import _user_has_unlockable_content
@@ -209,17 +210,11 @@ class WechatReminders:
     def inspect(self, uid, eid, openid):
         with self.pg.transaction() as conn:
             self._owner(conn, uid, eid)
+            if not conn.execute("SELECT has_table_privilege('wechat_unlock_reminders','SELECT') AS readable").fetchone()["readable"]:
+                return {"status":"UNAVAILABLE","following":None,"available":False}
             row = conn.execute("SELECT status,profile,scene FROM wechat_unlock_reminders WHERE user_id=%s AND experience_id=%s",
                                (uid, eid)).fetchone()
-            ready = self._ready(conn) and conn.execute("""
-                SELECT has_table_privilege('wechat_reminder_receipts','INSERT') AND has_sequence_privilege(pg_get_serial_sequence('wechat_reminder_receipts','id'),'USAGE') AND
-                has_table_privilege('wechat_unlock_reminders','INSERT') AND
-                       has_table_privilege('wechat_unlock_reminders','UPDATE') AS writable
-            """).fetchone()["writable"]
-            if ready and self.one_time:
-                ready = conn.execute("""SELECT has_table_privilege('wechat_once_requests','SELECT') AND
-                    has_table_privilege('wechat_once_requests','INSERT') AND
-                    has_table_privilege('wechat_once_requests','UPDATE') AS writable""").fetchone()["writable"]
+            ready = bool(self.provider and role_ready(conn,"api",once=self.one_time) and self._ready(conn))
         follows = None
         if self.provider:
             try:
@@ -275,14 +270,7 @@ class WechatReminders:
     def heartbeat(self):
         self.provider.verify_template()
         with self.pg.transaction("worker") as conn:
-            permissions = conn.execute("""SELECT
-                has_table_privilege('wechat_reminder_receipts','INSERT') AND has_sequence_privilege(pg_get_serial_sequence('wechat_reminder_receipts','id'),'USAGE') AND
-                has_table_privilege('wechat_unlock_reminders','SELECT') AND
-                has_table_privilege('wechat_unlock_reminders','UPDATE') AND
-                has_column_privilege('users','id','SELECT') AND
-                has_column_privilege('users','appid','SELECT') AND
-                has_column_privilege('users','openid','SELECT') AS ready""").fetchone()
-            if not permissions["ready"]:
+            if not role_ready(conn,"worker",once=self.one_time):
                 raise ChannelUnavailable
             conn.execute("""INSERT INTO wechat_reminder_workers(profile,verified_at) VALUES(%s,%s)
                 ON CONFLICT(profile) DO UPDATE SET verified_at=excluded.verified_at""",

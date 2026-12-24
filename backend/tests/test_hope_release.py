@@ -205,6 +205,40 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     role_pg.close()
                 with pytest.raises(RuntimeError, match="role"):
                     check_database(cfg, migration=True, expected_role=role)
+            # Explicit activation checks the role actually used, not just configuration or a heartbeat.
+            from dataclasses import replace
+            from app.hope import wechat_reminder
+            with monkeypatch.context() as opt:
+                opt.setattr(wechat_reminder, "approved_profile", lambda cfg: {"mode":cfg.wx_unlock_profile})
+                for cfg,role in ((runtime_cfg,runtime),(worker_cfg,tasks)):
+                    with pytest.raises(RuntimeError,match="WeChat unlock"):
+                        check_database(replace(cfg,wx_unlock_profile="ordinary"),migration=False,expected_role=role)
+                with psycopg.connect(target(owner)) as grant:
+                    for role in (runtime,tasks):
+                        for table in ("wechat_unlock_reminders","wechat_reminder_workers","users","experiences",
+                                      "orders","seats","sealed_wishes","sealed_notes","gifted_wishes","shared_sentences"):
+                            grant.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(ident(table),ident(role)))
+                        grant.execute(sql.SQL("GRANT UPDATE ON wechat_unlock_reminders TO {}").format(ident(role)))
+                    grant.execute(sql.SQL("GRANT INSERT ON wechat_unlock_reminders TO {}").format(ident(runtime)))
+                    grant.execute(sql.SQL("GRANT INSERT,UPDATE ON wechat_reminder_workers TO {}").format(ident(tasks)))
+                for cfg,role in ((runtime_cfg,runtime),(worker_cfg,tasks)):
+                    check_database(replace(cfg,wx_unlock_profile="ordinary"),migration=False,expected_role=role)
+                with pytest.raises(RuntimeError,match="WeChat unlock"):
+                    check_database(replace(runtime_cfg,wx_unlock_profile="one_time"),migration=False,expected_role=runtime)
+                with psycopg.connect(target(owner)) as grant:
+                    grant.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE ON wechat_once_requests TO {}").format(ident(runtime)))
+                check_database(replace(runtime_cfg,wx_unlock_profile="one_time"),migration=False,expected_role=runtime)
+                check_database(replace(worker_cfg,wx_unlock_profile="one_time"),migration=False,expected_role=tasks)
+                for table,role,cfg in (("wechat_unlock_reminders", runtime,runtime_cfg),("wechat_reminder_workers",tasks,worker_cfg)):
+                    with psycopg.connect(target(owner)) as grant:
+                        grant.execute(sql.SQL("REVOKE SELECT ON {} FROM {}").format(ident(table),ident(role)))
+                    with pytest.raises(RuntimeError,match="WeChat unlock"):
+                        check_database(replace(cfg,wx_unlock_profile="ordinary"),migration=False,expected_role=role)
+                # Turning off the optional provider must leave existing services functional.
+                check_database(runtime_cfg,migration=False,expected_role=runtime)
+                check_database(worker_cfg,migration=False,expected_role=tasks)
+                with psycopg.connect(target(owner)) as grant:
+                    grant.execute(sql.SQL("REVOKE SELECT ON users,orders,seats,sealed_wishes,sealed_notes,gifted_wishes,shared_sentences FROM {}").format(ident(tasks)))
             # One real optional process cycle using the established Worker login,
             # with only the alert scanner's grants. Do not stub the scanner,
             # entrypoint or database; replace only the loop clock and 10s wait.

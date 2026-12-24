@@ -276,6 +276,16 @@ def replay(conn, doc, manifest_hash, *, backup_id, preview=True):
         # A backup alone cannot prove consent is still current. A signed
         # negative ledger also cannot prove there were no later revocations.
         # Never start a restored worker with legacy/outcome-unknown sends.
+        # A future, never-dispatched authorization could not have been sent
+        # under this transport's original-day rule. Retire its generation;
+        # only a fresh, explicit consent can later schedule it.
+        conn.execute("""UPDATE wechat_unlock_reminders w SET status='CANCELLED',cancelled_at=%s,updated_at=%s,
+             reason='RESTORE_NEW_CONSENT_REQUIRED' FROM experiences e
+             WHERE e.id=w.experience_id AND e.unlock_date=w.unlock_date AND w.status='ACTIVE'
+             AND w.unlock_date>(GREATEST(%s::timestamptz,statement_timestamp()) AT TIME ZONE 'Asia/Shanghai')::date
+             AND w.started_at IS NULL AND w.msgid IS NULL AND w.token_retries=0 AND NOT EXISTS (
+             SELECT 1 FROM wechat_reminder_receipts r WHERE r.authorization_instance=w.authorization_instance
+             AND r.status IN ('SENDING','ACCEPTED','UNKNOWN'))""",(doc.through,doc.through,doc.through))
         conn.execute("""UPDATE wechat_unlock_reminders SET status='UNKNOWN',reason='RESTORE_CONSENT_UNCONFIRMED',
            updated_at=%s WHERE status IN ('ACTIVE','SENDING')""",(doc.through,))
         return counts

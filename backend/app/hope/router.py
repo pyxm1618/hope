@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import Field
 from .request_text import DatabaseTextModel as BaseModel
@@ -440,6 +441,12 @@ def create_hope_app(
         if not cfg.mock_mode:
             request_finished(path, response.status_code, started)
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError):
+        # Framework error details can contain arbitrary submitted secrets or
+        # values that JSON/UTF-8 cannot represent. Never reflect them.
+        return JSONResponse({"detail":"输入格式不正确，请检查后重试"},status_code=422)
 
     @app.exception_handler(500)
     async def internal_error(_request: Request, _error: Exception):
