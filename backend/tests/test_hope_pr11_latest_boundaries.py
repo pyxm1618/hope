@@ -186,7 +186,8 @@ def test_completed_receipt_can_submit_another_request_on_real_mobile():
         clock.advance(seconds=1)
         ex.revoke_self_write_invite(pg,clock,buyer_user_id=buyer["id"],seat_id=old["seat_id"],expected_seat_version=old["seat_version"])
         latest=invite(a,"新的独立私人备注")
-        run("hope_pr11_repeat_privacy.cjs",HOPE_OLD_DELETE_RECEIPT=first["request_no"])
+        run("hope_pr11_repeat_privacy.cjs",HOPE_OLD_DELETE_RECEIPT=first["request_no"],
+            HOPE_EXPECT_DELETE_EXPERIENCE_ID=str(a))
         repeated=ex.delete_own_private_content(pg,clock,user_id=buyer["id"],experience_id=a,impact_acknowledged=True)
         with pg.transaction() as c:
             requests=c.execute("SELECT request_no,status FROM deletion_requests WHERE user_id=%s AND experience_id=%s ORDER BY id",(buyer["id"],a)).fetchall()

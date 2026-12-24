@@ -13,6 +13,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await page.locator('#view-home').waitFor();
     const oldReceipt=page.locator('button').filter({hasText:process.env.HOPE_OLD_DELETE_RECEIPT});
     await oldReceipt.waitFor({state:'attached'});
+    assert.equal(await oldReceipt.count(),1);
     if(!await oldReceipt.isVisible()){
       const container=oldReceipt.locator('xpath=ancestor::details[1]');
       if(await container.count())await container.locator('summary').click();
@@ -27,21 +28,34 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     // the separate action on that same order makes repeat eligibility explicit.
     assert.equal(await oldReceipt.isVisible(),true);
     assert.equal(await oldReceipt.isDisabled(),true);
-    const scoped=oldReceipt.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," j-scoped-privacy ")][1]');
-    assert.equal(await scoped.count(),1);
-    const repeat=scoped.getByRole('button',{name:'再次申请删除本笔私密内容',exact:true});
+    // Capture the exact order container as a DOM handle, not a locator that
+    // re-matches the OLD receipt text (the current button is updated in place).
+    const scoped=(await oldReceipt.evaluateHandle(b=>b.closest('.j-scoped-privacy'))).asElement();
+    assert.ok(scoped);
+    assert.equal(await scoped.evaluate((n,old)=>n.isConnected&&n.querySelector('.j-delete-receipt')?.textContent==='本笔私密内容删除已完成 '+old,process.env.HOPE_OLD_DELETE_RECEIPT),true);
+    const repeat=await scoped.waitForSelector('button:not(.j-delete-receipt):not([hidden])');
+    assert.equal(await repeat.textContent(),'再次申请删除本笔私密内容');
     assert.equal(await repeat.isEnabled(),true);
     await repeat.click();
     await page.locator('#input-sheet').waitFor();
     const accepted=page.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/privacy/delete-mine');
     await page.locator('#sheet-submit').click();
-    const result=await (await accepted).json();
+    const response=await accepted;
+    assert.deepEqual(response.request().postDataJSON(),{
+      impact_acknowledged:true,experience_id:Number(process.env.HOPE_EXPECT_DELETE_EXPERIENCE_ID)
+    });
+    const result=await response.json();
     assert.equal(result.status,'PENDING');
     assert.notEqual(result.request_no,process.env.HOPE_OLD_DELETE_RECEIPT);
-    const again=scoped.getByRole('button',{name:'已受理删除申请 '+result.request_no,exact:true});
-    await again.waitFor({state:'visible'});
-    assert.equal(await again.isDisabled(),true);
-    assert.equal(await repeat.count(),0);
-    await scoped.getByText('此前已完成删除：'+process.env.HOPE_OLD_DELETE_RECEIPT,{exact:true}).waitFor();
+    // The exact same physical card must show the new receipt and keep the old
+    // completed receipt as read-only history. No order list index is assumed.
+    await page.waitForFunction(({scope,no,prior})=>{
+      const receipt=scope.querySelector('.j-delete-receipt');
+      const history=scope.querySelector('.j-delete-history');
+      return scope.isConnected&&receipt&&!receipt.hidden&&receipt.disabled&&
+        receipt.textContent==='已受理删除申请 '+no&&history&&!history.hidden&&
+        history.textContent==='此前已完成删除：'+prior;
+    },{scope:scoped,no:result.request_no,prior:process.env.HOPE_OLD_DELETE_RECEIPT});
+    assert.equal(await scoped.evaluate(n=>n.querySelectorAll('button:not(.j-delete-receipt):not([hidden])').length),0);
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
