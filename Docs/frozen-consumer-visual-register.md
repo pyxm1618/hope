@@ -62,3 +62,13 @@
 补充验收：混合邀请（2份已领、1份待领、2份可送）、周年0/1/2封、下一封真实归属、36未选/已选/取消、21单独微信发送、普通链接与私邀隔离均使用合成账号和本地数据库。入口命令：`HOPE_BROWSER_SMOKE=1 pytest -q tests/test_hope_frozen_visual.py tests/test_hope_frozen_multiletter.py`。原始编号01/02/03/08/11/13/15–33/36/38/40–44都有运行截图，不含被取消的12个独立画面。以上为开发证据，不代替两轮独立验收或线上验收。
 
 **与其他开发线的边界**：过期邀请只要渠道明确返回 EXPIRED，就用41显示不能领取；若没有日期、姓名或版本，就不显示这些字段，不追加任何查询。其他状态不借此推断为过期。当前视觉基线不是PR #11。其实际进入主线后须检查36换语气的明确采用/拒绝与写入版本、29及30过时旧题/简析不可见、22/32对获授权内容的举报，以及27订单级删除再次申请；不得以临时合树或回归通过替代实际双审。
+
+## 共用字体与内容版本
+
+冻结参考PNG没有原始字体元数据/矢量源，不能宣称与其字体文件逐字节一致。当前对公开的固定界面文案采用同一份本地字形文件；冻结32张原图在本机 Vision OCR，合并三组静态文案与独立审核同文夹具、常用姓名字符，不使用任何线上私密愿望、姓名或业务数据。字库逐字形可核验，稀有/字体源本身没有的动态字符使用宋体或楷体系本地回退，不显示假的字。
+
+- Noto Serif SC 400，Adobe © 2017–2024，Google Fonts 官方交付：`https://fonts.gstatic.com/s/notoserifsc/v36/H4cyBXePl9DZ0Xe7gG9cyOj7uK2-n-D2rd4FY7SCqyWv.ttf`，SHA256 `a513b97fa1503422d78ee1f40415db736926e2d0d8d99701bdcede8cf6f6058e`。
+- Noto Serif SC 600，同源官方交付：`https://fonts.gstatic.com/s/notoserifsc/v36/H4cyBXePl9DZ0Xe7gG9cyOj7uK2-n-D2rd4FY7RcrCWv.ttf`，SHA256 `a296d053443fb478924d9d7ef3b57054ac791acab0b1f48f56e1028478911562`。
+- Ma Shan Zheng 400（MaShanZheng Project Authors © 2018），Google Fonts 官方交付：`https://fonts.gstatic.com/s/mashanzheng/v18/NaPecZTRCLxvwo41b4gvzkXaRMQ.ttf`，SHA256 `7aeadc89ef360fd53085a83a08c0062b08dae43d0b70c367c4170bf1f1f53696`。
+
+三份TTF均为明确 SIL Open Font License 1.1；衍生字体更名 Hope Folio Serif / Hand，保留原版权许可，源码仓仅保存使用的子集及原许可 `backend/app/hope/static/j/assets/OFL.txt`。实际固定字1069项；Serif每重量核心475映射、附加595映射，核心60064/60788字节，附加109768/111396字节。Hand核心146映射28852字节、附加869映射329876字节；源缺失个别生僻姓名字及少数特殊标点，原可靠字体回退不禁止。具体每文件真实 cmap、字节及SHA见 [frozen-folio-font-manifest.json](frozen-folio-font-manifest.json)。可复现构建 `backend/scripts/build_folio_font_subset.py --sources <已校验原TTF目录>`（仅离线、需要 fontTools 与 Brotli），输入 [frozen-folio-font-characters.txt](frozen-folio-font-characters.txt)。生成源哈希不符直接拒绝。首屏预载仅三份核心字体；附加字库用互补 unicode-range 按需要加载。后端沿已有不可变资源版本发 CSS/字体/插画，不为私人内容扩大缓存。
