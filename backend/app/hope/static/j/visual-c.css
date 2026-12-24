@@ -143,3 +143,23 @@
 .hope-j .ff-surface[data-design="30"] .fa-wish .ff-main{font-size:4.7cqi}
 .hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:.033em #f7e8dc;paint-order:fill stroke}
 @media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:0}}
+
+/* Ribbons are cut from the physical reference, without type or controls.
+   Both remain pinned to the outside of the paper when a longer note grows. */
+.fc-stationery:before{z-index:1;top:4.1cqi;left:0;transform:none;width:37.95cqi;height:36.15cqi;background-image:url(assets/visual-c/ribbon-loop.webp)}
+.fc-ribbon{z-index:1;bottom:-4.05cqi;right:0;width:72.82cqi;height:20.25cqi}
+.fc-envelope:after{content:"";position:absolute;inset:auto 0 -5.1cqi;height:68.2cqi;background:url(assets/visual-c/letter-underlay.webp) center/100% 100% no-repeat}
+.hope-j .fc-question textarea{margin-top:2.65cqi;caret-color:var(--c-wine)}
+.hope-j .fc-question textarea:focus-visible{box-shadow:inset 0 -1.5px #ad8470}
+.hope-j .fa-letter-page p{font-size:7.14cqi;line-height:1.24;letter-spacing:.108em;transform:scaleY(1.085);transform-origin:0 0;-webkit-text-stroke:.014em #f3e1ce;paint-order:fill stroke}
+.hope-j .fa-letter-page>strong{transform:translateY(-4.1cqi)}
+.hope-j .ff-surface[data-design="33"] .fc-journal h2{font-size:10.12cqi;line-height:1.13;margin-bottom:4.34cqi}
+.hope-j .fc-journal textarea{font-size:5.93cqi;letter-spacing:.018em;background:repeating-linear-gradient(transparent 0 calc(9cqi - 1px),#e8d4c1 calc(9cqi - 1px) 9cqi)}
+@media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter-page p{-webkit-text-stroke:0}}
+/* The second parcel is the same physical asset lit from the warm side.
+   Mask the glow to its real silhouette; its live time remains unfiltered. */
+.hope-j .fa-letter:nth-child(even) .fc-gift{transform:translate(-6.35cqi,-3.9cqi) rotate(7deg) scale(.96)}
+.fa-letter:nth-child(even) .fc-gift:before{background-image:linear-gradient(#e47e514a,#e47e514a),url(assets/visual-c/gift-closed.webp);background-blend-mode:screen;mask:url(assets/visual-c/gift-closed.webp) center/100% 100% no-repeat}
+.hope-j .ff-surface[data-design="33"] .fc-journal h2{letter-spacing:.073em}
+.hope-j .fa-letter:nth-child(odd) strong.fc-fine-signature{position:relative}
+.hope-j .fa-letter:nth-child(odd) strong.fc-fine-signature:after{content:"";position:absolute;right:7%;bottom:-.05em;width:54%;height:.12em;box-sizing:border-box;border:solid currentColor;border-width:1.3px 1.3px 0 0;border-radius:100% 75% 0 0;transform:rotate(-12deg);pointer-events:none}

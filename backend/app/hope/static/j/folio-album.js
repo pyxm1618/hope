@@ -11,7 +11,7 @@ window.HopeAlbum=(()=>{
  // Immutable same-origin public illustrations only. A slow/failed resource
  // cannot block reading, posting, reporting or returning to the archive.
  const assetBase=new URL('assets/visual-c/',document.currentScript.src), decoded=new Map();
- const artFor={'27':['slip-box','slip-binding'],'28':['gift-open','arrival-trail','arrival-curl'],'29':['notebook-top','notebook-bottom'],'30':['wish-sheet'],'31':['gift-closed'],'32':['letter-paper','envelope','ribbon','wax'],'33':['journal']};
+ const artFor={'27':['slip-box','slip-binding'],'28':['gift-open','arrival-trail','arrival-curl'],'29':['notebook-top','notebook-bottom'],'30':['wish-sheet'],'31':['gift-closed'],'32':['letter-paper','envelope','ribbon','ribbon-loop','letter-underlay','wax'],'33':['journal']};
  function prewarm(id){return Promise.all((artFor[id]||[]).map(name=>{
    if(!decoded.has(name)){const img=new Image();img.src=new URL(name+'.webp',assetBase).href;
      const promise=img.decode?img.decode():new Promise((ok,no)=>{img.onload=ok;img.onerror=no;if(img.complete&&img.naturalWidth)ok()});
