@@ -1023,17 +1023,47 @@
         }
       }
       if(item.product_version===2 || data.can_delete_all_private_content===false){
-        const remove=document.createElement('button');remove.className='btn small';remove.textContent=item.deletion_request_no?(item.deletion_request_status==='COMPLETED'?'本笔私密内容删除已完成 ':'已受理删除申请 ')+item.deletion_request_no:'申请删除本笔私密内容';
-        remove.disabled=!!item.deletion_request_no;
+        // The last completed receipt is history, not a prohibition on
+        // applying for subsequently created content. The service owns the
+        // scope and admission; do not inspect/infer private content locally.
+        const controls=document.createElement('div');controls.className='j-scoped-privacy';
+        const receipt=document.createElement('button');receipt.type='button';receipt.className='btn small j-delete-receipt';receipt.disabled=true;
+        const remove=document.createElement('button');remove.type='button';remove.className='btn small';
+        const prior=document.createElement('p');prior.hidden=true;prior.className='j-delete-history';
+        controls.append(prior,receipt,remove);
+        const epoch=viewEpoch,valid=()=>viewEpoch===epoch&&!stopped&&!parked&&controls.isConnected;
+        let busy=false,lastCompleted='',current={request_no:item.deletion_request_no,status:item.deletion_request_status||(!item.deletion_request_no?'NONE':'PENDING')};
+        function update(next){
+          current=next;
+          if(next.status==='COMPLETED'&&next.request_no)lastCompleted=next.request_no;
+          receipt.hidden=!next.request_no;
+          receipt.textContent=next.request_no?(next.status==='COMPLETED'?'本笔私密内容删除已完成 ':next.status==='PENDING'?'已受理删除申请 ':'本笔删除申请状态待核实 ')+next.request_no:'';
+          prior.hidden=!lastCompleted||lastCompleted===next.request_no;
+          prior.textContent=lastCompleted?'此前已完成删除：'+lastCompleted:'';
+          remove.hidden=!['NONE','COMPLETED'].includes(next.status);
+          remove.textContent=next.status==='COMPLETED'?'再次申请删除本笔私密内容':'申请删除本笔私密内容';
+          remove.disabled=busy||remove.hidden;
+        }
+        update(current);
         remove.onclick=async()=>{
-          if(!await decide('申请删除本笔记录','涉及本人草稿、问答、愿望与后来记录，可能影响双方祝愿。受理后先核对影响，日期和权限保持不变。','提交申请'))return;
+          if(busy||remove.disabled||!valid())return;
+          busy=true;update(current);
           try{
-            const req=await api('/api/hope/privacy/delete-mine','POST',{impact_acknowledged:true,experience_id:item.experience_id});
-            remove.disabled=true;remove.textContent='已受理删除申请 '+req.request_no;
-            toast('已受理，尚未删除。编号 '+req.request_no);
-          }catch(e){toast(e.message);}
+            const latest=await api('/api/hope/experiences/'+item.experience_id+'/privacy-request','GET',undefined,undefined,'inline');
+            if(!valid())return;
+            update(latest);
+            if(!['NONE','COMPLETED'].includes(current.status))return;
+            const repeat=current.status==='COMPLETED';
+            const message=(repeat?'此前的申请已办结。若本笔后来又有新的私密内容，可再次申请。':'')+'涉及本人草稿、问答、愿望与后来记录，可能影响双方祝愿。受理后先核对影响，日期和权限保持不变。';
+            if(!await decide(repeat?'再次申请删除本笔记录':'申请删除本笔记录',message,'提交申请')||!valid())return;
+            const req=await api('/api/hope/privacy/delete-mine','POST',{impact_acknowledged:true,experience_id:item.experience_id},undefined,'inline');
+            if(!valid())return;
+            update(req);
+            if(req.status==='PENDING')toast('已受理，尚未删除。编号 '+req.request_no);
+          }catch(e){if(valid()&&e.name!=='StalePage')toast(e.message);}
+          finally{busy=false;if(valid())update(current);}
         };
-        actions.append(remove);
+        actions.append(controls);
       }
       if(j){
         const framed=j.archiveCard(item,main,[...actions.children]);
@@ -2391,6 +2421,7 @@
       return window.HopeAlbum.open(out,openedWish,items,{
         valid:()=>viewAtEntry===viewEpoch&&!stopped&&!parked,back:loadHome,restart:renewWish,fail:mobile.failure,
         read:id=>api('/api/hope/experiences/'+expId+'/letters/'+id+'/read','POST',{},undefined,'inline'),
+        reportLetter:id=>reportControl('SEALED_NOTE',id,'这封信'),
         save:payload=>api('/api/hope/wishes/'+sealedWishId+'/outcome','POST',payload,undefined,'inline')});
     }
     const renderBlock = (title, arr, fmt) => {

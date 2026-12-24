@@ -148,3 +148,14 @@ def test_frozen_multiple_letters_and_empty_gifts():
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="sent", HOPE_XID=str(xid))
         clock.set(datetime(2027, 12, 31, 0, 0, tzinfo=BJ_TZ))
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="read", HOPE_XID=str(xid))
+        with pg.transaction("api") as conn:
+            reports = conn.execute("""SELECT reporter_user_id,target_type,target_id FROM content_reports ORDER BY id""").fetchall()
+            notes = conn.execute("""SELECT id FROM sealed_notes WHERE recipient_user_id=%s AND experience_id=%s AND status='BOUND' ORDER BY id""", (buyer["id"], xid)).fetchall()
+            assert len(reports) == len(notes) == 2
+            assert {row["target_id"] for row in reports} == {row["id"] for row in notes}
+            assert all(row["reporter_user_id"] == buyer["id"] and row["target_type"] == "SEALED_NOTE" for row in reports)
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as denied:
+            ex.submit_content_report(pg, clock, reporter_user_id=zero["id"], target_type="SEALED_NOTE",
+                                     target_id=notes[0]["id"], reason="合成非收件人反例")
+        assert denied.value.status_code == 404

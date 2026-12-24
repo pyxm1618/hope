@@ -11,10 +11,18 @@ const records=await stage('26').innerText();assert(records.includes('阿宁')&&r
 }else{
  await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').waitFor();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();await stage('30').waitFor();
  await stage('30').getByRole('button',{name:/2\s*份未拆/}).click();await shot('31','31-two');
- assert.equal(await stage('31').locator('.fa-letter').count(),2);assert(!(await stage('31').innerText()).includes('合成回信'));
- const reads=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/read'))reads.push(r.url())});
- await stage('31').locator('.fa-letter').first().click();await stage('32').waitFor();assert.equal(reads.length,1);await shot('32','32-two-first');const next=stage('32').getByRole('button',{name:/拆开.*的礼物/});assert.equal(await next.count(),1);
- await next.click();await stage('32').getByText('合成回信2',{exact:true}).waitFor();assert.equal(reads.length,2);assert.notEqual(reads[0],reads[1]);await shot('32','32-two-second');
- await p.context().clearCookies();await p.goto(base+'/h5?mock_openid=folio-multi-zero');await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();await stage('30').waitFor();await shot('30','30-zero');assert.equal(await stage('30').getByRole('button',{name:/拆朋友的礼物/}).count(),0);
+ assert.equal(await stage('31').locator('.fa-letter').count(),2);assert.equal(await stage('31').getByRole('button',{name:/举报/}).count(),0);assert(!(await stage('31').innerText()).includes('合成回信'));
+ const reads=[],reports=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/read'))reads.push(r.url());if(r.method()==='POST'&&r.url().endsWith('/reports'))reports.push(r.postDataJSON());});
+ const reportNow=async()=>{const report=stage('32').getByRole('button',{name:'举报这封信',exact:true});assert.equal(await report.count(),1);
+   await report.click();await p.locator('#sheet-fields textarea').fill('合成举报原因');
+   const done=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reports'));
+   await p.locator('#sheet-submit').click();assert.equal((await done).status(),200);
+   await stage('32').getByRole('button',{name:'已提交举报',exact:true}).waitFor();
+   assert.equal(reports.at(-1).target_type,'SEALED_NOTE');assert.equal(reports.at(-1).target_id,Number(reads.at(-1).split('/').at(-2)));
+ };
+ await stage('31').locator('.fa-letter').first().click();await stage('32').waitFor();assert.equal(reads.length,1);await shot('32','32-two-first');
+ await stage('32').getByRole('button',{name:'举报这封信',exact:true}).click();await p.locator('#sheet-cancel').click();assert.equal(reports.length,0);await reportNow();const next=stage('32').getByRole('button',{name:/拆开.*的礼物/});assert.equal(await next.count(),1);
+ await next.click();await stage('32').getByText('合成回信2',{exact:true}).waitFor();assert.equal(reads.length,2);assert.notEqual(reads[0],reads[1]);await shot('32','32-two-second');await reportNow();assert.equal(reports.length,2);assert.notEqual(reports[0].target_id,reports[1].target_id);
+ await p.context().clearCookies();await p.goto(base+'/h5?mock_openid=folio-multi-zero');await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();await stage('30').waitFor();await shot('30','30-zero');assert.equal(await stage('30').getByRole('button',{name:/拆朋友的礼物/}).count(),0);assert.equal(await stage('30').getByRole('button',{name:/举报/}).count(),0);
 }
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});

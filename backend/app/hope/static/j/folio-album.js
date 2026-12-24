@@ -48,9 +48,14 @@ window.HopeAlbum=(()=>{
   function list(){if(!h.valid())return;const p=mount('31',bar('')+'<h2>'+(letters.length?'先拆谁的礼物？':'还没有收到礼物')+'</h2><p>'+(letters.length?'一年后的今天，有人给你留了话。':'没有来自朋友的来信。')+'</p><div class="fa-gift-list"></div>',[w&&action('回到我的存折',wish),action('历史记录',h.back),action('再许一个愿',h.restart)]);
     const dest=p.querySelector('.fa-gift-list');letters.forEach((l,i)=>{const b=action('',()=>read(l));b.className='fa-letter';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+l.sender_display_name+' 的礼物');b.innerHTML=F.lock(items.unlock_date)+'<span><strong>'+e(l.sender_display_name)+'</strong><small>'+ (l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b)});}
   async function read(l){if(!h.valid()||busy)return;busy=true;const at=seq,home=current;
-   try{const result=await h.read(l.note_id);if(at!==seq||!h.valid()||!home.isConnected)return;l.read=true;
+   try{const result=await h.read(l.note_id);if(at!==seq||!h.valid()||!home.isConnected)return;
+    // Report the actual authorized opened note, not an illustration, another
+    // sender's note, a list index, or a guessed note identifier.
+    if(result.note_id!==l.note_id)throw Error('来信结果不一致，请重新打开。');l.read=true;
     const next=letters.find(x=>!x.read);const p=mount('32',bar('')+'<section class="fa-paper fa-letter-page"><small>'+e(l.sender_display_name)+'送你的祝福</small><h2>写给你，</h2><p>'+e(result.body)+'</p><strong>'+e(l.sender_display_name)+'</strong>'+art('seal')+'</section>',[next&&action('拆开'+next.sender_display_name+'的礼物',()=>read(next),true),action('全部礼物',list,!next),w&&action('记下后来的事',outcome),action('历史记录',h.back),action('再许一个愿',h.restart)]);
     p.querySelector('.ff-bar span').append(action('全部礼物',list));
+    const report=h.reportLetter(result.note_id);report.className='ff-link fa-report';
+    p.querySelector('.ff-actions').append(report);
    }catch(error){if(at===seq&&h.valid())h.fail(error);}finally{if(at===seq)busy=false;}}
   function outcome(){if(!w||!h.valid())return;const p=mount('33',bar('仅自己可见')+'<section class="fa-paper"><h2>这一年，<br>后来怎样？</h2><p>记下后来的事。</p><label>愿望进展 <select>'+Object.entries(statuses).map(([s,lb])=>'<option value="'+s+'">'+lb+'</option>').join('')+'</select></label><textarea aria-label="后来的事" maxlength="300" rows="6" placeholder="写下后来发生的事……"></textarea></section>',[]);
     const status=p.querySelector('select'),txt=p.querySelector('textarea');status.value=w.outcome?.outcome_status||'ACHIEVED';txt.value=w.outcome?.reflection||'';
