@@ -38,11 +38,7 @@ window.HopeFolio=(()=>{
  }
  // Request only the current illustration and the very likely immediate
  // next one. The purchase module warms the first adjacent choice explicitly.
- const byPage={'15':['lock-top','lock-bottom','lock-left','lock-right'],'17':['family'],'18':['pen'],
-  '19':['gift-corner'],'20':['gift-single'],'21':['gift-single'],'22':['gift-arrival'],'25':['small-box'],
-  '26':['envelopes'],'27':['history-lock'],'28':['anniversary'],'29':[],'30':['seal','folio-edge-ribbon'],
-  '31':['lock-top','lock-bottom','lock-left','lock-right'],'32':['seal','folio-letter-ribbon'],'33':['folio-lifted-page'],
-  '40':['envelope-tab'],'41':['closed-envelope'],'42':['intro-art']};
+ const byPage={'17':['family']};
  function prepare(id){return prime(byPage[id]||[]);}
 
  let generation=0;
