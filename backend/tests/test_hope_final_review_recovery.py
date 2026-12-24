@@ -74,7 +74,7 @@ def test_invite_report_requires_real_visible_card_and_admin_disposition(setup):
         assert report['status']=='OPEN' and report==recipient.post('/api/hope/reports',json=ctx).json()
         ah=_admin(admin,cfg)
         q=admin.get('/api/hope/admin/content-reports',headers=ah).json()['items'][0]
-        assert q['target_type']=='INVITE_CARD' and not {'body','token','openid','context_token'}&set(q)
+        assert q['target_type']=='INVITE_CARD' and q['target_id']==inv['invite_id'] and not {'body','token','openid','context_token'}&set(q)
         out=admin.post('/api/hope/admin/content-reports/'+str(report['report_id'])+'/disposition',json={'status':'RESOLVED','decision_note':'已核对邀请资料'},headers=ah)
         assert out.status_code==200 and out.json()['status']=='RESOLVED'
 

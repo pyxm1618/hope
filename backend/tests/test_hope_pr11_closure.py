@@ -86,8 +86,11 @@ def test_mixed_empty_seat_counts_protect_the_legacy_complement():
                  "success_time":clock.now_bj().isoformat()})
         with pg.transaction() as c:
             row=project_usage_for_connection(c,clock.now_utc())
-            assert row["available"]==10 and row["expired_unused"]==10,row
+            # 22 companion seats are observable from financial orders.
+            # Two V2 cells equal to ten also reconstruct the two V1
+            # seats even if the cross-version empty total is hidden.
             assert row["empty_companion"] is None
+            assert row["available"] is None or row["expired_unused"] is None
 
 @pytest.mark.parametrize("mode,which",[("ordinary","template"),("ordinary","following"),("once","template")])
 def test_expired_preflight_token_refresh_once_before_midnight(setup,mode,which):

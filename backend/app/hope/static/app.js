@@ -1012,8 +1012,11 @@
         }
       }
       if(item.product_version===2 || data.can_delete_all_private_content===false){
-        const remove=document.createElement('button');remove.className='btn small';remove.textContent=item.deletion_request_no?(item.deletion_request_status==='COMPLETED'?'本笔私密内容删除已完成 ':'已受理删除申请 ')+item.deletion_request_no:'申请删除本笔私密内容';
-        remove.disabled=!!item.deletion_request_no;
+        const remove=document.createElement('button');remove.className='btn small';
+        const pendingDeletion=item.deletion_request_status==='PENDING';
+        remove.textContent=item.deletion_request_no?(pendingDeletion?'已受理删除申请 '+item.deletion_request_no:
+          '本笔私密内容删除已完成 '+item.deletion_request_no+' · 再次申请'):'申请删除本笔私密内容';
+        remove.disabled=pendingDeletion;
         remove.onclick=async()=>{
           if(!await decide('申请删除本笔记录','涉及本人草稿、问答、愿望与后来记录，可能影响双方祝愿。受理后先核对影响，日期和权限保持不变。','提交申请'))return;
           try{
