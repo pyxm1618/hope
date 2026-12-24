@@ -147,6 +147,8 @@ def test_frozen_multiple_letters_and_empty_gifts():
             )
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="sent", HOPE_XID=str(xid))
         clock.set(datetime(2027, 12, 31, 0, 0, tzinfo=BJ_TZ))
+        # No external calls: fail only the public high-resolution image.
+        run("hope_frozen_multiletter.cjs", HOPE_PHASE="gift-degraded", HOPE_XID=str(xid))
         run("hope_frozen_multiletter.cjs", HOPE_PHASE="read", HOPE_XID=str(xid))
         with pg.transaction("api") as conn:
             reports = conn.execute("""SELECT reporter_user_id,target_type,target_id FROM content_reports ORDER BY id""").fetchall()
