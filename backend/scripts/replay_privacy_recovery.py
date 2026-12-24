@@ -39,7 +39,14 @@ class Event(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_id: UUID
     confirmed_at: AwareDatetime
-    action: Literal["REVOKE_INVITE", "DELETE_OWN", "CANCEL_SMS"]
+    action: Literal["REVOKE_INVITE", "DELETE_OWN", "CANCEL_SMS","WECHAT_STOP","DELETE_EXPERIENCE"]
+    wx_grant: UUID | None = None
+    wx_profile: Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")] | None = None
+    wx_consent: AwareDatetime | None = None
+    wx_scene: Annotated[int,Field(strict=True,ge=0,le=10000000)] | None = None
+    wx_result: Literal["CANCELLED","SENDING","ACCEPTED","FAILED","UNKNOWN","EXPIRED"] | None = None
+    wx_msgid: Annotated[str,Field(min_length=1,max_length=128)] | None = None
+    request_created_at: AwareDatetime | None = None
     user_id: ID
     user_created_at: AwareDatetime
     target_id: ID | None = None
@@ -83,7 +90,20 @@ def positive_manifest(raw: bytes, signature: bytes, pem: bytes) -> Manifest:
         if event.user_created_at>event.confirmed_at:
             raise Refusal("用户标记晚于确认时间")
         target=(event.target_id,event.target_created_at,event.target_version)
-        if event.action=="DELETE_OWN":
+        wx=(event.wx_grant,event.wx_profile,event.wx_consent,event.wx_scene,event.wx_result,event.wx_msgid)
+        if event.action!="WECHAT_STOP" and any(v is not None for v in wx): raise Refusal("微信字段与操作不匹配")
+        if event.action!="DELETE_EXPERIENCE" and event.request_created_at is not None:raise Refusal("删除字段与操作不匹配")
+        if event.action in ("WECHAT_STOP","DELETE_EXPERIENCE"):
+            if not event.target_id or not event.target_created_at or event.target_created_at>event.confirmed_at or event.target_version is not None:
+                raise Refusal("须绑定原体验的身份与创建时刻")
+            if event.action=="WECHAT_STOP":
+                if (not all((event.wx_grant,event.wx_profile,event.wx_consent,event.wx_result)) or
+                    not event.target_created_at<=event.wx_consent<=event.confirmed_at or event.deletion_receipt or
+                    ((event.wx_result=="ACCEPTED" and event.wx_scene is None)!=bool(event.wx_msgid))):
+                    raise Refusal("微信回执缺少授权实例或发送证据")
+            elif not event.deletion_receipt or not event.request_created_at or not event.target_created_at<=event.request_created_at<=event.confirmed_at:
+                raise Refusal("按笔删除须绑定原申请和确认时间")
+        elif event.action=="DELETE_OWN":
             if any(v is not None for v in target) or event.deletion_receipt is None:
                 raise Refusal("删除必须使用原确认回执")
         elif any(v is None for v in target) or event.deletion_receipt is not None or event.target_created_at>event.confirmed_at:
@@ -148,6 +168,44 @@ def _apply(c, doc: Manifest, e: Event, manifest_hash: str) -> str:
                 raise Refusal("存在事件确认后产生的私密数据，拒绝扩大删除范围")
             delete_own_private_content_in_tx(c,now=e.confirmed_at,user_id=e.user_id,req_no=e.deletion_receipt)
             outcome="applied"
+    elif e.action in ("DELETE_EXPERIENCE","WECHAT_STOP"):
+        x=c.execute("SELECT created_at FROM experiences WHERE id=%s",(e.target_id,)).fetchone()
+        if not x and e.target_created_at>doc.backup_at:
+            outcome="absent_after_backup"
+        elif not x or x["created_at"]!=e.target_created_at:
+            raise Refusal("原体验来源不匹配")
+        elif e.action=="DELETE_EXPERIENCE":
+            from app.hope.privacy_cases import scoped_delete
+            old=c.execute("SELECT user_id,experience_id,status,scope,created_at FROM deletion_requests WHERE request_no=%s FOR UPDATE",(e.deletion_receipt,)).fetchone()
+            if old and (old["user_id"],old["experience_id"],old["scope"],old["created_at"])!=(e.user_id,e.target_id,"EXPERIENCE_PRIVATE_CONTENT",e.request_created_at):
+                raise Refusal("按笔删除回执范围不符")
+            if not old:
+                if e.request_created_at<=doc.backup_at:raise Refusal("恢复库缺少预期按笔删除申请")
+                c.execute("""INSERT INTO deletion_requests(request_no,user_id,experience_id,scope,impact_acknowledged,created_at)
+                    VALUES(%s,%s,%s,'EXPERIENCE_PRIVATE_CONTENT',TRUE,%s)""",(e.deletion_receipt,e.user_id,e.target_id,e.request_created_at))
+            if not old or old["status"]!="COMPLETED":
+                from fastapi import HTTPException
+                try: scoped_delete(c,uid=e.user_id,eid=e.target_id,request_no=e.deletion_receipt,now=e.confirmed_at,actor="SIGNED_RECOVERY",replay=True)
+                except HTTPException: raise Refusal("按笔删除回放范围或时间不匹配") from None
+                outcome="applied"
+        else:
+            row=c.execute("SELECT * FROM wechat_unlock_reminders WHERE user_id=%s AND experience_id=%s FOR UPDATE",(e.user_id,e.target_id)).fetchone()
+            if not row:
+                if e.wx_consent<=doc.backup_at:raise Refusal("缺少预期微信授权")
+                outcome="absent_after_backup"
+            elif (row["authorization_instance"],row["profile"],row["consent_at"],row["scene"])!=(e.wx_grant,e.wx_profile,e.wx_consent,e.wx_scene):
+                # Do not transfer another grant's consent or status. An older
+                # snapshot of a different grant will be quarantined below.
+                if row["consent_at"]>=e.wx_consent: raise Refusal("微信授权版本不匹配")
+            else:
+                result="UNKNOWN" if e.wx_result=="SENDING" else e.wx_result
+                if row["status"] in ("ACTIVE","SENDING","UNKNOWN") and row["status"]!=result:
+                    c.execute("""UPDATE wechat_unlock_reminders SET status=%s,msgid=%s,cancelled_at=%s,
+                       updated_at=%s,reason='SIGNED_RECOVERY' WHERE user_id=%s AND experience_id=%s""",
+                       (result,e.wx_msgid,e.confirmed_at if result=="CANCELLED" else None,e.confirmed_at,e.user_id,e.target_id))
+                    outcome="applied"
+                elif row["status"]!=result or (result=="ACCEPTED" and row["msgid"]!=e.wx_msgid):
+                    raise Refusal("恢复库微信终态与独立记录冲突")
     elif e.action=="REVOKE_INVITE":
         row=c.execute("""SELECT i.created_at,i.seat_version,i.sender_user_id,i.status,i.seat_id,
                    s.status AS seat_status,s.version, x.buyer_user_id
@@ -215,6 +273,11 @@ def replay(conn, doc, manifest_hash, *, backup_id, preview=True):
         counts={"preview":preview,"already_applied":0,"already_effective":0,"applied":0,"absent_after_backup":0}
         for e in doc.events:
             counts[_apply(conn,doc,e,manifest_hash)]+=1
+        # A backup alone cannot prove consent is still current. A signed
+        # negative ledger also cannot prove there were no later revocations.
+        # Never start a restored worker with legacy/outcome-unknown sends.
+        conn.execute("""UPDATE wechat_unlock_reminders SET status='UNKNOWN',reason='RESTORE_CONSENT_UNCONFIRMED',
+           updated_at=%s WHERE status IN ('ACTIVE','SENDING')""",(doc.through,))
         return counts
 
 

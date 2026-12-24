@@ -22,6 +22,8 @@ REPORT_TARGETS = {
     "FREE_BLESSING": ("free_blessings", "r.recipient_user_id", "TRUE"),
     "SEALED_NOTE": ("sealed_notes", "r.recipient_user_id", "r.status='BOUND'"),
     "GIFTED_WISH": ("gifted_wishes", "r.recipient_user_id", "TRUE"),
+    "SHARED_SENTENCE": ("shared_sentences", "r.target_user_id", "r.status='LOCKED'"),
+    "INVITE_CARD": ("seat_invites", "r.claimed_by_user_id", "FALSE"),
     "SHARED_RESPONSE": ("shared_responses", "r.author_user_id", "r.status='LOCKED'"),
 }
 
@@ -2070,7 +2072,8 @@ def list_my_wishes(
                 (SELECT count(*) FROM gifted_wishes g WHERE g.experience_id=e.id AND g.recipient_user_id=%(u)s AND g.body_encrypted<>'') AS gifts,
                 (SELECT count(*) FROM gifted_wishes g WHERE g.experience_id=e.id AND g.author_user_id=%(u)s AND g.body_encrypted<>'') AS sent_gifts,
                 (SELECT count(*) FROM shared_sentences ss WHERE ss.experience_id=e.id AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s) AND ss.status='LOCKED') AS locked,
-                (SELECT d.request_no FROM deletion_requests d WHERE d.experience_id=e.id AND d.user_id=%(u)s AND d.status='PENDING') AS deletion_request_no,
+                (SELECT d.request_no FROM deletion_requests d WHERE d.experience_id=e.id AND d.user_id=%(u)s ORDER BY d.id DESC LIMIT 1) AS deletion_request_no,
+                (SELECT d.status FROM deletion_requests d WHERE d.experience_id=e.id AND d.user_id=%(u)s ORDER BY d.id DESC LIMIT 1) AS deletion_request_status,
                 (SELECT sub.status FROM sms_subscriptions sub WHERE sub.experience_id=e.id AND sub.user_id=%(u)s
                    AND sub.purpose='UNLOCK_REMINDER' AND sub.unlock_date=e.unlock_date) AS reminder_status,
                 (SELECT (EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND'
@@ -2129,7 +2132,7 @@ def list_my_wishes(
                     "ticket_no": my_seal["ticket_no"] if my_seal and not my_seal["deleted_by_owner"] else None,
                     "blessing_card_token": my_seal["blessing_card_token"] if (my_seal and not my_seal["deleted_by_owner"] and not unlocked) else None,
                     "blessing_count": blessing_count,
-                    "deletion_request_no": exp["deletion_request_no"],
+                    "deletion_request_no": exp["deletion_request_no"], "deletion_request_status":exp["deletion_request_status"],
                     "received_notes_count": received_notes_count,
                     "unread_letters": exp["unread_letters"] if unlocked and exp["product_version"] == 2 else 0,
                     "available_count": exp["available_count"] if write_active and user_id == exp["buyer_user_id"] else 0,
@@ -2580,6 +2583,7 @@ def submit_content_report(
     target_type: str,
     target_id: int,
     reason: str,
+    context_token: str | None = None,
 ) -> dict[str, Any]:
     if target_type not in REPORT_TARGETS:
         raise HTTPException(400, "举报类型无效，请通过客服反馈其他问题")
@@ -2590,9 +2594,18 @@ def submit_content_report(
     table, recipient, visible = REPORT_TARGETS[target_type]  # fixed SQL above, never request text
     with pg.transaction("api") as conn:
         _serialize_submission(conn, "report", reporter_user_id)
-        target = conn.execute(f"""SELECT r.id FROM {table} r JOIN experiences e ON e.id=r.experience_id
-            WHERE r.id=%s AND {recipient}=%s AND e.unlock_date<=%s AND {visible}""",
-            (target_id, reporter_user_id, now.astimezone(BJ_TZ).date())).fetchone()
+        if target_type=="INVITE_CARD":
+            # A pre-claim invite is visible only to the holder of this link. A
+            # structured ID or possession of an obsolete link gives no rights.
+            target=conn.execute("""SELECT r.id FROM seat_invites r JOIN experiences e ON e.id=r.experience_id
+              WHERE r.id=%s AND r.token=%s AND r.sender_user_id<>%s AND
+              ((r.status='ACTIVE' AND e.paid_at<=%s AND e.write_deadline_at>%s) OR
+               (r.status='CLAIMED' AND r.claimed_by_user_id=%s))""",
+              (target_id,context_token or '',reporter_user_id,now,now,reporter_user_id)).fetchone()
+        else:
+            target = conn.execute(f"""SELECT r.id FROM {table} r JOIN experiences e ON e.id=r.experience_id
+                WHERE r.id=%s AND {recipient}=%s AND e.unlock_date<=%s AND {visible}""",
+                (target_id, reporter_user_id, now.astimezone(BJ_TZ).date())).fetchone()
         if target is None:
             raise HTTPException(404, "找不到可举报的内容")
         existing = conn.execute("""SELECT id,status FROM content_reports WHERE reporter_user_id=%s

@@ -468,6 +468,7 @@ def apply_profit_share_fact_in_tx(
 
 
 def _split_scope_verified(order, intent, cfg, pay_gw):
+    if order.get("historical_payment_clock_review"): return False
     remit = (order["payment_appid"], order["payment_mchid"])
     payer_total = order["payer_total_fen"]
     return not (not order["channel_payment_verified"] or not order["paid_at"]
@@ -1096,7 +1097,7 @@ def submit_after_sales_appeal(
                               (order["id"], now-timedelta(hours=24))).fetchone()["n"]
         if recent >= 5:
             raise HTTPException(429,"这笔订单今日已提交多次售后，请通过原工单继续沟通")
-        paid_ref = order["paid_at"]
+        paid_ref = None if order.get("historical_payment_clock_review") else order["paid_at"]
         exceeds_365 = bool(paid_ref is not None and (now - paid_ref) > timedelta(days=365))
         appeal_no = f"AP{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 

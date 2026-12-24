@@ -7,6 +7,8 @@ import signal
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import time
+import psycopg
+from psycopg_pool import PoolTimeout
 from datetime import timedelta
 from typing import Any
 
@@ -123,9 +125,18 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
     """One bounded SMS task at a time, without blocking subsequent financial polls."""
     future=None
     next_sms=0.0
+    next_cleanup=0.0
+    cleanup_errors=poll_errors=0
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
         while not stop.is_set():
-            cleanup()
+            if time.monotonic()>=next_cleanup:
+                try:
+                    cleanup()
+                    cleanup_errors=0
+                except (psycopg.OperationalError,PoolTimeout):
+                    cleanup_errors+=1
+                    next_cleanup=time.monotonic()+min(60,2**min(6,cleanup_errors))
+                    logger.warning("WORKER_CLEANUP_RETRY")
             if future is not None and future.done():
                 try:
                     future.result()
@@ -135,7 +146,14 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
                 next_sms=time.monotonic()+2
             if future is None and not stop.is_set() and time.monotonic()>=next_sms:
                 future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
-            res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+            try:
+                res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+                poll_errors=0
+            except (psycopg.OperationalError,PoolTimeout):
+                poll_errors+=1
+                logger.warning("WORKER_DATABASE_RETRY")
+                stop.wait(min(60.,2.**min(poll_errors,6)))
+                continue
             if not res["jobs"]:
                 stop.wait(2.0)
 

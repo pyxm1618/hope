@@ -258,6 +258,7 @@ class SmsSubscribeReq(BaseModel):
 
 
 class ReportReq(BaseModel):
+    context_token: str | None = Field(default=None,max_length=160)
     target_type: str
     target_id: int
     reason: str = Field(min_length=1, max_length=500)
@@ -1495,6 +1496,7 @@ def create_hope_app(
                 pg,
                 app_clock,
                 reporter_user_id=int(user["uid"]),
+                context_token=req.context_token,
                 target_type=req.target_type,
                 target_id=req.target_id,
                 reason=req.reason,
@@ -1792,6 +1794,24 @@ def create_hope_app(
     from .codes_router import register_codes
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
                    admin_dep=_require_admin, user_dep=_current_user)
+    @app.post("/api/hope/admin/experiences/{eid}/retry-expiry-cleanup")
+    def retry_expiry_cleanup(eid:int,operator=Depends(_require_admin)):
+        with pg.transaction() as c:
+            job=c.execute("""SELECT j.id,j.status,e.write_deadline_at FROM experiences e JOIN background_jobs j ON
+                j.job_type='EXPERIENCE_DEADLINE_CLEANUP' AND j.dedupe_key='deadline_cleanup:'||e.id AND
+                j.payload_json=jsonb_build_object('experience_id',e.id) WHERE e.id=%s FOR UPDATE OF j""",(eid,)).fetchone()
+            if not job:raise HTTPException(404,"没有原到期清理任务")
+            now=app_clock.now_utc()
+            if job["status"] in ("PENDING","RUNNING","SUCCEEDED"):return {"status":job["status"],"requeued":False}
+            if job["status"]!="FAILED" or job["write_deadline_at"]>now:raise HTTPException(409,"暂不可重试")
+            c.execute("""UPDATE background_jobs SET attempts=0,status='PENDING',run_after=%s,updated_at=%s,
+                       last_error='',lease_version=lease_version+1,lease_owner='',lease_until=NULL WHERE id=%s""",(now,now,job["id"]))
+            c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                VALUES('ADMIN',%s,'CLEANUP_REQUEUED','EXPERIENCE',%s,'DEADLINE_CLEANUP_ONLY',%s)""",(operator["sub"],str(eid),now))
+            return {"status":"PENDING","requeued":True}
+
+    from .privacy_cases import register_privacy_cases
+    register_privacy_cases(app,pg,app_clock,_current_user,_require_admin)
     from .reporting import install_reports
     install_reports(app, pg, app_clock, _require_admin, _current_user)
 

@@ -1012,7 +1012,7 @@
         }
       }
       if(item.product_version===2 || data.can_delete_all_private_content===false){
-        const remove=document.createElement('button');remove.className='btn small';remove.textContent=item.deletion_request_no?'已受理删除申请 '+item.deletion_request_no:'申请删除本笔私密内容';
+        const remove=document.createElement('button');remove.className='btn small';remove.textContent=item.deletion_request_no?(item.deletion_request_status==='COMPLETED'?'本笔私密内容删除已完成 ':'已受理删除申请 ')+item.deletion_request_no:'申请删除本笔私密内容';
         remove.disabled=!!item.deletion_request_no;
         remove.onclick=async()=>{
           if(!await decide('申请删除本笔记录','涉及本人草稿、问答、愿望与后来记录，可能影响双方祝愿。受理后先核对影响，日期和权限保持不变。','提交申请'))return;
@@ -2036,6 +2036,17 @@
   }
 
   // ---- 5. Invite / Gift / Blessing / Unlock / Orders / Vendor ----
+  function reportControl(kind,id,label,contextToken=null) {
+    const b=document.createElement('button');b.type='button';b.className='btn small';b.textContent='举报'+label;
+    b.onclick=async()=>{
+      const [reason]=await mobile.form('举报'+label,[field('原因（不要复制私密正文）',{required:true,long:true,max:500})],'提交举报')||[];
+      if(!reason?.trim())return;
+      try {await api('/api/hope/reports','POST',{target_type:kind,target_id:id,context_token:contextToken,reason});
+        b.disabled=true;b.textContent='已提交举报';}catch(ex){toast(ex.message);}
+    };
+    return b;
+  }
+
   async function loadInviteView(token) {
     showView('invite',token);
     if(window.HopeJAssets)await activateScreen('invite');
@@ -2066,6 +2077,7 @@
         };
         const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:info.product_version===2?null:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
+        if(['CLAIMABLE','ALREADY_MINE'].includes(info.status))box.append(reportControl('INVITE_CARD',info.invite_id,'邀请卡',token));
         if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
@@ -2126,6 +2138,7 @@
     const gift=items.gifts?.find(item=>item.gift_id===giftId);
     if(!gift)throw Error('这份礼物现在无法查看，请返回我的存折。');
     const page=friends.openedGift($('gift-letter-content'),gift,mobile.back,loadHome,renewWish);
+    if(gift.role==='RECIPIENT')page.append(reportControl('GIFTED_WISH',gift.gift_id,'这份礼物'));
     const heading=page.querySelector('.bar h2');
     heading.tabIndex=-1;
     page.addEventListener('keydown',event=>{
@@ -2231,9 +2244,14 @@
             body.textContent=result.body;button.textContent='已读 · '+letter.sender_display_name+' · 邀请 #'+letter.invite_id;
           }catch(e){toast(e.message);}
         };
-        out.append(button,body);
+        out.append(button,body,reportControl('SEALED_NOTE',letter.note_id,'这封信'));
       }
     }else if(!journey)renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
+    if(items.product_version!==2)(items.received_notes||[]).forEach(n=>out.append(reportControl('SEALED_NOTE',n.note_id,'这条便笺')));
+    for(const s of items.shared_sentences||[]){
+      if(s.role==='TARGET')out.append(reportControl('SHARED_SENTENCE',s.shared_sentence_id,'这条约定'));
+      if(s.role==='AUTHOR')for(const r of s.responses||[])out.append(reportControl('SHARED_RESPONSE',r.response_id,'这条回应'));
+    }
     let giftFocus=null;
     if(items.gifts?.length){
       const list=document.createElement('div');list.className='subcard';list.innerHTML='<h3>代写愿望礼物</h3>';

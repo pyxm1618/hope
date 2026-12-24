@@ -42,7 +42,7 @@ def _finish(conn: Any, scope: tuple[str, str, date, str], status: str, clock: Cl
         """, (status, clock.now_utc(), *scope))
 
 
-def _watch(conn: Any, mchid: str, appid: str, clock: Clock) -> int:
+def _watch(conn: Any, mchid: str, appid: str, clock: Clock, wx_profile=None) -> int:
     now = clock.now_utc()
     # These are observations of existing facts, not requests to query or move funds.
     observed = conn.execute("""
@@ -75,12 +75,26 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock) -> int:
           WHERE r.status IN ('ABNORMAL','SHORT_REFUND_REVIEW','UNKNOWN_PENDING_QUERY')
              OR (r.status IN ('PENDING','PROCESSING') AND r.requested_at <= %s)
           UNION ALL
+          SELECT 'EXPIRY_CLEANUP',o.out_trade_no,'FAILED' FROM scoped o JOIN experiences e ON e.order_id=o.id JOIN background_jobs j ON j.dedupe_key='deadline_cleanup:'||e.id WHERE j.job_type='EXPERIENCE_DEADLINE_CLEANUP' AND j.status='FAILED'
+          UNION ALL
           SELECT 'REMINDER_REVIEW',o.out_trade_no,s.status FROM scoped o JOIN experiences e ON e.order_id=o.id
           JOIN sms_subscriptions s ON s.experience_id=e.id WHERE s.status IN ('UNKNOWN_PENDING_QUERY','FAILED_FINAL')
         )
         SELECT signal,order_ref AS event_key,order_ref,string_agg(DISTINCT local_state,',' ORDER BY local_state) AS local_state
         FROM observations GROUP BY signal,order_ref
         """, (mchid, appid, now, now, now - timedelta(minutes=3), now - timedelta(days=1))).fetchall()
+    if wx_profile:
+        # Profile is derived from currently enabled, verified configuration only.
+        observed+=conn.execute("""SELECT 'WX_REMINDER' AS signal,o.out_trade_no AS event_key,o.out_trade_no AS order_ref,
+              string_agg(DISTINCT w.status,',' ORDER BY w.status) AS local_state
+            FROM wechat_unlock_reminders w JOIN experiences e ON e.id=w.experience_id JOIN orders o ON o.id=e.order_id
+            WHERE o.payment_mchid=%s AND o.payment_appid=%s AND w.profile=%s AND
+               (w.status IN ('FAILED','UNKNOWN') OR (w.status='ACTIVE' AND
+                (w.unlock_date<%s OR (w.unlock_date=%s AND %s)))) GROUP BY o.out_trade_no""",
+            (mchid,appid,wx_profile,clock.today_bj(),clock.today_bj(),clock.now_bj().hour>=22)).fetchall()
+        if not conn.execute("""SELECT 1 FROM wechat_reminder_workers WHERE profile=%s
+               AND verified_at BETWEEN %s AND %s""",(wx_profile,now-timedelta(minutes=3),now+timedelta(seconds=5))).fetchone():
+            observed.append(dict(signal="WX_WORKER",event_key="wx_worker",order_ref="",local_state="NO_FRESH_HEARTBEAT"))
     # Use the day's checked rows to clear only this source's disappearing observations.
     with conn.cursor() as cur:
         if observed:
@@ -102,7 +116,7 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock) -> int:
     return len(observed)
 
 
-def _scheduled_watch(conn, mchid, appid, clock, *, minimum_interval: int) -> int | None:
+def _scheduled_watch(conn, mchid, appid, clock, *, minimum_interval: int, wx_profile=None) -> int | None:
     """One read-only-to-finance scan per scope even with more than one scanner."""
     now=clock.now_utc()
     conn.execute("INSERT INTO hope_watch_scans(mchid,appid) VALUES (%s,%s) ON CONFLICT DO NOTHING",(mchid,appid))
@@ -110,15 +124,21 @@ def _scheduled_watch(conn, mchid, appid, clock, *, minimum_interval: int) -> int
                      (mchid,appid)).fetchone()
     if row["last_scan_at"] and (now <= row["last_scan_at"] or now < row["last_scan_at"] + timedelta(seconds=minimum_interval)):
         return None
-    count=_watch(conn,mchid,appid,clock)
+    count=_watch(conn,mchid,appid,clock,wx_profile)
     conn.execute("UPDATE hope_watch_scans SET last_scan_at=%s WHERE mchid=%s AND appid=%s",(now,mchid,appid))
     return count
+
+
+def _configured_wx_key(cfg):
+    from .wechat_reminder import approved_profile,profile_fingerprint
+    profile=approved_profile(cfg)
+    return profile_fingerprint(cfg,profile) if profile else None
 
 
 def run_operational_alert_scan(pg: PgDatabase, cfg: HopeSettings, clock: Clock) -> dict[str, Any]:
     with pg.transaction("worker") as conn:
         conn.execute("SET LOCAL statement_timeout = '8s'")
-        count=_scheduled_watch(conn,cfg.wxpay_mchid,cfg.wx_appid,clock,minimum_interval=10)
+        count=_scheduled_watch(conn,cfg.wxpay_mchid,cfg.wx_appid,clock,minimum_interval=10,wx_profile=_configured_wx_key(cfg))
     return {"status":"CHECKED" if count is not None else "NOT_DUE","observed":count}
 
 
@@ -141,7 +161,7 @@ def run_local_daily_check(pg: PgDatabase, cfg: HopeSettings, clock: Clock) -> di
             _checked(conn, bill, cfg.wx_appid, clock.now_utc())
             _audit(conn, clock.now_utc(), "daily-local", "BILL_RECHECKED", "BILL", bill["id"], {},
                    actor_type="WORKER")
-        observed = _scheduled_watch(conn, cfg.wxpay_mchid, cfg.wx_appid, clock, minimum_interval=0)
+        observed = _scheduled_watch(conn, cfg.wxpay_mchid, cfg.wx_appid, clock, minimum_interval=0,wx_profile=_configured_wx_key(cfg))
         if observed is None:
             observed = conn.execute("""SELECT count(*) AS n FROM hope_financial_watch
                 WHERE mchid=%s AND appid=%s AND present""", (cfg.wxpay_mchid,cfg.wx_appid)).fetchone()["n"]

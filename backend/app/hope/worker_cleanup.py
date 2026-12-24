@@ -10,6 +10,7 @@ CLEANUP_TARGETS = (
     ("oauth_nonces", "nonce", "expires_at"),
     ("hope_h5_sessions", "session_ref", "expires_at"),
     ("hope_high_cost_windows", "user_id,operation", "starts_at"),
+    ("hope_admin_sessions","cookie_digest","expires_at"),
     ("hope_admin_login_limits", "client_key", "window_started_at"),
 )
 
@@ -17,7 +18,7 @@ CLEANUP_TARGETS = (
 def cleanup_expired_rows(conn, *, now: datetime, session_cutoff: datetime) -> tuple[int, ...]:
     """Production cleanup, bounded and safe for overlapping workers."""
     removed = []
-    cutoffs = (now, session_cutoff, now - timedelta(days=1), now - timedelta(seconds=LOGIN_WINDOW_SECONDS))
+    cutoffs = (now, session_cutoff, now - timedelta(days=1), now, now - timedelta(seconds=LOGIN_WINDOW_SECONDS))
     for (table, keys, expires), cutoff in zip(CLEANUP_TARGETS, cutoffs, strict=True):
         key_tuple = f"({keys})" if "," in keys else keys
         cursor = conn.execute(
