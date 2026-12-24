@@ -62,3 +62,8 @@ def test_frozen_lock_has_real_date_during_late_or_failed_art():
         draft=ex.get_or_init_draft(pg,cipher,clock,**who)
         ex.confirm_seal_wish(pg,cipher,clock,**who,expected_draft_version=draft["draft_version"],confirmed_explicitly=True)
         run("hope_frozen_lock_loading.cjs")
+
+
+def test_frozen_recovery_art_cannot_delay_existing_account_entry():
+    with local_browser_server() as (_, run):
+        run("hope_frozen_recovery_loading.cjs")
