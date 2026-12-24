@@ -211,3 +211,50 @@ def test_preflight_rejected_twice_is_bounded_and_does_not_send(setup,which):
     service.provider.template_expires=service.provider.template_retry=0
     assert not service.dispatch_one()
     assert rejected==tokens and len(rejected)==2
+
+
+def test_upgrade_repairs_only_proved_legacy_grants_and_false_cleanup_success():
+    from pathlib import Path
+    with _setup(START) as (pg,gw,cfg,cipher,clock):
+        cfg=replace(cfg,ai_day_attempt_budget=1000)
+        pg.settings=cfg
+        a,b=users(pg,cfg,clock,"previous-owner","other-owner")
+        legacy=[_buy_legacy_experience(pg,gw,cfg,clock,a,intent=f"historic-grant-{i}")["experience_id"] for i in range(3)]
+        unrelated=_buy_legacy_experience(pg,gw,cfg,clock,b,intent="untouched-grant")["experience_id"]
+        proof=ex.delete_own_private_content(pg,clock,user_id=a["id"],impact_acknowledged=True)
+        t=clock.now_utc()
+        assert proof["status"]=="COMPLETED"
+        with pg.transaction() as c:
+            # Reconstruct states retained by the old version: one provably
+            # earlier authorization, one later re-consent, one in-flight,
+            # and an unrelated recipient's grant.
+            for eid,uid,consent,status in (
+                 (legacy[0],a["id"],t-timedelta(minutes=1),"ACTIVE"),
+                 (legacy[1],a["id"],t+timedelta(minutes=1),"ACTIVE"),
+                 (legacy[2],a["id"],t-timedelta(minutes=1),"SENDING"),
+                 (unrelated,b["id"],t-timedelta(minutes=1),"ACTIVE")):
+                c.execute("""INSERT INTO wechat_unlock_reminders(user_id,experience_id,unlock_date,profile,consent_at,
+                     updated_at,status,started_at) SELECT %s,id,unlock_date,%s,%s,%s,%s,%s FROM experiences WHERE id=%s""",
+                     (uid,"a"*64,consent,consent,status,consent if status=="SENDING" else None,eid))
+        cutoff=clock.now_utc()
+        c_user,d_user=users(pg,cfg,clock,"expiry-owner","completed-owner")
+        eid=_buy_paid(pg,gw,cfg,clock,c_user,intent="early").get("experience_id")
+        clean=_buy_paid(pg,gw,cfg,clock,d_user,intent="real-clean").get("experience_id")
+        with pg.transaction() as c:
+            seat=c.execute("SELECT id FROM seats WHERE experience_id=%s AND role='BUYER'",(eid,)).fetchone()["id"]
+            clean_deadline=c.execute("SELECT write_deadline_at FROM experiences WHERE id=%s",(clean,)).fetchone()["write_deadline_at"]
+        ex.save_wish_draft(pg,cipher,clock,user_id=c_user["id"],seat_id=seat,wish_text="合成过早结束")
+        clock.set(clean_deadline)
+        ex.cleanup_expired_experience(pg,clock,experience_id=clean)
+        keys=["deadline_cleanup:"+str(x) for x in (eid,clean)]
+        migrate=(Path(__file__).resolve().parents[1]/"migrations/0048_repair_retired_legacy_work.sql").read_text()
+        with pg.transaction() as c:
+            c.execute("UPDATE background_jobs SET status='SUCCEEDED',updated_at=%s,attempts=1 WHERE dedupe_key=ANY(%s)",(cutoff,keys))
+            for _ in range(2):
+                c.execute(migrate)
+                state=c.execute("SELECT experience_id,status FROM wechat_unlock_reminders ORDER BY experience_id").fetchall()
+                assert {x["experience_id"]:x["status"] for x in state}==dict(zip(legacy+[unrelated],["CANCELLED","ACTIVE","SENDING","ACTIVE"]))
+                assert c.execute("SELECT count(*) n FROM wechat_reminder_receipts WHERE status='CANCELLED'").fetchone()["n"]==1
+                rows=c.execute("SELECT dedupe_key,status,run_after,attempts FROM background_jobs WHERE dedupe_key=ANY(%s) ORDER BY id",(keys,)).fetchall()
+                assert [(x["status"],x["attempts"]) for x in rows]==[("PENDING",0),("SUCCEEDED",1)]
+                assert rows[0]["run_after"]==clean_deadline
