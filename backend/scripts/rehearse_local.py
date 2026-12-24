@@ -138,11 +138,11 @@ class LocalPostgres:
         return dumped - start, monotonic() - dumped
 
 
-def app_for(dsn, key, clock, *, migrations):
+def app_for(dsn, key, clock, *, migrations, fixture_budget):
     sms = MockSmsProvider()
     cfg = make_test_hope_settings(
         dsn, encryption_keys_raw=f"rehearsal={key}", sms_provider="mock",
-        kimi_api_key="", ai_day_attempt_budget=100, api_pool_max=16, api_pool_min=2,
+        kimi_api_key="", ai_day_attempt_budget=fixture_budget, api_pool_max=16, api_pool_min=2,
     )
     app = create_hope_app(cfg, clock=clock, sms_provider=sms, ai_provider=MockAIGuideProvider(), run_migrations=migrations)
     return app, cfg, sms
@@ -496,7 +496,11 @@ def main() -> None:
         key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
         with local.launch():
             clock = Clock(START)
-            source, cfg, sms = app_for(local.dsn(local.source), key, clock, migrations=True)
+            # Two seats per virtual load order, plus two seed orders of at most six.
+            # This value exists only in our freshly-created local mock database.
+            from app.hope.ai_capacity import ATTEMPTS_PER_PERSON
+            budget=(2*options.orders+12)*ATTEMPTS_PER_PERSON
+            source, cfg, sms = app_for(local.dsn(local.source), key, clock, migrations=True,fixture_budget=budget)
             try:
                 sample = load(source, cfg, options.orders, options.clients)
                 ids = build_seed(source, cfg, sms)
@@ -510,7 +514,7 @@ def main() -> None:
                 source.state.hope_pg.close()
             post_restore_start = monotonic()
             replay_signed_manifest(local,Path(folder),manifest)
-            restored, cfg, sms = app_for(local.dsn(local.restore), key, clock, migrations=False)
+            restored, cfg, sms = app_for(local.dsn(local.restore), key, clock, migrations=False,fixture_budget=budget)
             try:
                 require(financial_state(restored.state.hope_pg) == finances, "Restored financial snapshot did not match")
                 with restored.state.hope_pg.transaction() as conn:
