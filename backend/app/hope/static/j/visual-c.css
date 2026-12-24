@@ -113,7 +113,7 @@
 .hope-j .fa-record h3{font:650 9.55cqi/1.18 'Times New Roman',Georgia,var(--c-serif);font-variant-numeric:lining-nums tabular-nums}
 .hope-j .fa-slip .fc-keepsake{float:right;position:relative;z-index:1;font-size:3.5cqi;min-height:40px}
 .hope-j .ff-surface[data-design="28"] .fc-return-hero p{margin-top:5.15cqi}.hope-j .ff-surface[data-design="28"] .ff-actions{margin-top:4.8cqi}
-.hope-j .fc-question{--unused:0}.hope-j .ff-surface[data-design="29"] .fc-question{padding-top:10.25cqi;padding-bottom:12.3cqi}
+.hope-j .ff-surface[data-design="29"] .fc-question{padding-top:10.25cqi;padding-bottom:12.3cqi}
 .hope-j .fc-question h2{margin-top:4.45cqi}.hope-j .fc-question textarea{padding-right:14.5cqi}
 .hope-j .fa-compare{grid-template-columns:39% minmax(0,1fr);margin-right:-4.6cqi;gap:1.5cqi}
 .hope-j .fa-compare>div+div{padding-left:3.9cqi}.hope-j .fa-compare p{font-size:3.9cqi}
@@ -132,3 +132,14 @@
 .hope-j .ff-surface[data-design="33"] .fc-journal{min-height:163.7cqi}
 .hope-j .ff-surface[data-design="33"] .fa-paper.fc-journal>textarea{min-height:60.5cqi;height:60.5cqi;flex:0 0 auto}
 .hope-j .ff-surface[data-design="30"] .fa-wish .fc-page-actions{margin-top:4.4cqi}
+
+/* Measured against the independent 390px plates. The handwriting treatment
+   is opt-in only when the actual font covers the complete visible name. */
+.hope-j .ff-surface[data-design="27"] h2{letter-spacing:.13em;font-size:9.18cqi}
+.hope-j .fc-question h2{letter-spacing:.115em;max-width:80cqi}
+.hope-j .fa-wish h2{letter-spacing:.082em}
+.hope-j .fa-letter .fc-gift{filter:drop-shadow(2.7cqi 2.3cqi 2.8cqi #71472e35)}
+.hope-j .ff-surface[data-design="33"] .ff-main{letter-spacing:.095em}
+.hope-j .ff-surface[data-design="30"] .fa-wish .ff-main{font-size:4.7cqi}
+.hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:.033em #f7e8dc;paint-order:fill stroke}
+@media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:0}}

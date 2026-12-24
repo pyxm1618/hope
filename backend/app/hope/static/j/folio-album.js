@@ -22,6 +22,20 @@ window.HopeAlbum=(()=>{
    prewarm(id).then(images=>{clearTimeout(timer);page.dataset.artState=images.every(Boolean)?'ready':'unavailable';notice.remove();});
    return page;
  }
+ // Large signatures in the reference are fine ink rather than the
+ // bold full-width brush. Only thin short names actually covered by the
+ // loaded local handwriting face. Rare fallback glyphs stay untouched.
+ const faceCoverage=new WeakMap();
+ function thinSignature(node){
+   const name=node.textContent,chars=Array.from(name);
+   if(!document.fonts||chars.length>4||!name.trim())return;
+   document.fonts.load('500 48px "Hope Folio Hand"',name).then(faces=>{
+     const ranges=faces.filter(f=>f.status==='loaded'&&f.family.replace(/["']/g,'')==='Hope Folio Hand').flatMap(f=>{
+       if(!faceCoverage.has(f)){const r=f.unicodeRange.split(',').flatMap(x=>{const m=/^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/i.exec(x.trim());
+          return m?[[parseInt(m[1],16),parseInt(m[2]||m[1],16)]]:[];});faceCoverage.set(f,r);}return faceCoverage.get(f);});
+     if(node.isConnected&&chars.every(c=>ranges.some(([a,b])=>a<=c.codePointAt(0)&&c.codePointAt(0)<=b)))node.classList.add('fc-fine-signature');
+   }).catch(()=>{});
+ }
  function archiveCard(item,state,when,info,main,rest,meta){
   if(item.is_unlocked&&item.has_unlockable_content)prewarm('28');
   const card=document.createElement('section');card.className='fa-slip';card.dataset.purchase=item.is_buyer?'own':'gift';
@@ -80,7 +94,7 @@ window.HopeAlbum=(()=>{
     const sub=count===0?'没有来自朋友的来信。':count===1?'一年前的今天，有一个人惦记着你。':'一年前的今天，有'+(count===2?'两':fmt.format(count))+'份心意留给你。';
     const p=mount('31',bar(shortDate(items.unlock_date))+'<h2>'+(count?'先拆谁的礼物？':'还没有收到礼物')+'</h2><p>'+e(sub)+'</p><div class="fa-gift-list"></div>',[action('回到我的存折',w?wish:h.back),action('历史记录',h.back),action('再许一个愿',h.restart)]);
     const dest=p.querySelector('.fa-gift-list');
-    letters.forEach(l=>{const b=action('',()=>read(l));b.className='fa-letter';if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+l.sender_display_name+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+ (l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);});
+    letters.forEach(l=>{const b=action('',()=>read(l));b.className='fa-letter';if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+l.sender_display_name+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+ (l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);thinSignature(b.querySelector('strong'));});
   }
   async function read(l){if(!h.valid()||busy)return;busy=true;const at=seq,home=current;
    try{const result=await h.read(l.note_id);if(at!==seq||!h.valid()||!home.isConnected)return;
