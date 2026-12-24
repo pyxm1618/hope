@@ -4,13 +4,24 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'});p.setDefaultTimeout(6500);await p.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
 const phase=process.env.HOPE_PHASE;const stage=id=>p.locator('[data-design="'+id+'"]:visible').first();
 const shot=async(id,key)=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+key+'.png'});};
+const fontsBeforeList=[];p.on('request',r=>{if(/signature-(core|extra)\.woff2/.test(r.url()))fontsBeforeList.push(r.url())});
+if(phase==='gift-degraded')await p.route('**/assets/visual-c/gift-closed.webp',r=>r.abort());
 await p.goto(base+'/h5?mock_openid=folio-multi-buyer');await stage('27').waitFor();
 if(phase==='sent'){
 const a=stage('27');let nav=a.getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const details=a.getByText('更多操作',{exact:true});if(await details.isVisible())await details.click();}await nav.click();await stage('26').waitFor();await shot('26','26-mixed');
 const records=await stage('26').innerText();assert(records.includes('阿宁')&&records.includes('妈妈')&&records.includes('待领朋友'));assert.equal(await stage('26').getByRole('button',{name:'撤回邀请',exact:true}).count(),1);
 }else{
  await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').waitFor();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();await stage('30').waitFor();
- await stage('30').getByRole('button',{name:/2\s*份未拆/}).click();await shot('31','31-two');
+ assert.equal(fontsBeforeList.length,0);
+ await stage('30').getByRole('button',{name:/2\s*份未拆/}).click();
+ if(phase==='gift-degraded'){
+   await p.waitForFunction(()=>document.querySelector('[data-design="31"]')?.dataset.artState==='unavailable');
+   assert.equal(await stage('31').locator('.fa-letter .fc-gift-draft:visible').count(),2);
+   assert.equal(await stage('31').locator('#fc-gift-draft path').count()>8,true);
+   assert.deepEqual(await stage('31').locator('.fa-letter time').allTextContents(),['2027.12.31','2027.12.31']);
+   return;
+ }
+ await shot('31','31-two');
  // Deliberately different from the frozen board's December 25. The two
  // dates inside the gift plaques must be live DOM, not the sprite's text.
  assert.equal(await stage('31').locator('.ff-bar span').textContent(),'2027.12.31');

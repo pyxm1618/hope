@@ -22,18 +22,22 @@ window.HopeAlbum=(()=>{
    prewarm(id).then(images=>{clearTimeout(timer);page.dataset.artState=images.every(Boolean)?'ready':'unavailable';notice.remove();});
    return page;
  }
- // Large signatures in the reference are fine ink rather than the
- // bold full-width brush. Only thin short names actually covered by the
- // loaded local handwriting face. Rare fallback glyphs stay untouched.
+ // No partial or three-glyph specimen rendering. Only select the local
+ // signature face if its real cmap covers the complete name. Fallback and
+ // long names remain live, unaltered text; no private text leaves this tab.
  const faceCoverage=new WeakMap();
  function thinSignature(node){
-   const name=node.textContent,chars=Array.from(name);
-   if(!document.fonts||chars.length>4||!name.trim())return;
-   document.fonts.load('500 48px "Hope Folio Hand"',name).then(faces=>{
-     const ranges=faces.filter(f=>f.status==='loaded'&&f.family.replace(/["']/g,'')==='Hope Folio Hand').flatMap(f=>{
-       if(!faceCoverage.has(f)){const r=f.unicodeRange.split(',').flatMap(x=>{const m=/^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/i.exec(x.trim());
-          return m?[[parseInt(m[1],16),parseInt(m[2]||m[1],16)]]:[];});faceCoverage.set(f,r);}return faceCoverage.get(f);});
-     if(node.isConnected&&chars.every(c=>ranges.some(([a,b])=>a<=c.codePointAt(0)&&c.codePointAt(0)<=b)))node.classList.add('fc-fine-signature');
+   const name=node.textContent,chars=Array.from(name),family='Hope Album Signature';
+   if(!document.fonts||!name.trim())return;
+   const faces=[...document.fonts].filter(f=>f.family.replace(/["']/g,'')===family);
+   const ranges=faces.flatMap(f=>{
+     if(!faceCoverage.has(f)){const r=f.unicodeRange.split(',').flatMap(x=>{const m=/^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/i.exec(x.trim());
+       return m?[[parseInt(m[1],16),parseInt(m[2]||m[1],16)]]:[];});faceCoverage.set(f,r);}return faceCoverage.get(f);});
+   if(!chars.every(c=>ranges.some(([a,b])=>a<=c.codePointAt(0)&&c.codePointAt(0)<=b)))return;
+   document.fonts.load('400 48px "'+family+'"',name).then(loaded=>{
+      if(node.isConnected&&loaded.length&&loaded.every(f=>f.status==='loaded')){
+        node.classList.add('fc-signature-face');if(chars.length<=4)node.classList.add('fc-fine-signature');
+      }
    }).catch(()=>{});
  }
  function archiveCard(item,state,when,info,main,rest,meta){
@@ -90,11 +94,13 @@ window.HopeAlbum=(()=>{
     page.querySelector('.fc-page-actions').append(...[letters.length? action(n?'拆朋友的礼物 · '+n+' 份未拆':'再读朋友的礼物',list,true):null,action(w.outcome?'查看或修改后来记录':'记下后来的事',outcome,!letters.length)].filter(Boolean));
   }
   function list(){if(!h.valid())return;
-    if(letters.length)prewarm('32');const count=letters.length,fmt=new Intl.NumberFormat('zh-Hans-CN-u-nu-hans');
+    const count=letters.length,fmt=new Intl.NumberFormat('zh-Hans-CN-u-nu-hans');
     const sub=count===0?'没有来自朋友的来信。':count===1?'一年前的今天，有一个人惦记着你。':'一年前的今天，有'+(count===2?'两':fmt.format(count))+'份心意留给你。';
-    const p=mount('31',bar(shortDate(items.unlock_date))+'<h2>'+(count?'先拆谁的礼物？':'还没有收到礼物')+'</h2><p>'+e(sub)+'</p><div class="fa-gift-list"></div>',[action('回到我的存折',w?wish:h.back),action('历史记录',h.back),action('再许一个愿',h.restart)]);
+    const tint='<svg xmlns="http://www.w3.org/2000/svg" class="fc-color-plate" aria-hidden="true" focusable="false"><defs><filter id="fc-warm-paper" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="linear" slope=".74" intercept=".26"/><feFuncG type="linear" slope=".86" intercept=".14"/><feFuncB type="linear" slope=".91" intercept=".09"/></feComponentTransfer></filter><symbol id="fc-gift-draft" viewBox="0 0 260 247"><path fill="#dbbd9c" d="M9 112 249 94 254 192 232 238 13 231Z"/><path fill="#efdbc1" d="M10 125 235 143 231 235 14 228Z"/><path fill="#d2b394" d="m235 140 20-35-2 86-22 45Z"/><path fill="#f7e9d6" d="m4 103 36-49 214 10 5 33-25 49L4 133Z"/><path fill="#e7cfaf" d="m4 103 230 10 25-46-3 40-23 42L4 135Z"/><path fill="#8c152a" d="m121 76 29 4-9 157-33-2 1-126Z"/><path fill="#ad2336" d="M3 185c24-41 17-94 112-115l11 8C56 89 66 139 45 198l-16-24Z"/><path fill="#8a0d21" d="M220 151c-15-37-22-56-76-76l-2 4c27 24 37 41 54 74l5-16Z"/><path fill="#9e1a32" d="M125 73C76 76 24 63 38 30 49 3 80-4 96 8s20 24 36 55Zm18-9c23-5 46-38 74-27 16 5 33 35 19 49-22 20-64-3-92-6Z"/><path fill="#660b1b" d="M42 33c22-18 39 21 76 32-37 0-80 7-76-32Zm116 43c24-9 52-20 70-13 20 8-2 38-70 13Z"/><path fill="#b32e40" d="M42 29c21-33 44-28 61-9l22 39C90 29 72 3 42 29Zm117 38c17-14 49-33 66-23l12 23c-20-12-51-2-78 8Z"/><path fill="#4c4b20" d="m140 62 60-59 4 2-61 61Z"/><path fill="none" stroke="#8c813e" stroke-width="3" stroke-linecap="round" d="m148 54 18-40m-8 30 18-35m-4 21 15-26m-10 24 25-12m-41 31 27-12m-17 2 36-15m-53 31 28-12"/><path fill="#a62232" d="M121 51q13-11 25 1l-2 31q-12 6-23 0-7-10 0-32Z"/><circle cx="160" cy="64" r="8" fill="#970d1c"/><circle cx="170" cy="56" r="7" fill="#ae2934"/><path fill="none" stroke="#a36c36" stroke-width="6" d="M109 160v-17c0-22 35-24 35 0v17"/><path fill="none" stroke="#eac38a" stroke-width="3.3" d="M110 157v-14c0-21 32-21 32 0v14"/><rect x="81" y="153" width="87" height="41" rx="14" fill="#af7b45"/><rect x="84" y="155" width="81" height="36" rx="13" fill="#e7b779"/><rect x="87" y="158" width="75" height="30" rx="11" fill="#f4dec1"/></symbol></defs></svg>';
+    const p=mount('31',bar(shortDate(items.unlock_date))+tint+'<h2>'+(count?'先拆谁的礼物？':'还没有收到礼物')+'</h2><p>'+e(sub)+'</p><div class="fa-gift-list"></div>',[action('回到我的存折',w?wish:h.back),action('历史记录',h.back),action('再许一个愿',h.restart)]);
+    if(letters.length)prewarm('31').then(()=>{if(current===p&&p.isConnected&&h.valid())prewarm('32')});
     const dest=p.querySelector('.fa-gift-list');
-    letters.forEach(l=>{const b=action('',()=>read(l));b.className='fa-letter';if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+l.sender_display_name+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+ (l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);thinSignature(b.querySelector('strong'));});
+    letters.forEach(l=>{const b=action('',()=>read(l));b.className='fa-letter';if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+l.sender_display_name+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 247" aria-hidden="true" focusable="false"><use href="#fc-gift-draft"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+ (l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);thinSignature(b.querySelector('strong'));});
   }
   async function read(l){if(!h.valid()||busy)return;busy=true;const at=seq,home=current;
    try{const result=await h.read(l.note_id);if(at!==seq||!h.valid()||!home.isConnected)return;
