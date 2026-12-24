@@ -991,7 +991,7 @@ def confirm_payment_from_wx_payload(
     """
     trade_state = str(resource.get("trade_state", "")).upper()
     out_trade_no = str(resource.get("out_trade_no", "")).strip()
-    transaction_id = str(resource.get("transaction_id", "")).strip()
+    transaction_id = str(resource.get("transaction_id") or "").strip()
     if not out_trade_no:
         raise HTTPException(400, "支付回调缺少 out_trade_no")
 
@@ -1005,7 +1005,7 @@ def confirm_payment_from_wx_payload(
 
         now = clock.now_utc()
         upgrading_cash_evidence = (
-            order["pay_status"] == "ANOMALY_REVIEW" and not order["channel_payment_verified"]
+            order["pay_status"] == "ANOMALY_REVIEW" and (not order["channel_payment_verified"] or order["paid_at"] is None)
             and order["write_deadline_at"] is None and trade_state == "SUCCESS"
         )
         if order["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW") and not upgrading_cash_evidence:
@@ -1057,7 +1057,13 @@ def confirm_payment_from_wx_payload(
         if paid_at is None:
             anomalies.append("INVALID_SUCCESS_TIME")
         channel_payment_verified = not anomalies
+        verified_time = paid_at
         if paid_at is not None:
+            if paid_at < order["created_at"] - FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
+                anomalies.append("PAYMENT_CLOCK_BEFORE_ORDER")
+                verified_time = None
+            if paid_at > now + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
+                verified_time = None
             if order["product_version"] == 1 and not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
                 anomalies.append(
                     f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
@@ -1072,13 +1078,15 @@ def confirm_payment_from_wx_payload(
         ) else None
 
         if upgrading_cash_evidence:
-            if channel_payment_verified:
+            can_upgrade = (channel_payment_verified and verified_time is not None
+                           and (not order["transaction_id"] or order["transaction_id"] == transaction_id))
+            if can_upgrade:
                 # Correct only the evidence. The original quarantine remains an
                 # explicit operational decision; do not issue an experience,
                 # consume an entitlement, or schedule a split here.
                 conn.execute(
                     """UPDATE orders SET channel_payment_verified = TRUE, transaction_id = %s,
-                           payer_total_fen = %s, paid_at = %s, first_confirmed_at = %s, updated_at = %s
+                           payer_total_fen = %s, paid_at = %s, first_confirmed_at = CASE WHEN channel_payment_verified THEN first_confirmed_at ELSE %s END, updated_at = %s
                        WHERE id = %s""",
                     (transaction_id, payer_total_int, paid_at, now, now, order["id"]),
                 )
@@ -1094,7 +1102,7 @@ def confirm_payment_from_wx_payload(
                 "pay_status": "ANOMALY_REVIEW",
                 "anomaly_reason": order["anomaly_reason"],
                 "experience_id": None,
-                "idempotent": not channel_payment_verified,
+                "idempotent": not can_upgrade,
             }
 
         # A channel payment can be real even after local close. Never acquire or
@@ -1122,6 +1130,7 @@ def confirm_payment_from_wx_payload(
                     transaction_id = COALESCE(NULLIF(%s, ''), transaction_id),
                     payer_total_fen = %s,
                     paid_at = COALESCE(%s, paid_at),
+                    channel_reported_paid_at = %s,
                     first_confirmed_at = COALESCE(first_confirmed_at, %s),
                     anomaly_reason = %s,
                     promo_entitlement_detached = %s,
@@ -1132,6 +1141,7 @@ def confirm_payment_from_wx_payload(
                 (
                     transaction_id if channel_payment_verified else "",
                     payer_total_int if channel_payment_verified else None,
+                    verified_time if channel_payment_verified else None,
                     paid_at if channel_payment_verified else None,
                     now,
                     reason[:500],
@@ -1332,7 +1342,7 @@ def sync_order_with_wechat(
             raise HTTPException(404, "订单不存在")
         if order["pay_status"] != "UNPAID" and not (
             check_quarantined_payment and (
-                (order["pay_status"] == "ANOMALY_REVIEW" and not order["channel_payment_verified"]
+                (order["pay_status"] == "ANOMALY_REVIEW" and (not order["channel_payment_verified"] or order["paid_at"] is None)
                  and order["write_deadline_at"] is None)
                 or (order["pay_status"] == "CLOSED" and clock.now_utc() < order["updated_at"] + timedelta(hours=24))
             )

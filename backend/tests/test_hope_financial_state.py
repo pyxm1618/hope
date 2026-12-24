@@ -115,7 +115,7 @@ def test_closed_payment_fact_is_independent_of_successor_entitlement():
         assert read_report(pg,clock,q,"codes")["items"][0]["paid_count"] == 1
 
 
-@pytest.mark.parametrize("offset,expected", [(10, "PAID"), (61, "ANOMALY_REVIEW"), (-86400, "PAID"), (-259200, "ANOMALY_REVIEW")])
+@pytest.mark.parametrize("offset,expected", [(10, "PAID"), (61, "ANOMALY_REVIEW"), (-86400, "ANOMALY_REVIEW"), (-259200, "ANOMALY_REVIEW")])
 def test_first_confirmation_skew_never_extends_original_72h_window(offset, expected):
     with _env(START) as (pg, gw, cfg, clock):
         buyer, _ = _buyer(pg, gw, cfg, clock)
@@ -128,7 +128,7 @@ def test_first_confirmation_skew_never_extends_original_72h_window(offset, expec
         elif offset > 0:
             assert "PAYMENT_CLOCK_AHEAD_OF_CONFIRMATION" in result["anomaly_reason"]
         else:
-            assert "FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM" in result["anomaly_reason"]
+            assert "PAYMENT_CLOCK_BEFORE_ORDER" in result["anomaly_reason"]
 
 
 @pytest.mark.parametrize("status", ["CLOSED", "SUCCESS"])
@@ -157,8 +157,8 @@ def test_full_refund_approval_pauses_until_verified_channel_outcome(status, monk
         assert handle_refund_notify_resource(pg, cfg, clock, resource=fact)["outcome"] == status
         with pg.transaction("api") as conn:
             intent = conn.execute("SELECT status FROM profit_sharing_intents").fetchone()
-            assert conn.execute("SELECT status FROM after_sales_appeals").fetchone()["status"] == "COMPLETED"
-            assert intent["status"] == ("PENDING" if status == "CLOSED" else "CANCELLED")
+            assert conn.execute("SELECT status FROM after_sales_appeals").fetchone()["status"] == ("APPROVED_REFUND" if status == "CLOSED" else "COMPLETED")
+            assert intent["status"] == ("PAUSED" if status == "CLOSED" else "CANCELLED")
         jobs = claim_due_jobs(pg, job_types=["PROFIT_SHARE_UNFREEZE"], worker_id="unfreeze-test", clock=clock)
         if status == "SUCCESS":
             assert len(jobs) == 1

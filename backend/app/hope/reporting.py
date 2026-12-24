@@ -74,11 +74,13 @@ def _order_base(paid_verified_sql: str) -> str:
       {ORDER_VENDOR_ATTRIBUTABLE} AS vendor_attributable,
       CASE WHEN o.commission_fen=0 THEN 'NONE'
            WHEN s.status='SUCCESS' THEN 'SETTLED'
+           WHEN NOT ({paid_verified_sql}) AND o.pay_status IN ('UNPAID','CLOSED') THEN 'NONE'
            WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
            WHEN s.status='CANCELLED' THEN 'VERIFY'
            WHEN o.pay_status='ANOMALY_REVIEW' OR s.status IN ('FAILED','MANUAL_REVIEW','PAUSED','UNFROZEN','UNFREEZING') THEN 'VERIFY'
            ELSE 'PROCESSING' END AS payout,
-      CASE WHEN {ORDER_CASH_ONLY} THEN 0
+      CASE WHEN NOT ({paid_verified_sql}) AND o.pay_status IN ('UNPAID','CLOSED') AND s.status IS DISTINCT FROM 'SUCCESS' THEN 0
+        WHEN {ORDER_CASH_ONLY} THEN 0
         WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 0 ELSE o.commission_fen END AS expected_fen,
       COALESCE(r.refund_fen,0) AS refund_fen
     FROM orders o LEFT JOIN promo_codes p ON p.code=o.promo_code

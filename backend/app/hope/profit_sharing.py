@@ -80,6 +80,8 @@ def _verify_receiver_success(
     wx_order_id = str(data.get("order_id") or "").strip()
     state = str(data.get("state") or "").upper()
 
+    if not isinstance(data.get("order_id"), str) or not wx_order_id:
+        return "MISMATCH", "", "", "MISSING_CHANNEL_SPLIT_ID"
     if not wx_tx or wx_tx != expected_tx_id:
         return "MISMATCH", "", wx_order_id, "TX_MISMATCH"
     if not wx_out or wx_out != expected_out_order_no:
@@ -316,6 +318,15 @@ def apply_profit_share_fact_in_tx(
     prev_status = str(intent["status"])
     dedupe_key = f"split:{order['out_trade_no']}"
 
+    # Bind provider IDs under the same order/intent locks as the financial fact.
+    # A malformed result must not become initial ID evidence, nor replace it.
+    if intent["wx_order_id"] and wx_order_id != intent["wx_order_id"]:
+        outcome, reason, wx_order_id = "MISMATCH", "CHANNEL_SPLIT_ID_MISMATCH", ""
+    elif outcome == "MISMATCH":
+        wx_order_id = ""
+    elif outcome in ("SUCCESS","FAILED","PROCESSING") and not wx_order_id:
+        outcome, reason = "MISMATCH", "MISSING_CHANNEL_SPLIT_ID"
+
     # 1) Verified external SUCCESS ALWAYS wins (R02: never drop real payout on stale lease or CANCELLED!)
     if outcome == "SUCCESS":
         conn.execute(
@@ -456,6 +467,7 @@ def _commit_gate_before_split_request(
     job: ClaimedJob,
     *,
     order_id: int,
+    pay_gw: WeChatPayGateway,
     expected_intent_status: str,
     now: datetime,
 ) -> tuple[bool, str]:
@@ -501,6 +513,20 @@ def _commit_gate_before_split_request(
             )
             pause_job_by_dedupe_key(conn, dedupe_key=job.dedupe_key, reason="OPEN_APPEAL_OR_REFUND_HOLD", now=now)
             return False, "PAUSED_FOR_HOLD"
+        # All three identities must agree: frozen order, service config, and
+        # the actual channel gateway. Coupons may reduce the buyer-paid amount.
+        remit = (order["payment_appid"], order["payment_mchid"])
+        payer_total = order["payer_total_fen"]
+        if (not order["channel_payment_verified"] or not order["paid_at"]
+                or not order["transaction_id"] or order["transaction_id"] != intent["transaction_id"]
+                or remit != (cfg.wx_appid, cfg.wxpay_mchid)
+                or remit != (pay_gw.settings.wx_appid, pay_gw.settings.wxpay_mchid)
+                or pay_gw.settings.mock_mode != cfg.mock_mode
+                or type(payer_total) is not int or not 0 <= payer_total <= order["amount_fen"]):
+            if fail_job_in_tx(conn, job, last_error="SPLIT_ORIGINAL_UNVERIFIED", now=now):
+                conn.execute("UPDATE profit_sharing_intents SET status='MANUAL_REVIEW',"
+                             "last_error='SPLIT_ORIGINAL_UNVERIFIED',updated_at=%s WHERE id=%s", (now,intent["id"]))
+            return False, "MANUAL_REVIEW"
         committed = _compute_committed_refund_fen(conn, order_id)
         can_split, ratio_cap, est_net = compute_split_cap_check(
             int(order["amount_fen"]), cfg, committed_refund_fen=committed,
@@ -634,6 +660,12 @@ def execute_profit_share_job(
             )
             action_logs.append(("QUERY", res.http_status, res.raw_body))
             if res.http_status == 404 and str(res.data.get("code", "")).upper() == "RESOURCE_NOT_EXISTS":
+                if job.payload.get("reconcile_dispatched_hold"):
+                    # A post-hold recovery is not a new dispatch authority.
+                    # An absent record and aggregate balance do not identify
+                    # whether the original receiver was paid.
+                    return _retry_or_escalate_split(pg,job,snap,action_logs,
+                                                    "ORIGINAL_SPLIT_STILL_UNCONFIRMED",clock)
                 amt_res = pay_gw.query_profitsharing_amounts(transaction_id=snap["transaction_id"])
                 action_logs.append(("QUERY_AMOUNTS", amt_res.http_status, amt_res.raw_body))
                 if not _is_verified_unsplit_amount(amt_res, snap["transaction_id"]):
@@ -647,7 +679,7 @@ def execute_profit_share_job(
                     )
                 # Phase B Commit-Gate before re-sending!
                 allowed, gate_outcome = _commit_gate_before_split_request(
-                    pg, cfg, job, order_id=snap["order_id"], expected_intent_status="PROCESSING", now=clock.now_utc()
+                    pg, cfg, job, pay_gw=pay_gw, order_id=snap["order_id"], expected_intent_status="PROCESSING", now=clock.now_utc()
                 )
                 if not allowed:
                     return {"outcome": gate_outcome}
@@ -674,7 +706,7 @@ def execute_profit_share_job(
                 )
             # Phase B Commit-Gate: re-verify lease, PAID, PENDING, no holds & ratio cap RIGHT before dispatch!
             allowed, gate_outcome = _commit_gate_before_split_request(
-                pg, cfg, job, order_id=snap["order_id"], expected_intent_status="PENDING", now=clock.now_utc()
+                pg, cfg, job, pay_gw=pay_gw, order_id=snap["order_id"], expected_intent_status="PENDING", now=clock.now_utc()
             )
             if not allowed:
                 return {"outcome": gate_outcome}
@@ -1049,8 +1081,8 @@ def submit_after_sales_appeal(
                               (order["id"], now-timedelta(hours=24))).fetchone()["n"]
         if recent >= 5:
             raise HTTPException(429,"这笔订单今日已提交多次售后，请通过原工单继续沟通")
-        paid_ref = order["paid_at"] or order["created_at"]
-        exceeds_365 = (now - paid_ref) > timedelta(days=365)
+        paid_ref = order["paid_at"]
+        exceeds_365 = bool(paid_ref is not None and (now - paid_ref) > timedelta(days=365))
         appeal_no = f"AP{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
 
         intent = conn.execute(
@@ -1105,7 +1137,20 @@ def _resume_split_after_hold_cleared(
         "SELECT * FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE",
         (order["id"],),
     ).fetchone()
-    if not intent or intent["request_dispatched"]:
+    if not intent:
+        return
+    if intent["request_dispatched"]:
+        # A hold can pause the original job after dispatch. Do not create a
+        # fresh split, change the recipient, or reset a terminal/manual job.
+        # The original PROCESSING intent is queried before any other action.
+        if intent["status"] == "PROCESSING" and not _has_open_financial_holds(conn, int(order["id"])):
+            conn.execute("""UPDATE background_jobs SET status='PENDING',run_after=%s,
+                lease_owner='',lease_until=NULL,last_error='',updated_at=%s,
+                max_attempts=GREATEST(max_attempts, attempts+5),
+                payload_json=payload_json||'{"reconcile_dispatched_hold":true}'::jsonb
+                WHERE job_type='PROFIT_SHARE' AND dedupe_key=%s AND status='PAUSED'
+                AND last_error='OPEN_APPEAL_OR_REFUND_HOLD'""",
+                (now, now, f"split:{order['out_trade_no']}"))
         return
     # Existing installations may contain intents prematurely cancelled by the
     # old approval path. Only its explicitly tagged, never-dispatched rows qualify.
@@ -1113,6 +1158,7 @@ def _resume_split_after_hold_cleared(
         (intent["status"], intent["last_error"]) in {
             ("CANCELLED", "FULL_REFUND_APPROVED"),
             ("MANUAL_REVIEW", "PARTIAL_REFUND_CAP_INSUFFICIENT"),
+            ("MANUAL_REVIEW", "PARTIAL_REFUND_REMAINING_BELOW_CAP"),
         }
     ):
         return
@@ -1542,14 +1588,13 @@ def apply_refund_fact_in_tx(
             (now, [dedupe_key, slow_dedupe_key]),
         )
         if ref["appeal_id"]:
-            # The linked refund is conclusively closed, not reimbursed. Preserve
-            # its record, clear this hold, and allow a separate appeal if needed.
-            conn.execute(
-                "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s "
-                "WHERE id = %s AND status = 'APPROVED_REFUND'",
-                (now, ref["appeal_id"]),
-            )
-        _resume_split_after_hold_cleared(conn, order, cfg, now)
+            # The attempt ended, not the approved refund obligation. Keep
+            # the appeal (and therefore the split) on hold for verified follow-up.
+            conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                SELECT 'SYSTEM',%s,'REFUND_CLOSED_NEEDS_FOLLOWUP','REFUND',%s,'WX_REFUND_CLOSED',%s
+                WHERE NOT EXISTS (SELECT 1 FROM audit_events WHERE event_type='REFUND_CLOSED_NEEDS_FOLLOWUP'
+                                  AND resource_type='REFUND' AND resource_id=%s)""",
+                (source,ref["out_refund_no"],now,ref["out_refund_no"]))
         return {"outcome": "CLOSED", "out_refund_no": ref["out_refund_no"]}
 
     if norm_status == "ABNORMAL":

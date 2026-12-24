@@ -202,6 +202,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
                 pay_gw.query_profitsharing = lambda **kw: PayResult(200, "{}", {
                     "transaction_id": kw["transaction_id"], "out_order_no": kw["out_order_no"], "state": "FINISHED",
                     "receivers": [{"type": "PERSONAL_OPENID", "account": intent["receiver_openid"], "amount": 300, "result": "CLOSED", "detail_id": "CLOSED_DETAIL"}],
+                    "order_id": "original-channel-split",
                 })  # type: ignore[assignment]
                 dec_short = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
             finally:

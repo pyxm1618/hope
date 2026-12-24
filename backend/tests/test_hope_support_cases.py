@@ -135,11 +135,11 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
             assert notify("CLOSED").status_code == 200
             reopened = buyer.post(case_url, headers=bh, json=case_payload).json()
             assert reopened["case_no"] == initial["case_no"]
-            assert reopened["appeal_no"] != appeal and reopened["appeal_status"] == "SUBMITTED"
+            assert reopened["appeal_no"] == appeal and reopened["appeal_status"] == "APPROVED_REFUND"
             assert buyer.post(case_url, headers=bh, json=case_payload).json()["appeal_no"] == reopened["appeal_no"]
             with app.state.hope_pg.transaction("api") as conn:
                 assert conn.execute("SELECT count(*) AS n FROM support_cases").fetchone()["n"] == 1
-                assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 2
+                assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 1
                 assert conn.execute("SELECT status FROM refunds").fetchall() == [{"status": "CLOSED"}]
 
 
