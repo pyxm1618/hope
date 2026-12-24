@@ -162,12 +162,15 @@ window.HopeJFriends=(()=>{
     afterFields:line('和愿望一起拆',date(unlock_date))+seam,alternate,altText:'先写自己的愿望'});
   const responseSpec=(item,alternate)=>({id:'18',scope:'仅双方可见',heading:'回应'+item.author_display_name,
     intro:ornament(item.author_display_name+'想让你先读')+title(item.sentence,true)+seam,alternate});
+  // Some terminal invite receipts intentionally omit identity, date and product version.
+  // Only an explicit EXPIRED state can enter the generic expiry screen without those fields.
+  const folioInvite=info=>info.product_version===2||(info.product_version==null&&info.status==='EXPIRED');
   function invite({target,info,claim,note,studio,home,checkout}){
-    if(info.product_version===2&&['CLAIMABLE','ALREADY_MINE','EXPIRED'].includes(info.status)){
+    if(folioInvite(info)&&['CLAIMABLE','ALREADY_MINE','EXPIRED'].includes(info.status)){
       const F=window.HopeFolio,expired=info.status==='EXPIRED',claimable=info.status==='CLAIMABLE';
       const page=mount(target,{id:expired?'31':'13',style:'ff-surface ff-invite',heading:expired?'邀请状态':'时光存折',onBack:home,
-        body:expired?F.bar()+title('这份邀请已到期')+explain(['领取和填写都已截止。','这次没有留下彼此的祝福。','不会向你收费。'])+
-          '<p>'+e(shortTime(info.write_deadline_at))+' 截止</p>'+F.art('closed-envelope'):
+        body:expired?F.bar()+title('这份邀请已到期')+explain(info.product_version===2?['领取和填写都已截止。','这次没有留下彼此的祝福。','不会向你收费。']:['领取和填写都已截止。','不会向你收费。'])+
+          (info.write_deadline_at&&shortTime(info.write_deadline_at)?'<p>'+e(shortTime(info.write_deadline_at))+' 截止</p>':'')+F.art('closed-envelope'):
           F.bar('',true)+title('有一句祝福，<br>明年才能读到。').replace('&lt;br&gt;','<br>')+
           '<p>送给：'+e(info.recipient_label)+'<br>来自：'+e(info.sender_display_name)+'</p>'+F.art('gift-arrival')+
           '<h4>这份礼物，已经为你付好了。</h4>'+explain('和 AI 聊聊自己的愿望，再回赠对方一句祝福。你的愿望只有你能看。')+
@@ -412,5 +415,5 @@ window.HopeJFriends=(()=>{
     text:['这份礼物，我已经付好了。','请在 '+shortTime(info.write_deadline_at)+' 前领取并写完。'],
     deadline:info.write_deadline_at,
     codeLabel:'微信扫码领取',unlockDate:info.unlock_date,note:info.product_version===2?'请与 AI 梳理愿望并写回赠，双方祝愿明年读。':info.has_attached_note?'附一张密封便笺，到开封日再拆。':''});
-  return {arrangeSeatActions,blessMeta,inviteMeta,form,noteSpec,responseSpec,invite,verifyGift,openedGift,blessing,decorateCard,sentHeader,sentItem,date,shortTime,hint,explain,title,ornament,seam,tag};
+  return {folioInvite,arrangeSeatActions,blessMeta,inviteMeta,form,noteSpec,responseSpec,invite,verifyGift,openedGift,blessing,decorateCard,sentHeader,sentItem,date,shortTime,hint,explain,title,ornament,seam,tag};
 })();

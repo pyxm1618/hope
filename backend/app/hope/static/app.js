@@ -1153,7 +1153,7 @@
     row.className='fa-qr-row';caption.textContent='扫码了解时光存折';
     const title=$('share-card-title'),meta=$('share-card-meta'),qr=$('share-card-qr');
     title.before(intro);intro.append(title,meta,row);row.append(qr,caption);
-    
+
     const launch=document.createElement('button');launch.type='button';launch.className='ff-main';launch.textContent='转发介绍卡';
     dlg.querySelector('#btn-copy-card').before(launch);
     const hint=dlg.querySelector('p.muted.small');const prev=hint?.textContent;
@@ -2186,7 +2186,8 @@
     $('invite-unbox').hidden=true;$('invite-detail').hidden=true;
     const infoAtEntry=await api('/api/hope/invites/'+encodeURIComponent(token));
     if($('view-invite').hidden)return;
-    $('invite-unbox').hidden=infoAtEntry.product_version===2;
+    const skipEnvelope=friends.folioInvite(infoAtEntry);
+    $('invite-unbox').hidden=skipEnvelope;
     $('btn-unbox-skip').onclick = async () => {
       const epoch=viewEpoch;
       mobile.wait('正在核对邀请…');
@@ -2219,7 +2220,7 @@
         if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
-    if(infoAtEntry.product_version===2)await $('btn-unbox-skip').onclick();
+    if(skipEnvelope)await $('btn-unbox-skip').onclick();
   }
 
   async function loadGiftView(token) {
