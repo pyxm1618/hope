@@ -57,7 +57,7 @@ window.HopeJJourney = (() => {
     const answered=current.querySelector('.j-guide-actions[aria-busy=true]');
     current.toggleAttribute('data-j-cue',id==='studio'&&(changed||!!answered));
     current.className='j-screen '+cls;
-    current.dataset.jPage=page;
+    current.dataset.jPage=page;delete current.dataset.design;
     current.innerHTML=inner;
     if(id==='studio'&&page!=='06')current.querySelector('.actions')?.classList.add('j-guide-actions');
     for(const b of current.querySelectorAll('[data-j-act]')){
@@ -223,5 +223,7 @@ window.HopeJJourney = (() => {
     screen?.querySelector('.insight')?.setAttribute('aria-label',w?.ai_analysis?'查看当年的想法和简析':'查看当年的想法');
     return screen;
   }
-  return {clear,opening,questioning,ready,feedback,paused,sealed,revisit,reveal};
+  const modern=(key,legacy)=>(p,h)=>p.modern&&window.HopeFolioStudio?window.HopeFolioStudio[key](section,p,h):legacy(p,h);
+  return {clear,opening:modern('opening',opening),questioning:modern('questioning',questioning),
+    ready:modern('ready',ready),feedback:modern('feedback',feedback),paused:modern('paused',paused),sealed,revisit,reveal};
 })();

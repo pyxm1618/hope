@@ -30,9 +30,16 @@ window.HopeJCheckout=(()=>{
     for(const b of many('[data-scene]'))b.disabled=true;
     $('j-minus').disabled=$('j-plus').disabled=true;
   }
+  // Start decoding the three small illustrations while the introduction is visible.
+  for(const name of ['friend','parents','custom']){
+    const image=new Image();image.src='/h5/static/j/assets/folio/'+name+'.webp';image.decode().catch(()=>{});
+  }
   const tiers=()=>[...(terms?.tiers||[])].filter(t=>Number.isInteger(t.giftable_count)&&t.giftable_count>0).sort((a,b)=>a.giftable_count-b.giftable_count);
   function quote(q,seats,cb,mock){
     terms=q;selectTier=cb;party=seats;
+    const notice=$('j-quote-notice');
+    notice.textContent=[q.spans_midnight?q.midnight_notice:'',!$('promo-banner').hidden?$('promo-banner').textContent:''].filter(Boolean).join(' ');
+    notice.hidden=!notice.textContent;
     const opts=tiers(), selected=opts.find(t=>t.seat_count===party);
     scene=selected?.giftable_count===1?'friend':selected?.giftable_count===2?'parents':'choose';
     for(const b of many('[data-scene]')){

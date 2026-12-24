@@ -30,7 +30,7 @@
     <section id="view-checkout" class="view" hidden>
       <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
 <article class="j-screen folio-front" data-j-page="01" data-design="02" id="j-front">
-        <header class="folio-bar"><span><i data-icon="brand"></i>时光存折</span><button type="button" data-nav="home">历史记录</button></header>
+        <header class="folio-bar"><span><i class="folio-mark" aria-hidden="true"></i>时光存折</span><button type="button" data-nav="home">历史记录</button></header>
         <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2><p>明年的你，最希望什么能成真？</p></div>
         <div class="folio-pair" aria-hidden="true"></div>
         <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自许个愿，再给对方留一句祝福。<br>明年拆开礼物，才知道对方写了什么。</p></div>
@@ -50,6 +50,7 @@
           <div class="folio-allocation" aria-live="polite"><h3 id="j-scene-summary"></h3><p id="j-scene-desc"></p></div>
           <p class="folio-included" id="j-included"></p>
           <div class="folio-stepper" aria-label="赠礼份数"><button type="button" id="j-minus" aria-label="少送一份">−</button><output id="j-qty" aria-live="polite"></output><button type="button" id="j-plus" aria-label="多送一份">＋</button></div>
+          <p id="j-quote-notice" class="inline-status" role="status" hidden></p>
           <p id="j-order-notice" class="inline-status" role="status" aria-live="polite" hidden></p>
           <label class="folio-consent"><input type="checkbox" id="agree-terms">已核对金额、<span>预计开封日 <time data-date></time></span>及规则</label>
           <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>

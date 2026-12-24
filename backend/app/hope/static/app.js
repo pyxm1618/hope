@@ -1162,6 +1162,11 @@
     };
     const advance=(root,finish=false)=>{
       capture(root);
+      const consent=root.querySelector('#folio-consent');
+      if(consent&&current.input.trim()&&!current.consented){
+        if(!consent.reportValidity())return;
+        current.consented=true;
+      }
       $('ai-input').value=current.input;
       return sendAi(finish);
     };
@@ -1223,7 +1228,25 @@
     const status=needsGuide&&!guideAvailable?'尚未完成梳理，暂时无法继续。请从原单求助。':stage==='paused'?current.failure?.message:current.message;
     const canGuide=guideAvailable&&!guideBusy&&!current.needsReload;
     const h={
-      mine:loadHome,
+      mine:loadHome,orders:()=>loadOrders(current.paidOrder?.out_trade_no||''),
+      invite:current.gifts>0?()=>loadSentSeats(activeExpId):null,
+      earlier:current.history.length?async root=>{
+        capture(root);
+        const last=[...current.history].reverse().find(t=>t[0]==='你说');
+        if(!last||!isCurrent())return;
+        const [revised]=await mobile.form('回到上一答',[field('上次你说',{long:true,max:500,required:true,value:last[1]})],
+          '带回这次对话','更正会作为新的补充，不会改写已经发送的回答。你确认发送前不会调用 AI。')||[];
+        if(!isCurrent()||!revised||revised===last[1])return;
+        const correction='更正上一答：'+revised;
+        if(correction.length>500)return toast('更正的回答请不超过 494 字');
+        if(current.input?.trim()&&current.input.trim()!==last[1]&&
+          !await decide('替换这次未发送的输入？','尚未发送的这句话会保留在自己的原话中。','替换'))return;
+        if(!isCurrent())return;
+        if(current.input?.trim())rememberPhrase(current.input.trim());
+        current.selectedAnswer=null;current.input=correction;
+        show(stage==='ready'?'feedback':'questioning');
+        root.querySelector('textarea:not([hidden])')?.focus();
+      }:null,
       back:async root=>{
         capture(root);
         if(stage==='feedback'){current.feedback=current.input;current.input='';show('ready');return;}
@@ -1272,7 +1295,7 @@
       seal:!needsGuide&&!guideBusy?root=>{capture(root);return $('btn-confirm-seal').onclick();}:null,
     };
     const root=journey[stage]({
-      modern:current.modern,needsGuide,needsReply:!!current.inviteId,date:seenDate,when:current.when,starter:current.starter===0
+      modern:current.modern,consented:current.consented,gifts:current.gifts,needsGuide,needsReply:!!current.inviteId,date:seenDate,when:current.when,starter:current.starter===0
         ? (current.when==='明年'?'明年这个时候':'到开封那天')+'，你最希望有什么不一样，或者有什么能一直不变？'
         : guideStarters[current.starter],input:current.input,previous:current.previous,echoLabel:current.echoLabel,
       unsaved:$('draft-text').value.trim()!==seenText,
@@ -1281,7 +1304,7 @@
       phrases:current.phrases,status,busy:guideBusy,isTrial:!!current.candidate&&!current.unsavedOriginal,
       hasDraft:!!$('draft-text').value.trim(),canGuide,
     },h);
-    if(root&&current.paidOrder&&stage==='opening'){
+    if(root&&current.paidOrder&&stage==='opening'&&!current.modern){
       const line=document.createElement('div');line.className='explain';
       line.textContent=(session.mock?'模拟':'')+'付款成功 · '+fenToYuan(current.paidOrder.amount_fen)+' · 截止 '+bjTime(current.deadline);
       const invite=document.createElement('button'),orders=document.createElement('button');
@@ -1414,7 +1437,7 @@
     guideStep=d.guide_step||0;
     guideAvailable=d.guide_available!==false&&d.guide_runtime_available!==false;
     if(journey)jStudio={
-      paidOrder,modern:d.product_version===2,guideReceived:d.guide_received,exhausted:d.guide_exhausted,inviteId:d.invite_id,inviter:d.inviter,
+      paidOrder,gifts:0,modern:d.product_version===2,guideReceived:d.guide_received,exhausted:d.guide_exhausted,inviteId:d.invite_id,inviter:d.inviter,
       reply:d.reply||{},replyVersion:d.reply_version,consented:false,
       stage:d.guide_exhausted?'ready':d.product_version===2&&!d.guide_received?'opening':d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
       candidate:d.ai_candidate||'',phrases:[],message:guideAvailable?'':d.guide_available===false
@@ -1487,10 +1510,14 @@
       sc.textContent = '暂无已领取的自填同伴可分享。';
     }
 
-    const live = await api(`/api/hope/experiences/${expId}/shared-live`).catch(error=>{
-      if(error.name==='StalePage')throw error;
-      return {items:[]};
-    });
+    const readOptional=promise=>promise.catch(error=>{if(error.name==='StalePage')throw error;return {items:[]};});
+    const [live,ownership]=await Promise.all([
+      readOptional(api(`/api/hope/experiences/${expId}/shared-live`)),
+      d.product_version===2?readOptional(api('/api/hope/wishes/mine?experience_id='+encodeURIComponent(expId))):Promise.resolve({items:[]})]);
+    if(myEpoch===studioEpoch&&jStudio&&!studioSealed){
+      const item=ownership.items.find(i=>i.experience_id===expId&&i.my_seat_id===seatId&&i.is_buyer&&i.write_window_active);
+      jStudio.gifts=item?.available_count||0;
+    }
     if (myEpoch !== studioEpoch || studioSealed) return;
     $('incoming-shared-box').hidden = !live.items.length;
     $('incoming-shared-list').replaceChildren(...live.items.map(s => {
@@ -1685,7 +1712,13 @@
         }
         $('ai-phrases').open=true;
       }
-      if(!guideAvailable&&res.type==='ask'&&current){
+      if(current?.modern&&current.exhausted&&res.type!=='draft'){
+        const retained=(newerInput||res.preserved_input||text||current.input||'').trim();
+        if(retained)rememberPhrase(retained);
+        if(!$('draft-text').value.trim()&&retained){$('draft-text').value=retained;current.unsavedOriginal=true;}
+        current.stage='ready';current.failure=null;
+        guideStatus('这份愿望的梳理次数已用完。你的话还在，可以自己改完。');
+      }else if(!guideAvailable&&res.type==='ask'&&current){
         current.stage='paused';
         current.failure={message:'梳理次数用完了。你的话还在，接下来自己写吧。',retry:false};
       }else if(!guideAvailable&&res.type==='draft'){

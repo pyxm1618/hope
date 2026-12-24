@@ -52,3 +52,46 @@
 .folio-consent input{accent-color:var(--f-wine);width:16px;height:16px}
 .folio-legal{min-height:36px;text-decoration:underline;text-underline-offset:3px}.folio-order small{display:block;font:11px/1.4 var(--f-text)}
 @media(max-height:650px){.folio-sheet .folio-scene-choices button span{max-width:82px}.folio-order .folio-allocation{margin:1cqi 0}}
+/* The notebook is a working surface, not a poster: all writing, controls, callbacks
+   and labels are selectable DOM; reflow in short viewports rather than clipping. */
+.hope-j .folio-bar :is(.folio-mark,[data-icon=brand]){background:url(assets/folio/mark.webp) center/contain no-repeat;mix-blend-mode:multiply;width:28px;height:24px}
+.hope-j .folio-front .folio-bar [data-icon=brand] svg{display:none}
+.hope-j .folio-pair{mix-blend-mode:normal}
+.hope-j .folio-studio[data-design]{background:radial-gradient(ellipse at top right,#efe2d6 0%,transparent 34%),linear-gradient(115deg,#fdf2e8,#fcf0e6 60%,#fff6eb);text-align:left;
+ min-height:100svh;padding:max(6px,var(--hope-safe-top)) 6.2cqi max(5cqi,var(--hope-safe-bottom));gap:1.5cqi;display:flex;flex-direction:column;line-height:1.5;}
+.hope-j .folio-studio[data-design]::after{display:none}
+.folio-studio .folio-bar{padding:0;font-size:15px}.folio-writing,.folio-question{margin-top:3.5cqi;color:var(--f-ink)}
+.folio-studio :is(.folio-writing,.folio-question) h3{font:650 clamp(24px,7.6cqi,36px)/1.38 var(--f-serif);color:var(--f-wine);text-wrap:pretty}
+.folio-writing p{font:500 14px/1.6 var(--f-serif)}
+.hope-j .folio-studio textarea,.folio-kept{display:block;color:#51382d;background:transparent;border:0;border-radius:0;border-bottom:1px solid #cdbbaa;padding:3cqi 0;
+ font:400 clamp(20px,6.2cqi,29px)/1.55 "Kaiti SC",STKaiti,KaiTi,var(--f-serif);width:100%;min-height:18cqi;overflow-wrap:anywhere;resize:vertical;white-space:pre-wrap}
+.folio-writing textarea{margin-top:3.8cqi}.folio-studio[data-design="08"] .folio-writing textarea,.folio-kept{min-height:45cqi}
+.hope-j .folio-studio[data-design] .actions{display:flex;gap:1.6cqi;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-end;padding:1.5cqi 0 0;margin-top:auto;width:100%;text-align:center}
+.folio-ai-consent{display:flex;gap:6px;align-items:center;text-align:left;font:12px/1.55 var(--f-text);color:#6d493c}.folio-ai-consent input{accent-color:var(--f-wine);flex:0 0 16px;width:16px;height:16px}
+.folio-status,.folio-unsaved,.folio-lock-rule{font:500 13px/1.65 var(--f-serif);color:#714b3c}
+.folio-gift-link{display:flex;align-items:center;justify-content:center;gap:3cqi;text-align:left;width:100%;margin:2cqi 0}
+.folio-gift-link i{background:url(assets/folio/pair.webp) center/contain no-repeat;aspect-ratio:1.5;width:39%;mix-blend-mode:multiply}
+.folio-gift-link strong,.folio-gift-link small{display:block}.folio-gift-link strong{font:650 5cqi/1.5 var(--f-serif);color:var(--f-wine)}.folio-gift-link small,.folio-cutoff{font:500 12px/1.5 var(--f-serif)}
+.folio-cutoff{margin-top:3cqi;color:#694d3e}.folio-tools{display:flex;gap:2px 12px;align-items:center;flex-wrap:wrap;color:#652a30}
+.folio-tools:empty,.folio-tools:not(:has(button:not([hidden]))){display:none}
+.folio-tools button,.folio-underline,.folio-originals summary{font:500 14px/1.4 var(--f-serif);min-height:44px;text-decoration:underline;text-underline-offset:4px;text-align:left}
+.actions .folio-tools{justify-content:center}.folio-echo{font:500 5cqi/1.6 "Kaiti SC",KaiTi,var(--f-serif);overflow-wrap:anywhere;white-space:pre-wrap;margin-bottom:4cqi}
+.folio-answers{margin-top:6cqi;display:grid;gap:2cqi}.folio-answers label:not(.folio-field){display:block;position:relative}.folio-answers input{position:absolute;opacity:0}
+.folio-answers input+span{display:block;min-height:46px;padding:10px 14px;font:600 5cqi/1.5 var(--f-serif);background:#fcf0e2;border:1px solid #ddcabc;
+ border-radius:7px;box-shadow:0 2px 5px #6d3e1922}.folio-answers input:checked+span,.folio-answers input:focus-visible+span{border-color:#8a2638;box-shadow:0 0 0 1px #8a2638}
+.folio-underline{justify-content:flex-start}.folio-field{display:block;font:14px/1.7 var(--f-serif)}.folio-field textarea{margin-top:1cqi}
+.folio-box-open{width:100%;aspect-ratio:240/145;background:url(assets/folio/open-box.webp) center/100% no-repeat;mask-image:linear-gradient(transparent,#000 5%,#000 95%,transparent)}
+.folio-originals{text-align:left}.folio-originals button{display:block;text-align:left;padding:8px 0;border-bottom:1px solid #d9c5b3}
+.folio-studio [data-j-act=seal]:disabled{background:#b08c88;color:white}
+.hope-j #j-front.folio-front{background:linear-gradient(124deg,#fcf2e6 13%,#fff6ec 33%,#f3dfcb 44%,#fff5e9 63%,#fbeadd)}
+.hope-j .folio-pair{mix-blend-mode:normal;mask-image:linear-gradient(transparent 0,#000 12%,#000 84%,transparent 100%)}
+.folio-scene-choices button span{position:relative;background-image:none!important;mix-blend-mode:normal}
+.folio-scene-choices button span::after{content:"";position:absolute;inset:4%;background-position:center;background-repeat:no-repeat;background-size:contain;mask-image:radial-gradient(ellipse,#000 57%,#000c 68%,transparent 77%);mix-blend-mode:multiply}
+.folio-scene-choices [data-scene=friend] span::after{background-image:url(assets/folio/friend.webp)}
+.folio-scene-choices [data-scene=parents] span::after{background-image:url(assets/folio/parents.webp)}
+.folio-scene-choices [data-scene=choose] span::after{background-image:url(assets/folio/custom.webp)}
+.hope-j .folio-stepper button{position:relative;width:44px;height:44px;display:grid;place-items:center;color:#853947}
+.folio-stepper button::before{position:absolute;inset:7px;border-radius:50%;border:1px solid currentColor;content:""}
+.folio-stepper button:disabled{opacity:.45}
+.folio-order #j-quote-notice{font:12px/1.5 var(--f-text);padding:5px 8px;white-space:normal}
+@media(max-height:680px){.folio-allocation{margin:2cqi 0 1cqi}.folio-scene-choices button span{max-width:24cqi;align-self:center}.folio-sheet .folio-grip{height:18px}}

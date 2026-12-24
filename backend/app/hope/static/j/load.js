@@ -4,7 +4,7 @@ window.HopeJAssets=(()=>{
   const base=new URL('../',document.currentScript.src),seen=new Map();
   const groups={
     checkout:['j/checkout.js'],home:['j-mine','j-friends'],
-    studio:['j-journey','j-friends','j-mine'],unlock:['j-journey','j-friends','j-mine'],
+    studio:['j/folio-studio.js','j-journey','j-friends','j-mine'],unlock:['j-journey','j-friends','j-mine'],
     sent:['j-friends'],invite:['j-friends'],gift:['j-friends'],giftletter:['j-friends'],blessing:['j-friends'],
     orders:['j-mine'],vendor:['j-mine','reports.js','vendor-live.js'],
   };

@@ -11,3 +11,8 @@ def test_frozen_purchase_paths():
     with local_browser_server() as (clock, run):
         clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
         run("hope_frozen_purchase.cjs")
+
+def test_frozen_studio_paths():
+    with local_browser_server() as (clock, run):
+        clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
+        run("hope_frozen_studio.cjs")
