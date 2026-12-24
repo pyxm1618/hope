@@ -224,7 +224,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       assert.equal(await buyer.locator('link[href$="/j/velvet-j.css"]').count(),1);
       assert.match(await j(buyer,'01').locator('.folio-pair').evaluate(e=>getComputedStyle(e).backgroundImage),/pair/);
       if(visual){
-        await buyer.locator('#tier-list button').first().waitFor();
+        await buyer.locator('#j-confirm:enabled').waitFor();
         await capture(buyer,'01-checkout');
         await capture(buyer,'01-checkout',320);await buyer.setViewportSize({width:390,height:844});
       }

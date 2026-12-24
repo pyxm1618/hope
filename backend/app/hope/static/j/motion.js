@@ -182,5 +182,5 @@ window.HopeJMotion=(()=>{
       ],{duration:340});
     }catch{flight=null;}
   }
-  return {route,reset,parcel,peek,tier};
+  return {route,reset,parcel,peek,tier,picked};
 })();

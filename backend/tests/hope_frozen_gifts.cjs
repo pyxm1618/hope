@@ -14,7 +14,7 @@ const name='给一起长大的亲爱的好朋友啊'.slice(0,12),sender='冬日�
 await p.locator('#sent-heading .ff-main').click();await shot(p,'18');await p.locator('#sheet-fields textarea').fill(wish);await p.locator('#sheet-submit').click();await shot(p,'19');
 await p.locator('#sheet-fields input').nth(0).fill(name);await p.locator('#sheet-fields input').nth(1).fill(sender);await p.locator('#sheet-submit').click();await shot(p,'20');
 assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
-await p.locator('#sheet-submit').click();await shot(p,'21');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
+await p.locator('#sheet-submit').click();await shot(p,'21');assert(await p.getByText(/别发到群里/).isVisible());await p.getByText('怎么私发？',{exact:true}).click();assert(await p.getByText(/粘贴并发送/).isVisible());await p.getByText('怎么私发？',{exact:true}).click();const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
 await p.locator('#btn-close-card').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
 // A separate unused invitation is still pending when the 72 hour window closes.
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
@@ -24,9 +24,9 @@ require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].shar
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 await q.getByRole('button',{name:'看看怎么领取'}).click();await shot(q,'23');await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('#folio-consent').check();await q.locator('[data-j-act=ask]:visible').click();
-await q.locator('[name=j-answer]').first().check();await q.locator('[data-j-act=ask]:visible').click();
+await shot(q,'11');const evidence=async(label)=>{await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/11-'+label+'.png'})};await evidence('first-options');await q.locator('[name=j-answer]').first().check();await q.locator('[data-j-act=ask]:visible').click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
-await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=ask]:visible').click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
+await evidence('second-options');await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=ask]:visible').click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
 await q.locator('#sheet-fields textarea').fill(wish);await q.locator('#sheet-fields input').fill(name);await q.locator('#sheet-submit').click();await shot(q,'25');
 await q.getByRole('button',{name:'修改祝福'}).click();assert.equal(await q.locator('#sheet-fields textarea').inputValue(),wish);await q.locator('#sheet-submit').click();
 await q.locator('[data-design="25"]:visible').waitFor();await q.getByRole('button',{name:'修改愿望'}).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await q.locator('[data-design="24"]:visible').waitFor();await q.locator('#sheet-submit').click();await q.locator('[data-design="25"]:visible').waitFor();

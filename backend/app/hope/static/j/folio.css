@@ -329,7 +329,23 @@
 .hope-j #pay-result [data-design="43"] .j-pending-actions>button[data-original=true]{order:-1;display:block;color:#fff0de;background:#891e34;border:1px solid #712339;border-radius:50px;min-height:48px;font:600 20px/1.35 var(--f-serif)}
 .hope-j #pay-result [data-design="43"] .j-pending-actions>button:not([data-original]),.hope-j #pay-result [data-design="43"]>.actions>button{color:#713e36;text-decoration:underline;background:none;min-height:44px;border:0;box-shadow:none}
 .hope-j #input-sheet[data-design="17"] .ff-upper b{color:#942a41}
-.hope-j [data-design="41"] .paper{padding:5%;position:relative;color:#612d2c;border:1px solid #c4a080;border-radius:2px;background:linear-gradient(138deg,#e3c6a9,#fff0dc 30%,#f2dcc4)}
-.hope-j [data-design="41"].ff-invite{background:linear-gradient(145deg,#551020,#851d34 45%,#622033)}
-.hope-j [data-design="41"].ff-invite .ff-art{max-height:24svh;background-size:contain;background-position:right center;mix-blend-mode:multiply;mask-image:radial-gradient(ellipse closest-side,#000 77%,transparent 100%)}
-.hope-j [data-design="41"]>.actions>.secondary{color:#fff0dd}
+.hope-j #daylight{background:linear-gradient(180deg,#2d101ca3 0%,transparent 25%,transparent 58%,#2b111dac 90%),url(assets/folio/film-scene.webp) 50% 45%/cover no-repeat}
+.hope-j #daylight .film-brand{display:flex;align-items:center;gap:6px}.hope-j #daylight .film-brand::before{content:"";display:block;width:28px;height:20px;background:#e4bf86;mask:url(assets/folio/mark.webp) center/contain no-repeat}
+
+/* Private delivery and closed invitations use different actions; a public link is never substituted for the former. */
+.hope-j [data-design="41"].ff-invite{color:#6f2937;background:linear-gradient(138deg,#f3dac6,#fdf0dc 36%,#f9e6d2 85%,#ead0b9)}
+.hope-j [data-design="41"] .paper{position:relative;background:none;color:#702d35;border:0;box-shadow:none;padding:0}
+.hope-j [data-design="41"].ff-invite .ff-art{width:100%;height:clamp(135px,34svh,330px);max-height:none;background-position:center;background-size:contain;mix-blend-mode:multiply;mask-image:linear-gradient(180deg,transparent,#000 8%,#000 88%,transparent)}
+.hope-j [data-design="41"] .ff-bar,.hope-j [data-design="41"]>.actions>.secondary{color:#702032}
+.hope-j [data-design="21"] .ff-private-notice,.hope-j [data-design="21"] .ff-sharing-help{font:500 14px/1.45 var(--f-serif);text-align:center;color:#f8e2ca;margin:2px 0}
+.hope-j [data-design="21"] .ff-sharing-help summary{min-height:44px;display:grid;place-items:center;text-decoration:underline;cursor:pointer;}
+.hope-j #input-sheet[data-design="36"] #sheet-fields fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:none}
+.hope-j #input-sheet[data-design="36"] #sheet-fields fieldset label{display:flex;min-height:48px;justify-content:center;align-items:center;border:1px solid #b39080;border-radius:24px;color:#713327;background:transparent;cursor:pointer}
+.hope-j #input-sheet[data-design="36"] #sheet-fields fieldset label:has(:checked){background:#efd9ca;border-color:#842639;color:#75172b}
+.hope-j #input-sheet[data-design="36"] #sheet-submit:disabled{background:#d9cfc3;color:#665c53;border-color:#b6aa9d;box-shadow:none;cursor:not-allowed}
+/* Non-text edge fragments from the approved folios. The whole wish, any analysis and every sender remain real selectable text. */
+.hope-j .ff-surface[data-design="30"] .fa-wish{isolation:isolate;padding-left:max(28px,7cqi);background-image:url(assets/folio/folio-edge-ribbon.webp),linear-gradient(130deg,#ecd6bc,#fff1de 17%,#fbecd7 90%,#dec6aa);background-size:4cqi min(50%,200px),100% 100%;background-position:left top;background-repeat:no-repeat}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page{isolation:isolate;position:relative;margin-top:6cqi;margin-bottom:4cqi;background:linear-gradient(142deg,#ecceb1 0,#fff0db 12%,#f8e5cf 100%);border:1px solid #cba88b;border-radius:2px;box-shadow:-4px -5px 0 #efdbc4,2px 7px 7px #7b433333}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page::before{content:"";z-index:-1;position:absolute;top:-6cqi;left:2%;right:2%;height:9cqi;background:linear-gradient(150deg,#f9e7d0 46%,#cbae91 48%,#eccfb0 50%);clip-path:polygon(0 100%,50% 0,100% 100%);pointer-events:none}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page::after{content:"";position:absolute;right:-6%;bottom:-4cqi;width:26cqi;height:11cqi;background:url(assets/folio/folio-letter-ribbon.webp) center / contain no-repeat;mask-image:radial-gradient(ellipse farthest-side,#000 63%,transparent 100%);pointer-events:none}
+.hope-j .ff-surface[data-design="33"] .fa-paper{border:0;border-radius:2px 6px 12px 2px;background-image:url(assets/folio/folio-lifted-page.webp),linear-gradient(98deg,#ecceb6,#fff0db 16%,#f6e3cc);background-size:5cqi min(46%,185px),100% 100%;background-position:right top;background-repeat:no-repeat}

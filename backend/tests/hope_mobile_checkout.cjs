@@ -17,7 +17,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      const resp=await route.fetch();await route.fulfill({json:{...await resp.json(),mock:false}});
    });
    await p.goto(origin+'/h5?mock_openid='+who);await p.locator('#view-home [data-j-page]').waitFor();await navigate(p,'checkout');
-   await p.locator('#tier-list button').first().waitFor();return p;
+   await p.locator('#j-confirm:enabled').waitFor();return p;
  }
  async function navigate(p,area){
    const menu=p.locator('#j-navigation');if(!await menu.evaluate(d=>d.open))await menu.locator('summary').tap();
@@ -35,7 +35,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    }
    return order;
  }
- const pay=async p=>{if(await p.locator('#j-front').isVisible())await p.locator('#j-confirm:enabled').tap();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
+ const pay=async p=>{if(!await p.locator('#j-order').isVisible()&&await p.locator('#j-front').isVisible())await p.locator('#j-confirm:enabled').tap();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
  const action=(p,name)=>p.getByRole('button',{name,exact:true});
  const finished=p=>p.waitForFunction(()=>!document.querySelector('#checkout-controls').disabled);
  try{

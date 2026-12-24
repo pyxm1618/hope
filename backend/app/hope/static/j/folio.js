@@ -28,6 +28,10 @@ window.HopeFolio=(()=>{
     const counter=document.createElement('small');counter.className='ff-count';const report=()=>{counter.textContent=input.value.length+' / '+input.maxLength+' 字'};report();
     input.addEventListener('input',report);input.after(counter);
   }}
+  if(id==='36'){
+    const radios=inputs.filter(input=>input.type==='radio'),go=$('sheet-submit');
+    const sync=()=>{go.disabled=!radios.some(input=>input.checked);};sync();radios.forEach(input=>input.addEventListener('change',sync));
+  }
   if(opt.optional&&inputs[opt.optional.index]){
     const label=inputs[opt.optional.index].closest('label'),details=document.createElement('details'),summary=document.createElement('summary');
     summary.textContent=opt.optional.label;details.append(summary);label.before(details);details.append(label);details.open=!!inputs[opt.optional.index].value;

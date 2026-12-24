@@ -47,7 +47,7 @@ window.HopeJCheckout=(()=>{
       const wanted=mode==='friend'?opts.find(t=>t.giftable_count===1):mode==='parents'?opts.find(t=>t.giftable_count===2):selected;
       b.disabled=!wanted;
       b.onclick=()=>{if(!wanted||$('checkout-controls').disabled)return;
-        scene=mode;if(mode!=='choose')select(wanted.seat_count);redraw();};
+        const oldScene=scene;scene=mode;if(mode!=='choose')select(wanted.seat_count);redraw();if(oldScene!==scene)window.HopeJMotion?.picked();};
     }
     $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
     $('j-checkout-source').textContent=mock?'模拟环境，不会实际扣款':'';
@@ -59,7 +59,7 @@ window.HopeJCheckout=(()=>{
   }
   function step(delta){
     const opts=tiers(),i=opts.findIndex(t=>t.seat_count===party),next=opts[i+delta];
-    if(i<0||!next)return;select(next.seat_count);redraw();
+    if(i<0||!next)return;select(next.seat_count);redraw();window.HopeJMotion?.picked();
   }
   function redraw(){
     if(!terms)return;

@@ -56,6 +56,7 @@
     entryToken=null;
     $('session-reenter').href=entryView==='vendor' ? '/vendor' : '/h5';
     $('session-reenter').textContent=entryView==='vendor' ? '重新进入摊主工作台' : '用原微信找回历史记录';
+    if(entryView!=='vendor')$('session-message').textContent+=' 即使换过手机或删了聊天，已保存的记录仍属原微信。把首页链接发回购买或领取时使用的微信，再打开。';
     if(privateLanding)$('session-message').textContent+=' 请在原消息中重新打开私密卡片。';
     $('copy-public-home').onclick=async()=>{
       const url=new URL('/h5',location.origin).href;
