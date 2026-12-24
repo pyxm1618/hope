@@ -7,6 +7,13 @@ window.HopeFolioStudio=(({escape:e})=>{
   (orders?act('orders','查看订单'):'')+'</header>';
  const textarea=(id,label,value,placeholder,rows)=>'<textarea id="'+id+'" aria-label="'+label+'" maxlength="500" rows="'+rows+'" placeholder="'+placeholder+'">'+e(value)+'</textarea>';
  const stat=p=>p.status?'<p class="folio-status" role="status">'+e(p.status)+'</p>':'';
+ // Break short two-clause questions at their own punctuation rather than
+ // splitting a meaningful phrase at an arbitrary character. Longer user/model
+ // content still wraps naturally; the underlying text and choices are unchanged.
+ const questionTitle=v=>{
+  const text=String(v??''),m=text.match(/^([^，]{4,13}，)([^，]{4,14})$/u);
+  return m?e(m[1])+'<br>'+e(m[2]):e(text);
+ };
  const tools=(...parts)=>'<div class="folio-tools">'+parts.join('')+'</div>';
  const cutoff=iso=>iso&&Number.isFinite(Date.parse(iso))?'<p class="folio-cutoff">请在 <time datetime="'+e(iso)+'">'+e(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(iso)))+'</time> 前锁上礼盒。</p>':'';
  const invite=p=>p.gifts>0?'<button type="button" data-j-act="invite" class="folio-gift-link"><i aria-hidden="true"></i><span><strong>先把礼物送出去</strong><small>还有 '+e(p.gifts)+' 份可以送给亲友</small></span></button>':'';
@@ -26,7 +33,7 @@ window.HopeFolioStudio=(({escape:e})=>{
   const title=feedback?'哪里还没说准？':p.question;
   const prev=feedback?p.wish:p.previous;
   const content=bar()+tools(act(feedback?'back':'earlier',feedback?'返回正文':'返回修改上一答'))+
-   '<div class="folio-question">'+(prev?'<p class="folio-echo">「'+e(prev)+'」</p>':'')+'<h3>'+e(title)+'</h3>'+
+   '<div class="folio-question">'+(prev?'<p class="folio-echo">「'+e(prev)+'」</p>':'')+'<h3 aria-label="'+e(title)+'">'+questionTitle(title)+'</h3>'+
    (p.revisingPrevious&&!feedback?'<p class="folio-correction" role="status">正在更正上一答。'+act('other','改为回答本题','folio-underline')+'</p>':'')+
    '<fieldset class="folio-answers"><legend class="sr">选择或写下自己的回答</legend>'+
    options.map((val,i)=>'<label><input type="radio" name="j-answer" value="'+i+'"'+(p.selectedAnswer===String(i)?' checked':'')+'><span>'+e(val)+'</span></label>').join('')+
@@ -60,7 +67,7 @@ window.HopeFolioStudio=(({escape:e})=>{
   return f('38','30',bar(true)+'<div class="folio-writing"><h3>到了明年，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
    '<p class="folio-kept">'+e(p.input||p.wish)+'</p></div><footer class="actions">'+
    '<p class="folio-status" role="status">'+(h.retry?'暂时没连上，你刚才写的还在。':e(p.status||'暂时无法继续。'))+'</p>'+
-   act('retry','重试','folio-primary')+tools(act('mine','也可以从历史记录求助'))+'<details class="folio-more-tools"><summary>其他恢复操作</summary>'+tools(act('reload','重新核对草稿'),act('hand','回到愿望草稿'))+'</details>'+invite(p)+cutoff(p.deadline)+'</footer>',section,p,h);
+   act('retry','重试','folio-primary')+tools(act('mine','也可以从历史记录求助'))+invite(p)+cutoff(p.deadline)+'<details class="folio-more-tools"><summary>其他恢复操作</summary>'+tools(act('reload','重新核对草稿'),act('hand','回到愿望草稿'))+'</details></footer>',section,p,h);
  }
  return {opening,questioning,feedback:(s,p,h)=>questioning(s,p,h,true),ready,paused};
 })({escape:v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});

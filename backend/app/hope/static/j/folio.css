@@ -616,3 +616,77 @@
 .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{z-index:auto}
 .hope-j #j-order.folio-order .folio-sheet h2{font-size:clamp(25px,8.1cqi,37px);font-weight:600}
 .hope-j #j-order.folio-order .folio-sheet{padding-bottom:max(4.9cqi,var(--hope-safe-bottom))}
+
+/* Immediate, small inline vector gift while the complete self-hosted alpha
+   layer decodes. A real date always sits on a visible gold plate. */
+.hope-j .ff-lock.ff-lock-complete .ff-lock-draft{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 6px 10px #ac855a30)}
+.hope-j .ff-lock.ff-lock-complete img{position:absolute;inset:0;opacity:0}
+.hope-j .ff-lock.ff-lock-complete[data-art-status="ready"] img{opacity:1}
+.hope-j .ff-lock.ff-lock-complete[data-art-status="ready"] .ff-lock-draft{visibility:hidden}
+.hope-j #j-studio-screen[data-design="15"] .ff-lock.ff-lock-complete{margin-right:0}
+
+/* A exact-state layout: preserve the full artwork and avoid the title/audio
+   overlap. Auto focus belongs to the dialog, not the sound icon. */
+.hope-j #daylight[data-design="01"] .film-caption{bottom:13%;font-size:clamp(27px,8.0vw,34px);line-height:1.23}
+.hope-j #daylight[data-design="01"] .film-controls{bottom:calc(3.9svh + var(--hope-safe-bottom))}
+.hope-j #daylight[data-design="01"]:focus{outline:none}
+.hope-j #daylight[data-design="01"] .film-controls button:focus-visible{outline:2px solid #e6c48e;outline-offset:1px}
+.hope-j #view-checkout.folio-choosing #j-front.folio-front{padding-top:max(7px,var(--hope-safe-top))}
+.hope-j #view-checkout.folio-choosing #j-front .folio-bar{display:none}
+.hope-j #view-checkout.folio-choosing #j-front .folio-front-head{padding:0 6.5cqi}
+.hope-j #view-checkout.folio-choosing #j-front .folio-front-head h2{font-size:clamp(25px,8.0cqi,36px);line-height:1.16}
+.hope-j #view-checkout.folio-choosing #j-front .folio-pair{margin-top:1.7cqi}
+.hope-j #j-order.folio-order .folio-sheet h2{margin-top:0;margin-bottom:1.8cqi}
+@media(min-height:630px){
+ .hope-j #j-studio-screen[data-design="08"] .folio-writing textarea{min-height:49cqi;height:clamp(175px,50cqi,225px)}
+ .hope-j #j-studio-screen[data-design="38"] .folio-writing .folio-kept{min-height:54cqi}
+ .hope-j #j-studio-screen:is([data-design="08"],[data-design="38"]) .folio-gift-link{min-height:125px;margin-top:5.3cqi}
+ .hope-j #j-studio-screen:is([data-design="08"],[data-design="38"]) .folio-gift-link i{width:48%;aspect-ratio:1.53}
+ .hope-j #j-studio-screen:is([data-design="08"],[data-design="38"]) .folio-cutoff{margin-top:3cqi}
+ .hope-j #j-studio-screen[data-design="11"] .folio-question h3{font-size:clamp(28px,8.7cqi,38px);line-height:1.3}
+ .hope-j #j-studio-screen[data-design="11"] .folio-echo{margin-bottom:5.2cqi}
+ .hope-j #j-studio-screen[data-design="11"] .folio-answers{gap:3.4cqi;margin-top:5.5cqi}
+ .hope-j #j-studio-screen[data-design="11"] .folio-answers input+span{min-height:57px}
+ .hope-j #j-studio-screen[data-design="11"][data-answer-mode="free"] .folio-field textarea{min-height:48cqi;height:clamp(155px,51cqi,225px)}
+ .hope-j #j-studio-screen[data-design="13"] #j-wish{min-height:35cqi;height:clamp(129px,37cqi,175px)}
+ .hope-j #j-studio-screen[data-design="13"] .folio-box-open{margin-top:1cqi}
+ .hope-j #j-studio-screen[data-design="13"] .folio-unsaved{margin-bottom:-2px}
+}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx{padding-top:19px;padding-bottom:13px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms{padding-top:15px;padding-bottom:10px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-outline{font:600 18px/1.35 var(--f-serif);min-height:44px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx.ff-compact{padding:13px 0}
+.hope-j dialog.ff-remind[data-design="16"] .ff-code-get{min-width:118px;font-size:15px;min-height:40px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label{font:400 16px/1.4 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-form{min-height:min(74svh,525px);padding-bottom:max(8px,var(--hope-safe-bottom))}
+.hope-j #input-sheet.ff-dialog[data-design="17"] #sheet-title{font-size:clamp(27px,7.8vw,34px)}
+.hope-j #input-sheet.ff-dialog[data-design="17"] [data-art="family"]{height:clamp(138px,24svh,200px)}
+.hope-j #pay-result [data-design="43"] .receipt-message[hidden]{display:none!important}
+.hope-j #pay-result [data-design="43"] .j-pending-actions{display:contents}
+.hope-j #pay-result [data-design="43"] .j-pending-actions>button[data-original=true]{order:-2}
+.hope-j #pay-result [data-design="43"] .ff-order-history{order:-1}
+
+/* 44 blank textured stationery: one continuous source artwork, no stitched
+   card edges, text/button/brand are genuine responsive DOM. */
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]:not([hidden]){
+  background:url(assets/folio/recovery-paper.webp) center/100% 100% no-repeat,linear-gradient(#670b1a 0 18%,#faecd9 18% 92%,#7b1529 92%);
+  padding:0 2% max(30px,var(--hope-safe-bottom));min-height:100svh;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]::before,.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]::after{display:none}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar{height:80px;padding:17px 16px 0;align-items:flex-start}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar strong{position:static;clip-path:none;white-space:nowrap;width:auto;height:auto;overflow:visible;color:#e8c18d;font:600 16px/1.4 var(--f-serif)}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar .folio-mark{background:#ebc68b;mask:url(assets/folio/mark.webp) center/contain no-repeat;mix-blend-mode:normal}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{background:none;border:0;box-shadow:none;min-height:calc(100svh - 145px);padding:clamp(70px,16svh,105px) 8.5cqi 7cqi;gap:12px}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper::before{display:none}
+.hope-j #session-stop[data-design="44"] .fa-paper #session-recovery-detail{border-top:1px solid #d6b58c;padding-top:8px}
+.hope-j #session-stop[data-design="44"] .fa-paper #session-recovery-hint{margin:10px 0 13px}
+@media(max-height:620px){
+ .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper{padding-top:33px}
+}
+@media(min-height:630px){
+ .hope-j #j-studio-screen[data-design="11"] .folio-answers{margin-top:8.2cqi;gap:3.9cqi}
+ .hope-j body:has(#input-sheet[open][data-design="36"]) #j-studio-screen[data-design="13"] #j-wish,
+ body.hope-j:has(#input-sheet[open][data-design="36"]) #j-studio-screen[data-design="13"] #j-wish{height:clamp(94px,25cqi,120px);min-height:25cqi}
+}
+.hope-j #j-studio-screen[data-design="38"] .folio-gift-link{margin-top:2.5cqi}
+.hope-j #j-studio-screen[data-design="38"] .folio-more-tools{margin-top:0}

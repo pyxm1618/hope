@@ -135,7 +135,7 @@ window.HopeJCheckout=(()=>{
       const count=document.createElement('p');count.className='ff-order-count';count.textContent='共 '+checked.seat_count+' 份';
       orderDetail.replaceChildren(factsRow,count);
       const orders=document.createElement('button');orders.className='primary';orders.type='button';
-      orders.innerHTML='查看我的订单<i data-icon="arrow" aria-hidden="true"></i>';
+      orders.textContent='查看我的订单';orders.classList.add('ff-order-history');
       orders.onclick=goOrders;footer.append(orders);
     }
     let first=recovery||!pending;
@@ -151,6 +151,10 @@ window.HopeJCheckout=(()=>{
     if(checked.pay_status==='UNPAID'){
       const warning=document.createElement('p');warning.className='ff-pay-warning';warning.textContent='如果微信已经扣款，请不要再付一次。查询原单不会扣款。';
       item('h3').after(warning);
+      // This ordinary pending receipt repeats the generic warning verbatim in
+      // the legacy banner. Preserve every distinct paused/expired/preparing
+      // statement; the normal case has one direct safety explanation.
+      if(!['PREPARING','REVIEW_ONLY','AI_CAPACITY','EXPIRED'].includes(checked.prepay_stage))msg.hidden=true;
     }
     if(pending){const wrap=document.createElement('div');wrap.innerHTML=window.HopeFolio.bar('');const brand=wrap.firstElementChild;brand.classList.add('pending-brand');brand.querySelector('span').append(window.HopeFolio.action('返回',()=>subpage('front')));el.prepend(brand);item('.impression').setAttribute('aria-hidden','true');}
     box.replaceChildren(el);subpage('result');if(pending)window.HopeFolio.prepareArt('ribbon',item('.impression'));

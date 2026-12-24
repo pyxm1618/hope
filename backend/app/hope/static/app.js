@@ -392,7 +392,7 @@
         video.pause();video.removeAttribute('src');video.load();
         window.removeEventListener('pagehide',close);
       };
-      dialog.showModal();$('daylight-skip').onclick=close;
+      dialog.tabIndex=-1;dialog.showModal();dialog.focus({preventScroll:true});$('daylight-skip').onclick=close;
       window.addEventListener('pagehide',close,{once:true});
       video.onended=video.onerror=close;video.muted=true;
       const audioToggle=$('daylight-audio'),prog=$('daylight-progress');prog.value=0;

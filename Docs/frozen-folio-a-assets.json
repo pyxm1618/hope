@@ -227,7 +227,7 @@
     "alpha_range": null,
     "frozen_id": "44",
     "frozen_sha256": "c5ec24c8734759df21a3ab219a79ceedb381762b9c8ab08197002895d7381925",
-    "source": "冻结44无个人文字的品牌/顶部丝带主体"
+    "source": "冻结44无个人文字的品牌/顶部丝带主体；后续由完整连续无字装饰取代，保留原资产未加载"
   },
   {
     "path": "folio/recovery-bottom.webp",
@@ -239,6 +239,19 @@
     "alpha_range": null,
     "frozen_id": "44",
     "frozen_sha256": "c5ec24c8734759df21a3ab219a79ceedb381762b9c8ab08197002895d7381925",
-    "source": "冻结44底部插画/丝带主体，正文独立DOM"
+    "source": "冻结44底部插画/丝带主体，正文独立DOM；后续由完整连续无字装饰取代，保留原资产未加载"
+  },
+  {
+    "path": "folio/recovery-paper.webp",
+    "width": 941,
+    "height": 1672,
+    "format": "WEBP",
+    "bytes": 142324,
+    "sha256": "0af59e32c69057817f17771e9188532b38e316d9c4bab8ab6893cb007e3b7f27",
+    "alpha_range": null,
+    "frozen_id": "44",
+    "frozen_sha256": "c5ec24c8734759df21a3ab219a79ceedb381762b9c8ab08197002895d7381925",
+    "source": "冻结44参考Image编辑清除全部文字与控制的完整丝带纸材装饰；品牌与交互文字独立DOM；WebP Q90",
+    "image_edit_source_sha256": "d7eee3ef49224024d05361bcbaf320479ee4c2d8c28d00e7a720ed84c19f1277"
   }
 ]
