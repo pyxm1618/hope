@@ -345,8 +345,8 @@ def test_c05_historical_m1_schema_upgrade():
                 confirmed_at,created_at,updated_at) VALUES (1,1,2,%s,%s,%s,%s)""",
                 (cipher.encrypt_text("历史便笺",aad="note:1:1:2"),start,start,start))
             conn.execute("""INSERT INTO sms_subscriptions (experience_id,user_id,unlock_date,phone_hash,phone_encrypted,
-                consented_at,created_at,updated_at) VALUES (1,2,'2027-12-24','synthetic',%s,%s,%s,%s)""",
-                (cipher.encrypt_text("13800000000",aad="smssub:1:2"),start,start,start))
+                consented_at,created_at,updated_at) VALUES (1,2,'2027-12-24',%s,%s,%s,%s,%s)""",
+                (cipher.hash_phone("13800000000"),cipher.encrypt_text("13800000000",aad="smssub:1:2"),start,start,start))
 
         pg = PgDatabase(cfg, clock=clock)
         try:

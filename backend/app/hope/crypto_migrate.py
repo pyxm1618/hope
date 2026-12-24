@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from .clock import Clock
 from .config import load_hope_settings
-from .crypto import CryptoError, FieldCipher
+from .crypto import CryptoError, FieldCipher, normalize_cn_phone
 from .pg import MIGRATIONS_DIR, PgDatabase
 
 logger = logging.getLogger("hope.crypto_migrate")
@@ -380,13 +380,23 @@ def migrate_legacy_ciphertexts_to_field_aad(
 
         # 12) sms_subscriptions: `smssub:{eid}:{uid}` -> `sms_subscriptions:{eid}:{uid}:phone`
         for sub in conn.execute("SELECT * FROM sms_subscriptions WHERE phone_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, sub["phone_encrypted"],
-                legacy_aads=[f"smssub:{sub['experience_id']}:{sub['user_id']}"],
-                new_aad=f"sms_subscriptions:{sub['experience_id']}:{sub['user_id']}:phone",
-            )
-            if changed and apply_update(conn, "sms_subscriptions", int(sub["id"]), sub, {"phone_encrypted": new_ct}, now=now):
-                counts["sms_subscriptions"] += 1
+            aad=f"sms_subscriptions:{sub['experience_id']}:{sub['user_id']}:phone"
+            try:
+                new_ct, changed = _try_reencrypt(cipher, sub["phone_encrypted"],
+                    legacy_aads=[f"smssub:{sub['experience_id']}:{sub['user_id']}"], new_aad=aad)
+                phone=normalize_cn_phone(cipher.decrypt_text(new_ct,aad=aad))
+                # Rotation of the ciphertext and of the lookup identifier
+                # may have occurred separately in the past. Verify the
+                # existing identifier against the *same* authenticated number.
+                if sub["phone_hash"] not in cipher.phone_hash_candidates(phone):
+                    raise CryptoError("历史短信订阅指纹不对应")
+                new_hash=cipher.hash_phone(phone)
+            except CryptoError:
+                raise CryptoError("短信订阅原号码或指纹未能验证；保留旧钥并逐笔核对") from None
+            if changed or new_hash!=sub["phone_hash"]:
+                if apply_update(conn,"sms_subscriptions",int(sub["id"]),sub,
+                    {"phone_encrypted":new_ct,"phone_hash":new_hash},now=now,has_updated_at=False):
+                    counts["sms_subscriptions"] += 1
 
         if any(counts.values()) and not verify_only:
             conn.execute(

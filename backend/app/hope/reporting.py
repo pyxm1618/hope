@@ -310,6 +310,15 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         SELECT s.experience_id,s.holder_user_id,s.role,s.mode,s.status,e.product_version,w.id IS NOT NULL AS sealed,
             e.write_deadline_at<=%(asof)s AS expired,
             i.id IS NOT NULL AS invited,i.claimed_at<=%(asof)s AS claimed,
+            (e.product_version=2 AND i.claimed_at<=%(asof)s
+               AND EXISTS(SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id
+                    AND n.attached_invite_id=i.id AND n.status='BOUND'
+                    AND n.sender_user_id=e.buyer_user_id AND n.recipient_user_id=s.holder_user_id
+                    AND n.updated_at<=%(asof)s)
+               AND EXISTS(SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id
+                    AND n.attached_invite_id=i.id AND n.status='BOUND'
+                    AND n.sender_user_id=s.holder_user_id AND n.recipient_user_id=e.buyer_user_id
+                    AND n.updated_at<=%(asof)s)) AS paired,
             e.unlock_date<=(%(asof)s AT TIME ZONE 'Asia/Shanghai')::date
               AND ((w.id IS NOT NULL AND NOT w.deleted_by_owner) OR l.recipient_user_id IS NOT NULL) AS due,
             wo.opened_at<=%(asof)s OR l.opened AS opened
@@ -323,7 +332,9 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         ) i ON e.product_version=2
       )
       SELECT count(*) FILTER(WHERE role='BUYER') AS buyer_total,
+         count(*) FILTER(WHERE role='BUYER' AND product_version<>2) AS legacy_buyer_total,
          count(*) FILTER(WHERE role='COMPANION') AS companion_total,
+         count(*) FILTER(WHERE role='COMPANION' AND product_version<>2) AS legacy_companion_total,
          (SELECT count(*) FROM orders o WHERE {ORDER_CONFIRMED_CASH} AND o.paid_at<=%(asof)s AND coalesce(o.first_confirmed_at,o.paid_at)<=%(asof)s) AS paid_total,
          count(*) FILTER(WHERE role='BUYER' AND sealed) AS buyer_sealed,
          count(*) FILTER(WHERE role='COMPANION' AND sealed) AS invited_sealed,
@@ -340,49 +351,101 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
          count(*) FILTER(WHERE invited AND claimed IS NOT TRUE AND expired) AS expired_unclaimed,
          count(*) FILTER(WHERE claimed AND NOT sealed AND NOT expired) AS claimed_editing,
          count(*) FILTER(WHERE claimed AND NOT sealed AND expired) AS claimed_expired,
-         count(*) FILTER(WHERE claimed AND sealed) AS active_pairs
+         count(*) FILTER(WHERE claimed AND sealed) AS claimed_sealed,
+         count(*) FILTER(WHERE role='COMPANION' AND claimed AND sealed AND paired) AS active_pairs
       FROM facts
       WHERE (SELECT release FROM eligible)
       HAVING (SELECT release FROM eligible)
     """, {"asof": asof}).fetchone()
-    usage = None
-    if row is not None:
-        usage = {key: (value if value >= 10 else None) for key, value in row.items() if key not in ("buyer_total","companion_total","paid_total")}
-        # Suppress totals that would expose a small component by subtraction.
-        if any(row[k] < 10 for k in ("claimed_editing", "claimed_expired", "active_pairs")):
-            usage["claimed"] = None
-        # The all-version empty-seat cell also reveals legacy participants
-        # if published with both V2 components. Protect that complement.
-        empty_legacy = row["empty_companion"] - row["available"] - row["expired_unused"]
-        if min(row["available"], row["expired_unused"]) < 10 or 0 <= empty_legacy < 10:
-            usage["empty_companion"] = None
-        if min(row["buyer_expired"], row["expired_unclaimed"], row["claimed_expired"]) < 10:
-            usage["expired_incomplete"] = None
-        # Due is a union of due self-writers, companions and letter-only
-        # readers. Never expose a small difference by juxtaposing either
-        # published sealed subtotal and the due population (even for V1).
-        # Protect complementary cells even if the denominator is visible in
-        # an independent financial report. These are cohort partitions, not
-        # arbitrary arithmetic on unrelated financial and usage quantities.
-        if min(abs(row[k]-row["buyer_sealed"]) for k in ("paid_total","buyer_total"))<10:
-            usage["buyer_sealed"]=None
-        if abs(row["invited_sealed"]-row["active_pairs"])<10:
-            usage["active_pairs"]=None
-        if 0<=row["companion_total"]-sum(row[k] for k in ("expired_unused","expired_unclaimed","active_pairs"))<10:
-            usage["active_pairs"]=None
-            if row["claimed"]==row["active_pairs"]: usage["claimed"]=None
-            if row["invited_sealed"]==row["active_pairs"]: usage["invited_sealed"]=None
-        if any(0<=abs(row["due"]-row[k])<10 for k in ("buyer_sealed","invited_sealed") if row[k]>=10) or (
-            row["buyer_sealed"]>=10 and row["active_pairs"]>=10 and
-            abs(row["due"]-row["buyer_sealed"]-row["active_pairs"])<10):
-            usage["due"]=None
-        unopened = row["due"] - row["opened"]
-        if usage["due"] is not None and usage["opened"] is not None and unopened < 10:
-            # Releasing both counts would reveal the suppressed complement
-            # by subtraction, even if the ratio itself were omitted.
-            usage["opened"] = None
-        if usage["due"] is not None and min(row["due"], row["opened"], unopened) >= 10:
-            usage["open_rate"] = round(row["opened"] / row["due"], 2)
+    return _disclose_usage_counts(row) if row is not None else None
+
+
+def _disclose_usage_counts(row: dict[str, int]) -> dict[str, Any]:
+    internal=("buyer_total","companion_total","paid_total","legacy_companion_total","legacy_buyer_total","claimed_sealed")
+    usage={key:(value if value>=10 else None) for key,value in row.items() if key not in internal}
+
+    def small(count):
+        return 0<=count<10
+
+    def visible(key):
+        return usage[key] is not None
+
+    pure_v2=row["legacy_companion_total"]==0
+    has_v2=row["legacy_companion_total"]<row["companion_total"]
+    all_pairs=row["claimed_sealed"]==row["active_pairs"]
+    if any(row[k]<10 for k in ("claimed_editing","claimed_expired","claimed_sealed")):
+        usage["claimed"]=None
+    empty_legacy=row["empty_companion"]-row["available"]-row["expired_unused"]
+    if min(row["available"],row["expired_unused"])<10 or (small(empty_legacy) and not (pure_v2 and empty_legacy==0)):
+        usage["empty_companion"]=None
+    if min(row["buyer_expired"],row["expired_unclaimed"],row["claimed_expired"])<10:
+        usage["expired_incomplete"]=None
+    # Both full denominators are observable in financial reporting. A
+    # non-structural remainder of zero is still a data-dependent small cohort.
+    for total in (row["paid_total"],row["buyer_total"]):
+        for key in ("buyer_sealed","buyer_expired"):
+            if abs(total-row[key])<10:
+                usage[key]=None
+        if visible("buyer_sealed") and visible("buyer_expired") and small(total-row["buyer_sealed"]-row["buyer_expired"]):
+            usage["buyer_expired"]=None
+
+    # Only V2 joint sealing has the structural two-direction guarantee.
+    # In a mixed cohort the all-version sealed figure must not reveal the
+    # legacy complement, even if the pair count is reconstructible from
+    # claimed minus its two unfinished partitions.
+    old_or_unpaired=row["invited_sealed"]-row["active_pairs"]
+    if has_v2 and small(old_or_unpaired) and not (pure_v2 and all_pairs and old_or_unpaired==0):
+        usage["invited_sealed"]=None
+    if has_v2:
+        # These are alternative descriptions of the SAME non-overlapping
+        # companion-seat partitions. Test the financial complement using each
+        # description, so hiding one alias cannot leave another derivation.
+        empty_parts=(("available","expired_unused"),("empty_companion",))
+        claimed_parts=(("claimed",),
+                       ("claimed_editing","claimed_expired","active_pairs"),
+                       ("claimed_editing","claimed_expired","invited_sealed"))
+        priority=("claimed","invited_sealed","empty_companion","active_pairs",
+                  "expired_unused","expired_unclaimed","claimed_expired","claimed_editing","pending_claim","available")
+        while True:
+            before=usage.copy()
+            for empty in empty_parts:
+                for claimed in claimed_parts:
+                    requested=empty+("pending_claim","expired_unclaimed")+claimed
+                    shown=tuple(k for k in requested if visible(k))
+                    if not shown:
+                        continue
+                    remainder=row["companion_total"]-sum(row[k] for k in shown)
+                    # A complete visible pure-V2 partition summing to the
+                    # known total has no hidden group; this zero is structural.
+                    structural=pure_v2 and all_pairs and len(shown)==len(requested) and remainder==0
+                    if small(remainder) and not structural:
+                        usage[next(k for k in priority if k in shown)]=None
+            # Aggregates must not let an intentionally hidden constituent
+            # be recovered by subtracting the other visible constituents.
+            if not all(visible(k) for k in ("available","expired_unused")):
+                usage["empty_companion"]=None
+            if not all(visible(k) for k in ("claimed_editing","claimed_expired","active_pairs")):
+                usage["claimed"]=None
+            if not visible("active_pairs") and old_or_unpaired==0:
+                usage["invited_sealed"]=None
+            if usage==before:
+                break
+    expired_parts=("buyer_expired","expired_unclaimed","claimed_expired")
+    old_expired=row["expired_incomplete"]-sum(row[k] for k in expired_parts)
+    if not all(visible(k) for k in expired_parts) or (
+        (row["legacy_buyer_total"] or row["legacy_companion_total"]) and small(old_expired)):
+        usage["expired_incomplete"]=None
+    # Retain the previous due/read protections across both versions. Never
+    # treat a small difference as a new, reportable group.
+    if any(abs(row["due"]-row[k])<10 for k in ("buyer_sealed","invited_sealed") if row[k]>=10) or (
+        row["buyer_sealed"]>=10 and row["active_pairs"]>=10 and
+        abs(row["due"]-row["buyer_sealed"]-row["active_pairs"])<10):
+        usage["due"]=None
+    unopened=row["due"]-row["opened"]
+    if visible("due") and visible("opened") and unopened<10:
+        usage["opened"]=None
+    if visible("due") and min(row["due"],row["opened"],unopened)>=10:
+        usage["open_rate"]=round(row["opened"]/row["due"],2)
     return usage
 
 

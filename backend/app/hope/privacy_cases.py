@@ -107,7 +107,7 @@ def register_privacy_cases(app,pg,clock,current,admin):
     @app.get("/api/hope/admin/content-reports")
     def list_reports(operator=Depends(admin)):
         with pg.transaction() as c:
-            return {"items":c.execute("""SELECT id,target_type,reason,status,created_at FROM content_reports WHERE status IN ('OPEN','REVIEWED') ORDER BY created_at LIMIT 100""").fetchall()}
+            return {"items":c.execute("""SELECT id,target_type,target_id,reason,status,created_at FROM content_reports WHERE status IN ('OPEN','REVIEWED') ORDER BY created_at LIMIT 100""").fetchall()}
 
     @app.post("/api/hope/admin/content-reports/{rid}/disposition")
     def disposition(rid:int,req:Disposition,operator=Depends(admin)):
