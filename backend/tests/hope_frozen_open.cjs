@@ -21,7 +21,7 @@ const expired=late.locator('[data-design="41"]');await expired.waitFor();assert.
 await require('./hope_frozen_capture.cjs')(late);if(process.env.HOPE_VISUAL_DIR)await late.screenshot({path:process.env.HOPE_VISUAL_DIR+'/41-390x693.png'});// A real terminal receipt can intentionally expose status only. Never reconstruct identities or dates.
 let safeReads=0;await late.route('**/api/hope/invites/*',r=>{assert.equal(r.request().method(),'GET');safeReads++;return r.fulfill({json:{status:'EXPIRED'}});});
 await late.goto(u.href);await late.locator('[data-design="41"]').waitFor();assert.equal(safeReads,1);
-assert.equal(await late.getByRole('button',{name:'自己许个愿',exact:true}).evaluate(b=>getComputedStyle(b).color),'rgb(112, 32, 50)');
+assert.equal(await late.getByRole('button',{name:/^自己许个愿 · ¥10 起$/}).evaluate(b=>getComputedStyle(b).color),'rgb(76, 41, 30)');
 assert(!(await late.locator('[data-design="41"]').innerText()).match(/待确认|2027|阿宁|晚到的朋友|undefined|Invalid Date/));
 assert.equal(await late.getByRole('button',{name:/确认领取|免费领取/}).count(),0);
 await late.close();assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);

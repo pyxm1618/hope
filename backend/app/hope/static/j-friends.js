@@ -170,13 +170,13 @@ window.HopeJFriends=(()=>{
       const F=window.HopeFolio,expired=info.status==='EXPIRED',claimable=info.status==='CLAIMABLE';
       const page=mount(target,{id:expired?'31':'13',style:'ff-surface ff-invite',heading:expired?'邀请状态':'时光存折',onBack:home,
         body:expired?F.bar()+title('这份邀请已到期')+explain(info.product_version===2?['领取和填写都已截止。','这次没有留下彼此的祝福。','不会向你收费。']:['领取和填写都已截止。','不会向你收费。'])+
-          (info.write_deadline_at&&shortTime(info.write_deadline_at)?'<p>'+e(shortTime(info.write_deadline_at))+' 截止</p>':'')+F.art('closed-envelope'):
+          (window.HopeGiftFolio.due(info.write_deadline_at)?'<p>'+e(window.HopeGiftFolio.due(info.write_deadline_at))+' 截止</p>':'')+F.art('closed-envelope'):
           F.bar('',true)+title('有一句祝福，<br>明年才能读到。').replace('&lt;br&gt;','<br>')+
           '<p>送给：'+e(info.recipient_label)+'<br>来自：'+e(info.sender_display_name)+'</p>'+F.art('gift-arrival')+
-          '<h4>这份礼物，已经为你付好了。</h4>'+explain('和 AI 聊聊自己的愿望，再回赠对方一句祝福。你的愿望只有你能看。')+
-          F.dates(shortTime(info.write_deadline_at),info.unlock_date),
+          '<h4>这份礼物，已经为你付好了。</h4>'+explain(['和 AI 聊聊自己的愿望，再回赠对方一句祝福。','你的愿望只有你能看。'])+
+          window.HopeGiftFolio.dates(info.write_deadline_at,info.unlock_date),
         main:expired?['查看历史记录',home]:claimable?['看看怎么领取',claim]:['继续写这份愿望',studio],
-        alt:expired?['自己许个愿',checkout]:claimable?['暂不领取',home]:null});
+        alt:expired?['自己许个愿'+window.HopeGiftFolio.price(),checkout]:claimable?['暂不领取',home]:null});
       page.dataset.design=expired?'41':'22';return page;
     }
     if(!['CLAIMABLE','ALREADY_MINE'].includes(info.status)){
@@ -292,18 +292,20 @@ window.HopeJFriends=(()=>{
       body,onBack:()=>$('btn-close-card').click()});
     if(meta.frozen){
       page.dataset.design='21';page.classList.add('ff-surface','ff-private');
-      page.querySelector('.paper').innerHTML=window.HopeFolio.bar('',true)+'<h2>只发给这位朋友</h2><small>邀请卡已做好。</small><div class="ff-card">'+
-        '<p>邀请 '+e(meta.inviteId)+'</p><h3>'+e(meta.recipient||'朋友')+'，<br>一起许个愿吧。</h3>'+window.HopeFolio.art('gift-single')+
-        '<p>这份我已经付好了。<br>—— '+e(meta.sender||'朋友')+'</p>'+window.HopeFolio.dates(shortTime(meta.deadline),meta.unlockDate)+
-        '<div class="coded"><small>长按识别，免费收下</small></div></div>';
+      page.querySelector('.paper').innerHTML=window.HopeFolio.bar('',true)+'<button type="button" class="fb-return-private">返回</button><h2>只发给这位朋友</h2><small>邀请卡已做好。</small><div class="ff-card">'+
+        '<p>邀请 '+e(meta.inviteId)+'</p><h3>'+e(meta.recipient||'朋友')+'<br>一起许个愿吧。</h3>'+window.HopeFolio.art('gift-single')+
+        '<p class="fb-paid">这份我已经付好了。<small>—— '+e(meta.sender||'朋友')+'</small></p><p class="fb-card-explain">各自许个愿，再给对方留一句祝福。</p>'+window.HopeGiftFolio.dates(meta.deadline,meta.unlockDate)+
+        '<div class="coded"><small>长按识别，<br>免费收下</small></div></div>';
     }
+    const backPrivate=page.querySelector('.fb-return-private');if(backPrivate)backPrivate.onclick=()=>$('btn-close-card').click();
     const retained=[...dlg.children];
     dlg.classList.add('j-friends-overlay');dlg.append(page);
     const square=document.createElement('a');square.className='j-qr-square'+(meta.id==='11'?' j-qr-invite':'');
-    square.href=$('share-card-qr').src;square.target='_blank';square.rel='noopener';
+    square.href=meta.qrOriginal||$('share-card-qr').src;square.target='_blank';square.rel='noopener';
     square.setAttribute('aria-label','打开完整转发卡，可长按保存');
     const image=$('share-card-qr');
-    if(meta.frozen){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
+    if(meta.frozen&&!meta.qrOriginal){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
+    if(meta.frozen&&meta.qrReady===false){square.hidden=true;page.querySelector('.coded small').textContent='二维码暂不可用，请复制邀请链接。';page.querySelector('.coded').classList.add('fb-no-qr');}
     if(meta.id==='19'){
       square.classList.add('j-qr-blessing');
       const qr=new URL(square.href);qr.searchParams.set('compact','1');
@@ -344,12 +346,12 @@ window.HopeJFriends=(()=>{
     copy.insertAdjacentHTML('beforeend',icon('arrow'));
     const copyArrow=copy.lastElementChild;
     if(meta.frozen){
-      $('share-copy-label').textContent='复制邀请，私发给本人';
+      $('share-copy-label').textContent='复制邀请链接';
       const personal=document.createElement('span');personal.className='ff-private-notice';
-      personal.textContent='别发到群里。首位符合条件并确认领取的人会用掉这一份。';
+      personal.append(document.createTextNode('请只私发给对方，不要发到群里。'),document.createElement('br'),document.createTextNode('第一个符合条件并确认收下的人，会收到这份礼物。'));
       const guidance=document.createElement('details'),how=document.createElement('summary'),steps=document.createElement('p');
-      const toggle=document.createElement('u');toggle.textContent='怎么私发？';how.append(personal,toggle);steps.textContent='复制邀请，在微信里打开对方的聊天窗口，粘贴并发送。也可以打开完整原图，长按保存后单独发给对方。';
-      guidance.className='ff-sharing-help';guidance.append(how,steps);foot.append(guidance,copy,secondary);
+      const toggle=document.createElement('u');toggle.textContent='怎么私发邀请卡';how.append(toggle);steps.textContent='复制邀请，在微信里打开对方的聊天窗口，粘贴并发送。也可以打开完整原图，长按保存后单独发给对方。';
+      guidance.className='ff-sharing-help';guidance.append(how,steps);foot.append(personal,guidance,copy,secondary);
     }else foot.append(copy,secondary);
     $('share-card-title').classList.add('j-friends-vhide');$('share-card-meta').hidden=true;
     $('share-card-qr').classList.add('sample');
@@ -376,9 +378,9 @@ window.HopeJFriends=(()=>{
       '</h3><p>共同开封日　'+e(date(data.unlock_date))+'</p>'+gift+'</div>';
   }
   function sentItem(s){
-    if(s.product_version===2)return stamp('mail')+'<h4>'+e(s.display_label)+'</h4><p>'+e(s.usage_status)+
-      (s.invite_id?' · 邀请 #'+e(s.invite_id):'')+'</p><div class="slipbottom"><span>名额 '+e(s.seat_index-1)+'</span></div>'+
-      (s.buyer_private_memo?explain('我的备注：'+s.buyer_private_memo):'');
+    if(s.product_version===2)return '<h4>'+e(s.display_label)+'</h4><p class="fb-status">'+
+      e(s.usage_status)+'</p>'+
+      (s.buyer_private_memo?'<details class="fb-memo"><summary>我的备注</summary>'+explain(s.buyer_private_memo)+'</details>':'');
     const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;
     const em=s.gift||withdrawn?'gift':s.mode==='SELF_WRITE'&&s.is_used?'quill':'mail';
     const kind=s.gift||withdrawn?'我替你许':s.active_invite_token||s.mode==='SELF_WRITE'&&s.is_used?'请你写':'待选择';
