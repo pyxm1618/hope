@@ -40,7 +40,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--disable-dev-shm-usage']});
   const errs=[];
-  async function enter(identity,path='/h5'){
+  async function enter(identity,path='/h5',beforeGoto=null){
     const ctx=await browser.newContext({viewport:{width:360,height:730},hasTouch:true,isMobile:true,locale:'zh-CN',reducedMotion:reduced?'reduce':'no-preference'});
     await ctx.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){errs.push('unexpected external request');return r.abort();}return r.continue();});
     const p=await ctx.newPage();await p.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));p.setDefaultTimeout(7000);
@@ -53,8 +53,9 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       }});
       capture.observe(document,{subtree:true,attributes:true,attributeFilter:['data-velvet-motion']});
     });
+    if(beforeGoto)await beforeGoto(p);
     const u=new URL(path,origin);assert.equal(u.origin,origin);u.searchParams.set('mock_openid','life-'+identity);
-    await p.goto(u.href);await p.locator('#mock-mark').waitFor({state:'attached'});
+    await p.goto(u.href,beforeGoto?{waitUntil:'domcontentloaded'}:{});await p.locator('#mock-mark').waitFor({state:'attached'});
     if(/^\/h5\/[cgb]\//.test(u.pathname))assert.equal(p.url(),origin+'/h5/app');
     return p;
   }
@@ -145,8 +146,47 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await tap(firstSeller,'查看推广订单');
       await j(firstSeller,'35').getByText('当前已绑定，尚无推广成交。',{exact:true}).waitFor();
       await firstSeller.context().close();
-      const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE);
-      await scan.locator('#daylight-skip').tap();
+      // Exercise one real touch spanning the opening animation. Holding the
+      // movie response keeps natural playback completion from masking a lost tap.
+      let releaseFilm;const heldFilm=new Promise(ok=>{releaseFilm=ok}), intro=[];
+      const scan=await enter('scan','/q/'+process.env.HOPE_TEST_CODE,async page=>{
+        page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/checkout/intro')intro.push(r);});
+        // Pause real CSS animations at the opening mutation, not after a
+        // round trip from Node; even a busy CI renderer tests the first frame.
+        await page.addInitScript(()=>{
+          const opening=new MutationObserver(()=>{
+            const dialog=document.getElementById('daylight');
+            if(!dialog?.open)return;
+            opening.disconnect();
+            for(const animation of dialog.getAnimations()){animation.pause();animation.currentTime=0;}
+          });
+          opening.observe(document,{subtree:true,attributes:true,attributeFilter:['open']});
+        });
+        await page.route('**/h5/media/daylight.mp4',async r=>{await heldFilm;await r.continue().catch(()=>{});});
+      });
+      try{
+        const film=scan.locator('#daylight[open]');await film.waitFor();
+        const touch=await scan.context().newCDPSession(scan);
+        const point=await film.evaluate(dialog=>{
+          const button=dialog.querySelector('#daylight-skip');
+          window.trustedFilmClick=false;
+          button.addEventListener('click',e=>{window.trustedFilmClick=e.isTrusted;},{once:true});
+          const animations=dialog.getAnimations();
+          const bounds=button.getBoundingClientRect(),x=bounds.x+bounds.width/2,y=bounds.bottom-2;
+          return {x,y,hit:document.elementFromPoint(x,y)?.id,paused:animations.some(a=>a.playState==='paused'&&a.currentTime===0)};
+        });
+        assert.equal(point.paused,true,'the opening animation must be sampled at its real first frame');
+        assert.equal(point.hit,'daylight-skip','the finger must start on the actual skip button');
+        await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});
+        await film.evaluate(dialog=>{
+          for(const animation of dialog.getAnimations())animation.finish();
+        });
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await film.waitFor({state:'hidden'});
+        assert.equal(await scan.evaluate(()=>window.trustedFilmClick),true,'one native touch must activate Skip');
+        assert.equal(intro.length,1);
+        await touch.detach();
+      }finally{releaseFilm();}
       await j(scan,'01').locator('#j-confirm:enabled').tap();
       await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
       await scan.locator('.folio-gift-link').waitFor();
