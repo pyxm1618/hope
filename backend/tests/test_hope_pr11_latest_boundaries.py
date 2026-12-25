@@ -6,6 +6,7 @@ import secrets
 
 import pytest
 
+from fastapi import HTTPException
 from app.hope.clock import BJ_TZ
 from app.hope.crypto import CryptoError
 from app.hope.crypto_migrate import migrate_legacy_ciphertexts_to_field_aad
@@ -184,7 +185,11 @@ def test_completed_receipt_can_submit_another_request_on_real_mobile():
         with pg.transaction() as c:
             scoped_delete(c,uid=buyer["id"],eid=a,request_no=first["request_no"],now=clock.now_utc(),actor="fixture")
         clock.advance(seconds=1)
-        ex.revoke_self_write_invite(pg,clock,buyer_user_id=buyer["id"],seat_id=old["seat_id"],expected_seat_version=old["seat_version"])
+        # Completion itself voided the unclaimed card and released the seat.
+        assert ex.preview_self_write_invite(pg,clock,token=old["token"],viewer_user_id=buyer["id"])["status"]=="REVOKED"
+        with pytest.raises(HTTPException) as stale:
+            ex.revoke_self_write_invite(pg,clock,buyer_user_id=buyer["id"],seat_id=old["seat_id"],expected_seat_version=old["seat_version"])
+        assert stale.value.status_code==409
         latest=invite(a,"新的独立私人备注")
         run("hope_pr11_repeat_privacy.cjs",HOPE_OLD_DELETE_RECEIPT=first["request_no"],
             HOPE_EXPECT_DELETE_EXPERIENCE_ID=str(a))

@@ -74,6 +74,7 @@ def _order_base(paid_verified_sql: str) -> str:
       {ORDER_VENDOR_ATTRIBUTABLE} AS vendor_attributable,
       CASE WHEN o.commission_fen=0 THEN 'NONE'
            WHEN s.status='SUCCESS' THEN 'SETTLED'
+           WHEN r.has_overlap THEN 'VERIFY'
            WHEN NOT ({paid_verified_sql}) AND o.pay_status IN ('UNPAID','CLOSED') THEN 'NONE'
            WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 'CANCELLED'
            WHEN s.status='CANCELLED' THEN 'VERIFY'
@@ -81,12 +82,14 @@ def _order_base(paid_verified_sql: str) -> str:
            ELSE 'PROCESSING' END AS payout,
       CASE WHEN NOT ({paid_verified_sql}) AND o.pay_status IN ('UNPAID','CLOSED') AND s.status IS DISTINCT FROM 'SUCCESS' THEN 0
         WHEN {ORDER_CASH_ONLY} THEN 0
+        WHEN r.has_overlap AND s.receiver_success_at IS NULL THEN 0
         WHEN s.status IN ('CANCELLED','UNFROZEN') AND s.receiver_success_at IS NULL AND COALESCE(r.settled_full_fen,0)>=o.amount_fen THEN 0 ELSE o.commission_fen END AS expected_fen,
-      COALESCE(r.refund_fen,0) AS refund_fen
+      o.commission_fen AS quoted_commission_fen, COALESCE(r.refund_fen,0) AS refund_fen
     FROM orders o LEFT JOIN promo_codes p ON p.code=o.promo_code
     LEFT JOIN profit_sharing_intents s ON s.order_id=o.id
     LEFT JOIN LATERAL (
-      SELECT sum(actual_refund_fen+CASE WHEN overlapping_wx_seen_at<=%(asof)s THEN overlapping_wx_refund_fen ELSE 0 END) AS refund_fen,
+      SELECT bool_or(overlapping_wx_seen_at<=%(asof)s) AS has_overlap,
+          sum(actual_refund_fen+CASE WHEN overlapping_wx_seen_at<=%(asof)s THEN overlapping_wx_refund_fen ELSE 0 END) AS refund_fen,
           sum(actual_refund_fen) FILTER (WHERE status IN ('SUCCESS','MANUAL_COMPLETED')) AS settled_full_fen FROM refunds
       WHERE order_id=o.id AND ((attribution_verified_at <= %(asof)s AND
           (status='SUCCESS' OR (status='SHORT_REFUND_REVIEW' AND channel_event_at IS NOT NULL)))
@@ -581,7 +584,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 if view in ("codes","vendors") else "")
         # Only expose the confirmation boolean on the seller's own row; do not
         # add channel identifiers/evidence or change CSV/commission accounting.
-        presentation = (("paid_verified",) if user else ("channel_payment_verified", "paid_verified")) if view=="orders" else ()
+        presentation = (("paid_verified","quoted_commission_fen") if user else ("channel_payment_verified", "paid_verified","quoted_commission_fen","absorbed_fen")) if view=="orders" else ()
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday

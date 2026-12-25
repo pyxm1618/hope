@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
+from functools import lru_cache
 import io
 import logging
 import secrets
@@ -29,11 +31,19 @@ class _WeChatCredentialLogFilter(logging.Filter):
 logging.getLogger("httpx").addFilter(_WeChatCredentialLogFilter())
 
 
+@lru_cache(maxsize=24)
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
+    # Match the production image's Chinese face; offline Mac previews use
+    # a Simplified Chinese font, never a Latin/default font rendering tofu.
+    for path,index in (("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",2),
+                       ("/System/Library/Fonts/Hiragino Sans GB.ttc",0),
+                       ("/System/Library/Fonts/PingFang.ttc",0),
+                       *((str(f),0) for f in Path("/System/Library/AssetsV2/com_apple_MobileAsset_Font8").glob("*.asset/AssetData/PingFang.ttc"))):
+        try:
+            return ImageFont.truetype(path,size,index=index)
+        except OSError:
+            continue
+    raise RuntimeError("中文卡片字体未安装：请在发布镜像配置 Noto CJK SC")
 
 
 def render_commemorative_ticket_png(
@@ -93,14 +103,10 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
     """Private invite image: explicitly allowed metadata and an invite QR; no messages or identity keys."""
     from PIL.PngImagePlugin import PngInfo
 
-    def font(size):
-        try:
-            return ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",size,index=2)
-        except OSError:
-            return _load_font(size)
+    font=_load_font
 
     sender=" ".join(sender.split())[:40] or "朋友"
-    rows=[("邀请你一起许愿",font(28)),("发件人："+sender,font(20)),
+    rows=[("邀请你一起许愿",font(28)),("这份我已经付好了",font(20)),("发件人："+sender,font(20)),
           ("填写截止："+deadline+"（北京时间）",font(18)),
           ("开封日："+unlock_date+" 00:00（北京时间）",font(18))]
     qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H,box_size=8,border=4)
@@ -161,10 +167,22 @@ def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
     canvas = Image.new("RGB", (width, height), "#FFFFFF")
     draw = ImageDraw.Draw(canvas)
     draw.rectangle([(16, 16), (width - 16, height - 16)], outline="#E5E7EB", width=2)
-    draw.text((40, 36), header[:40], fill="#111827", font=_load_font(26))
-    draw.text((40, 76), subtitle[:60], fill="#6B7280", font=_load_font(18))
+    def fit(text, font):
+        text=" ".join(text.split())
+        if draw.textlength(text,font=font)<=width-80:
+            return text
+        lo,hi=0,len(text)
+        while lo<hi:
+            mid=(lo+hi+1)//2
+            if draw.textlength(text[:mid]+"…",font=font)<=width-80:
+                lo=mid
+            else:
+                hi=mid-1
+        return text[:lo]+"…"
+    draw.text((40, 36), fit(header,_load_font(26)), fill="#111827", font=_load_font(26))
+    draw.text((40, 76), fit(subtitle,_load_font(18)), fill="#6B7280", font=_load_font(18))
     canvas.paste(qr_img, ((width - 300) // 2, 130))
-    draw.text((40, 468), "Long-press or scan in WeChat", fill="#4B5563", font=_load_font(18))
+    draw.text((40, 468), "长按保存，或在微信中扫码", fill="#4B5563", font=_load_font(18))
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")

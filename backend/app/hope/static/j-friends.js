@@ -165,7 +165,13 @@ window.HopeJFriends=(()=>{
   // Some terminal invite receipts intentionally omit identity, date and product version.
   // Only an explicit EXPIRED state can enter the generic expiry screen without those fields.
   const folioInvite=info=>info.product_version===2||(info.product_version==null&&info.status==='EXPIRED');
-  function invite({target,info,claim,note,studio,home,checkout}){
+  function invite({target,info,claim,note,studio,home,checkout,help}){
+    if(info.status==='PAIR_UNAVAILABLE'){
+      // Only the original claimer gets this state; it is not a new purchase.
+      return mount(target,status({id:'13',heading:'这份邀请',label:'已领取',mark:'mail',
+        message:'这份邀请不能一起锁上了。',body:info.reason,
+        main:['本笔求助与进度',help],alt:['查看我的草稿',studio]}));
+    }
     if(folioInvite(info)&&['CLAIMABLE','ALREADY_MINE','EXPIRED'].includes(info.status)){
       const F=window.HopeFolio,expired=info.status==='EXPIRED',claimable=info.status==='CLAIMABLE';
       const page=mount(target,{id:expired?'31':'13',style:'ff-surface ff-invite',heading:expired?'邀请状态':'时光存折',onBack:home,

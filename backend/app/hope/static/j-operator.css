@@ -705,3 +705,6 @@ body.op-detail {
 .op-codes-form { width:min(92vw,35rem); color:var(--ink); background:var(--ivory); border:1px solid var(--wine); }
 .op-codes-form form,.op-codes-form label {display:grid;gap:.65rem}
 .op-codes-form input,.op-codes-form button {min-height:44px}
+
+body.op-detail main.shell {max-width:1120px; width:min(100%,1120px);box-sizing:border-box;margin-inline:auto}
+@media(max-width:720px){body.op-detail :is(button,select),#operations :is(button,select){min-height:40px}}

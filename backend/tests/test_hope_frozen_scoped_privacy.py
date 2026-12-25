@@ -5,6 +5,8 @@ from datetime import datetime
 import httpx
 import pytest
 
+from fastapi import HTTPException
+from app.hope.privacy_cases import scoped_delete
 from app.hope import experiences as ex
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
@@ -24,6 +26,8 @@ def test_frozen_scoped_privacy_repeat_has_new_receipt_and_keeps_other_order():
         with pg.transaction("api") as conn:
             buyer=resolve_or_create_user(conn,cfg,openid="folio-scoped-privacy",now=clock.now_utc())
         uid=buyer["id"]
+        with pg.transaction("api") as conn:
+            viewer=resolve_or_create_user(conn,cfg,openid="folio-restore-viewer",now=clock.now_utc())["id"]
 
         def purchase(day):
             clock.set(datetime(2026,12,day,21,30,tzinfo=BJ_TZ))
@@ -70,11 +74,25 @@ def test_frozen_scoped_privacy_repeat_has_new_receipt_and_keeps_other_order():
         assert memo(first["seat_id"])==""
         assert memo(untouched["seat_id"])==unrelated_before
 
+        completed_at=clock.now_utc()
         clock.advance(minutes=1)
-        ex.revoke_self_write_invite(pg,clock,buyer_user_id=uid,seat_id=first["seat_id"],expected_seat_version=first["seat_version"])
+        assert ex.preview_self_write_invite(pg,clock,token=first["token"],viewer_user_id=viewer)["status"]=="REVOKED"
+        # An already-completed deletion atomically invalidated the old invitation.
+        with pytest.raises(HTTPException) as rejected:
+            ex.revoke_self_write_invite(pg,clock,buyer_user_id=uid,seat_id=first["seat_id"],expected_seat_version=first["seat_version"])
+        assert rejected.value.status_code==409
         fresh=invite(old,"本笔删除后新增的合成备注")
         assert fresh["seat_id"]==first["seat_id"] and memo(fresh["seat_id"])
 
+        # Simulate replay against a restored pending receipt with a newer card.
+        # Both the synthetic status change and attempted replay are rolled back.
+        with pytest.raises(HTTPException) as blocked:
+            with pg.transaction("api") as conn:
+                conn.execute("UPDATE deletion_requests SET status='PENDING' WHERE request_no=%s",(receipt,))
+                scoped_delete(conn,uid=uid,eid=old,request_no=receipt,now=completed_at,actor="synthetic-restore",replay=True)
+        assert blocked.value.status_code==409
+        assert ex.preview_self_write_invite(pg,clock,token=fresh["token"],viewer_user_id=viewer)["status"]=="CLAIMABLE"
+        assert memo(fresh["seat_id"]) and latest(old)["deletion_request_status"]=="COMPLETED"
         run("hope_frozen_scoped_privacy.cjs",HOPE_PHASE="repeat",HOPE_XID=str(old),HOPE_PRIOR_RECEIPT=receipt)
         row=latest(old);new=row["deletion_request_no"];assert new!=receipt and row["deletion_request_status"]=="PENDING"
         run("hope_frozen_scoped_privacy.cjs",HOPE_PHASE="pending",HOPE_PRIOR_RECEIPT=new)

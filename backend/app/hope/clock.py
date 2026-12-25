@@ -140,7 +140,7 @@ def is_within_write_window(paid_at_utc: datetime, now_utc: datetime, deadline_ut
     paid_norm = require_aware_utc(paid_at_utc, name="paid_at_utc")
     now_norm = require_aware_utc(now_utc, name="now_utc")
     deadline = require_aware_utc(deadline_utc) if deadline_utc is not None else paid_norm + timedelta(hours=24)
-    return paid_norm <= now_norm < deadline
+    return paid_norm - timedelta(seconds=60) <= now_norm < deadline
 
 
 def remaining_days_to_unlock(unlock_date: date, now_utc: datetime) -> int:

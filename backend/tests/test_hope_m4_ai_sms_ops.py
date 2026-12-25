@@ -533,29 +533,30 @@ def test_optional_model_blanks_preserve_required_validation(invalid):
 def test_failed_usage_tracks_injected_kimi_in_isolated_mode(monkeypatch, operation):
     from app.hope.ai_guide import AIProviderError, KimiAIGuideProvider
 
-    cfg = make_test_hope_settings("postgresql://example.invalid/hope_test")
-    assert cfg.mock_mode
-    provider = KimiAIGuideProvider(cfg)
-    def fail(messages):
-        raise AIProviderError("MODEL_BAD_OUTPUT", "fixture", retryable=False,
-                              prompt_tokens=601, completion_tokens=252)
-    monkeypatch.setattr(provider, "_call_chat", fail)
-    service = AIGuideService(None, None, cfg, Clock(), provider=provider)
-    ledger = []
-    monkeypatch.setattr(service, "_record_usage", lambda **row: ledger.append(row))
-    monkeypatch.setattr(service, "_reserve_attempt", lambda **kwargs: None)
-    common = dict(seat_id=1, user_id=2, draft_id=3, expected_draft_version=1, exp_id=4, request_id="fixture", token="test")
-    if operation == "guide":
-        monkeypatch.setattr(service, "_safe_fallback_response", lambda **kwargs: kwargs)
-        result = service._complete_guide(**common, expected_max_step=1, ai_req_key="guide:test",
-            plain_turns=[{"role": "USER_INITIAL", "content": "想看海", "id": 1}], slots={},
-            followup_count=0, orig_plain="想看海", force_draft=False, carry_saved_editor=False)
-        assert result["error_code"] == "MODEL_BAD_OUTPUT"
-    else:
-        with pytest.raises(HTTPException) as failure:
-            service._complete_tone(**common, expected_step=1, tone_req_key="tone:test",
-                                   current_wish="想看海", target_tone="firm")
-        assert failure.value.status_code == 502
-    [row] = ledger
-    assert row["provider"] == "kimi" and row["success"] is False
-    assert (row["prompt_tokens"], row["completion_tokens"]) == (601, 252)
+    with _setup(datetime(2026,12,24,20,tzinfo=BJ_TZ)) as (pg,gw,cfg,cipher,clock):
+        assert cfg.mock_mode
+        with pg.transaction() as conn:
+            buyer=resolve_or_create_user(conn,cfg,openid="provider-failure-fixture",now=clock.now_utc())
+        _buy_paid(pg,gw,cfg,clock,buyer)
+        seat=list_my_wishes(pg,clock,user_id=buyer["id"])["items"][0]["my_seat_id"]
+        if operation=="tone":
+            guide_test_wish(pg,cfg,clock,buyer["id"],seat)
+        provider = KimiAIGuideProvider(cfg)
+        def fail(messages):
+            raise AIProviderError("MODEL_BAD_OUTPUT", "fixture", retryable=False,
+                                  prompt_tokens=601, completion_tokens=252)
+        monkeypatch.setattr(provider, "_call_chat", fail)
+        service=AIGuideService(pg,cipher,cfg,clock,provider=provider)
+        who=dict(seat_id=seat,user_id=buyer["id"],request_id="fixture")
+        if operation=="guide":
+            result=service.submit_turn(**who,user_input="想看海")
+            assert result["error_code"]=="MODEL_BAD_OUTPUT"
+        else:
+            with pytest.raises(HTTPException) as failure:
+                service.switch_tone_once(**who,target_tone="firm")
+            assert failure.value.status_code==502
+        with pg.transaction() as conn:
+            ledger=conn.execute("SELECT * FROM ai_usage_ledger WHERE seat_id=%s AND request_id='fixture'",(seat,)).fetchall()
+        [row]=ledger
+        assert row["provider"]=="kimi" and row["success"] is False
+        assert (row["prompt_tokens"],row["completion_tokens"])==(601,252)

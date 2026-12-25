@@ -64,7 +64,10 @@ def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vend
     with pg.transaction("api") as conn:
         return conn.execute("""WITH inventory AS (SELECT p.code,p.label,p.batch_name,p.inventory_batch_id AS batch_id,
             p.delivered_at,p.delivery_name,p.delivery_note,p.inventory_version AS version,
-            p.bound_at,p.paused_at,p.status,p.distributor_id,
+            p.bound_at,p.paused_at,p.status,p.distributor_id,(p.expires_at IS NOT NULL AND p.expires_at<=%(now)s) AS expired,
+            (SELECT a.id FROM code_activation_invites i JOIN code_activation_applications a ON a.invite_id=i.id
+             WHERE i.code_id=p.id AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')
+               AND a.registration_started_at IS NOT NULL AND a.registration_attempt>0 LIMIT 1) AS original_registration_id,
             CASE WHEN p.status='DISABLED' THEN 'DISABLED' WHEN p.paused_at IS NOT NULL THEN 'PAUSED'
                  WHEN p.status='BOUND' THEN 'BOUND' WHEN p.delivered_at IS NOT NULL THEN 'DELIVERED' ELSE 'CREATED' END AS stage,
             p.id, """ + INVENTORY_FACTS + """
@@ -124,7 +127,18 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
                 raise HTTPException(400,"请填写处理原因")
             if pause_scope == "NEW_ORDERS_ONLY" and c["paused_at"] is not None:
                 raise HTTPException(409,"当前已暂停，须先核验恢复才能选择仅暂停新订单")
-            _retire(conn,c["id"],now)
+            uncertain = conn.execute("""SELECT i.id FROM code_activation_invites i JOIN code_activation_applications a
+                ON a.invite_id=i.id WHERE i.code_id=%s AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')""",
+                (c["id"],)).fetchone()
+            if uncertain and action == "revoke":
+                raise HTTPException(409, "原收款登记仍在核对，请先核清原登记再作废")
+            if uncertain:
+                # End the public application window, but keep the original
+                # identity and submitted registration available to the operator.
+                conn.execute("UPDATE code_activation_invites SET expires_at=LEAST(expires_at,%s) WHERE id=%s",(now,uncertain["id"]))
+                conn.execute("UPDATE code_activation_applications SET state='RETIRED' WHERE invite_id=%s AND state='PENDING'",(uncertain["id"],))
+            else:
+                _retire(conn,c["id"],now)
             conn.execute("""UPDATE promo_codes SET paused_at=COALESCE(paused_at,%s),
                 status=CASE WHEN %s THEN 'DISABLED' ELSE status END,
                 disabled_reason=CASE WHEN %s THEN %s ELSE disabled_reason END WHERE id=%s""",
@@ -161,25 +175,43 @@ def apply(pg, clock, *, token, user_id, secret):
         conn.execute("""INSERT INTO code_activation_applications(invite_id,user_id,short_digest,created_at)
             VALUES (%s,%s,%s,%s) ON CONFLICT(invite_id,user_id) DO NOTHING""",
             (inv["id"],user_id,_proof(secret,inv["id"],short),now))
-        return {"code":c["code"],"short_code":short,"expires_at":inv["expires_at"]}
+        return {"code":c["code"],"short_code":short,"expires_at":inv["expires_at"],"server_now":now}
 
 
-def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret):
+def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret, original_registration_id=None):
     now = clock.now_utc()
     candidate = None
     try:
         with pg.transaction("api") as conn:
             c = _lock_code(conn,code)
-            if c["expires_at"] and c["expires_at"] <= now:
-                raise HTTPException(409,"推广码已过期")
-            if c["status"] != "UNBOUND" or c["paused_at"] or c["inventory_version"] != version:
+            # Some historical/test inventory has an absolute deadline. It can
+            # never be published after expiry. A previously dispatched receipt,
+            # however, must remain reconcilable under the original identity.
+            expired=bool(c["expires_at"] and c["expires_at"]<=now)
+            if c["status"] != "UNBOUND" or (c["paused_at"] and not expired) or c["inventory_version"] != version:
                 raise HTTPException(409,"码状态已变化")
             inv = conn.execute("""SELECT * FROM code_activation_invites WHERE code_id=%s AND retired_at IS NULL""",
                                (c["id"],)).fetchone()
             if not inv:
                 raise HTTPException(409,"邀请已过期")
-            candidate = conn.execute("""SELECT a.*,u.openid FROM code_activation_applications a JOIN users u ON u.id=a.user_id
-                WHERE a.invite_id=%s AND a.short_digest=%s""",(inv["id"],_proof(secret,inv["id"],short))).fetchone()
+            if original_registration_id is None:
+                candidate = conn.execute("""SELECT a.*,u.openid FROM code_activation_applications a JOIN users u ON u.id=a.user_id
+                    WHERE a.invite_id=%s AND a.short_digest=%s""",(inv["id"],_proof(secret,inv["id"],short))).fetchone()
+            else:
+                # Reconcile only the original outgoing registration. The admin
+                # entered the private short code before dispatch; that durable
+                # evidence is NOT a substitute for it on any new application.
+                candidate = conn.execute("""SELECT a.*,u.openid FROM code_activation_applications a JOIN users u ON u.id=a.user_id
+                    WHERE a.invite_id=%s AND a.id=%s AND a.state IN ('UNKNOWN','REGISTERING')
+                      AND a.registration_started_at IS NOT NULL AND a.registration_attempt>0
+                      AND EXISTS (SELECT 1 FROM audit_events e WHERE e.actor_type='ADMIN'
+                        AND e.resource_type='PROMO_CODE' AND e.resource_id=%s
+                        AND e.event_type='CODE_RECEIVER_REGISTRATION_STARTED' AND length(btrim(e.reason))>=3
+                        AND e.metadata_json->>'application'=a.id::text)""",(inv["id"],original_registration_id,code)).fetchone()
+                if not candidate:
+                    raise HTTPException(409,"找不到已用原核对码办理的这笔收款登记，请刷新核实")
+            if expired and (not candidate or candidate["state"] not in {"REGISTERING","UNKNOWN"}):
+                raise HTTPException(409,"推广码已过期，不发起新登记")
             if not candidate:
                 if inv["expires_at"]<=now or inv["attempts"]>=5:
                     raise HTTPException(409,"邀请已过期或已达到核对次数")
@@ -230,9 +262,10 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
         c = _lock_code(conn,code)
         a = conn.execute("""SELECT a.state,a.registration_attempt,i.retired_at FROM code_activation_applications a
             JOIN code_activation_invites i ON i.id=a.invite_id WHERE a.id=%s""",(candidate["id"],)).fetchone()
+        expired=bool(c["expires_at"] and c["expires_at"]<=now)
         if (not a or a["state"]!="REGISTERING" or a["registration_attempt"]!=attempt
-                or a["retired_at"] or c["status"]!="UNBOUND" or c["paused_at"]
-                or c["inventory_version"]!=version or (c["expires_at"] and c["expires_at"]<=now)):
+                or a["retired_at"] or c["status"]!="UNBOUND" or (c["paused_at"] and not expired)
+                or c["inventory_version"]!=version):
             _audit(conn,now,actor,"CODE_RECEIVER_RESULT_AFTER_CHANGE",code,
                    application=candidate["id"], verified_registration=success)
             return {"code":code,"state":"REVIEW"}
@@ -240,6 +273,15 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
             conn.execute("UPDATE code_activation_applications SET state='UNKNOWN' WHERE id=%s",(candidate["id"],))
             _audit(conn,now,actor,"CODE_RECEIVER_REGISTRATION_UNKNOWN",code,application=candidate["id"])
             return {"code":code,"state":"UNKNOWN"}
+        if expired:
+            # Same previously consented recipient/relationship returned by the
+            # provider, not a new sale or authorization. Retain the application
+            # and its audit references, retire the expired invite and release
+            # this seller's in-flight slot. Never bind/reactivate the old code.
+            _audit(conn,now,actor,"CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED",code,evidence,
+                   application=candidate["id"],registration_attempt=attempt,verified_registration=True)
+            _retire(conn,c["id"],now)
+            return {"code":code,"state":"VERIFIED_EXPIRED","version":version}
         d = conn.execute("""INSERT INTO distributors(user_id,openid,display_name,identity_verified,
             receiver_added,receiver_verified_at,created_at,updated_at) VALUES (%s,%s,%s,TRUE,TRUE,%s,%s,%s)
             ON CONFLICT(openid) DO UPDATE SET identity_verified=TRUE,receiver_added=TRUE,display_name=EXCLUDED.display_name,
@@ -285,4 +327,4 @@ def preview(pg, clock, *, token):
             (_digest(token),now,now)).fetchone()
     if not r:
         raise HTTPException(404,"邀请无效或已经失效")
-    return r
+    return {**r, "server_now":now}

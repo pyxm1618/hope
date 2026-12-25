@@ -41,7 +41,8 @@ def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
     with pytest.raises(HTTPException) as old_tab:
         svc.submit_turn(**who, request_id="stale", user_input="过期意见", observed_step=first["guide_step"])
     assert old_tab.value.status_code == 409
-    final = svc.submit_turn(**who, request_id="clarify", user_input="我希望答应妈妈的事都能做到")
+    final = svc.submit_turn(**who, request_id="clarify", user_input="我希望答应妈妈的事都能做到",
+                            observed_step=question["guide_step"])
     assert final["type"] == "draft" and final["draft_version"] > first["draft_version"]
     assert svc.submit_turn(**who, request_id="clarify", user_input="我希望答应妈妈的事都能做到",
                            observed_step=question["guide_step"])["idempotent"]

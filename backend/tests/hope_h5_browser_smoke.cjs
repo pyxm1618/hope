@@ -188,6 +188,7 @@ async function main() {
     await buyer.locator('[data-j-act=ask]:visible').click();
     assert.ok(await waiting);
     await nav(buyer,'home');
+    await sheet(buyer,[]); // explicitly abandon only the unconfirmed local text
     const late = posted(buyer,'/ai/turn');
     release();
     await late;

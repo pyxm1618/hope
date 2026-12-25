@@ -337,7 +337,21 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
                 conn.execute("UPDATE refunds SET status='PROCESSING',external_dispatched=TRUE WHERE out_refund_no=%s", (dec1["refund"]["out_refund_no"],))
             assert dec1["refund"]["out_refund_no"] not in pay_gw._mock_refund_records
         r1_step1 = execute_refund_job(pg, pay_gw, clock, rj1[0])
-        assert r1_step1["outcome"] == "PROCESSING"
+        if interrupted_before_first_request:
+            # A marker plus a query 404 cannot prove that the first send was
+            # rejected. Never create again, reserve the same refund until the
+            # mock provider finally supplies evidence for the original id.
+            assert r1_step1['outcome']=='RETRY'
+            assert dec1["refund"]["out_refund_no"] not in pay_gw._mock_refund_records
+            with pg.transaction("api") as conn:
+                order=conn.execute("SELECT * FROM orders WHERE out_trade_no=%s",(o1["out_trade_no"],)).fetchone()
+            fact=dict(mchid=cfg.wxpay_mchid,out_trade_no=o1["out_trade_no"],transaction_id=order["transaction_id"],
+                      out_refund_no=dec1["refund"]["out_refund_no"],refund_id="synthetic-late-refund",
+                      status="SUCCESS",amount=dict(total=1000,refund=1000,currency="CNY"))
+            original_query=pay_gw.query_refund
+            pay_gw.query_refund=lambda **kw: PayResult(200,"{}",fact) if kw["out_refund_no"]==fact["out_refund_no"] else original_query(**kw)
+        else:
+            assert r1_step1["outcome"] == "PROCESSING"
 
         # Refund job step 2: query_refund returns SUCCESS -> order marked REFUNDED
         clock.advance(seconds=15)

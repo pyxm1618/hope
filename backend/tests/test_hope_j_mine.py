@@ -125,3 +125,7 @@ def test_mixed_archive_legacy_page_deletion_request():
             assert conn.execute("SELECT NOT deleted_by_owner AS intact FROM sealed_wishes WHERE experience_id=%s",
                                 (oldest,)).fetchone()["intact"]
             assert conn.execute("SELECT count(*) AS n FROM seats WHERE experience_id=%s", (modern,)).fetchone()["n"] == 2
+
+
+def test_activation_uses_server_deadline_not_device_clock_and_preserves_binding():
+    subprocess.run(["node",str(Path(__file__).with_name("hope_activation_deadline.cjs"))],check=True,timeout=90)

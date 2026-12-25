@@ -22,7 +22,7 @@
     order_no:'原单号', channel:'渠道',source:'来源',batch:'批次',code:'码号',seats:'套餐人数',
     payment:'支付状态',payout:'分账状态',paid_at:'支付时间',split_at:'到账时间（微信接收成功）',moment:'归集或成功时间',row_id:'编号',
     amount_fen:'金额（分）',customer_fen:'顾客金额（分）',refund_fen:'成功退款（分）',
-    expected_fen:'应分（分）',transaction_id:'微信交易号',split_no:'分账单号',
+    quoted_commission_fen:'佣金报价快照（分）',absorbed_fen:'平台承担佣金成本（分）',expected_fen:'应分（分）',transaction_id:'微信交易号',split_no:'分账单号',
     receiver_detail_no:'接收明细号',anomaly_reason:'差异原因',external_no:'外部编号',event_type:'事件类型',
     case_ref:'工单关联编号',vendor_id:'摊主编号',batch_id:'批次编号',label:'码标签',code_status:'码状态',
     delivered_at:'交付时间',bound_at:'绑定时间',visits:'有效访问',visitors:'去重人数',converted_visits:'成交访问',vendor_name:'摊位',gross_fen:'成交额（分）',conversion_rate:'扫码成交率',
@@ -141,11 +141,11 @@
     let snapshotQuery=new URLSearchParams();
     const enumText={PROCESSING:'处理中',VERIFY:'待核实',SETTLED:'已到账',CANCELLED:'已取消',NONE:'不计佣',UNPAID:'未支付',
       PAID:'已支付',REFUNDED:'已退款',CLOSED:'已关闭',ANOMALY_REVIEW:'待核实',PAYMENT:'支付',SPLIT:'分账',REFUND:'退款',
-      BOUND:'已绑定',UNBOUND:'未绑定',DISABLED:'已作废',PAUSED:'已暂停',DIRECT_SCAN:'摊位扫码',ORGANIC:'自然访问',SHARE:'分享',RENEWAL:'续购',H5:'微信 H5'};
+      REVOKED:'已撤销',EXPIRED:'已失效',UNUSED:'未使用',ACTIVE:'有效',VOID:'已作废',BOUND:'已绑定',UNBOUND:'未绑定',DISABLED:'已作废',PAUSED:'已暂停',DIRECT_SCAN:'摊位扫码',ORGANIC:'自然访问',SHARE:'分享',RENEWAL:'续购',H5:'微信 H5'};
     const presentation=vendor || Boolean(options.view);
     const viewLabel=(label,k)=>presentation && k.endsWith('_fen')?label.replace('（分）','')+'（元）':label;
     const viewValue=(k,v)=>{
-      if(v==null)return '待确认';
+      if(v==null)return ['conversion_rate','visitors','visits','converted_visits'].includes(k)?'样本不足，不披露':'待确认';
       if(presentation && k.endsWith('_fen'))return (Number(v)/100).toFixed(2);
       if(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k))return times.format(new Date(v))+'（北京时间）';
       return (presentation && enumText[v]) || String(v);
@@ -237,12 +237,12 @@
               const money=item[k]==null?'待核实':(requestedView==='funds' && k==='amount_fen'?(item.event_type==='PAYMENT'?'+ ':'− '):'')+'¥'+(Number(item[k])/100).toFixed(2);
               cell.textContent=money;
             } else if(options.view && k==='conversion_rate'){
-              cell.textContent=item[k]==null?'—':(100*Number(item[k])).toFixed(1)+'%';
+              cell.textContent=item[k]==null?'样本不足，不披露':(100*Number(item[k])).toFixed(1)+'%';
             } else if(options.view && enumText[item[k]]){
               const badge=node('span',enumText[item[k]]);
               if(['payout','payment','code_status'].includes(k))badge.className='obadge '+(['VERIFY','PROCESSING','ANOMALY_REVIEW','UNBOUND'].includes(item[k])?'pending':['NONE','CANCELLED','UNPAID','DISABLED','PAUSED'].includes(item[k])?'paused':'');
               cell.append(badge);
-            } else cell.textContent=item[k]===null?'待核':(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k)?times.format(new Date(item[k])):String(item[k]));
+            } else cell.textContent=item[k]===null?viewValue(k,null):(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k)?times.format(new Date(item[k])):String(item[k]));
             r.append(cell);
           }
           const actionsCell=node('td'), disclosure=hiddenCols.length?node('details'):null;
