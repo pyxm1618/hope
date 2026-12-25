@@ -40,6 +40,27 @@ async function shot(p,id){
 const tap=(p,t)=>p.getByRole('button',{name:t,exact:true}).first().click();
 const text=(p,t)=>p.getByText(t,{exact:false}).first().waitFor();
 try{
+ if(E.PHASE==='archive-tabs'){
+   const p=await page('/h5','archive-reader');
+   const records=p.locator('.fa-records'),selected=p.locator('.fa-tabs [aria-pressed=true]');
+   const verify=async(type,count)=>{
+     assert.equal(await selected.getAttribute('data-filter'),type);
+     assert.equal(await records.locator('[data-purchase]').count(),count);
+     assert.equal(await records.locator('[data-purchase='+type+']').count(),count);
+   };
+   const turn=async(next)=>{
+     await tap(p,next?'下一页':'上一页');
+     await records.getByRole('button',{name:next?'上一页':'下一页',exact:true}).waitFor();
+   };
+   await selected.waitFor();await verify('own',39);
+   await tap(p,'朋友送的');await verify('gift',1);
+   await turn(true);await verify('gift',E.OLDER==='no-gift'?0:1);
+   if(E.OLDER==='no-gift')await records.getByText('本页没有这类记录。',{exact:true}).waitFor();
+   await turn(false);await verify('gift',1);
+   await tap(p,'我买的');await turn(true);await verify('own',E.OLDER==='no-gift'?2:1);
+   await turn(false);await verify('own',39);
+   await tap(p,'朋友送的');await p.reload();await selected.waitFor();await verify('own',39);
+ }
  if(E.PHASE==='mixed-privacy'){
    const p=await page('/h5','mixed-browser');
    const archive=p.locator('[data-j-page="21"]'),requests=[];

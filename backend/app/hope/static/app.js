@@ -875,7 +875,7 @@
 
   }
 
-  async function loadHome(panel='',expId=null,offset=0) {
+  async function loadHome(panel='',expId=null,offset=0,purchaseFilter=null) {
     $('btn-delete-mine').hidden=true;
     showView('home',panel,expId);
     if(window.HopeJAssets)await activateScreen('home');
@@ -1116,7 +1116,7 @@
     const pager=paging.length?document.createElement('nav'):null;
     if(pager)pager.setAttribute('aria-label','愿望记录分页');
     paging.forEach(([title,n])=>{const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=title;
-      btn.onclick=()=>loadHome('',null,n);pager.append(btn);});
+      btn.onclick=()=>loadHome('',null,n,purchaseFilter);pager.append(btn);});
     if(!j){list.replaceChildren(...cards,...(pager?[pager]:[]));return;}
     const buyer=data.items.find(x=>x.is_buyer&&x.write_window_active&&x.available_count>0);
     // A full legacy order can still have invitations to manage or notes to send.
@@ -1133,7 +1133,10 @@
           await $('btn-share-acquire').onclick();shareLink.textContent=$('share-acquire-out').textContent;
         },'secondary'),shareLink,
         allowWholeAccount&&j.button('删除我的私密愿望内容',()=>$('btn-delete-mine').onclick(),'secondary')));
-    list.replaceChildren(j.archive(cards,{modern:!data.items.length||data.items.some(x=>x.product_version===2),orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
+    // Keep the reader's tab for this pagination chain only. Entering the
+    // archive anew (including after a change of identity) uses its own default.
+    list.replaceChildren(j.archive(cards,{modern:purchaseFilter!==null||!data.items.length||data.items.some(x=>x.product_version===2),
+      initialFilter:purchaseFilter,onFilter:type=>{purchaseFilter=type;},orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
       sent:buyer?()=>loadSentSeats(buyer.experience_id):null,
       history:history?()=>loadSentSeats(history.experience_id):null,canSubscribe:data.items.some(canSubscribe),
       offer:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('许愿选购',loadCheckout),extra,back:()=>loadCheckout()}));

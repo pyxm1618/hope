@@ -53,8 +53,8 @@ window.HopeJMine = (() => {
       toggle?node('details','j-more',toggle,div('row',rest)):null);
     legacyCard.dataset.purchase=item.is_buyer?'own':'gift';return legacyCard;
   }
-  function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe}) {
-    if(modern&&window.HopeAlbum)return window.HopeAlbum.archive(cards,{orders,sent,history,vendor,offer,extra,back});
+  function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe,initialFilter,onFilter}) {
+    if(modern&&window.HopeAlbum)return window.HopeAlbum.archive(cards,{orders,sent,history,vendor,offer,extra,back,initialFilter,onFilter});
     return screen(21,'我的存折',aside('订单',orders),[div('salute',node('h3','','我的记录'),node('p','','用原微信就能找回'),gift()),
       ...(cards.length?cards:[slip(sub('还没有愿望记录。'))]),canSubscribe&&hint('请保存回访凭证，也可自愿开启备用短信。','bell')],
       [sent?primary(modern?'我的邀请':'我送出的愿望',sent):offer,div('j-archive-tools',history&&secondary('我送出的愿望',history),vendor&&secondary('我的摊位',vendor),extra)],'free archive',back);

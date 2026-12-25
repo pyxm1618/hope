@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 import subprocess
+import pytest
 import httpx
 from tests.test_hope_h5_browser_smoke import local_browser_server, pytestmark
 from app.hope import codes_ops, experiences as ex
@@ -129,3 +130,32 @@ def test_mixed_archive_legacy_page_deletion_request():
 
 def test_activation_uses_server_deadline_not_device_clock_and_preserves_binding():
     subprocess.run(["node",str(Path(__file__).with_name("hope_activation_deadline.cjs"))],check=True,timeout=90)
+
+
+@pytest.mark.parametrize("older", ["modern-gift", "no-gift", "legacy-gift"])
+def test_archive_paging_keeps_the_readers_selected_record_type(older):
+    from tests.test_hope_m4_ai_sms_ops import _buy_paid
+
+    with local_browser_server(ai_day_attempt_budget=3000) as (clock, run):
+        app = run.app.state
+        pg, gw, cfg = app.hope_pg, app.hope_pay_gw, app.hope_cfg
+        clock.set(datetime(2026, 12, 24, 7, tzinfo=BJ_TZ))
+        with pg.transaction() as conn:
+            reader, sender = [resolve_or_create_user(conn, cfg, openid=k, now=clock.now_utc())
+                              for k in ("archive-reader", "archive-sender")]
+        for idx in range(42):
+            gift = idx == 40 or (idx == 0 and older != "no-gift")
+            buyer = sender if gift else reader
+            exp = _buy_paid(pg, gw, cfg, clock, buyer, intent=f"record-{idx}",
+                            legacy=idx < 2 and older == "legacy-gift")["experience_id"]
+            if gift:
+                seat = ex.list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]
+                invite = ex.create_self_write_invite(
+                    pg, cfg.build_cipher(), clock, buyer_user_id=buyer["id"], seat_id=seat["seat_id"],
+                    expected_seat_version=seat.get("seat_version"), sender_display_name="甲", recipient_label="乙",
+                    attached_note_body="测试祝福", confirmed_explicitly=True,
+                )
+                ex.confirm_claim_invite(pg, cfg.build_cipher(), clock, token=invite["token"],
+                                        claimer_user_id=reader["id"], claimer_display_name="乙")
+            clock.advance(minutes=12)
+        run("hope_j_mine.cjs", PHASE="archive-tabs", OLDER=older)

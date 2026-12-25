@@ -15,6 +15,7 @@ from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window, remaining_
 from .ai_capacity import current_setting, lock_capacity
 from .config import MAX_GUIDE_ATTEMPTS
 from .crypto import FieldCipher
+from .pair_state import UNAVAILABLE_PAIRS_SQL
 from .pg import PgDatabase
 
 OUTCOME_STATUSES = {"ACHIEVED", "PARTIAL", "IN_PROGRESS", "LET_GO"}
@@ -1071,14 +1072,10 @@ JOINT_WISH_UNAVAILABLE = "这份邀请的祝愿已不可用，不能一起锁上
 
 
 def _deleted_pair_note(conn, seat_id, user_id):
-    # A private owner-deletion tombstone, not a missing-row heuristic; never
-    # suppress unrelated invitations or an already binding pair.
-    return bool(conn.execute("""SELECT 1 FROM seat_invites i JOIN sealed_notes n
-        ON n.attached_invite_id=i.id AND n.sender_user_id=i.sender_user_id
-        JOIN experiences e ON e.id=i.experience_id JOIN orders o ON o.id=e.order_id
-        WHERE o.product_version=2 AND i.seat_id=%s AND i.claimed_by_user_id=%s
-          AND i.status='CLAIMED' AND n.status='UNDELIVERED_VOID' AND n.void_reason='OWNER_DELETED'
-          AND NOT EXISTS(SELECT 1 FROM sealed_wishes w WHERE w.seat_id=i.seat_id) LIMIT 1""",(seat_id,user_id)).fetchone())
+    return bool(conn.execute(
+        f"""SELECT 1 FROM ({UNAVAILABLE_PAIRS_SQL}) p
+            WHERE p.seat_id=%s AND p.claimed_by_user_id=%s LIMIT 1""", (seat_id, user_id),
+    ).fetchone())
 
 
 def _require_joint_wish_possible(conn, seat_id, user_id):

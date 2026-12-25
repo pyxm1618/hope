@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from .clock import BJ_TZ
 from .config import ATTEMPTS_PER_PERSON, MAX_AI_DAY_BUDGET, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS
+from .pair_state import UNAVAILABLE_PAIRS_SQL
 
 
 class CapacityChange(BaseModel, extra="forbid"):
@@ -26,7 +27,7 @@ def current_setting(conn, fallback):
 
 def commitments(conn, now):
     return conn.execute(
-        """
+        f"""
         SELECT COALESCE((SELECT attempts FROM ai_daily_budgets WHERE budget_date=%(day)s), 0) AS used,
                COALESCE((SELECT SUM(seat_count) FROM orders
                   WHERE pay_status='UNPAID'
@@ -39,7 +40,9 @@ def commitments(conn, now):
                 FROM experiences e JOIN seats s ON s.experience_id=e.id
                 LEFT JOIN ai_seat_budgets b ON b.seat_id=s.id
                 WHERE e.write_deadline_at>%(now)s AND s.status IN ('AVAILABLE','INVITED','CLAIMED')
-                  AND NOT EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.seat_id=s.id)), 0)
+                  AND NOT EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.seat_id=s.id)
+                  AND NOT EXISTS (SELECT 1 FROM ({UNAVAILABLE_PAIRS_SQL}) p
+                                  WHERE p.seat_id=s.id AND p.claimed_by_user_id=s.holder_user_id)), 0)
              AS protected
         """,
         {"day": now.astimezone(BJ_TZ).date(), "now": now,
