@@ -65,11 +65,11 @@ window.HopeAlbum=(()=>{
  function archive(cards,h){
   const p=surface('27',bar('')+'<h2>历史记录</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>',[h.extra,h.vendor&&action('我的摊位',h.vendor),h.history&&action('历史邀请',h.history),action('返回',h.back)]);
   const top=p.querySelector('.ff-bar span');top.append(action('我的订单',h.orders));const container=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
-  const paged=cards.some(c=>c.tagName==='NAV');let selection=cards.find(c=>c.dataset.purchase)?.dataset.purchase||'own';
-  function show(type){selection=type;const filtered=cards.filter(c=>!c.dataset.purchase||c.dataset.purchase===type);container.replaceChildren(...filtered);
+  const paged=cards.some(c=>c.tagName==='NAV');const initial=h.initialFilter||cards.find(c=>c.dataset.purchase)?.dataset.purchase||'own';
+  function show(type){h.onFilter?.(type);const filtered=cards.filter(c=>!c.dataset.purchase||c.dataset.purchase===type);container.replaceChildren(...filtered);
     if(!filtered.some(c=>c.tagName!=='NAV')){const label=document.createElement('p');label.textContent=paged?'本页没有这类记录。':'还没有这类记录。';container.prepend(label);if(!cards.some(x=>x.dataset.purchase)&&h.offer)container.append(h.offer);}
     tabs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===type)));}
-  [['own','我买的'],['gift','朋友送的']].forEach(([key,label])=>{const b=action(label,()=>show(key));b.dataset.filter=key;tabs.append(b)});show(selection);return artwork(p,'27');
+  [['own','我买的'],['gift','朋友送的']].forEach(([key,label])=>{const b=action(label,()=>show(key));b.dataset.filter=key;tabs.append(b)});show(initial);return artwork(p,'27');
  }
  function arrival(v,h){
   const n=v.received_notes_count,p=surface('28',bar('')+'<div class="fc-return-hero"><h2>一年了，<br>你回来啦。</h2><p><time datetime="'+e(v.unlock_date)+'">'+e(shortDate(v.unlock_date))+'</time> · 开封日</p><i class="fc-arrival-art" aria-hidden="true"></i></div><div class="fa-arrival-note">'+(v.sealed_wish_id?'曾经写下的愿望，还在这里。':'朋友写给你的礼物，还在这里。')+(n?'<div>还有 <b>'+e(n)+'</b> 份礼物可以拆。</div>':'')+'</div>',[action(v.sealed_wish_id?'打开我的愿望':'拆开收到的礼物',h.open,true)]);p.querySelector('.ff-bar span').append(action('历史记录',h.back));if(v.sealed_wish_id)prewarm('29');return artwork(p,'28');

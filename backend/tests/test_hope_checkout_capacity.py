@@ -219,3 +219,66 @@ def test_admin_capacity_immediately_controls_existing_instances_and_honors_commi
     tomorrow = capacity_report(pg, disabled, clock)
     assert tomorrow["available_seats"] == 0
     assert tomorrow["used"] == 0 and tomorrow["protected"] == 43 and tomorrow["day_limit"] == 44
+
+
+@pytest.mark.parametrize("claim", [True, False], ids=["read-only-claim", "reusable-vacancy"])
+def test_scoped_deletion_releases_only_a_permanently_unusable_pair(fixture, claim):
+    from app.hope import experiences as ex
+    from app.hope.ai_capacity import capacity_report
+    from app.hope.privacy_cases import scoped_delete
+
+    pg, gw, settings, clock, buyer, _ = fixture
+    cfg = replace(settings, ai_day_attempt_budget=66)
+    cipher = cfg.build_cipher()
+    order = purchase(fixture, 66)
+    exp = confirm_payment_from_wx_payload(
+        pg, cfg, clock, resource=_wx_paid(order, cfg, buyer["openid"], clock.now_bj()),
+    )["experience_id"]
+    seal_test_buyer(pg, cfg, clock, buyer["id"], exp)  # One actual AI call today.
+    with pg.transaction() as conn:
+        guest, other = [resolve_or_create_user(conn, cfg, openid=k, now=clock.now_utc())
+                        for k in ("capacity-guest", "capacity-competitor")]
+    seat = ex.list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]
+    sid = seat["seat_id"]
+    invite = ex.create_self_write_invite(
+        pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=sid,
+        expected_seat_version=seat["seat_version"], sender_display_name="甲", recipient_label="乙",
+        attached_note_body="一起看花", confirmed_explicitly=True,
+    )
+    if claim:
+        ex.confirm_claim_invite(pg, cipher, clock, token=invite["token"],
+                                claimer_user_id=guest["id"], claimer_display_name="乙")
+
+    def balance():
+        row = capacity_report(pg, cfg, clock)
+        return row["used"], row["protected"], row["available"]
+
+    assert balance() == (1, 22, 43)
+    denied(fixture, 66, "before-approval", buyer=other)
+    req = ex.delete_own_private_content(pg, clock, user_id=buyer["id"],
+                                        impact_acknowledged=True, experience_id=exp)
+    assert balance() == (1, 22, 43)  # A pending deletion is not a tombstone.
+    with pg.transaction() as conn:
+        assert scoped_delete(conn, uid=buyer["id"], eid=exp, request_no=req["request_no"],
+                             now=clock.now_utc(), actor="test-admin")["status"] == "COMPLETED"
+    if not claim:
+        assert balance() == (1, 22, 43)  # Revoked unopened invitation: vacant seat may be reused.
+        denied(fixture, 66, "still-reserved", buyer=other)
+        return
+    with pytest.raises(HTTPException) as exc:
+        guide_test_wish(pg, cfg, clock, guest["id"], sid)
+    assert exc.value.status_code == 409 and exc.value.headers["X-Hope-Error"] == "PAIR_UNAVAILABLE"
+    assert balance() == (1, 0, 65)
+
+    # Exactly one two-seat order fits, even when two new buyers arrive together.
+    start = Barrier(2)
+    def buy(user):
+        start.wait(timeout=5)
+        try:
+            return bool(purchase(fixture, 66, "after-erasure", buyer=user)["pay_params"])
+        except HTTPException as error:
+            assert error.status_code == 503 and "满额" in error.detail
+            return False
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(buy, (guest, other))) == [False, True]
+    assert balance() == (1, 44, 21)
