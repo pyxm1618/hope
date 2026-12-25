@@ -1,6 +1,8 @@
 """Narrow regression proofs for the agreed front-end corrections; no live provider calls."""
 import re
 
+import pytest
+
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -103,3 +105,19 @@ def test_browser_frontend_consensus():
         invite=codes_ops.change_code(pg,clock,code=code,version=2,action="invite",actor="fixture")
         run("hope_frontend_consensus.cjs", HOPE_ACTIVATION_FIXTURE=invite["activation_token"],
             HOPE_OPS_PASS=state.hope_cfg.admin_password)
+
+
+@pytest.mark.parametrize("role", ("cases", "bills"))
+@pytest.mark.parametrize("status", (401, 403))
+@pytest.mark.parametrize("fallback", (0, 1), ids=("native", "fallback"))
+def test_ops_dialog_cleared_on_expired_cases_and_bills_session(role, status, fallback):
+    import os
+
+    import pytest
+    from tests.test_hope_h5_browser_smoke import local_browser_server
+
+    if os.getenv("HOPE_BROWSER_SMOKE") != "1":
+        pytest.skip("requires isolated local Chromium")
+    with local_browser_server() as (_, run):
+        run("hope_ops_dialog_session.cjs", HOPE_OPS_DIALOG_ROLE=role, HOPE_OPS_DIALOG_STATUS=str(status),
+            HOPE_OPS_DIALOG_FALLBACK=str(fallback))

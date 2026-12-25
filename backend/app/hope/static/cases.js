@@ -35,7 +35,9 @@
   const canAct=()=>ready&&!locked&&!document.hidden&&!!csrf;
   const sessionPath=staff?'/api/hope/admin/session':'/api/hope/session';
   function mask(message='正在核对会话…',retry=false){
-    ready=false;main.inert=true;main.hidden=true;
+    ready=false;main.hidden=true;
+    if(staff)window.HopeOpsDialog.close();
+    main.inert=true;
     $('case-gate-status').textContent=message;$('case-gate-retry').hidden=!retry;$('case-gate').hidden=false;
   }
   let mode=args.get('mode')==='submit'?'submit':'progress';
@@ -245,18 +247,20 @@
       card.append(text('p',who+(x.visibility==='INTERNAL'?'（内部）':'')+' · '+(x.kind==='STATUS'?eventText(x.body):x.body)));
     }
     if (staff) {
+      const generation=sessionEpoch,live=()=>generation===sessionEpoch&&canAct();
       const act = async payload => {
-        try { await request(url+'/'+encodeURIComponent(item.case_no),payload); await refresh(); }
-        catch (e) { if(e.name!=='StalePage')$('notice').textContent = e.message; }
+        if(!live())return;
+        try { await request(url+'/'+encodeURIComponent(item.case_no),payload); if(live())await refresh(); }
+        catch (e) { if(live()&&e.name!=='StalePage')$('notice').textContent = e.message; }
       };
       const status = document.createElement('select');
       for (const k of Object.keys(statusText).filter(k=>k!=='REOPENED')) {
         const o = text('option',statusText[k]); o.value=k; o.selected=k===item.status; status.append(o);
       }
       card.append(status,button('更新工单进度（不改变资金状态）',()=>act({action:'STATUS',status:status.value})),
-        button('分派',async()=>{const result=await window.HopeOpsDialog.form('分派工单',[{label:'经办人',max:64}],'确认分派');if(result&&canAct())await act({action:'ASSIGN',assignee:result[0]});}),
-        button('公开回复',async()=>{const result=await window.HopeOpsDialog.form('公开回复',[{label:'回复内容',long:true,max:1000}],'发送回复','此回复申诉人可见。请勿输入支付凭据或个人信息。');if(result&&canAct())await act({action:'REPLY',message:result[0]});}),
-        button('内部备注',async()=>{const result=await window.HopeOpsDialog.form('内部备注',[{label:'备注内容',long:true,max:1000}],'保存备注','仅运营可见。勿粘贴支付凭据或私密正文。');if(result&&canAct())await act({action:'NOTE',message:result[0]});}));
+        button('分派',async()=>{const result=await window.HopeOpsDialog.form('分派工单',[{label:'经办人',max:64}],'确认分派');if(result&&live())await act({action:'ASSIGN',assignee:result[0]});}),
+        button('公开回复',async()=>{const result=await window.HopeOpsDialog.form('公开回复',[{label:'回复内容',long:true,max:1000}],'发送回复','此回复申诉人可见。请勿输入支付凭据或个人信息。');if(result&&live())await act({action:'REPLY',message:result[0]});}),
+        button('内部备注',async()=>{const result=await window.HopeOpsDialog.form('内部备注',[{label:'备注内容',long:true,max:1000}],'保存备注','仅运营可见。勿粘贴支付凭据或私密正文。');if(result&&live())await act({action:'NOTE',message:result[0]});}));
     }
     return card;
   }

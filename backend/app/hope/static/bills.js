@@ -29,7 +29,7 @@ function period() {
 
 async function api(url, options = {}) {
   const epoch=sessionEpoch;
-  if(parked||document.hidden)throw stale();
+  if(parked||document.hidden||(options.method==='POST'&&!csrf))throw stale();
   const response = await fetch(url, {credentials:"same-origin", cache:"no-store", ...options,
     headers:{...(options.method === "POST" ? {"X-CSRF-Token":csrf} : {}), ...options.headers}});
   if(parked||document.hidden||epoch!==sessionEpoch)throw stale();
@@ -127,15 +127,15 @@ async function localAlerts(cursor = 0) {
     if(item.present){
       const review=document.createElement("button");
       review.type="button"; review.textContent="登记核查";
-      review.onclick=guarded(review, async()=>{
+      review.onclick=guarded(review, async live=>{
         const result=await window.HopeOpsDialog.form("登记核查",[
           {label:"负责人",value:item.assigned_to||"",max:64},
           {label:"下一步（勿填写姓名、手机号、密钥或原始回执）",value:item.next_step||"",long:true}
         ],"确认登记");
-        if(!result)return;const [assigned,next]=result;
+        if(!result||!live())return;const [assigned,next]=result;
         await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({assigned_to:assigned,next_step:next})});
-        await localAlerts();
+        if(live())await localAlerts();
       });
       row.append(review);
     }
@@ -148,16 +148,16 @@ async function localAlerts(cursor = 0) {
 
 function guarded(button, action) {
   return async () => {
-    if(!csrf||parked)return;
-    const epoch=sessionEpoch;
+    if(!csrf||parked||document.hidden||!button.isConnected)return;
+    const epoch=sessionEpoch,live=()=>epoch===sessionEpoch&&!!csrf&&!parked&&!document.hidden;
     button.disabled = true;
     try {
       get("message").textContent = "";
-      await action();
+      await action(live);
     } catch (err) {
-      if(epoch===sessionEpoch)get("message").textContent = err.message;
+      if(live())get("message").textContent = err.message;
     } finally {
-      button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
+      if(live())button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
     }
   };
 }
@@ -172,6 +172,10 @@ function reset() {
 function clearSession(label) {
   csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;
   get("desk").hidden=true;get("bill-mock").hidden=true;
+  window.HopeOpsDialog.close();
+  // In-flight static actions belonged to the invalidated session. Reset
+  // them here, not from old asynchronous finally blocks after re-entry.
+  for(const id of ["load","next","local-next","preview","check"])get(id).disabled=false;
   get("access-retry").hidden=true;
   reset();
   get("file").value="";

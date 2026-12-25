@@ -32,6 +32,7 @@ window.HopeOpsDialog=(()=>{
       const finish=value=>{
         if(finished)return;
         finished=true;cancelActive=null;
+        for(const control of controls){control.value='';control.defaultValue='';control.setCustomValidity('');}
         if(dlg.open&&typeof dlg.close==='function')dlg.close();
         dlg.remove();for(const [el,wasInert] of regions)el.inert=wasInert;
         if(!document.hidden&&prior?.isConnected&&!prior.closest('[hidden]'))prior.focus();
@@ -42,6 +43,7 @@ window.HopeOpsDialog=(()=>{
       dlg.onclose=()=>finish(null);
       f.onsubmit=e=>{
         e.preventDefault();
+        if(finished)return;
         if(!f.reportValidity())return;
         const values=controls.map(c=>c.value.trim());
         const missing=controls.find((c,i)=>fields[i].required!==false&&!values[i]);
