@@ -36,8 +36,10 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await p.locator('#cases .j-case-item').count(),1);
    assert.equal(await p.getByRole('button',{name:role==='buyer'?'提出申诉':'新建反馈',exact:true}).count(),0);
    assert.equal(posts,1);
-   readOutage=false;await retry.click();await notice.filter({hasText:receipt.case_no}).waitFor();
-   await retry.waitFor({state:'detached'});const real=await history();assert.equal(real.length,1);assert.equal(real[0].case_no,receipt.case_no);
+   readOutage=false;await retry.click();
+   await retry.waitFor({state:'detached'});assert.equal(await notice.innerText(),'');
+   const real=await history();assert.equal(real.length,1);assert.equal(real[0].case_no,receipt.case_no);
+   assert.equal(await p.locator('#cases .j-case-item').evaluate((x,no)=>x.innerText.includes(no)||[...x.querySelectorAll('input[readonly]')].some(el=>el.value===no),receipt.case_no),true);
   }else if(mode==='lost-accepted'||mode==='lost-unreceived'){
    readOutage=true;await send.click();await notice.filter({hasText:'尚不能确认这次提交是否受理'}).waitFor();
    assert.equal(await input.inputValue(),draft);assert.equal(await send.isDisabled(),true);assert.equal(await retry.isVisible(),true);
@@ -53,7 +55,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    }else{
     await notice.filter({hasText:'暂未发现这次填写的反馈'}).waitFor();
     assert.equal(await input.inputValue(),draft);assert.equal(await send.isEnabled(),true);assert.equal((await history()).length,0);
-    postMode='normal';await send.click();await notice.filter({hasText:'已受理，编号'}).waitFor();
+    postMode='normal';await send.click();await p.locator('#cases .j-case-item:visible').waitFor();
     assert.equal(posts,2);const real=await history();assert.equal(real.length,1);assert.equal(real[0].entries.filter(e=>e.body===draft).length,1);
    }
   }else if(mode==='identity-change'){
@@ -74,7 +76,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await input.inputValue(),draft);assert.equal(await send.isEnabled(),true);
    assert.equal((await history()).length,0);assert.equal(posts,1);
    assert(!((await notice.innerText()).includes('尚不能确认')));
-   postMode='normal';await send.click();await notice.filter({hasText:'已受理，编号'}).waitFor();
+   postMode='normal';await send.click();await p.locator('#cases .j-case-item:visible').waitFor();
    assert.equal(posts,2);assert.equal((await history()).length,1);
   }else{
    // Hold a successful server reply, hide/revalidate original session while

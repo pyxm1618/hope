@@ -326,7 +326,8 @@
           const known=checkingSubmission.receipt;
           if(items.some(item=>item.case_no===known.case_no)){
             pendingSubmission=null;mode='progress';
-            receiptMessage='已受理，编号 '+known.case_no+'。';
+            // The normal progress card already contains the real receipt.
+            // Do not duplicate its full identifier once the read succeeds.
           }else{
             // A successful POST receipt remains authoritative even if a
             // subsequent list is incomplete or temporarily delayed.
@@ -349,7 +350,7 @@
         displayed=items;layout(displayed,true);
       }else{
         displayed=items;$('cases').replaceChildren(...items.map(draw));
-        $('cases').hidden=false;$('submit-case').hidden=staff||mode==='progress';
+        $('cases').hidden=false;$('submit-case').hidden=staff||Boolean(pendingSubmission&&mode==='progress');
         if (!items.length) $('cases').append(text('p','没有符合范围的工单。'));
         if(!staff)updateSubmitControls();
       }
