@@ -206,6 +206,7 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
                 count(*) FILTER (WHERE payment='ANOMALY_REVIEW') AS anomaly_orders,
                 COALESCE(sum(amount_fen) FILTER (WHERE paid_verified),0) AS gross_paid_fen,
                 COALESCE(sum(customer_fen) FILTER (WHERE paid_verified),0) AS payer_total_fen,
+                count(*) FILTER (WHERE paid_verified AND customer_fen IS NULL) AS unknown_customer_count,
                 COALESCE(sum(expected_fen) FILTER (WHERE paid_verified),0) AS expected_split_fen
             FROM day_orders""",args).fetchone()
         split_stats = conn.execute(cohort+"""

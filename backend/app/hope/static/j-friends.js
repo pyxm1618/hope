@@ -134,7 +134,7 @@ window.HopeJFriends=(()=>{
           if(spec.id==='10'){
             const prompt=paper.querySelector('h3');
             prompt.replaceChildren(document.createTextNode(recipient?recipient+'，和我一起':'和我一起'),
-              document.createElement('br'),document.createTextNode('写给明年吧。'));
+              document.createElement('br'),document.createTextNode('写给'+(spec.future||'未来')+'吧。'));
           }else if(giftAddress)giftAddress.data=recipient?'写给'+recipient:'一份代写礼物';
         };
         control.addEventListener('input',personalize);
@@ -177,7 +177,7 @@ window.HopeJFriends=(()=>{
       const page=mount(target,{id:expired?'31':'13',style:'ff-surface ff-invite',heading:expired?'邀请状态':'时光存折',onBack:home,
         body:expired?F.bar()+title('这份邀请已到期')+explain(info.product_version===2?['领取和填写都已截止。','这次没有留下彼此的祝福。','不会向你收费。']:['领取和填写都已截止。','不会向你收费。'])+
           (window.HopeGiftFolio.due(info.write_deadline_at)?'<p>'+e(window.HopeGiftFolio.due(info.write_deadline_at))+' 截止</p>':'')+F.art('closed-envelope'):
-          F.bar('',true)+title('有一句祝福，<br>明年才能读到。').replace('&lt;br&gt;','<br>')+
+          F.bar('',true)+title('有一句祝福，<br>'+(F.nextYear(info.unlock_date)?'明年':'开封日')+'才能读到。').replace('&lt;br&gt;','<br>')+
           '<p>送给：'+e(info.recipient_label)+'<br>来自：'+e(info.sender_display_name)+'</p>'+F.art('gift-arrival')+
           '<h4>这份礼物，已经为你付好了。</h4>'+explain(['和 AI 聊聊自己的愿望，再回赠对方一句祝福。','你的愿望只有你能看。'])+
           window.HopeGiftFolio.dates(info.write_deadline_at,info.unlock_date),
@@ -281,6 +281,7 @@ window.HopeJFriends=(()=>{
     page.querySelector('.actions').insertAdjacentHTML('afterbegin',
       '<label class="consent j-bls-consent"><input type="checkbox" id="bls-ok">我确认收件人无误</label>');
     page.querySelector('.primary').id='bls-submit';
+    window.HopeText.bind(page.querySelector('#bls-body'),500);window.HopeText.bind(page.querySelector('#bls-name'),40);
     return page;
   }
   function decorateCard(meta){
@@ -307,7 +308,7 @@ window.HopeJFriends=(()=>{
     const retained=[...dlg.children];
     dlg.classList.add('j-friends-overlay');dlg.append(page);
     const square=document.createElement('a');square.className='j-qr-square'+(meta.id==='11'?' j-qr-invite':'');
-    square.href=meta.qrOriginal||$('share-card-qr').src;square.target='_blank';square.rel='noopener';
+    square.href=meta.qrOriginal||$('share-card-qr').src;square.target='_blank';square.rel='noopener noreferrer';
     square.setAttribute('aria-label','打开完整转发卡，可长按保存');
     const image=$('share-card-qr');
     if(meta.frozen&&!meta.qrOriginal){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
@@ -332,7 +333,7 @@ window.HopeJFriends=(()=>{
     details.className='j-share-details';summary.textContent='查看转发链接';
     summary.insertAdjacentHTML('beforeend',icon('right'));
     const full=document.createElement('a');
-    full.href=square.href;full.target='_blank';full.rel='noopener';full.className='secondary';
+    full.href=square.href;full.target='_blank';full.rel='noopener noreferrer';full.className='secondary';
     full.textContent='打开完整原图';
     details.append(summary,$('share-card-url'));
     if(precise){
@@ -383,8 +384,8 @@ window.HopeJFriends=(()=>{
     return '<div class="salute"><h3>'+label+
       '</h3><p>共同开封日　'+e(date(data.unlock_date))+'</p>'+gift+'</div>';
   }
-  function sentItem(s){
-    if(s.product_version===2)return '<h4>'+e(s.display_label)+'</h4><p class="fb-status">'+
+  function sentItem(s,inviteRef=''){
+    if(s.product_version===2)return '<h4>'+e(s.display_label)+(inviteRef?'<small>'+e(inviteRef)+'</small>':'')+'</h4><p class="fb-status">'+
       e(s.usage_status)+'</p>'+
       (s.buyer_private_memo?'<details class="fb-memo"><summary>我的备注</summary>'+explain(s.buyer_private_memo)+'</details>':'');
     const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;
@@ -422,6 +423,6 @@ window.HopeJFriends=(()=>{
     eyebrow:(sender||info.sender_display_name||'朋友')+'的邀请',heading:recipient?recipient+'，见字如面。':'见字如面。',
     text:['这份礼物，我已经付好了。','请在 '+shortTime(info.write_deadline_at)+' 前领取并写完。'],
     deadline:info.write_deadline_at,
-    codeLabel:'微信扫码领取',unlockDate:info.unlock_date,note:info.product_version===2?'请与 AI 梳理愿望并写回赠，双方祝愿明年读。':info.has_attached_note?'附一张密封便笺，到开封日再拆。':''});
+    codeLabel:'微信扫码领取',unlockDate:info.unlock_date,note:info.product_version===2?'请与 AI 梳理愿望并写回赠，双方祝愿在'+(window.HopeFolio.nextYear(info.unlock_date)?'明年':'开封日')+'读。':info.has_attached_note?'附一张密封便笺，到开封日再拆。':''});
   return {folioInvite,arrangeSeatActions,blessMeta,inviteMeta,form,noteSpec,responseSpec,invite,verifyGift,openedGift,blessing,decorateCard,sentHeader,sentItem,date,shortTime,hint,explain,title,ornament,seam,tag};
 })();

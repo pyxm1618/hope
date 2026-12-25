@@ -108,8 +108,11 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    await q.locator('#share-card-modal').waitFor({state:'hidden'});
  };
  await checkTicket(f);
+ const wxLookup=f.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/wechat-reminder'));
  await f.getByRole('button',{name:'设置提醒',exact:true}).click();
- await f.locator('dialog.ff-remind').getByText(/微信提醒未核实或暂未开放/).waitFor();
+ const wxReceipt=await wxLookup;assert(wxReceipt.ok());
+ assert.deepEqual(await wxReceipt.json(),{status:'OFF',following:null,available:false});
+ await f.locator('dialog.ff-remind').getByText(/微信提醒暂未开放/).waitFor();
  assert.equal(await f.getByRole('button',{name:'开启微信提醒',exact:true}).count(),0);
  await f.getByRole('button',{name:'开启短信提醒',exact:true}).waitFor();
  await f.keyboard.press('Escape');await f.waitForTimeout(280);assert.equal(await f.locator('#input-sheet').isVisible(),false);
@@ -136,7 +139,10 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  support.search=new URLSearchParams({role:'buyer',mode:'submit',ref:owned.out_trade_no});
  await w.goto(support.href);
  await w.locator('#message').waitFor();
- assert.equal(await w.locator('#message').evaluate(field=>field.maxLength),300);
+ const appeal=w.locator('#message'),appealText='请'.repeat(299)+'𠮷';
+ await appeal.focus();await w.keyboard.insertText(appealText);assert.equal(await appeal.inputValue(),appealText);
+ await w.keyboard.insertText('再');await w.locator('#case-send').click();assert(await appeal.isVisible());assert.equal(await appeal.evaluate(field=>field.validity.valid),false);
+ await appeal.fill(appealText);const [filed]=await Promise.all([w.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/case')),w.locator('#case-send').click()]);assert(filed.ok());assert.equal(filed.request().postDataJSON().message,appealText);
  assert.deepEqual(errs,[]);
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

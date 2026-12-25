@@ -15,24 +15,30 @@
     expiryTimer=setTimeout(()=>{short='';showCode();refresh();},Math.min(life,2147483647));
   }
 
-  const resume=new URLSearchParams(location.search).get('resume')==='1';
   history.replaceState(null,'',location.pathname);
-  try{
-    const handoff=resume&&!token ? JSON.parse(sessionStorage.getItem(storageKey)||'null') : null;
-    // The tab-local handoff exists only during an explicitly requested OAuth
-    // round-trip; it is single-use and never becomes a URL or history value.
-    sessionStorage.removeItem(storageKey);
-    if(handoff && Date.now()<=handoff.until && valid(handoff.token))token=handoff.token;
-  }catch(_){}
-  if(!valid(token))token='';
-  $('signin').onclick=e=>{
-    try{sessionStorage.setItem(storageKey,JSON.stringify({token,until:Date.now()+300000}));}
-    catch(_){
-      e.preventDefault();
-      $('status').textContent='当前浏览器无法保存授权交接。请先进入摊主工作台登录，再重新打开私密邀请。';
-    }
-  };
+  // Discard credentials left by older clients. The signed, five-minute
+  // HttpOnly OAuth flow is the only authority for the authorization round trip.
   function clearStorage(){try{sessionStorage.removeItem(storageKey);}catch(_){}}
+  clearStorage();
+  if(!valid(token))token='';
+  let handoffBusy=false, failures=0;
+  $('signin').onclick=async e=>{
+    e.preventDefault();
+    if(handoffBusy||!token||done||parked)return;
+    const id=++revision;handoffBusy=true;clearTimeout(timer);
+    try{
+      const r=await fetch('/h5/activate/login',{method:'POST',cache:'no-store',credentials:'same-origin',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+      if(!r.ok)throw Error('暂时无法开始微信授权，请重试。');
+      const data=await r.json();
+      if(!active(id))return;
+      const url=new URL(data.authorization_url,location.origin);
+      if(!(url.origin===location.origin&&url.pathname==='/h5/oauth/callback')&&
+         !(url.origin==='https://open.weixin.qq.com'&&url.pathname==='/connect/oauth2/authorize'))throw Error('授权地址不可用。');
+      location.assign(url.href);
+    }catch(e){if(active(id))$('status').textContent=e.message||'暂时无法开始微信授权，请重试。';}
+    finally{handoffBusy=false;if(active(id))timer=setTimeout(refresh,10000);}
+  };
   function clearPrivate(){
     $('private-code').textContent='';$('private-code').hidden=true;
     $('status').textContent='';$('stall').textContent='';$('stall-name').textContent='核对摊位信息';
@@ -70,7 +76,7 @@
   function active(id){return !done && !parked && !document.hidden && id===revision;}
   async function refresh(){
     clearTimeout(timer);
-    if(done||parked||document.hidden||busy)return;
+    if(done||parked||document.hidden||busy||handoffBusy)return;
     const id=++revision;
     try{
       if(!await session(id)||!active(id))return;
@@ -100,9 +106,9 @@
         $('apply').textContent=state==='PENDING'?'再次查看我的核对码':'同意规则，出示核对码';
         showCode();$('status').textContent=short?'请勿公开此码。':state==='PENDING'?'已申请，请查看本人核对码并交给项目方。':reason;
       }
-      $('retry').hidden=false;
-    }catch(e){if(active(id)){$('status').textContent=e.message||'网络未确认，请重试。';$('retry').hidden=false;}}
-    finally{if(active(id))timer=setTimeout(refresh,10000);}
+      failures=0;$('retry').hidden=false;
+    }catch(e){if(active(id)){failures=Math.min(4,failures+1);$('status').textContent=e.message||'网络未确认，请重试。';$('retry').hidden=false;}}
+    finally{if(active(id))timer=setTimeout(refresh,Math.min(120000,10000*2**failures));}
   }
   $('apply').onclick=async()=>{
     if(done||parked||busy||!csrf)return;
@@ -123,8 +129,8 @@
     if(document.hidden)clearPrivate();else refresh();
   });
   document.addEventListener('visibilitychange',()=>{if(document.hidden){short='';showCode();}});
-  window.addEventListener('pagehide',()=>{parked=true;clearTimeout(expiryTimer);clearTimeout(timer);++revision;clearPrivate();short='';stall='';reason='';});
-  window.addEventListener('pageshow',e=>{if(e.persisted){parked=false;refresh();}});
+  window.addEventListener('pagehide',()=>{parked=true;clearTimeout(expiryTimer);clearTimeout(timer);++revision;clearPrivate();short='';stall='';reason='';token='';csrf='';clearStorage();});
+  window.addEventListener('pageshow',e=>{if(e.persisted){parked=false;finish('请重新打开项目方私发的邀请。');}});
   if(!token){finish('请重新打开项目方私发的邀请。');return;}
   await refresh();
 })();

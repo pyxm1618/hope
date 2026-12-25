@@ -23,7 +23,7 @@ window.HopeFolioStudio=(({escape:e})=>{
    screen.querySelectorAll('[data-j-act],input[type=radio]').forEach(b=>b.disabled=true);}
    }return screen;};
  function opening(section,p,h){
-  return f('08','03',bar(true)+'<div class="folio-writing"><h3>到了明年，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
+  return f('08','03',bar(true)+'<div class="folio-writing"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
    textarea('j-idea','我的想法',p.input,'一句话，几个词，都可以',5)+'</div><footer class="actions">'+
    (!p.consented?'<label class="folio-ai-consent"><input type="checkbox" required id="folio-consent">同意由 Kimi 处理本人的愿望和问答。请别写姓名、住址或联系方式；祝愿与回赠不会发送。</label>':'')+
    stat(p)+act('ask','帮我理一理','folio-primary')+invite(p)+cutoff(p.deadline)+'</footer>',section,p,h);
@@ -52,19 +52,19 @@ window.HopeFolioStudio=(({escape:e})=>{
  }
  function ready(section,p,h){
   const html=bar()+tools(act('earlier','返回修改上一答'))+
-   '<div class="folio-writing"><h3>给明年的自己</h3>'+
+   '<div class="folio-writing"><h3>'+(p.when==='明年'?'给明年的自己':'给未来的自己')+'</h3>'+
    textarea('j-wish','愿望正文',p.wish,'写下你的愿望…',5)+'</div>'+
    '<p id="j-unsaved" class="folio-unsaved"'+(p.unsaved?'':' hidden')+'>尚未保存</p>'+
    '<div class="folio-box-open" aria-hidden="true"></div>'+
    '<footer class="actions">'+stat(p)+
-   '<p class="folio-lock-rule">锁上后不能修改，'+(p.when==='明年'?'明年今天':e(p.date||'开封日'))+'才能拆开。</p>'+
+   '<p class="folio-lock-rule">锁上后不能修改，'+(window.HopeFolio.nextAnniversary(p.date)?'明年今天':e(p.date||'开封日'))+'才能拆开。</p>'+
    act('seal',p.needsReply?'写下回赠':'锁上礼盒','folio-primary')+
    tools(act('save','保存草稿'),act('feedback','还没说准'),act('tone','换个语气'))+phraseList(p)+'</footer>';
   const root=f('13','05',html,section,p,h);
   if(root){const edit=root.querySelector('#j-wish'),seal=root.querySelector('[data-j-act=seal]');const sync=()=>seal.disabled=p.busy||!edit.value.trim();sync();edit.addEventListener('input',sync);}return root;
  }
  function paused(section,p,h){
-  return f('38','30',bar(true)+'<div class="folio-writing"><h3>到了明年，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
+  return f('38','30',bar(true)+'<div class="folio-writing"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
    '<p class="folio-kept">'+e(p.input||p.wish)+'</p></div><footer class="actions">'+
    '<p class="folio-status" role="status">'+(h.retry?'暂时没连上，你刚才写的还在。':e(p.status||'暂时无法继续。'))+'</p>'+
    act('retry','重试','folio-primary')+tools(act('mine','也可以从历史记录求助'))+invite(p)+cutoff(p.deadline)+'<details class="folio-more-tools"><summary>其他恢复操作</summary>'+tools(act('reload','重新核对草稿'),act('hand','回到愿望草稿'))+'</details></footer>',section,p,h);

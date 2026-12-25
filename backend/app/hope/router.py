@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 import hmac
 import hashlib
-import gzip
 import json
 import logging
 import re
@@ -17,7 +16,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import Field
 from .request_text import DatabaseTextModel as BaseModel
 
@@ -108,6 +107,10 @@ MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 
 
 # ---------------- Pydantic Request Models ----------------
+
+class ActivationHandoffReq(BaseModel):
+    token: str = Field(min_length=8, max_length=96)
+
 
 
 class WechatReminderChoice(BaseModel):
@@ -465,7 +468,7 @@ def create_hope_app(
 
     from .bill_router import create_bill_router
 
-    app.include_router(create_bill_router(pg, cfg, app_clock, _require_admin))
+
 
     # ---------------- Health ----------------
 
@@ -526,12 +529,25 @@ def create_hope_app(
         return _oauth_entry("BLESSING", return_to=f"/h5/app?view=blessing&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5/activate")
-    def code_activation_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "code_activation.html", media_type="text/html", headers=SECURITY_HEADERS)
+    def code_activation_page(request: Request) -> Response:
+        return public_ui.page(request, "code_activation.html")
 
     @app.get("/h5/activate/login")
     def code_activation_login(mock_openid: str = Query(default="")):
         return _oauth_entry("ORGANIC", return_to="/h5/activate?resume=1", mock_openid=mock_openid if cfg.mock_mode else "")
+
+    @app.post("/h5/activate/login")
+    def code_activation_handoff(request: Request, req: ActivationHandoffReq):
+        configured = urlsplit(cfg.public_base_url)
+        if request.headers.get("origin") != f"{configured.scheme}://{configured.netloc}":
+            raise HTTPException(403, "请从私密邀请页面发起微信授权")
+        if not SAFE_TOKEN_RE.fullmatch(req.token):
+            raise HTTPException(400, "邀请参数无效")
+        redirect, flow_cookie = build_oauth_redirect(
+            cfg, entry="ORGANIC", return_to=f"/h5/activate?token={req.token}")
+        response = _json_no_store({"authorization_url": redirect})
+        set_secure_cookie(response, h5_oauth_cookie_name(cfg), flow_cookie, max_age=300, cfg=cfg)
+        return response
 
     @app.get("/h5/vendor/activate/{activation_token}")
     def entry_vendor_activate(activation_token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
@@ -647,6 +663,9 @@ def create_hope_app(
         if private_target:
             view, token = private_target.groups()
             target = f"/h5/app#view={view}&token={token}"
+        activation_target = re.fullmatch(r"/h5/activate\?token=([A-Za-z0-9_-]{8,96})", target)
+        if activation_target:
+            target = f"/h5/activate#{activation_target.group(1)}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         resp.delete_cookie(h5_oauth_cookie_name(cfg), path="/", secure=not cfg.mock_mode or cfg.public_base_url.startswith("https://"), httponly=True, samesite="lax")
         set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
@@ -729,43 +748,26 @@ def create_hope_app(
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
         }
-    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}
-    all_ui = static_public | {"j/" + k for k in j_public}
+    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
+    all_ui = static_public | {"j/" + k for k in j_public} | {
+        "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js"
+    }
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
-                   "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
-    digest = hashlib.sha256()
-    # Snapshot immutable assets at startup. A file changed on disk cannot be
-    # served under the old digest. Compression is limited to public UI bytes.
-    ui_bytes: dict[str, bytes] = {}
-    ui_gzip: dict[str, bytes] = {}
-    for rel in sorted(all_ui):
-        digest.update(rel.encode("utf-8") + b"\0")
-        payload = (STATIC_DIR / rel).read_bytes()
-        ui_bytes[rel] = payload
-        if rel.endswith((".js", ".css", ".svg", ".txt")):
-            compressed = gzip.compress(payload, compresslevel=6, mtime=0)
-            if len(compressed) < len(payload):
-                ui_gzip[rel] = compressed
-        digest.update(payload)
-    ui_version = digest.hexdigest()[:24]
+                   "js": "application/javascript", "webp": "image/webp", "txt": "text/plain",
+                   "mp4": "video/mp4", "jpg": "image/jpeg"}
+    from .public_ui import PublicUi
+    from .config import price_fen_for_seats
+    sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
+    pages = {name: (STATIC_DIR / name).read_text(encoding="utf-8") for name in
+             ("index.html", "admin.html", "bills.html", "cases.html", "code_activation.html")}
+    pages["index.html"] = pages["index.html"].replace("<!-- HOPE_WECHAT_SDK -->", sdk).replace(
+        "{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
+    public_ui = PublicUi(STATIC_DIR, all_ui, media_types, SECURITY_HEADERS, pages=pages)
+    app.include_router(create_bill_router(pg, cfg, app_clock, _require_admin, ui_page=public_ui.page))
 
     @app.get("/h5/static/v/{version}/{asset:path}")
-    def versioned_ui(request: Request, version: str, asset: str) -> Response:
-        if version != ui_version or asset not in all_ui:
-            raise HTTPException(404, "静态资源不存在")
-        headers = {k: v for k, v in SECURITY_HEADERS.items() if k not in {"Cache-Control", "Pragma"}}
-        headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        headers["Vary"] = "Accept-Encoding"
-        payload = ui_bytes[asset]
-        if asset in ui_gzip:
-            # Recognize explicit gzip only; honour q=0 and fall back on malformed values.
-            for coding in request.headers.get("accept-encoding", "").lower().split(","):
-                m = re.fullmatch(r"\s*gzip\s*(?:;\s*q=([01](?:\.\d{0,3})?))?\s*", coding)
-                if m and 0 < float(m.group(1) or 1) <= 1:
-                    payload = ui_gzip[asset]
-                    headers["Content-Encoding"] = "gzip"
-                    break
-        return Response(content=payload, media_type=media_types[asset.rsplit(".", 1)[-1]], headers=headers)
+    async def versioned_ui(request: Request, version: str, asset: str) -> Response:
+        return public_ui.asset(request, version, asset)
 
     @app.get("/h5/media/daylight.mp4")
     def intro_film() -> FileResponse:
@@ -776,18 +778,14 @@ def create_hope_app(
         return FileResponse(STATIC_DIR / "j/assets/daylight.jpg", media_type="image/jpeg", headers=SECURITY_HEADERS)
 
     @app.get("/h5/app")
-    def h5_app_page() -> HTMLResponse:
-        sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
-        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
-        from .config import price_fen_for_seats
-        html = html.replace("{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
-        return HTMLResponse(html.replace("/h5/static/", f"/h5/static/v/{ui_version}/"), headers=SECURITY_HEADERS)
+    async def h5_app_page(request: Request) -> Response:
+        return public_ui.page(request, "index.html")
 
     @app.get("/admin")
     @app.get("/h5/admin")
-    def h5_admin(request: Request) -> FileResponse:
+    def h5_admin(request: Request) -> Response:
         admin_sessions.check_transport(request)
-        return FileResponse(STATIC_DIR / "admin.html", media_type="text/html", headers=SECURITY_HEADERS)
+        return public_ui.page(request, "admin.html")
 
     # Exact assets only: no arbitrary paths, private files, design fixture or sample QR.
     @app.get("/h5/static/j/{asset:path}")
@@ -1144,11 +1142,18 @@ def create_hope_app(
         return _json_no_store(list_my_wishes(pg,app_clock,user_id=int(user["uid"]),
                                            experience_id=experience_id,offset=offset))
 
+    def _gift_qr_url(gift_id: int, token: str) -> str:
+        revision = hashlib.sha256(token.encode("ascii")).hexdigest()[:24]
+        return f"/api/hope/cards/gift/{gift_id}/qr.png?revision={revision}"
+
     @app.get("/api/hope/experiences/{experience_id}/sent")
     def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id, cipher=cipher)
-        )
+        result = list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id, cipher=cipher)
+        for seat in result["seats"]:
+            gift = seat["gift"]
+            if gift and gift["active_card_token"] and not gift["is_bound"]:
+                gift["qr_png_url"] = _gift_qr_url(gift["gift_id"], gift["active_card_token"])
+        return _json_no_store(result)
 
     @app.post("/api/hope/seats/{seat_id}/invite")
     def api_create_invite(seat_id: int, req: CreateInviteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1166,7 +1171,7 @@ def create_hope_app(
             expected_seat_version=req.expected_seat_version,
         )
         res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/c/{res['token']}"
-        res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=invite&token={res['token']}"
+        res["qr_png_url"] = f"/api/hope/cards/invite/{res['invite_id']}/qr.png"
         return _json_no_store(res)
 
     @app.post("/api/hope/seats/{seat_id}/invite/revoke")
@@ -1219,14 +1224,14 @@ def create_hope_app(
             body=req.body,
         )
         res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/g/{res['card_token']}"
-        res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=gift&token={res['card_token']}"
+        res["qr_png_url"] = _gift_qr_url(res["gift_id"], res["card_token"])
         return _json_no_store(res)
 
     @app.post("/api/hope/gifts/{gift_id}/reissue")
     def api_reissue_gift(gift_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         res = reissue_gift_card(pg, app_clock, buyer_user_id=int(user["uid"]), gift_id=gift_id)
         res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/g/{res['card_token']}"
-        res["qr_png_url"] = f"/api/hope/cards/qr.png?kind=gift&token={res['card_token']}"
+        res["qr_png_url"] = _gift_qr_url(res["gift_id"], res["card_token"])
         return _json_no_store(res)
 
     @app.get("/api/hope/gifts/card/{card_token}")
@@ -1390,7 +1395,7 @@ def create_hope_app(
         res["ticket_png_url"] = f"/api/hope/tickets/{res['sealed_wish_id']}/png"
         if res["blessing_card_token"]:
             res["blessing_share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/b/{res['blessing_card_token']}"
-            res["blessing_qr_url"] = f"/api/hope/cards/qr.png?kind=blessing&token={res['blessing_card_token']}"
+            res["blessing_qr_url"] = f"/api/hope/cards/blessing/{res['sealed_wish_id']}/qr.png"
         return _json_no_store(res)
 
     @app.get("/api/hope/blessings/{token}")
@@ -1502,65 +1507,74 @@ def create_hope_app(
     def api_card_qr_png(
         kind: str = Query(...),
         token: str = Query(default=""),
-        compact: bool = Query(default=False),
         user: dict[str, Any] = Depends(_current_user),
     ) -> Response:
         _budget_read(user["uid"],"card-render",45)
         base = cfg.public_base_url.rstrip("/")
-        if kind == "home_reminder":
-            url = f"{base}/h5"
-            header, sub = "时光存折 开封提醒卡", "微信扫码进入「我的存折」"
-        elif kind == "product_intro":
-            if token:
-                raise HTTPException(400, "产品介绍不含私人标识")
-            # Public, unowned entry. Never recycle a vendor or personal invitation QR.
-            return Response(render_compact_blessing_qr_png(url=f"{base}/h5/share"),
-                            media_type="image/png", headers=SECURITY_HEADERS)
-        elif kind == "invite":
+        if kind in ("invite", "gift", "blessing"):
+            # Never issue a private image from a URL that carries a claim token.
+            raise HTTPException(404, "请从原记录重新打开卡片")
+        if token:
+            raise HTTPException(400, "公开卡片不含私人标识")
+        if kind == "product_intro":
+            png = render_compact_blessing_qr_png(url=f"{base}/h5/share")
+        elif kind == "home_reminder":
+            png = render_share_card_qr_png(url=f"{base}/h5", header="时光存折 开封提醒卡",
+                                          subtitle="微信扫码进入「我的存折」")
+        else:
+            raise HTTPException(400, "不支持的卡片类型")
+        return Response(png, media_type="image/png", headers=SECURITY_HEADERS)
+
+    @app.get("/api/hope/cards/{kind}/{resource_id}/qr.png")
+    def api_private_card_qr_png(
+        kind: Literal["invite", "gift", "blessing"],
+        resource_id: int,
+        compact: bool = Query(default=False),
+        revision: str = Query(default=""),
+        user: dict[str, Any] = Depends(_current_user),
+    ) -> Response:
+        _budget_read(user["uid"], "card-render", 45)
+        base, uid, now = cfg.public_base_url.rstrip("/"), int(user["uid"]), app_clock.now_utc()
+        if not 0 < resource_id <= 2**63 - 1:
+            raise HTTPException(404, "这张卡不可导出")
+        with pg.transaction("api") as conn:
+            if kind == "invite":
+                row = conn.execute("SELECT token FROM seat_invites WHERE id=%s AND sender_user_id=%s",
+                                   (resource_id, uid)).fetchone()
+                token = row["token"] if row else None
+            elif kind == "gift":
+                row = conn.execute("""SELECT active_card_token FROM gifted_wishes
+                    WHERE id=%s AND author_user_id=%s AND recipient_user_id IS NULL
+                    AND active_card_expires_at>%s AND body_encrypted<>''""", (resource_id, uid, now)).fetchone()
+                token = row["active_card_token"] if row else None
+                if token and revision != hashlib.sha256(token.encode("ascii")).hexdigest()[:24]:
+                    token = None
+            else:
+                row = conn.execute("""SELECT blessing_card_token,unlock_date FROM sealed_wishes
+                    WHERE id=%s AND owner_user_id=%s AND NOT deleted_by_owner""", (resource_id, uid)).fetchone()
+                token = row["blessing_card_token"] if row and not is_unlocked(row["unlock_date"], now) else None
+        if not token or not SAFE_TOKEN_RE.fullmatch(token):
+            raise HTTPException(404, "这张卡不可导出")
+        if kind == "invite":
             from .cards import render_invite_qr_png
             from .clock import BJ_TZ
-            from datetime import datetime
-
-            if not SAFE_TOKEN_RE.fullmatch(token):
-                raise HTTPException(400,"卡片标识格式无效")
-            invite=preview_self_write_invite(pg,app_clock,token=token,viewer_user_id=int(user["uid"]))
-            if invite["status"]!="SELF_SENDER":
-                raise HTTPException(404,"这张邀请卡不可导出")
+            invite = preview_self_write_invite(pg, app_clock, token=token, viewer_user_id=uid)
+            if invite["status"] != "SELF_SENDER":
+                raise HTTPException(404, "这张邀请卡不可导出")
+            url = f"{base}/h5/c/{token}"
             if compact:
-                return Response(render_compact_blessing_qr_png(url=f"{base}/h5/c/{token}"),
-                                media_type="image/png", headers=SECURITY_HEADERS)
-            deadline=datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
-            return Response(render_invite_qr_png(url=f"{base}/h5/c/{token}",
-                sender=invite["sender_display_name"],deadline=deadline,unlock_date=invite["unlock_date"]),
-                media_type="image/png",headers=SECURITY_HEADERS)
-        elif kind in ("gift", "blessing"):
-            if not SAFE_TOKEN_RE.fullmatch(token):
-                raise HTTPException(400, "卡片标识格式无效")
-            uid, now = int(user["uid"]), app_clock.now_utc()
-            with pg.transaction("api") as conn:
-                if kind == "gift":
-                    allowed = conn.execute("""
-                        SELECT 1 FROM gifted_wishes WHERE active_card_token=%s
-                        AND author_user_id=%s AND recipient_user_id IS NULL
-                        AND active_card_expires_at>%s AND body_encrypted<>''
-                    """, (token, uid, now)).fetchone() is not None
-                else:
-                    own = conn.execute("""
-                        SELECT unlock_date FROM sealed_wishes WHERE blessing_card_token=%s
-                        AND owner_user_id=%s AND NOT deleted_by_owner
-                    """, (token, uid)).fetchone()
-                    allowed = own is not None and not is_unlocked(own["unlock_date"], now)
-            if not allowed:
-                raise HTTPException(404, "这张卡不可导出")
+                png = render_compact_blessing_qr_png(url=url)
+            else:
+                deadline = datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
+                png = render_invite_qr_png(url=url, sender=invite["sender_display_name"], deadline=deadline,
+                                          unlock_date=invite["unlock_date"])
+        else:
             prefix = {"gift": "g", "blessing": "b"}[kind]
             url = f"{base}/h5/{prefix}/{token}"
             header = {"gift": "时光存折 · 愿望礼物卡", "blessing": "时光存折 · 免费祝福卡"}[kind]
-            sub = "这是私密卡片，请用微信打开"
-        else:
-            raise HTTPException(400, "不支持的卡片类型")
-        png = (render_compact_blessing_qr_png(url=url) if kind == "blessing" and compact
-               else render_share_card_qr_png(url=url, header=header, subtitle=sub))
-        return Response(content=png, media_type="image/png", headers=SECURITY_HEADERS)
+            png = (render_compact_blessing_qr_png(url=url) if kind == "blessing" and compact else
+                   render_share_card_qr_png(url=url, header=header, subtitle="这是私密卡片，请用微信打开"))
+        return Response(png, media_type="image/png", headers=SECURITY_HEADERS)
 
     # ---------------- SMS Reminders, Reports & Privacy Deletion ----------------
 
@@ -1964,7 +1978,7 @@ def create_hope_app(
 
     from .support_cases import register_support_cases
 
-    register_support_cases(app, pg, app_clock, _current_user, _require_admin, _json_no_store, STATIC_DIR, SECURITY_HEADERS)
+    register_support_cases(app, pg, app_clock, _current_user, _require_admin, _json_no_store, STATIC_DIR, SECURITY_HEADERS, public_ui.page)
     from .codes_router import register_codes
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
                    admin_dep=_require_admin, user_dep=_current_user)

@@ -27,8 +27,8 @@ const handoff='fixtureInvite001';
       if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
       await menu.locator('nav [data-nav="'+target+'"]').tap();
     }
-    async function fixture({onceOffline=false,deferConfig=false,deferQuote=false,records=[]}={}){
-      const ctx=await browser.newContext({viewport:{width:390,height:780},isMobile:true,hasTouch:true});
+    async function fixture({onceOffline=false,deferConfig=false,deferQuote=false,records=[],wechat=true}={}){
+      const ctx=await browser.newContext({viewport:{width:390,height:780},isMobile:true,hasTouch:true,userAgent:wechat?"Fixture WebView MicroMessenger/8.0":"Fixture Chrome"});
       const page=await ctx.newPage();
       page.setDefaultTimeout(5000);
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -73,6 +73,15 @@ const handoff='fixtureInvite001';
       });
       return {ctx,page,started,release,quoteStarted,releaseQuote,errors,reads:()=>sessionRequests,config:()=>configBody,
         sdkRequests:()=>sdkRequests,end:()=>{session=null;}};
+    }
+    {
+      const f=await fixture({wechat:false});
+      try{
+        await f.page.goto(origin+'/h5/app?view=home');
+        await f.page.locator('#view-home').waitFor();
+        assert.equal(f.sdkRequests(),0);
+        assert.equal(f.config(),undefined);
+      }finally{await f.ctx.close();}
     }
     const expired={experience_id:1,product_version:1,is_buyer:true,my_wish_status:'EXPIRED',
       write_window_active:false,write_deadline_at:'2026-12-25T12:00:00Z',unlock_date:'2027-12-24',

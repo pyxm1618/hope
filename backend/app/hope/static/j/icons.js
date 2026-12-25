@@ -1,7 +1,7 @@
 'use strict';
 // Render only inert, same-origin artwork; this module neither reads app data nor handles actions.
 (() => {
-  const sprite=new URL('assets/marks.svg',document.currentScript.src).href;
+  const sprite=(window.HopePublicAsset||((url)=>url))(new URL('assets/marks.svg',document.currentScript.src).href);
   const ns='http://www.w3.org/2000/svg';
   const mark=name=>{const i=document.createElement('i');i.dataset.icon=name;return i;};
   function decorate(el){

@@ -15,10 +15,15 @@ window.HopeMobile = (() => {
   let priorFocus=null, overlay=null;
   const fallbackRegions='#page-views,#j-navigation,.topbar,#page-feedback';
   const fallbackState=new WeakMap();
+  function syncScrollLock(){
+    // Only modal surfaces own scrolling; the normal long-letter page and
+    // inline checkout overlay still use natural document scrolling.
+    document.documentElement.classList.toggle('hope-dialog-open',!!document.querySelector('dialog[open]'));
+  }
   function openDialog(d){
     priorFocus=document.activeElement;overlay=d;
     if(d.id==='j-group'||d.querySelector('.j-choice-list'))window.HopeJSound?.cue('sheet');
-    if(typeof d.showModal==='function'){if(!d.open)d.showModal();return;}
+    if(typeof d.showModal==='function'){if(!d.open)d.showModal();d.addEventListener('close',syncScrollLock,{once:true});syncScrollLock();return;}
     const regions=[...document.querySelectorAll(fallbackRegions)];
     const containingRegion=regions.find(region=>region.contains(d));
     let home=null;
@@ -30,7 +35,7 @@ window.HopeMobile = (() => {
     }
     fallbackState.set(d,{home,regions:regions.map(region=>[region,region.inert])});
     d.classList.add('fallback-sheet');d.setAttribute('open','');d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');
-    document.body.classList.add('has-fallback-sheet');
+    document.body.classList.add('has-fallback-sheet');syncScrollLock();
     for(const region of regions)region.inert=true;
     (d.querySelector('input,textarea,button')||d).focus();
   }
@@ -45,6 +50,7 @@ window.HopeMobile = (() => {
         state.home?.replaceWith(d);fallbackState.delete(d);
       }
     }
+    syncScrollLock();
     if(overlay===d){overlay=null;if(priorFocus?.isConnected)priorFocus.focus({preventScroll:true});priorFocus=null;}
   }
   document.addEventListener('keydown',e=>{
@@ -76,11 +82,18 @@ window.HopeMobile = (() => {
     observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','aria-busy']});
     requestAnimationFrame(visibleHeading);
   }
-  function enter(name, key, reload) {
+  function enter(name, key, reload, replace=false) {
     closeSheet();
     const previous=active()?.name;
     ++serial;
     if(restoring!=null){current=restoring;restoring=null;}
+    else if(replace&&active()&&active().key!==key){
+      // A completed private-invite landing has become the recipient's own
+      // record. Replace that transient entry, avoiding a Back→redirect loop.
+      const parent=active().parent;
+      history.replaceState({hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'},'');
+      entries.set(current,{key,name,reload,scroll:0,parent});
+    }
     else if(!active() || active().key!==key){
       if(active())active().scroll=window.scrollY;
       const old=current;
@@ -125,12 +138,12 @@ window.HopeMobile = (() => {
   }
   function wait(label){$('page-wait').textContent=label;$('page-wait').hidden=!label;}
   // Native modal semantics keep keyboard focus inside and offer cancel via Escape/back.
-  function form(title, fields=[], submit='确认', note='', commit=null) {
+  function form(title, fields=[], submit='确认', note='', commit=null, options={}) {
     closeSheet();
     const dlg=$('input-sheet'), form=$('sheet-form'), box=$('sheet-fields');
     const noteEl=$('sheet-note'), submitEl=$('sheet-submit'), cancelEl=$('sheet-cancel');
     $('sheet-title').textContent=title; noteEl.textContent=note;
-    submitEl.textContent=submit;
+    submitEl.textContent=submit;cancelEl.hidden=!!options.notice;
     if(commit)noteEl.setAttribute('role','status');
     box.replaceChildren();
     dlg.classList.toggle('j-guide-sheet',active()?.name==='studio');
@@ -153,41 +166,47 @@ window.HopeMobile = (() => {
         for(const {label,value} of f.options)el.add(new Option(label,value));
       }else if(f.long)el.rows=3;
       else el.type=f.type||'text';
-      el.required=!!f.required; el.maxLength=f.max||80;
+      el.required=!!f.required;
       el.value=f.value||''; el.autocomplete=f.autocomplete||'off';
       if(f.mode)el.inputMode=f.mode;
       if(f.pattern)el.pattern=f.pattern;
+      if(!f.options&&!f.pattern&&(f.long||el.type==='text'))window.HopeText.bind(el,f.max||80);
+      else if(!f.options)el.maxLength=f.max||80;
       label.append(el);box.append(label);return el;
     });
     const generation=serial;
     return new Promise(resolve=>{
       let finished=false, pending=false;
+      const values=(raw=false)=>nodes.map(n=>n.tagName==='FIELDSET'
+        ? (n.querySelector('input:checked')?.value||'') : raw?n.value:window.HopeText.trim(n.value));
       function finish(result){
         if(finished)return;
         finished=true;cancelSheet=null;
         form.onsubmit=null;dlg.oncancel=null;
         cancelEl.onclick=null;
-        submitEl.disabled=cancelEl.disabled=false;
+        submitEl.disabled=cancelEl.disabled=false;cancelEl.hidden=false;
         form.removeAttribute('aria-busy');noteEl.removeAttribute('role');
         closeDialog(dlg);dlg.classList.remove('j-guide-sheet');
         box.replaceChildren();$('sheet-note').textContent='';$('sheet-title').textContent='';
         resolve(generation===serial?result:null);
       }
       cancelSheet=()=>finish(null);
-      cancelEl.onclick=()=>{if(!pending)finish(null);};
-      dlg.oncancel=e=>{e.preventDefault();if(!pending)finish(null);};
+      const back=()=>{if(!pending&&!finished){options.onBack?.(values(true));finish(null);}};
+      cancelEl.onclick=back;
+      dlg.oncancel=e=>{e.preventDefault();back();};
       form.onsubmit=async e=>{
         e.preventDefault();
-        if(pending||!form.reportValidity())return;
-        const values=nodes.map(n=>n.tagName==='FIELDSET'
-          ? (n.querySelector('input:checked')?.value||'') : n.value.trim());
-        if(!commit){finish(values);return;}
+        if(pending||finished)return;
+        nodes.forEach(window.HopeText.validate);
+        if(!form.reportValidity())return;
+        const data=values();
+        if(!commit){finish(data);return;}
         pending=true;
         // Keep the privacy confirmation visible while the selected-recipient
         // share is committing; do not present a dismissal as a cancellation.
         submitEl.disabled=cancelEl.disabled=true;
         noteEl.textContent='正在提交，正在等待确认。';
-        try{await commit(values);finish(values);}
+        try{await commit(data);finish(data);}
         catch(err){
           if(finished)return;
           noteEl.textContent=err.message||'未收到确认，请重试。';
@@ -195,7 +214,7 @@ window.HopeMobile = (() => {
         }
       };
       openDialog(dlg);
-      (nodes[0]?.querySelector('input')||nodes[0]||cancelEl).focus();
+      (nodes[0]?.querySelector('input')||nodes[0]||(options.notice?submitEl:cancelEl)).focus();
     });
   }
   $('mobile-back').onclick=back;

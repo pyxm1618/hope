@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -157,3 +158,24 @@ const ordersWxml = fs.readFileSync(path.join(MINI_DIR, 'pages/orders/index.wxml'
 assert.ok(ordersWxml.includes('loadMore'), 'F23: 我的订单必须支持加载更多');
 
 console.log('ALL MINIPROGRAM V2.2 REGRESSION CHECKS PASSED!');
+
+
+// This repository's trial/release legacy mini-program cannot send credentials
+// to the placeholder domain. Keep the existing local development test path.
+const source=fs.readFileSync(path.join(MINI_DIR,'app.js'),'utf8');
+for(const env of ['release','trial','unknown',undefined]){
+  let captured, reads=0, notices=0;
+  vm.runInNewContext(source,{App:def=>{captured=def;},wx:{
+    getAccountInfoSync:()=>({miniProgram:{envVersion:env}}),
+    getStorageSync:()=>{reads++;return 'must-not-read';},showModal:()=>{notices++;}
+  }});
+  assert.equal(captured.globalData.apiBaseUrl,'');
+  captured.onLaunch();
+  assert.equal(reads,0);
+  assert.equal(notices,1);
+}
+const priorBase=global.__app.globalData.apiBaseUrl;
+global.__app.globalData.apiBaseUrl='';
+requestHandler=()=>assert.fail('release gate must send no network request');
+await assert.rejects(api.request('/api/products'),/仅支持旧版开发环境/);
+global.__app.globalData.apiBaseUrl=priorBase;
