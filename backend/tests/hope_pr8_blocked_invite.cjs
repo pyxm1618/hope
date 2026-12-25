@@ -1,0 +1,29 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict');
+const env=process.env,base=env.HOPE_BROWSER_ORIGIN;
+assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
+(async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:env.HOPE_CHROMIUM_EXECUTABLE});
+ try{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:'zh-CN'});
+  const errors=[],posts=[];
+  await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():(errors.push('external request'),r.abort()));
+  const p=await ctx.newPage();p.setDefaultTimeout(6500);p.on('pageerror',e=>errors.push(String(e)));
+  await p.clock.setFixedTime(new Date(env.HOPE_BROWSER_NOW));
+  await p.goto(base+'/h5/c/'+encodeURIComponent(env.INV)+'?mock_openid=mock-support-friend');
+  await p.getByRole('button',{name:'本笔求助与进度',exact:true}).first().click();
+  await p.locator('#input-sheet:visible').waitFor(); await p.locator('#sheet-cancel').click();
+  await p.getByRole('button',{name:'查看我的草稿',exact:true}).click();
+  const panel=p.locator('#joint-unavailable:visible'); await panel.waitFor();
+  await panel.locator('summary').click();
+  assert.equal(await panel.locator('details p').innerText(),env.WISH);
+  assert.equal(await p.locator('#btn-confirm-seal:visible, #btn-ai-send:visible').count(),0);
+  assert.ok(!(await p.locator('body').innerText()).includes('这段不应显示'));
+  p.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname);});
+  await panel.getByRole('button',{name:'本笔求助与进度',exact:true}).click();
+  await p.locator('#sheet-fields textarea').fill('请核对这份邀请。');
+  const path='/api/hope/experiences/'+env.EID+'/help';
+  const resp=p.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='POST');
+  await p.locator('#sheet-submit').click();assert.equal((await resp).status(),200);
+  assert.deepEqual(posts,[path]);assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

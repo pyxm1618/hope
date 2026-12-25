@@ -848,6 +848,26 @@
       if(sent){draft='';if(valid())toast('回应已记录');}
     };
   }
+  async function participantHelp(experienceId){
+    const path='/api/hope/experiences/'+experienceId+'/help';
+    try{
+      const record=(await api(path)).items[0];
+      const history=record?.entries.filter(entry=>entry.kind==='MESSAGE')
+        .map(entry=>(entry.actor_role==='ADMIN'?'项目方：':'我：')+entry.body).join('\n');
+      const status=record&&({SUBMITTED:'已受理',IN_REVIEW:'处理中',WAITING_EXTERNAL:'等待核实',CLOSED:'已结案'})[record.status];
+      if(record){
+        const reopen=await decide('求助进度 · '+status,record.case_no+'\n'+history,record.status==='CLOSED'?'再次求助':'知道了');
+        if(!reopen||record.status!=='CLOSED')return;
+      }
+      const answer=await mobile.form('本笔求助',[field('问题说明',{long:true,required:true,max:300})],
+        '提交求助','请勿填写愿望、回赠、手机号或支付凭据。退款须由付款人申请。');
+      if(!answer)return;
+      const result=await api(path,'POST',{message:answer[0]});
+      toast('已受理，编号 '+result.case_no);
+    }catch(error){if(error.name!=='StalePage')toast(error.message);}
+
+  }
+
   async function loadHome(panel='',expId=null,offset=0) {
     $('btn-delete-mine').hidden=true;
     showView('home',panel,expId);
@@ -1029,24 +1049,7 @@
         }
         if(!item.is_buyer){
           const help=document.createElement('button');help.className='btn small';help.textContent='本笔求助与进度';
-          help.onclick=async()=>{
-            const path='/api/hope/experiences/'+item.experience_id+'/help';
-            try{
-              const record=(await api(path)).items[0];
-              const history=record?.entries.filter(entry=>entry.kind==='MESSAGE')
-                .map(entry=>(entry.actor_role==='ADMIN'?'项目方：':'我：')+entry.body).join('\n');
-              const status=record&&({SUBMITTED:'已受理',IN_REVIEW:'处理中',WAITING_EXTERNAL:'等待核实',CLOSED:'已结案'})[record.status];
-              if(record){
-                const reopen=await decide('求助进度 · '+status,record.case_no+'\n'+history,record.status==='CLOSED'?'再次求助':'知道了');
-                if(!reopen||record.status!=='CLOSED')return;
-              }
-              const answer=await mobile.form('本笔求助',[field('问题说明',{long:true,required:true,max:300})],
-                '提交求助','请勿填写愿望、回赠、手机号或支付凭据。退款须由付款人申请。');
-              if(!answer)return;
-              const result=await api(path,'POST',{message:answer[0]});
-              toast('已受理，编号 '+result.case_no);
-            }catch(error){if(error.name!=='StalePage')toast(error.message);}
-          };
+          help.onclick=()=>participantHelp(item.experience_id);
           actions.append(help);
         }
       }
@@ -1578,7 +1581,8 @@
       const why=document.createElement('p');why.textContent=d.message;section.append(h,why);
       if(d.current_wish){const details=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('p');
         summary.textContent='查看我自己的草稿';body.textContent=d.current_wish;details.append(summary,body);section.append(details);}
-      const b=document.createElement('button');b.className='btn';b.textContent='返回历史记录';b.onclick=loadHome;section.append(b);
+      const help=document.createElement('button');help.type='button';help.className='btn primary';help.textContent='本笔求助与进度';help.onclick=()=>participantHelp(expId);
+      const b=document.createElement('button');b.type='button';b.className='btn';b.textContent='返回历史记录';b.onclick=()=>loadHome('',expId);section.append(help,b);
       $('view-studio').prepend(section);return;
     }
     if (d.status === 'EXPIRED' || d.status === 'DELETED') {
@@ -2403,7 +2407,7 @@
           }
           if(epoch===viewEpoch)return openStudio(reply.seat_id,reply.experience_id);
         };
-        const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
+        const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},help:()=>participantHelp(info.experience_id),
           claim:()=>claim(),note:info.product_version===2?null:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
         if(['CLAIMABLE','ALREADY_MINE'].includes(info.status)){
           const report=reportControl('INVITE_CARD',info.invite_id,'邀请卡',token);

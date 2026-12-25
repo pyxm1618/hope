@@ -439,7 +439,7 @@ def preview_self_write_invite(
         if inv["status"] == "CLAIMED":
             if inv["claimed_by_user_id"] == viewer_user_id:
                 if exp["product_version"]==2 and _deleted_pair_note(conn,inv["seat_id"],viewer_user_id):
-                    return {"product_version":2,"status":"PAIR_UNAVAILABLE","reason":JOINT_WISH_UNAVAILABLE}
+                    return {"product_version":2,"status":"PAIR_UNAVAILABLE","experience_id":exp["id"],"seat_id":inv["seat_id"],"reason":JOINT_WISH_UNAVAILABLE}
                 return {**base, "status": "ALREADY_MINE", "seat_id": int(inv["seat_id"]), "experience_id": int(exp["id"])}
             return {**safe, "status": "ALREADY_CLAIMED", "reason": "这份邀请已被领取（不会扣费）"}
         if inv["status"] == "REVOKED":
@@ -483,6 +483,8 @@ def confirm_claim_invite(
             raise HTTPException(400, "称呼最多 12 字")
 
         if inv["status"] == "CLAIMED" and inv["claimed_by_user_id"] == claimer_user_id:
+            if exp["product_version"] == 2:
+                _require_joint_wish_possible(conn, seat["id"], claimer_user_id)
             return {
                 "seat_id": int(seat["id"]),
                 "experience_id": int(exp["id"]),
@@ -1065,7 +1067,7 @@ def answered_pairs(turns: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
     ]
 
 
-JOINT_WISH_UNAVAILABLE = "这份邀请的祝愿已不可用，不能一起锁上礼盒。你的草稿仍保留，请联系赠礼人从原订单求助。"
+JOINT_WISH_UNAVAILABLE = "这份邀请的祝愿已不可用，不能一起锁上礼盒。你的草稿仍保留，可从本笔记录求助。"
 
 
 def _deleted_pair_note(conn, seat_id, user_id):

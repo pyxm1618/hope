@@ -1,4 +1,5 @@
 """Real local HTTP/PG regression of independently reproduced cross-version findings."""
+import os
 from datetime import datetime, timedelta
 import pytest
 from fastapi import HTTPException
@@ -120,6 +121,8 @@ def test_delete_v2_invite(stage):
             assert seat['status']=='AVAILABLE' and seat['version']>v and seat['holder_user_id'] is None
         elif stage=='claimed':
             assert preview=='PAIR_UNAVAILABLE'
+            with pytest.raises(HTTPException) as e:claim()
+            assert e.value.status_code==409
             preserved=ex.get_or_init_draft(pg,cipher,clock,**who)
             assert preserved['status']=='PAIR_UNAVAILABLE' and preserved['current_wish']==draft_before
             with pytest.raises(HTTPException) as e:guide_test_wish(pg,cfg,clock,g['id'],s)
@@ -156,3 +159,34 @@ def test_return_card_offer_and_png_share_identical_v2_clock_boundary(setup):
             assert not item['can_share_reminder_card']
             assert holder.get(f'/api/hope/experiences/{eid}/return-card.png?reminder=true').status_code==404
         assert client.get(f'/api/hope/experiences/{eid}/return-card.png').status_code in (401,404)
+
+
+@pytest.mark.skipif(os.environ.get('HOPE_BROWSER_SMOKE')!='1',reason='enable Chromium smoke')
+def test_claimed_friend_can_read_own_draft_and_request_help_after_completed_donor_deletion():
+    from tests.test_hope_h5_browser_smoke import local_browser_server
+    with local_browser_server() as (clock,run):
+        state=run.app.state
+        pg,cfg=state.hope_pg,state.hope_cfg
+        assert cfg.mock_mode
+        cipher=cfg.build_cipher()
+        with pg.transaction() as db:
+            donor,friend,other=[resolve_or_create_user(db,cfg,openid='mock-support-'+s,now=clock.now_utc())
+                                for s in ('donor','friend','other')]
+        eid=_buy_paid(pg,state.hope_pay_gw,cfg,clock,donor,intent='local-help')['experience_id']
+        seat=ex.list_sent_seats(pg,clock,buyer_user_id=donor['id'],experience_id=eid)['seats'][0]
+        inv=ex.create_self_write_invite(pg,cipher,clock,buyer_user_id=donor['id'],seat_id=seat['seat_id'],
+            expected_seat_version=seat['seat_version'],sender_display_name='测试发信方',recipient_label='测试朋友',
+            attached_note_body='这段不应显示',confirmed_explicitly=True)
+        ex.confirm_claim_invite(pg,cipher,clock,token=inv['token'],claimer_user_id=friend['id'],claimer_display_name='测试收信方')
+        guide_test_wish(pg,cfg,clock,friend['id'],seat['seat_id'])
+        preserved=ex.get_or_init_draft(pg,cipher,clock,user_id=friend['id'],seat_id=seat['seat_id'])['current_wish']
+        request=ex.delete_own_private_content(pg,clock,user_id=donor['id'],impact_acknowledged=True,experience_id=eid)
+        clock.advance(seconds=2)
+        with pg.transaction() as db:
+            scoped_delete(db,uid=donor['id'],eid=eid,request_no=request['request_no'],now=clock.now_utc(),actor='synthetic')
+        outsider=ex.preview_self_write_invite(pg,clock,token=inv['token'],viewer_user_id=other['id'])
+        assert outsider['status']!='PAIR_UNAVAILABLE' and not {'seat_id','experience_id'}&outsider.keys()
+        run('hope_pr8_blocked_invite.cjs',INV=inv['token'],EID=str(eid),WISH=preserved)
+        with pg.transaction() as db:
+            rows=db.execute('SELECT author_role,author_user_id FROM support_cases').fetchall()
+        assert rows==[{'author_role':'COMPANION','author_user_id':friend['id']}]
