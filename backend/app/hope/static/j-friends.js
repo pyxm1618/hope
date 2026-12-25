@@ -281,6 +281,7 @@ window.HopeJFriends=(()=>{
     page.querySelector('.actions').insertAdjacentHTML('afterbegin',
       '<label class="consent j-bls-consent"><input type="checkbox" id="bls-ok">我确认收件人无误</label>');
     page.querySelector('.primary').id='bls-submit';
+    window.HopeText.bind(page.querySelector('#bls-body'),500);window.HopeText.bind(page.querySelector('#bls-name'),40);
     return page;
   }
   function decorateCard(meta){

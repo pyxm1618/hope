@@ -748,7 +748,7 @@ def create_hope_app(
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
         }
-    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}
+    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js"
     }

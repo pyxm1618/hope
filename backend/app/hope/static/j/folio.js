@@ -45,7 +45,7 @@ window.HopeFolio=(()=>{
  let generation=0;
  async function form(id,title,fields,primary,note='',opt={}){
   prepare(id);const seq=++generation,dlg=$('input-sheet'),form=$('sheet-form'),titleNode=$('sheet-title');
-  const promise=window.HopeMobile.form(title,fields,primary,note,opt.commit||null);
+  const promise=window.HopeMobile.form(title,fields,primary,note,opt.commit||null,{onBack:opt.onBack});
   dlg.dataset.design=id;dlg.classList.add('ff-dialog');
   const head=document.createElement('div');head.className='ff-lead';head.innerHTML=bar(opt.side||'')+(opt.lead||'');
   form.insertBefore(head,titleNode);
@@ -53,8 +53,8 @@ window.HopeFolio=(()=>{
   const after=document.createElement('div');after.className='ff-after';if(opt.after)after.innerHTML=opt.after;$('sheet-fields').after(after);
   const cancel=$('sheet-cancel');cancel.textContent=opt.back||'返回';const controls=form.lastElementChild;
   const inputs=[...$('sheet-fields').querySelectorAll('input, textarea')];
-  for(const input of inputs){if(input.maxLength>0&&['textarea','text'].includes(input.type)){
-    const counter=document.createElement('small');counter.className='ff-count';const report=()=>{counter.textContent=input.value.length+' / '+input.maxLength+' 字'};report();
+  for(const input of inputs){if(input.dataset.codepointMax){
+    const counter=document.createElement('small');counter.className='ff-count';const report=()=>{counter.textContent=window.HopeText.size(input.value)+' / '+input.dataset.codepointMax+' 字'};report();
     input.addEventListener('input',report);input.after(counter);
   }}
   if(id==='36'){

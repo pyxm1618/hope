@@ -231,7 +231,7 @@ try{
      await description.fill('请核实原单情况。'.repeat(50));
      const large=await description.boundingBox();const note=await m.getByText(/会附上当前订单编号/).boundingBox();
      assert.ok(large.height>short.height+80&&note.y>=large.y+large.height);
-     assert.ok(await description.evaluate(e=>e.scrollHeight<=e.clientHeight+1&&e.maxLength===1000));
+     assert.ok(await description.evaluate(e=>e.scrollHeight<=e.clientHeight+1&&e.dataset.codepointMax==='1000'));
    }
    await tap(p,'疑似重复扣款');await p.locator('#message').fill('仅用于本地验收的申诉。');
    const sent=p.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/case'));

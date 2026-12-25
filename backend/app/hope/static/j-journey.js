@@ -59,6 +59,7 @@ window.HopeJJourney = (() => {
     current.className='j-screen '+cls;
     current.dataset.jPage=page;delete current.dataset.design;
     current.innerHTML=inner;
+    for(const input of current.querySelectorAll("textarea[maxlength]"))window.HopeText.bind(input,input.maxLength);
     if(id==='studio'&&page!=='06')current.querySelector('.actions')?.classList.add('j-guide-actions');
     for(const b of current.querySelectorAll('[data-j-act]')){
       const handler=handlers[b.dataset.jAct];

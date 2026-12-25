@@ -121,3 +121,15 @@ def test_ops_dialog_cleared_on_expired_cases_and_bills_session(role, status, fal
     with local_browser_server() as (_, run):
         run("hope_ops_dialog_session.cjs", HOPE_OPS_DIALOG_ROLE=role, HOPE_OPS_DIALOG_STATUS=str(status),
             HOPE_OPS_DIALOG_FALLBACK=str(fallback))
+
+
+@pytest.mark.parametrize("mode", ("retention", "validation", "unicode", "unknown", "scope"))
+def test_v2_invitation_editor_draft_and_input_boundaries(mode):
+    import os
+
+    from tests.test_hope_h5_browser_smoke import local_browser_server
+
+    if os.getenv("HOPE_BROWSER_SMOKE") != "1":
+        pytest.skip("requires isolated local Chromium")
+    with local_browser_server() as (_, run):
+        run("hope_gift_draft_boundaries.cjs", HOPE_GIFT_DRAFT_CASE=mode)

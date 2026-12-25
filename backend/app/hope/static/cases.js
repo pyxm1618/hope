@@ -275,7 +275,7 @@
       if(document.hidden)return;
       if(!staff&&!vendor){
         if(![1,2].includes(data.product_version))throw Error('无法核实原订单版本');
-        $('message').maxLength=data.product_version===2?300:1000;
+        window.HopeText.bind($('message'),data.product_version===2?300:1000);
       }
       if(j){
         displayed=data.items;layout(displayed,true);
@@ -304,9 +304,11 @@
   for(const [value,label] of Object.entries(reasons)){const o=text('option',label);o.value=value;$('reason').append(o);}
   $('submit-case').onsubmit=async e=>{
     e.preventDefault();
-    if(busy||!canAct())return;busy=true;
+    if(busy||!canAct())return;
+    if(!staff&&!vendor&&!window.HopeText.check($('message')))return;
+    busy=true;
     try {
-      await request(url,{reason:$('reason').value,message:$('message').value});
+      await request(url,{reason:$('reason').value,message:!staff&&!vendor?window.HopeText.trim($('message').value):$('message').value});
       $('message').value='';mode='progress';await refresh();
     } catch(err) { if(err.name!=='StalePage')$('notice').textContent=err.message; } finally {busy=false;}
   };

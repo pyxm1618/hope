@@ -159,15 +159,19 @@ window.HopeMobile = (() => {
         for(const {label,value} of f.options)el.add(new Option(label,value));
       }else if(f.long)el.rows=3;
       else el.type=f.type||'text';
-      el.required=!!f.required; el.maxLength=f.max||80;
+      el.required=!!f.required;
       el.value=f.value||''; el.autocomplete=f.autocomplete||'off';
       if(f.mode)el.inputMode=f.mode;
       if(f.pattern)el.pattern=f.pattern;
+      if(!f.options&&!f.pattern&&(f.long||el.type==='text'))window.HopeText.bind(el,f.max||80);
+      else if(!f.options)el.maxLength=f.max||80;
       label.append(el);box.append(label);return el;
     });
     const generation=serial;
     return new Promise(resolve=>{
       let finished=false, pending=false;
+      const values=(raw=false)=>nodes.map(n=>n.tagName==='FIELDSET'
+        ? (n.querySelector('input:checked')?.value||'') : raw?n.value:window.HopeText.trim(n.value));
       function finish(result){
         if(finished)return;
         finished=true;cancelSheet=null;
@@ -180,20 +184,22 @@ window.HopeMobile = (() => {
         resolve(generation===serial?result:null);
       }
       cancelSheet=()=>finish(null);
-      cancelEl.onclick=()=>{if(!pending)finish(null);};
-      dlg.oncancel=e=>{e.preventDefault();if(!pending)finish(null);};
+      const back=()=>{if(!pending&&!finished){options.onBack?.(values(true));finish(null);}};
+      cancelEl.onclick=back;
+      dlg.oncancel=e=>{e.preventDefault();back();};
       form.onsubmit=async e=>{
         e.preventDefault();
-        if(pending||!form.reportValidity())return;
-        const values=nodes.map(n=>n.tagName==='FIELDSET'
-          ? (n.querySelector('input:checked')?.value||'') : n.value.trim());
-        if(!commit){finish(values);return;}
+        if(pending||finished)return;
+        nodes.forEach(window.HopeText.validate);
+        if(!form.reportValidity())return;
+        const data=values();
+        if(!commit){finish(data);return;}
         pending=true;
         // Keep the privacy confirmation visible while the selected-recipient
         // share is committing; do not present a dismissal as a cancellation.
         submitEl.disabled=cancelEl.disabled=true;
         noteEl.textContent='正在提交，正在等待确认。';
-        try{await commit(values);finish(values);}
+        try{await commit(data);finish(data);}
         catch(err){
           if(finished)return;
           noteEl.textContent=err.message||'未收到确认，请重试。';

@@ -76,7 +76,8 @@ window.HopeAlbum=(()=>{
  }
  function revisit(w,root,h){
   const p=surface('29',bar('仅自己可见')+'<section class="fa-paper fc-question"><p>还记得这道题吗？</p><h2>'+e(w.revisit_question)+'</h2><label for="revisit-ans"><span>今天的回答</span></label><textarea id="revisit-ans" maxlength="500" rows="3" placeholder="写下现在的想法"></textarea><div class="fc-page-actions"></div></section>');p.id='j-unlock-screen';
-  const run=async(kind)=>{const ans=p.querySelector('textarea').value.trim();if(kind==='ANSWER'&&!ans){p.querySelector('textarea').focus();return;}
+  const input=p.querySelector('textarea');input.required=true;window.HopeText.bind(input,500);
+  const run=async(kind)=>{if(kind==='ANSWER'&&!window.HopeText.check(input))return;const ans=window.HopeText.trim(input.value);
     const bs=[...p.querySelectorAll('button')];bs.forEach(b=>b.disabled=true);try{await h.submit(kind,ans)}catch(err){if(p.isConnected)h.fail(err)}finally{bs.forEach(b=>b.disabled=false)}};
   p.querySelector('.fc-page-actions').append(action('看看去年的答案',()=>run('ANSWER'),true),action('跳过，直接读愿望',()=>run('SKIP')));
   p.lastElementChild.append(action('历史记录',h.back));root.replaceChildren(p);prewarm('30');return artwork(p,'29');
@@ -124,8 +125,8 @@ window.HopeAlbum=(()=>{
     p.querySelector('.ff-actions').append(report);
    }catch(error){if(at===seq&&h.valid())h.fail(error);}finally{if(at===seq)busy=false;}}
   function outcome(){if(!w||!h.valid())return;const p=mount('33',bar('仅自己可见')+'<section class="fa-paper fc-journal"><h2>这一年，<br>后来怎样？</h2><p>记下后来的事。</p><label><span>愿望进展</span> <select aria-label="愿望进展">'+Object.entries(statuses).map(([s,lb])=>'<option value="'+s+'">'+lb+'</option>').join('')+'</select></label><textarea aria-label="后来的事" maxlength="300" rows="6" placeholder="写下后来发生的事……"></textarea><div class="fc-page-actions"></div></section>',[]);
-    const status=p.querySelector('select'),txt=p.querySelector('textarea');status.value=w.outcome?.outcome_status||'ACHIEVED';txt.value=w.outcome?.reflection||'';
-    const save=action('保存这段记录',async()=>{if(busy)return;busy=true;save.disabled=true;const data={outcome_status:status.value,reflection:txt.value.trim()};try{await h.save(data);if(p.isConnected&&h.valid()){w.outcome=data;wish();}}catch(err){if(p.isConnected&&h.valid())h.fail(err);}finally{if(p.isConnected){busy=false;save.disabled=false;}}},true);
+    const status=p.querySelector('select'),txt=p.querySelector('textarea');status.value=w.outcome?.outcome_status||'ACHIEVED';txt.value=w.outcome?.reflection||'';window.HopeText.bind(txt,300);
+    const save=action('保存这段记录',async()=>{if(busy||!window.HopeText.check(txt))return;busy=true;save.disabled=true;const data={outcome_status:status.value,reflection:window.HopeText.trim(txt.value)};try{await h.save(data);if(p.isConnected&&h.valid()){w.outcome=data;wish();}}catch(err){if(p.isConnected&&h.valid())h.fail(err);}finally{if(p.isConnected){busy=false;save.disabled=false;}}},true);
     p.querySelector('.fc-page-actions').append(save,action('下次再写',wish));}
   if(w)wish();else list();
  }

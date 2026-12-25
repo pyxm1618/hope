@@ -3,6 +3,8 @@
   const $ = id => document.getElementById(id);
   const mobile=window.HopeMobile, velvet=window.HopeVelvetMotion;
   let friends=window.HopeJFriends;
+  const {size:textSize,trim:textTrim}=window.HopeText;
+  for(const id of ['ai-input','draft-text'])window.HopeText.bind($(id),500);
   const bjFormatter=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'});
   const bjTime=value=>value ? bjFormatter.format(new Date(value))+'（北京时间）' : '待确认';
   let newPurchaseApproval=null,cancelBridge=null;
@@ -10,6 +12,15 @@
   const stale=()=>Object.assign(new Error(''),{name:'StalePage'});
   const field=(label,extra={})=>({label,...extra});
   const pendingWrites=new Set();
+  // Unsaved invitation fields never enter browser storage or another route.
+  // The seat id alone is not sufficient: bind each edit to owner and version.
+  const inviteEdits=new Map();
+  let inviteEditTurn=0;
+  function discardInviteEdit(seatId){
+    const edit=inviteEdits.get(seatId);
+    if(edit){edit.message='';edit.names=['','',''];inviteEdits.delete(seatId);}
+  }
+  function clearInviteEdits(){for(const seatId of inviteEdits.keys())discardInviteEdit(seatId);}
   async function withPending(key,label,fn){
     if(pendingWrites.has(key))return;
     pendingWrites.add(key);const pageAtStart=viewEpoch;mobile.wait(label);
@@ -75,6 +86,7 @@
     };
   }
   function wipePanels() {
+    clearInviteEdits();
     giftReturn=null;
     window.HopeJJourney?.clear('unlock');
     for(const id of ['my-wishes-list','orders-list','sent-seats-list','sent-heading','unlock-content','invite-detail','gift-detail','blessing-detail','gift-letter-content','pay-result','share-acquire-out','vendor-body','sent-meta','sealed-ticket-meta','blessing-link','studio-meta']){
@@ -268,7 +280,7 @@
     if(name!=='unlock'&&name!=='giftletter')giftReturn=null;
     const key=JSON.stringify([name,...args]);
     const routeChanged=key!==routeKey;
-    if(routeChanged)$('toast').hidden=true;
+    if(routeChanged){clearInviteEdits();$('toast').hidden=true;}
     routeKey=key;
     for(const id of ['my-wishes-list','orders-list','sent-seats-list','sent-heading','sent-meta','unlock-content','invite-detail','gift-detail','blessing-detail','gift-letter-content']) {
       // A late failed/superseded request must never leave an old card readable.
@@ -1317,8 +1329,8 @@
     };
     const show=next=>{current.stage=next;renderJStudio(next);};
     const use=async value=>{
-      if(!value?.trim())return toast('请先写一句，或挑一句自己说过的话');
-      if(value.trim().length>500)return toast('请先把原话缩短到 500 字以内');
+      if(!textSize(value))return toast('请先写一句，或挑一句自己说过的话');
+      if(textSize(value)>500)return toast('请先把原话缩短到 500 字以内');
       const edit=$('draft-text').value;
       if(edit.trim() && edit.trim()!==seenText && edit!==value &&
         !await decide('替换尚未保存的正文','当前还未保存的正文将被替换。','使用这句'))return;
@@ -1679,7 +1691,8 @@
           const mySeat = seatId;
           const clickEpoch = studioEpoch;
           const wishText = $('draft-text').value;
-          if(!wishText.trim())return toast('请先写下一句愿望');
+          if(!textSize(wishText))return toast('请先写下一句愿望');
+          if(textSize(wishText)>500)return toast('愿望正文最多 500 字，请缩短后再继续');
           // Show only people the backend has already marked eligible. This
           // is a single-recipient confirmation, not a new way to pick access.
           const targets=[c,...eligible.filter(item=>item.user_id!==c.user_id)].map((item,i)=>
@@ -1691,9 +1704,9 @@
               friends.explain(['只有你选中的人能提前看到这一句。','问答和分析始终只属于你。'])+friends.seam+targets},async()=>{
               const valid=()=>clickEpoch===studioEpoch && mySeat===activeSeatId && !studioSealed && !guideBusy;
               if(!valid())throw new Error('愿望已切换，请返回重新选择。');
-              const saved=await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', {wish_text:wishText, expected_draft_version:seenVersion});
+              const saved=await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', {wish_text:textTrim(wishText), expected_draft_version:seenVersion});
               if(!valid())throw new Error('愿望已切换，请返回重新选择。');
-              seenVersion=saved.draft_version;seenText=wishText.trim();if(saved.shares_invalidated)seenTargets=[];
+              seenVersion=saved.draft_version;seenText=textTrim(wishText);if(saved.shares_invalidated)seenTargets=[];
               await api(`/api/hope/seats/${mySeat}/share`, 'POST', {target_user_id:c.user_id,expected_draft_version:saved.draft_version});
               if(valid() && !seenTargets.some(t=>t.target_user_id===c.user_id))seenTargets.push({target_user_id:c.user_id,target_name:c.display_name});
             });
@@ -1742,7 +1755,7 @@
   };
 
   function rememberPhrase(text) {
-    if (!text || text.length>500)return;
+    if (!text || textSize(text)>500)return;
     if(jStudio&&!jStudio.phrases.includes(text))jStudio.phrases.push(text);
     const list=$('ai-phrase-list');
     if(Array.from(list.children).some(b=>b.textContent===text))return;
@@ -1771,7 +1784,8 @@
   }
   function useLegacyWords(text) {
     if(!studioReady||studioSealed||guideBusy)return;
-    if(!text.trim())return toast('先写一句，或挑一句原话');
+    if(!textSize(text))return toast('先写一句，或挑一句原话');
+    if(textSize(text)>500)return toast('请先把原话缩短到 500 字以内');
     $('draft-text').value=text;
     $('tab-hand').onclick();
     $('ai-analysis-box').hidden=true;
@@ -1813,7 +1827,8 @@
   $('btn-ai-restart').onclick=restartGuide;
   async function sendAi(finishNow,retryId=null,retryEditor=null,retryFeedback=null,original=null) {
     if(!studioReady||studioSealed||guideBusy||!guideAvailable)return;
-    const text=$('ai-input').value.trim();
+    const text=textTrim($('ai-input').value);
+    if(textSize(text)>500)return toast('回答最多 500 字，请缩短后再发送');
     if(!text&&(!finishNow||!guideStep))return toast(finishNow?'先写一点想法，才能试写':'请选择一个回答，或用自己的话写下来');
     const myEpoch=studioEpoch,mySeat=activeSeatId,displayVersion=seenVersion,displayStep=guideStep;
     if(!jStudio&&!retryId&&legacyRetry){
@@ -1832,7 +1847,8 @@
     }
     const unsaved=wishAtRequest.trim()!==seenText;
     const editorText=retryEditor??(current&&wishAtRequest.trim()!==current.candidate?.trim()&&(current.stage==='feedback'||current.editorContext)
-      ?wishAtRequest.trim():'');
+      ?textTrim(wishAtRequest):'');
+    if(textSize(editorText)>500)return toast('愿望正文最多 500 字，请缩短后再继续');
     const editorFeedback=retryFeedback??(current?.stage==='feedback'||!!current?.revisingPrevious||!current&&legacyFeedback);
     const fingerprint=JSON.stringify([mySeat,requestVersion,requestStep,text,finishNow,editorText,editorFeedback]);
     if(aiIntent&&aiIntent.key!==fingerprint)return toast('上一轮还没核实，请重试原请求或重新打开草稿。');
@@ -1963,7 +1979,8 @@
     const mySeat = activeSeatId;
     const myEpoch = studioEpoch;
     try {
-      const text = $('draft-text').value.trim();
+      const text = textTrim($('draft-text').value);
+      if(textSize(text)>500)return toast('愿望正文最多 500 字，请缩短后再保存');
       if(seenTargets.length && text!==seenText && !await decide('保存修改并撤销旧分享','旧分享与回应将失效。此前对方已经看过的内容无法收回。','保存修改'))return;
       const r = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: text, expected_draft_version: seenVersion });
       if (mySeat !== activeSeatId || myEpoch !== studioEpoch || studioSealed) return;
@@ -2021,18 +2038,19 @@
     const myEpoch = studioEpoch;
     const wishText = $('draft-text').value;
     const versionAtConfirmation=seenVersion;
-    const changedText=wishText.trim()!==seenText;
-    if (!mySeat || !wishText.trim())return toast('请先写下要封存的愿望');
+    const changedText=textTrim(wishText)!==seenText;
+    if (!mySeat || !textSize(wishText))return toast('请先写下要封存的愿望');
+    if(textSize(wishText)>500)return toast('愿望正文最多 500 字，请缩短后再锁上礼盒');
     const state=jStudio;
     const valid=()=>myEpoch===studioEpoch&&mySeat===activeSeatId&&!studioSealed&&!guideBusy&&state===jStudio;
-    const targets = wishText.trim() === seenText ? seenTargets : [];
+    const targets = textTrim(wishText) === seenText ? seenTargets : [];
     try {
       let replySummary='',reviewVersion=null;
       if(state?.modern){
         if(!state.guideReceived&&!state.exhausted)return toast('请先完成这份愿望的 AI 梳理');
         if(changedText){
           await $('btn-save-draft').onclick();
-          if(!valid()||seenText!==wishText.trim())return;
+          if(!valid()||seenText!==textTrim(wishText))return;
         }
         if(state.inviteId){
           while(valid()){
@@ -2066,7 +2084,7 @@
       const res = await withPending('seal:'+mySeat,'正在锁上礼盒…',()=>api(`/api/hope/seats/${mySeat}/seal`, 'POST', {
         confirmed_explicitly:true,expected_draft_version:reviewed,
         ...(state?.modern?{expected_invite_id:state.inviteId,expected_reply_version:state.replyVersion}
-          :{final_wish_override:wishText,expected_target_ids:targets.map(t=>t.target_user_id)}),
+          :{final_wish_override:textTrim(wishText),expected_target_ids:targets.map(t=>t.target_user_id)}),
       }));
       if(!res)return;
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
@@ -2182,6 +2200,10 @@
     showView('sent',expId);
     if(window.HopeJAssets)await activateScreen('sent');
     const data = await api(`/api/hope/experiences/${expId}/sent`);
+    for(const [seatId,edit] of inviteEdits){
+      const seat=data.seats.find(row=>row.seat_id===seatId);
+      if(!seat?.available||data.product_version!==2||edit.expId!==expId||edit.owner!==sessionOwner(session)||edit.version!==seat.seat_version)discardInviteEdit(seatId);
+    }
     if(data.product_version===2&&!await giftReady('26',data.seats))return false;
     $('view-sent').querySelector('.bar h2').textContent=data.product_version===2?'我的邀请':'我送出的愿望';
     const deadline=document.createElement('time');
@@ -2231,40 +2253,75 @@
         if(data.product_version===2){
           bInv.textContent='写祝愿，邀请朋友';
           bInv.onclick=async()=>{
-            const epoch=viewEpoch;
+            if(inviteEdits.get(s.seat_id)?.pending)return;
+            const epoch=viewEpoch,owner=sessionOwner(session),turn=++inviteEditTurn;
+            const live=()=>epoch===viewEpoch&&turn===inviteEditTurn&&!stopped&&!parked&&owner===sessionOwner(session)&&
+              activeExpId===expId&&!$('view-sent').hidden;
+            if(!live())return;
+            let edit=inviteEdits.get(s.seat_id);
+            if(edit&&(edit.expId!==expId||edit.owner!==owner||edit.version!==s.seat_version)){
+              discardInviteEdit(s.seat_id);edit=null;
+            }
+            if(!edit){
+              edit={owner,expId,version:s.seat_version,message:'',names:['','',s.buyer_private_memo||''],uncertain:false};
+              inviteEdits.set(s.seat_id,edit);
+            }
+            // Every ambiguous response is resolved against the same authorized
+            // original seat before reopening an editor. No automatic POST retry.
+            if(edit.uncertain){
+              try{
+                const original=await api('/api/hope/experiences/'+expId+'/sent');
+                if(!live())return;
+                const seat=original.seats.find(row=>row.seat_id===s.seat_id);
+                if(original.product_version!==2||!seat?.available||seat.seat_version!==edit.version){
+                  discardInviteEdit(s.seat_id);
+                  await loadSentSeats(expId);
+                  toast('这份礼物的状态已变化，请查看原邀请。');
+                  return;
+                }
+                edit.uncertain=false;
+              }catch(e){if(live())toast(e.message);return;}
+            }
             const f=window.HopeFolio,E=f.e;
-            let message=[''],names=['','',s.buyer_private_memo||''],step=18;
+            let step=18;
             while(step<=20){
-              if(epoch!==viewEpoch)return;
+              if(!live())return;
               if(step===18){
                 const fields=await giftForm('18','明年的今天，想让对方读到什么？',
-                  [field('写给朋友的祝福',{max:120,long:true,required:true,value:message[0]})],'写上称呼和落款',
-                  '这句祝福，对方明年才能读到。',{side:'我的邀请',lead:f.art('pen')});
-                if(!fields)return;message=fields;step=19;
+                  [field('写给朋友的祝福',{max:120,long:true,required:true,value:edit.message})],'写上称呼和落款',
+                  '这句祝福，对方明年才能读到。',{side:'我的邀请',lead:f.art('pen'),
+                    onBack:values=>{if(live())edit.message=values[0];}});
+                if(!fields||!live())return;edit.message=fields[0];step=19;
               }else if(step===19){
-                const fields=await giftForm('19','礼物上，写谁的名字？',[field('送给',{max:12,required:true,value:names[0]}),
-                  field('我的落款',{max:12,required:true,value:names[1]}),field('只有我能看到的备注',{max:32,value:names[2]})],
+                const fields=await giftForm('19','礼物上，写谁的名字？',[field('送给',{max:12,required:true,value:edit.names[0]}),
+                  field('我的落款',{max:12,required:true,value:edit.names[1]}),field('只有我能看到的备注',{max:32,value:edit.names[2]})],
                   '预览邀请卡','这两个名字会出现在邀请卡上。',{lead:f.art('gift-corner'),side:'我的邀请',back:'返回修改祝福',
-                    optional:{index:2,label:'加一条只给自己看的备注'}});
-                if(!fields){step=18;continue;}names=fields;step=20;
+                    optional:{index:2,label:'加一条只给自己看的备注'},onBack:values=>{if(live())edit.names=values;}});
+                if(!live())return;
+                if(!fields){step=18;continue;}edit.names=fields;step=20;
               }else{
-                const copy='<p><b>'+E(names[0])+'</b><br>一起许个愿吧。<br>这份我已经付好了。<br>—— '+E(names[1])+'</p>';
+                const copy='<p><b>'+E(edit.names[0])+'</b><br>一起许个愿吧。<br>这份我已经付好了。<br>—— '+E(edit.names[1])+'</p>';
                 const fields=await giftForm('20','做成邀请卡前，再看一眼',[],'锁上祝福，生成邀请卡',
                   '制卡会用掉一份礼物。之后不能再看或改这句祝福，还得你亲自发给对方。',{back:'返回修改',side:'我的邀请',
                     upper:f.block('现在，对方会看到',copy+'<p class="fb-intro-line">各自许个愿，再给对方留一句祝福。</p>'+window.HopeGiftFolio.dates(data.write_deadline_at,data.unlock_date))+
-                    f.block('明年，对方才能读到','<p>'+E(message[0])+'</p><small>对方写好愿望和祝福、锁上礼盒后，这句祝福才会生效。</small>')});
+                    f.block('明年，对方才能读到','<p>'+E(edit.message)+'</p><small>对方写好愿望和祝福、锁上礼盒后，这句祝福才会生效。</small>')});
+                if(!live())return;
                 if(!fields){step=19;continue;}step=21;
               }
             }
-            if(epoch!==viewEpoch||$('view-sent').hidden)return;
+            if(!live())return;
+            edit.uncertain=true;edit.pending=true;
+            const [recipient,sender,memo]=edit.names;
             try{
-              const r=await api('/api/hope/seats/'+s.seat_id+'/invite','POST',{sender_display_name:names[1],
-                recipient_label:names[0],buyer_private_memo:names[2],attached_note_body:message[0],
+              const r=await api('/api/hope/seats/'+s.seat_id+'/invite','POST',{sender_display_name:sender,
+                recipient_label:recipient,buyer_private_memo:memo,attached_note_body:edit.message,
                 confirmed_explicitly:true,expected_seat_version:s.seat_version});
-              if(epoch!==viewEpoch||!await loadSentSeats(expId))return;
+              discardInviteEdit(s.seat_id);
+              if(!live()||!await loadSentSeats(expId))return;
               showShareCard('请私发给朋友',r.qr_png_url,r.share_url,'邀请 #'+r.invite_id+' · 截止 '+bjTime(r.write_deadline_at),true,
-                friends.inviteMeta({...r,product_version:2},names[1],names[0]));
-            }catch(e){toast(e.message);}
+                friends.inviteMeta({...r,product_version:2},sender,recipient));
+            }catch(e){if(live())toast(e.message);}
+            finally{if(inviteEdits.get(s.seat_id)===edit)edit.pending=false;}
           };
         }
         if(data.product_version!==2||s.available)row.append(bInv);
@@ -2484,12 +2541,13 @@
     friends.blessing({target,info,home,checkout,submit:async()=>{
       const button=$('bls-submit');
       if(!button||button.disabled)return;
-      if(!$('bls-ok').checked||!$('bls-body').value.trim())return toast('请写下祝福并确认收件人');
+      if(!$('bls-ok').checked||!textSize($('bls-body').value))return toast('请写下祝福并确认收件人');
+      if(!window.HopeText.check($('bls-body'))||!window.HopeText.check($('bls-name')))return;
       const epoch=viewEpoch;
       button.disabled=true;
       try{
         const result=await api(path,'POST',{
-          author_display_name:$('bls-name').value,body:$('bls-body').value,confirmed_recipient:true,
+          author_display_name:textTrim($('bls-name').value),body:textTrim($('bls-body').value),confirmed_recipient:true,
         });
         if(epoch!==viewEpoch||stopped)return;
         if(result.status==='SEALED'){
@@ -2558,7 +2616,9 @@
           return journey.revisit(w,{
             back:loadHome, skip:()=>revisit('SKIP'),
             answer:root=>{
-              const answer=root.querySelector('#revisit-ans').value.trim();
+              const input=root.querySelector('#revisit-ans');
+              if(!window.HopeText.check(input))return;
+              const answer=textTrim(input.value);
               if(!answer)return toast('请写下现在的回答，或选择跳过');
               return revisit('ANSWER',answer);
             },

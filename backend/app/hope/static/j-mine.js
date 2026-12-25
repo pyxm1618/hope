@@ -164,9 +164,9 @@ window.HopeJMine = (() => {
   }
   function outcome({w,unlockDate,save,back}) {
     let current=w.outcome?.outcome_status||'';
-    const reflection=node('textarea','hand');reflection.maxLength=300;reflection.rows=2;reflection.value=w.outcome?.reflection||'';
+    const reflection=node('textarea','hand');reflection.rows=2;reflection.value=w.outcome?.reflection||'';window.HopeText.bind(reflection,300);
     reflection.setAttribute('aria-label','再给自己留一句话');
-    const submit=primary('保存这段后来',()=>save(current,reflection.value.trim()));submit.disabled=!current;
+    const submit=primary('保存这段后来',()=>{if(window.HopeText.check(reflection))return save(current,window.HopeText.trim(reflection.value));});submit.disabled=!current;
     const bs=Object.entries({ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'}).map(([key,t])=>{
       const b=button(t,()=>{current=key;bs.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.outcome===current)));submit.disabled=false;});
       b.dataset.outcome=key;b.setAttribute('aria-pressed',String(key===current));return b;
