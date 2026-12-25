@@ -17,6 +17,8 @@ def test_public_asset_versions_and_no_store_html():
                 html = c.get(page, headers={"Accept-Encoding": "gzip"})
                 assert html.status_code == 200 and html.headers["content-encoding"] == "gzip"
                 assert "no-store" in html.headers["cache-control"]
+                if page != "/h5/app":
+                    assert "daylight.mp4" not in html.text  # do not transfer the consumer artwork manifest
                 for asset in re.findall(r'(?:href|src)="(/h5/static/v/[^"]+)"', html.text):
                     response = c.get(asset, headers={"Accept-Encoding":"gzip"})
                     assert response.status_code == 200 and "immutable" in response.headers["cache-control"]

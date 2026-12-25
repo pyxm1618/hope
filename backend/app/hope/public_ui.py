@@ -66,14 +66,21 @@ class PublicUi:
         self.version = digest.hexdigest()[:24]
         self.compressed = {name: gzip.compress(payload, compresslevel=6, mtime=0)
                            for name, payload in self.payloads.items() if name.endswith((".js", ".css", ".svg", ".txt"))}
-        asset_meta = '<meta name="hope-asset-map" content="' + html.escape(json.dumps(paths, separators=(",", ":")), quote=True) + '">'
         self.pages = {}
         for name, page in pages.items():
             # Different entries use the same allowlist; HTML is always no-store.
             page = page.replace("/h5/cases.js", "/h5/static/cases.js").replace("/h5/admin/bills.js", "/h5/static/bills.js")
             page = re.sub(r"/h5/static/([A-Za-z0-9_./-]+)",
                           lambda m: self.path(m.group(1)) if m.group(1) in raw else m.group(), page)
-            page = page.replace("<meta name=\"viewport\"", asset_meta + '<meta name="viewport"', 1)
+            # Only the consumer uses the full artwork manifest. Independent
+            # operator/case/activation screens need the icon sprite at most.
+            page_paths = paths if name == "index.html" else (
+                {"j/assets/marks.svg": paths["j/assets/marks.svg"]}
+                if "j/assets/marks.svg" in paths and "j/icons.js" in page else {})
+            if page_paths:
+                asset_meta = '<meta name="hope-asset-map" content="' + html.escape(
+                    json.dumps(page_paths, separators=(",", ":")), quote=True) + '">'
+                page = page.replace('<meta name="viewport"', asset_meta + '<meta name="viewport"', 1)
             payload = page.encode("utf-8")
             self.pages[name] = (payload, gzip.compress(payload, compresslevel=6, mtime=0))
 
