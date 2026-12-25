@@ -70,9 +70,9 @@
     const words={TAKEN:'接手核查',EVIDENCE_RECORDED:'登记证据',ESCALATED:'升级处理',REOPENED:'重新跟进'};
     let readEpoch=0;const read=async()=>{const version=++readEpoch;let r=await api(path);if(version!==readEpoch)return;out.textContent=r.items.filter(x=>x.kind===kind&&x.original_ref===original)
       .map(x=>localTime(x.checked_at)+' '+(words[x.state]||'已记录')+' · '+x.evidence_ref+' · 下次 '+localTime(x.next_check_at)).join('；')||'暂无跟进。';};
-    panel.append(state,ref,when,button('保存跟进',async()=>{
+    panel.append(state,ref,when,button('保存跟进',async call=>{
       if(!/^[a-zA-Z0-9_.:-]{3,64}$/.test(ref.value)||!Number.isFinite(when.valueAsNumber)){++readEpoch;out.textContent='请填写证据编号和复查时间。';return;}
-      await api(path,'POST',{kind,original_ref:original,state:state.value,evidence_ref:ref.value,next_check_at:new Date(when.value).toISOString()});
+      await call(path,'POST',{kind,original_ref:original,state:state.value,evidence_ref:ref.value,next_check_at:new Date(when.value).toISOString()});
       await read();
     },false),out);
     panel.ontoggle=()=>{if(panel.open)read().catch(e=>{out.textContent=e.message;});};
@@ -94,20 +94,50 @@
     document.dispatchEvent(new CustomEvent('hope:admin-session', {detail: {signedIn}}));
   }
   function button(label, action, refreshAfter=true) {
+    const scope=workGeneration;
     const btn = document.createElement('button');
     btn.className = 'btn small'; btn.textContent = label;
     btn.onclick = async () => {
-      if(btn.disabled)return;
+      if(btn.disabled||!btn.isConnected||!workReady||scope!==workGeneration)return;
       const myEpoch = epoch;
-      btn.disabled = true;
-      try { await action(); if (myEpoch===epoch&&btn._errorNote){btn._errorNote.remove?.();btn._errorNote=null;} if (refreshAfter && myEpoch === epoch) await refresh(); }
+      const scopedApi=(...args)=>{
+        if(!btn.isConnected||!workReady||scope!==workGeneration||myEpoch!==epoch)throw stale();
+        return api(...args);
+      };
+      btn.disabled = true;workActionCount++;
+      try { await action(scopedApi); if (myEpoch===epoch&&btn._errorNote){btn._errorNote.remove?.();btn._errorNote=null;} if (refreshAfter && myEpoch === epoch) await refresh(); }
       catch (err) { if (myEpoch === epoch){message(err.message);const note=btn._errorNote||document.createElement('small');btn._errorNote=note;
         note.setAttribute?.('role','status');note.textContent=err.message;btn.after?.(note);} }
-      finally { btn.disabled = false; }
+      finally { workActionCount=Math.max(0,workActionCount-1);btn.disabled = false; }
     };
     return btn;
   }
   let ledgerOffset=0,ledgerNext=null,refreshGeneration=0,codeOverviewGeneration=0;
+  let workGeneration=0,workReady=false,lastWork=null,lastLedger=null,lastFlow=null;
+  let workActionCount=0;
+  const stamp=()=>localTime(new Date().toISOString())+'（北京时间，本机成功读取）';
+  const workStatus=$('work-query-status'),ledgerStatus=$('daily-ledger-status'),flowStatus=$('cash-query-status');
+  function noticeAt(node,message,retry){
+    node.replaceChildren();node.hidden=!message;
+    if(!message)return;
+    node.textContent=message;
+    if(retry){const b=document.createElement('button');b.type='button';b.textContent='重试';b.onclick=retry;node.append(' ',b);}
+  }
+  function workControls(ready){
+    workReady=ready;
+    for(const id of ['admin-work-items','admin-appeals','admin-refunds','ops-case-detail'])$(id).inert=!ready;
+  }
+  function publishWorkScope(filter){
+    const reason=filter.get('reason'),label=reason?$('work-reason').querySelector('option[value="'+reason+'"]')?.textContent||reason:'';
+    document.dispatchEvent(new CustomEvent('hope:work-scope',{detail:{filters:Object.fromEntries(filter),reasonLabel:label}}));
+  }
+  function clearWork(filter){
+    for(const id of ['admin-work-items','admin-appeals','admin-refunds'])$(id).replaceChildren();
+    document.dispatchEvent(new CustomEvent('hope:work-selection',{detail:null}));
+    $('ops-case-heading').textContent=filter.size?'所选范围未结项（待查询）':'全站未结项（待查询）';
+    $('ops-cases-time').textContent='本次范围尚无结果';$('ops-cases-time').title='';
+    publishWorkScope(filter);
+  }
   const liveOverview=mine=>mine===codeOverviewGeneration&&csrf&&!parked;
   const publishOverview=(metrics,mine)=>{
     if(!liveOverview(mine))return;
@@ -197,15 +227,37 @@
     if(!capacity||refreshCodes)requestCapacity();
     if(refreshCodes)document.dispatchEvent(new CustomEvent('hope:code-inventory-refresh',
       {detail:{totals:inventoryScope.size?null:metricsRequest.then(data=>data.funnel.promo_codes)}}));
-    const [queue, ledger] = await Promise.all([
+    const workKey=filter.toString(),oldWork=lastWork?.key===workKey?lastWork:null;
+    const ledgerKey=(day||'')+'|'+ledgerOffset,oldLedger=lastLedger?.key===ledgerKey?lastLedger:null;
+    ++workGeneration;workControls(false);
+    if(!oldWork&&workActionCount)dialog.close();
+    if(!oldWork){lastWork=null;clearWork(filter);}
+    noticeAt(workStatus,oldWork?'正在更新，保留上次结果 '+oldWork.time+'，旧操作暂不启用。':'正在查询所选待处理范围…');
+    if(!oldLedger){lastLedger=null;$('admin-ledger').textContent='';$('previous-exceptions').disabled=$('next-exceptions').disabled=true;}
+    noticeAt(ledgerStatus,oldLedger?'正在更新，保留上次成功对账。':'正在查询所选订单日…');
+    const [workResult,ledgerResult] = await Promise.allSettled([
       api('/api/hope/admin/financial-review-queue'+(filter.size?'?'+filter:'')), api('/api/hope/admin/reconciliation?offset=' + ledgerOffset + (day ? '&day=' + encodeURIComponent(day) : '')),
     ]);
     if (myEpoch !== epoch || !csrf || generation !== refreshGeneration) return;
-    $('ledger-day').value=ledger.day;
-    ledgerNext=ledger.next_offset;
-    $('previous-exceptions').disabled=ledgerOffset===0;
-    $('next-exceptions').disabled=ledgerNext===null;
-    $('admin-ledger').textContent = JSON.stringify(ledger, null, 2);
+    if(ledgerResult.status==='fulfilled'){
+      const ledger=ledgerResult.value;$('ledger-day').value=ledger.day;
+      ledgerNext=ledger.next_offset;lastLedger={key:ledger.day+'|'+ledgerOffset,time:localTime(ledger.generated_at)+'（北京时间）'};
+      $('previous-exceptions').disabled=ledgerOffset===0;$('next-exceptions').disabled=ledgerNext===null;
+      $('admin-ledger').textContent=JSON.stringify(ledger,null,2);noticeAt(ledgerStatus,'');
+    }else{
+      ledgerNext=null;$('previous-exceptions').disabled=$('next-exceptions').disabled=true;
+      noticeAt(ledgerStatus,'订单日对账查询失败：'+ledgerResult.reason.message+(oldLedger?'。保留上次成功 '+oldLedger.time:'。本次范围无结果。'),()=>refresh().catch(e=>message(e.message)));
+    }
+    if(workResult.status==='rejected'){
+      if(oldWork)$('ops-cases-time').textContent='上次成功：'+oldWork.time;
+      noticeAt(workStatus,'待处理查询失败：'+workResult.reason.message+(oldWork?'。保留上次成功结果，旧操作暂不启用。':'。本次范围无结果。'),
+        ()=>refresh(true).catch(e=>message(e.message)));
+      throw workResult.reason;
+    }
+    const queue=workResult.value;lastWork={key:workKey,time:stamp()};
+    $('ops-cases-time').textContent='更新：'+lastWork.time;$('ops-cases-time').title=lastWork.time;
+    noticeAt(workStatus,'');workControls(true);
+    const scopeGeneration=workGeneration,liveWork=()=>workReady&&scopeGeneration===workGeneration&&!!csrf;
     const list=$('admin-work-items');
     if(list) {
       const rows=queue.items||[];
@@ -217,9 +269,9 @@
         detail:{filters:Object.fromEntries(filter),reasonLabel:reason?reasonName({reason}):''},
       }));
       if(closeWorkFilter)window.HopeReports.closeFilter($('work-filter'));
-      const show=item=>document.dispatchEvent(new CustomEvent('hope:work-selection',{
+      const show=item=>{if(liveWork())document.dispatchEvent(new CustomEvent('hope:work-selection',{
         detail:item?{...item, reason_label:reasonName(item)}:null,
-      }));
+      }));};
       show(rows[0]);
       if(!rows.length)list.textContent='当前范围无未结事项。';
       else {
@@ -238,22 +290,33 @@
           }
           const cell=document.createElement('td'),a=document.createElement('a');
           a.href=item.target;a.textContent='查看详情 ›';
+          if(item.key?.startsWith('CASE:')&&item.target.startsWith('/h5/cases'))
+            a.href=item.target+'&case_no='+encodeURIComponent(item.key.slice(5));
+          else if(item.target==='/h5/admin/bills')a.textContent='打开账单及预警（按账期核对） ›';
           if(['#admin-appeals','#admin-refunds'].includes(item.target))a.onclick=e=>{
             e.preventDefault();
             const block=$(item.target.slice(1));
             const detail=block.closest('details');
             if(detail)detail.open=true;
-            block.scrollIntoView({block:'nearest'});
+            const exact=item.key.startsWith('APPEAL:')?['appealNo',item.key.slice(7)]:
+              item.key.startsWith('REFUND:')?['refundNo',item.key.slice(7)]:null;
+            const selected=exact?[...block.children].find(el=>el.dataset[exact[0]]===exact[1]):null;
+            if(selected)selected.scrollIntoView({block:'nearest'});
+            else{
+              noticeAt(workStatus,exact?'当前辅助列表未包含这笔记录，请缩小范围核对准确编号。':
+                '已打开相关待办列表，请按原单或退款编号核对。');
+              block.scrollIntoView({block:'nearest'});
+            }
           };
           const inspect=document.createElement('button');inspect.type='button';inspect.textContent='查看摘要';inspect.onclick=()=>show(item);
           if(['UNFREEZE_QUERY_ONLY','UNFREEZE_CLOSED_NEEDS_REVIEW'].includes(item.status)){
-            const recheck=button('只查询原解冻单',async()=>{
-              const r=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-residual','POST',{});
+            const recheck=button('只查询原解冻单',async call=>{
+              const r=await call('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-residual','POST',{});
               message('原解冻单核对结果：'+label(r.outcome));
             });cell.append(inspect,recheck,followup(item.out_trade_no,item.out_trade_no,'RESIDUAL_UNFREEZE'));
           }else if(item.reason==='ORDER_CLOSE_REVIEW'){
-            cell.append(followup(item.out_trade_no,item.out_trade_no,'ORDER_CLOSE'));a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
-              const result=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
+            cell.append(followup(item.out_trade_no,item.out_trade_no,'ORDER_CLOSE'));a.removeAttribute('href');const retry=button('重新向微信核对原单',async call=>{
+              const result=await call('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
               await dialog.notice(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+label(result.status));
             });cell.append(inspect,retry);
           }else cell.append(inspect,a);row.append(cell);body.append(row);
@@ -263,40 +326,40 @@
       if(queue.truncated){const p=document.createElement('p');p.textContent='超过 100 项，请缩小范围查看其余事项。';list.append(p);}
     }
     $('admin-appeals').replaceChildren(...queue.appeals.map(ap => {
-      const card = document.createElement('div'); card.className = 'subcard';
+      const card = document.createElement('div'); card.className = 'subcard';card.dataset.appealNo=ap.appeal_no;
       const info = document.createElement('p');
       info.textContent = `${ap.appeal_no} · ${ap.out_trade_no} · ${label(ap.status)} · ${localTime(ap.created_at)}（北京时间）\n${label(ap.reason_code,'售后原因')}：${ap.reason_detail}`;
       card.append(info);
       if(ap.reason_code==='REQUEST_LATE_FULFILLMENT' && ['SUBMITTED','UNDER_REVIEW'].includes(ap.status))
-        card.append(button('核实后补发原单',async()=>{
+        card.append(button('核实后补发原单',async call=>{
           const result=await dialog.form('核实后补发原单',[{label:'核实原买家申请、无重复订单的依据',long:true,max:1000}], '确认补发','不会延长原期限。');
           if(!result)return;const [note]=result;
-          await api('/api/hope/admin/appeals/'+encodeURIComponent(ap.appeal_no)+'/review','POST',
+          await call('/api/hope/admin/appeals/'+encodeURIComponent(ap.appeal_no)+'/review','POST',
             {decision:'FULFILL_ORIGINAL',resolution_note:note});
         }));
-      card.append(button('核准退款', async () => {
+      card.append(button('核准退款', async call => {
         const result=await dialog.form('核准退款',[{label:'核准退款金额（元，最多两位小数）',mode:'decimal'},
           {label:'审核依据和处理说明',long:true,max:1000,required:false}], '核对金额','以原单可退额度为准。');
         if(!result)return;
         const [value,note]=result;
         const amount=enteredFen(value);
         if (!await dialog.confirm(`确认核准 ${yuan(amount)} 退款？在途分账未核清时服务端会阻止核准。`,'核准退款')) return;
-        await api(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
+        await call(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
           decision: 'APPROVE_REFUND', approved_refund_fen: amount, resolution_note: note,
         });
         message(ap.exceeds_365_days ? '已登记线下退款待办，请执行后留存凭证' : '已登记原单退款，等待供应商结果');
       }));
-      card.append(button('驳回申诉', async () => {
+      card.append(button('驳回申诉', async call => {
         const result=await dialog.form('驳回申诉',[{label:'核实依据与驳回说明',long:true,max:1000}],'确认驳回');
         if(!result)return;const [note]=result;
-        await api(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
+        await call(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
           decision: 'REJECT', resolution_note: note,
         });
       }));
       return card;
     }));
     $('admin-refunds').replaceChildren(...queue.refunds.map(ref => {
-      const card = document.createElement('div'); card.className = 'subcard';
+      const card = document.createElement('div'); card.className = 'subcard';card.dataset.refundNo=ref.out_refund_no;
       const info = document.createElement('p');
       info.textContent = `${ref.out_refund_no} · ${label(ref.status)} · 核准 ${yuan(ref.requested_fen)} · ${localTime(ref.updated_at)}（北京时间）\n`
         + (ref.status==='SHORT_REFUND_REVIEW'?' 实退 '+yuan(ref.actual_refund_fen)+'，仍待核 '+yuan(ref.short_refund_diff_fen)+'。只查原退款单，不另发差额退款。':'')
@@ -306,20 +369,20 @@
       card.append(info);
       if(ref.status==='SHORT_REFUND_REVIEW')card.append(followup(ref.out_trade_no,ref.out_refund_no,'SHORT_REFUND'));
       if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.needs_original_resume) {
-        card.append(button('只查询原解冻单', async () => {
-          const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});
+        card.append(button('只查询原解冻单', async call => {
+          const out=await call(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});
           message('原解冻单核对结果：'+label(out.outcome));
         }));
       }
       if (ref.channel === 'WECHAT_API' && ref.status === 'CLOSED' && ref.appeal_status === 'APPROVED_REFUND') {
-        card.append(button('核实原退款并转人工续办', async () => {
+        card.append(button('核实原退款并转人工续办', async call => {
           if (!await dialog.confirm('仅核对原退款并保留原核准金额，不会自动退款或结案。')) return;
-          await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/closed-followup`, 'POST', {});
+          await call(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/closed-followup`, 'POST', {});
         }));
       }
       if (ref.needs_original_resume && !ref.channel_payment_verified) {
-        card.append(button('只核实历史原单实付', async () => {
-          const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
+        card.append(button('只核实历史原单实付', async call => {
+          const out=await call(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
           message(originalPaymentMessage(out));
         }));
       } else if (ref.needs_original_resume || ref.rejected_recovery_available) {
@@ -327,24 +390,25 @@
         const action=rejected?'核准恢复渠道已拒绝的原退款':'核准恢复原未发送退款';
         const warning=rejected?'上次已请求，渠道明确拒绝。确认仅恢复同一退款号和原核准金额？不会新建退款。':
           '确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。';
-        card.append(button(action, async () => {
+        card.append(button(action, async call => {
           if (!await dialog.confirm(warning)) return;
-          const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
+          const out = await call(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
           message('原退款排队状态：' + label(out.outcome));
         }));
-      } else if (ref.channel === 'WECHAT_API' && ref.can_query_original) card.append(button('仅查询原单并对账', async () => {
-        const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/reconcile`, 'POST', {});
+      } else if (ref.channel === 'WECHAT_API' && ref.can_query_original) card.append(button('仅查询原单并对账', async call => {
+        const out = await call(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/reconcile`, 'POST', {});
         message('原退款单查询结果：' + label(out.outcome));
       }));
-      if (ref.channel === 'MANUAL_OFFLINE' || (ref.closed_manual_authorized_at && ref.status==='CLOSED')) card.append(button('录入已执行的线下凭证', async () => {
+      if (ref.channel === 'MANUAL_OFFLINE' || (ref.closed_manual_authorized_at && ref.status==='CLOSED')) card.append(button('录入已执行的线下凭证', async call => {
         const result=await dialog.form('录入已执行的线下凭证',[{label:'凭证号及处理说明',long:true,max:500}],'确认录入',`仅在线下退款已经完成后填写。确认已向顾客退还完整 ${yuan(ref.requested_fen)}？`);
         if(!result)return;const [voucher]=result;
-        await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/manual-complete`, 'POST', {
+        await call(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/manual-complete`, 'POST', {
           actual_refund_fen: ref.requested_fen, manual_voucher: voucher,
         });
       }));
       return card;
     }));
+    if(ledgerResult.status==='rejected')throw ledgerResult.reason;
   }
   function acceptAdminSession(data) {
     if (typeof data.csrf_token !== 'string' || !data.csrf_token) throw new Error('无法确认管理会话');
@@ -382,8 +446,22 @@
     const myEpoch = epoch, generation = ++flowGeneration;
     const params = new URLSearchParams({offset, undated: $('cash-flow-undated').checked});
     if ($('cash-flow-day').value) params.set('day', $('cash-flow-day').value);
-    const data = await api('/api/hope/admin/cash-flow?' + params);
+    const undated=params.get('undated')==='true',key=(undated?'undated':params.get('day')||'')+'|'+offset;
+    const old=lastFlow?.key===key?lastFlow:null;
+    if(!old){lastFlow=null;$('cash-flow-items').textContent='';}
+    $('cash-flow-next').disabled=true;
+    noticeAt(flowStatus,old?'正在更新，保留上次成功数据。':'正在查询所选流水…');
+    let data;
+    try{data=await api('/api/hope/admin/cash-flow?' + params);}
+    catch(err){
+      if(epoch===myEpoch&&csrf&&generation===flowGeneration){
+        flowNext=null;noticeAt(flowStatus,'资金流水查询失败：'+err.message+(old?'。保留上次成功 '+old.time:'。本次范围无结果。'),()=>loadCashFlow(offset).catch(e=>message(e.message)));
+      }
+      throw err;
+    }
     if (epoch !== myEpoch || !csrf || generation !== flowGeneration) return;
+    lastFlow={key:(data.undated?'undated':data.day)+'|'+offset,time:stamp()};
+    noticeAt(flowStatus,'更新：'+lastFlow.time);
     if (data.day) $('cash-flow-day').value = data.day;
     const types={payment:'渠道收款',refund:'退款',split:'已分佣金'};
     const events=data.events.map(row=>[types[row.type]||'渠道事项',yuan(row.amount_fen),
@@ -400,7 +478,9 @@
   if ($('work-filter')) $('work-filter').onsubmit=e=>{e.preventDefault();refresh(true).catch(err=>message(err.message));};
   function clearAdminSession() {
     $('cash-flow-form').reset(); $('cash-flow-items').textContent='';
-    flowNext=null; $('cash-flow-next').disabled=true;
+    flowNext=null; $('cash-flow-next').disabled=true;lastFlow=lastLedger=lastWork=null;
+    ++workGeneration;workControls(false);
+    noticeAt(flowStatus,'');noticeAt(ledgerStatus,'');noticeAt(workStatus,'');
     $('work-filter')?.reset();
     $('admin-message').textContent='';
     ledgerNext=null; ledgerOffset=0;

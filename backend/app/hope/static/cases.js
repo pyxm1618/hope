@@ -4,6 +4,7 @@
   const $ = id => document.getElementById(id);
   const args = new URLSearchParams(location.search), role = args.get('role'), ref = args.get('ref');
   const staff = role === 'admin', vendor = role === 'vendor';
+  const selectedCase=staff?args.get('case_no'):null;
   const j=!staff&&window.HopeJMine, main=document.querySelector('main');
   if (staff) {
     const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('j-operator.css',uiBase).href;document.head.append(style);
@@ -30,6 +31,7 @@
   }
   const appealText=st=>({SUBMITTED:'已提交',UNDER_REVIEW:'核实中',APPROVED_REFUND:'已批准退款',REJECTED:'已驳回',COMPLETED:'已完成',MANUAL_CHANNEL_REQUIRED:'待人工渠道处理'})[st]||'待核验';
   let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false, displayed=[];
+  let staffLast=null,staffRowsLive=false;
   const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
   let ready=false;
   const canAct=()=>ready&&!locked&&!document.hidden&&!!csrf;
@@ -174,7 +176,7 @@
     if(focusRefresh&&!refresh.hidden&&!refresh.disabled)refresh.focus({preventScroll:true});
   }
   function lock(){
-    locked=true;epoch++;sessionEpoch++;csrf='';offset=0;
+    locked=true;epoch++;sessionEpoch++;csrf='';offset=0;staffLast=null;staffRowsLive=false;
     mask('身份已变化或会话失效，请从原微信重新进入。');
     $('next').hidden=true;$('next').onclick=null;$('filter-box').hidden=true;
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
@@ -197,8 +199,8 @@
   function button(title, action) {
     const b = text('button',title);
     b.type = 'button';
-    const generation=sessionEpoch;
-    b.onclick = ()=>{if(generation===sessionEpoch&&canAct())return action();};
+    const generation=sessionEpoch,scope=epoch;
+    b.onclick = ()=>{if(generation===sessionEpoch&&canAct()&&(!staff||staffRowsLive&&scope===epoch&&b.isConnected))return action();};
     return b;
   }
   async function request(path, body) {
@@ -247,7 +249,7 @@
       card.append(text('p',who+(x.visibility==='INTERNAL'?'（内部）':'')+' · '+(x.kind==='STATUS'?eventText(x.body):x.body)));
     }
     if (staff) {
-      const generation=sessionEpoch,live=()=>generation===sessionEpoch&&canAct();
+      const generation=sessionEpoch,scope=epoch,live=()=>generation===sessionEpoch&&canAct()&&staffRowsLive&&scope===epoch&&card.isConnected;
       const act = async payload => {
         if(!live())return;
         try { await request(url+'/'+encodeURIComponent(item.case_no),payload); if(live())await refresh(); }
@@ -266,11 +268,18 @@
   }
   async function refresh(restoring=false) {
     if(!restoring&&!canAct())return;
-    const id = ++epoch;
+    const id = ++epoch,filter = new URLSearchParams({offset});
+    if (staff && $('filter').value&&!selectedCase) filter.set('status',$('filter').value);
+    const key=selectedCase?'case:'+selectedCase:filter.toString(),old=staffLast?.key===key?staffLast:null;
+    if(staff){
+      staffRowsLive=false;$('cases').inert=true;$('next').hidden=true;
+      if(!old){staffLast=null;$('cases').replaceChildren();window.HopeOpsDialog.close();}
+      $('notice').textContent=old?'正在更新，旧工单暂不启用。':'正在读取所选工单范围…';
+    }
     try {
-      const filter = new URLSearchParams({offset});
-      if (staff && $('filter').value) filter.set('status',$('filter').value);
-      const data = await request(url + (staff ? '?' + filter.toString() : ''));
+      const raw = await request(selectedCase?url+'/'+encodeURIComponent(selectedCase):url+(staff?'?'+filter.toString():''));
+      if(selectedCase&&raw.case_no!==selectedCase)throw Error('无法核实指定工单');
+      const data=selectedCase?{items:[raw],next_offset:null}:raw;
       if (id !== epoch) return;
       if(document.hidden)return;
       if(!staff&&!vendor){
@@ -285,18 +294,23 @@
         if (!data.items.length) $('cases').append(text('p','没有符合范围的工单。'));
       }
       $('next').hidden = !staff || data.next_offset == null;
-      $('next').onclick = () => { if(canAct()){offset=data.next_offset;refresh();} };
-      $('notice').textContent = '';
+      $('next').onclick = () => { if(canAct()&&(!staff||staffRowsLive)){offset=data.next_offset;refresh();} };
+      if(staff){
+        staffLast={key,time:new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date())+'（北京时间，本机成功读取）'};
+        staffRowsLive=true;$('cases').inert=false;$('notice').textContent='更新：'+staffLast.time;
+      }else $('notice').textContent = '';
       if(restoring){ready=true;$('case-gate').hidden=true;main.hidden=false;main.inert=false;}
     } catch (e) {
       if(e.name==='StalePage'||locked||id!==epoch)return;
-      if(restoring)mask(staff?'暂时无法核对运营会话。请重试；如已退出请从运营后台重新登录。':
+      if(restoring)mask(selectedCase&&e.status===404?'找不到指定工单，请返回运营后台查看全部工单。':staff?'暂时无法核对运营会话。请重试；如已退出请从运营后台重新登录。':
         vendor?'暂时无法核对摊主会话。请重试，或返回摊主工作台。':'暂时无法核对工单。请重试，或从自己的订单重新进入。',true);
+      else if(staff)$('notice').textContent='工单查询失败。'+(old?'保留上次成功 '+old.time+'，旧操作暂不启用。':'本次范围无结果。')+(selectedCase&&e.status===404?'找不到指定工单，请查看全部工单。':'请点击刷新重试。');
       else $('notice').textContent=e.status?e.message:'暂时无法加载工单，请重试。';
     }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
-  $('scope').textContent=staff?'项目方处理台':vendor?'我的摊位订单反馈':'我的订单售后';
+  $('scope').textContent=staff?(selectedCase?'指定工单 '+selectedCase+' · ':'项目方处理台'):vendor?'我的摊位订单反馈':'我的订单售后';
+  if(selectedCase){const all=text('a','查看全部工单');all.href='/h5/cases?role=admin';$('scope').append(all);}
   $('refresh').onclick=()=>{if(!csrf){location.reload();return;}refresh();};
   $('filter').onchange=()=>{offset=0; refresh();};
   const reasons=vendor ? {NOT_RECEIVED:'未到账',AMOUNT_MISMATCH:'金额不符',OTHER:'其他'}
@@ -327,7 +341,7 @@
         if(!csrf)throw Error('无法确认会话，请刷新。');
       }
       if(generation!==sessionEpoch||document.hidden)throw stale();
-      $('filter-box').hidden=!staff;
+      $('filter-box').hidden=!staff||!!selectedCase;
       await refresh(true);
     }catch(e){
       if(e.name!=='StalePage'&&!locked&&generation===sessionEpoch)mask(e.message,true);

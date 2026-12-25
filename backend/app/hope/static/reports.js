@@ -76,6 +76,27 @@
       }else if(ctl)ctl.value=value;
     }
   }
+  const beijingDay=value=>{
+    const when=new Date(value);
+    return value!=null&&Number.isFinite(+when)?dateOnly.format(when):null;
+  };
+  function orderMetricInfo(metric){
+    return typeof metric==='string'?{kind:metric}:metric||{};
+  }
+  const contributor={
+    known_customer_fen:r=>r.paid_verified===true,
+    refund_fen:r=>r.paid_verified===true&&r.refund_fen>0,
+    expected_fen:r=>r.paid_verified===true&&r.expected_fen>0,
+    reference_balance_fen:r=>r.paid_verified===true,
+    non_promo_count:r=>r.paid_verified===true&&typeof r.source==='string'&&r.source!=='DIRECT_SCAN',
+    vendor_gross:r=>r.paid_verified===true&&r.source==='DIRECT_SCAN',
+    vendor_settled:r=>r.paid_verified===true&&r.source==='DIRECT_SCAN'&&r.payout==='SETTLED',
+  };
+  const metricLabels={
+    known_customer_fen:'顾客实付',refund_fen:'成功退款',expected_fen:'应分佣金',
+    reference_balance_fen:'参考余额',non_promo_count:'非推广确认支付',
+    vendor_gross:'推广成交额',vendor_settled:'已到账佣金',
+  };
   function mount(el, vendor, request, options = {}) {
     if (!el) return;
     const existing=states.get(el);
@@ -218,7 +239,19 @@
       const requestedQuery=page?snapshotQuery:params();
       const p=new URLSearchParams(requestedQuery);
       if(page) p.set('cursor',cursor);
-      const requestedKey=page?lastOkKey:scopeKey(requestedView,requestedQuery);
+      const selected=orderMetricInfo(options.orderMetric);
+      if(!page&&selected.kind==='exact_order'&&requestedQuery.get('search')!==selected.ref)options.orderMetric=null;
+      const metric=requestedView==='orders'?orderMetricInfo(options.orderMetric):{};
+      const subset=Boolean(contributor[metric.kind]||metric.kind==='exact_order');
+      const metricScope=requestedView+'|'+(metric.kind||'')+'|'+(metric.ref||'');
+      const requestedKey=page?lastOkKey:scopeKey(metricScope,requestedQuery);
+      if(metric.kind==='exact_order'&&metric.needsDate&&!requestedQuery.has('start')&&!requestedQuery.has('end')&&
+        !requestedQuery.has('from_time')&&!requestedQuery.has('to_time')){
+        lastOk=lastOkKey=snapshot=frozenView=cursor=null;exportBtn.disabled=next.disabled=true;
+        dataTable.replaceChildren();summary.replaceChildren();detail.replaceChildren();options.onClear?.();
+        status.textContent='待处理回执已识别原单 '+metric.ref+'，但未能确定归集日期。请选择实际付款日或未付款原单创建日查询；不能据此认定原单不存在。';
+        const fold=form.closest('.op-filter-fold');if(fold)fold.open=true;return;
+      }
       if(lastOk&&requestedKey!==lastOkKey){
         // Old rows and their export must not be presented as belonging to
         // a new filter that hasn't successfully queried yet.
@@ -234,22 +267,39 @@
         if(!response.ok) throw new Error(typeof result.detail==='string'?result.detail:'暂时无法查询');
         if(stopped || generation!==token) return;
         cursor=result.next_cursor;next.disabled=!cursor;
-        snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;exportBtn.disabled=!snapshot;
-        lastOk=times.format(new Date(result.as_of));lastOkKey=scopeKey(requestedView,requestedQuery,result);
+        const items=subset?result.items.filter(contributor[metric.kind]||(row=>row.order_no===metric.ref)):result.items;
+        snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;exportBtn.disabled=!snapshot||subset;
+        exportBtn.title=subset?'现接口仅导出原单母集，不能把母集 CSV 当成此指标明细':'';
+        lastOk=times.format(new Date(result.as_of));lastOkKey=scopeKey(metricScope,requestedQuery,result);
         status.textContent=(result.range_mode==='ORDER_LIFETIME'?'该订单全周期（含跨日）；原日期不参与筛选。查询号：'+(result.filters?.search||'')+'。':'')+'快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
-        if(options.orderMetric&&requestedView==='orders'){
-          const label={refund_fen:'成功退款',reference_balance_fen:'参考余额',settled_fen:'已到账佣金'}[options.orderMetric];
-          if(label){
-            const amount=result.summary[options.orderMetric];
-            status.append(node('br'),document.createTextNode('按原支付日归集 · 当前原单报表'+label+' '+(amount==null?'待核实':'¥'+(amount/100).toFixed(2))+
-              '；显示本筛选全部匹配原单（含未退款、待核订单）。逐笔点“跨日流水”核对事件成功日期；金额为本次新快照。'));
+        if(metric.kind&&requestedView==='orders'){
+          const label=metricLabels[metric.kind],fmt=amount=>amount==null?'待核实':'¥'+(amount/100).toFixed(2);
+          if(['vendor_gross','vendor_settled'].includes(metric.kind)){
+            const sameRange=Date.parse(metric.from)===Date.parse(result.from)&&Date.parse(metric.to)===Date.parse(result.to)&&
+              ['batch','batch_id','vendor_id','code','source','seats','payment','payout','search'].every(k=>String(metric.filters?.[k]??'')===String(result.filters?.[k]??''));
+            const original=sameRange?'原摊位核验汇总（'+times.format(new Date(metric.asOf))+' 北京时间）：'+label+' '+fmt(metric.value)+'。':
+              '当前筛选已改变，不再沿用原摊位核验金额。';
+            status.append(node('br'),document.createTextNode(original+'以下按原支付日列出'+(metric.kind==='vendor_settled'?'已到账的':'')+'推广扫码确认付款原单，仅供对照；现接口不返回逐单摊位业绩归属标记，可能包含未计入业绩的原单，不能把原单表或其金额当成核验业绩名单。'));
+          }else if(label){
+            const value=metric.kind==='non_promo_count'?result.summary.non_promo_count+' 笔':fmt(result.summary[metric.kind]);
+            status.append(node('br'),document.createTextNode('按原支付日归集 · 当前原单报表'+label+' '+value+
+              '。按当前快照的真实确认付款、来源及本指标条件逐页展示；逐笔点“跨日流水”核对事件成功日期。'));
+          }else if(metric.kind==='vendor_orders'){
+            status.append(node('br'),document.createTextNode('按原支付日列出本筛选摊位原单（含可能未计入摊位业绩的待核、现金及归属异常订单）；不得把原单范围等同于核验业绩。'));
+          }else if(metric.kind==='exact_order'){
+            status.append(node('br'),document.createTextNode('准确原单 '+metric.ref+'。'+(metric.basis||'按所选归集日期')+
+              (items.length?'；已匹配原单。':'；该归集日期范围未返回匹配原单，不表示原单不存在。请核对真实付款日或创建日、或返回待处理。')));
           }
-          if(['settled_fen','vendor_orders'].includes(options.orderMetric))
-            status.append(node('br'),document.createTextNode('按原支付日核对本筛选摊位原单，可能含未计入摊位业绩的待核订单；摊位成交及佣金数字仍按原核验口径。'));
+          if(subset){
+            if(metric.kind!=='exact_order')status.append(node('br'),document.createTextNode('本页符合条件 '+items.length+' 笔（不是整个指标笔数）。'+
+              (result.next_cursor?'原单快照还有后续页。':'已到原单快照末页。')+' 此明细不导出母集 CSV。'));
+            const all=node('button','查看全部匹配原单',controlClass);all.type='button';all.onclick=()=>{options.orderMetric=null;load();};status.append(' ',all);
+          }
         }
         summary.replaceChildren();
-        if(options.onResult)options.onResult(result);
+        if(options.onResult)options.onResult(subset?{...result,items}:result);
         if(closeOnSuccess)closeFilter(form);
+        if(options.view)summary.parentElement.querySelector('summary').textContent=subset?'原单母集汇总（不是本页明细）':'汇总与统计口径';
         const labels={...heading,rows:'记录数',refund_fen:'成功退款（分）',reference_balance_fen:'参考余额（分）',
           known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',
           promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广'};
@@ -262,7 +312,7 @@
         }
         if(vendor){
           // An order-sized disclosure fits the handheld viewport even at 200% text.
-          const rows=result.items.map(item=>{
+          const rows=items.map(item=>{
             const card=node('details');card.className='subcard';
             card.append(node('summary',(item.case_ref||item.code||item.label||'记录')+' · '+
               (enumText[item.payout]||enumText[item.event_type]||enumText[item.code_status]||'查看明细')));
@@ -282,7 +332,7 @@
           return;
         }
         const thead=node('thead'), head=node('tr'), tbody=node('tbody');
-        const cols=Object.keys(result.items[0]||{}).filter(k=>heading[k]);
+        const cols=Object.keys(items[0]||{}).filter(k=>heading[k]);
         let hiddenCols=[];
         if(options.view) {
           const prominent = {
@@ -298,7 +348,7 @@
         for(const k of cols) head.append(node('th',viewLabel(heading[k],k)));
         const actions=!vendor && ['orders','vendors'].includes(requestedView);
         if(actions || hiddenCols.length)head.append(node('th',actions?'操作':'明细'));thead.append(head);
-        for(const item of result.items) {
+        for(const item of items) {
           const r=node('tr');
           for(const k of cols){
             const cell=node('td');
@@ -369,7 +419,7 @@
           if (actions && requestedView==='vendors' && item.vendor_id) {
             const b=node('button','该摊位逐单对账','op-row-drill'); b.type='button';
             b.onclick=()=>{
-              const scope={...scopeFilters(result),vendor_id:item.vendor_id};
+              const scope={...scopeFilters(result),vendor_id:item.vendor_id,source:result.filters?.source||'DIRECT_SCAN'};
               if(options.drill)options.drill('payments',scope,'vendor_orders');
               else {view.value='orders';applyFilters(form,scope,true);load();}
             };
@@ -398,7 +448,7 @@
     };
     next.onclick=()=>load(true);
     exportBtn.onclick=async()=>{
-      if(!snapshot || !frozenView) return;
+      if(!snapshot || !frozenView || contributor[orderMetricInfo(options.orderMetric).kind]||orderMetricInfo(options.orderMetric).kind==='exact_order') return;
       const dataQuery=new URLSearchParams(snapshotQuery);dataQuery.set('snapshot',snapshot);
       const epoch=generation;exportBtn.disabled=true;
       try {
@@ -409,7 +459,7 @@
         const url=URL.createObjectURL(blob), a=node('a');a.href=url;a.download='hope_report.csv';
         document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
       } catch(err) {if(!stopped) status.textContent=err.message;}
-      finally {if(epoch===generation) exportBtn.disabled=!snapshot;}
+      finally {if(epoch===generation) exportBtn.disabled=!snapshot||Boolean(contributor[orderMetricInfo(options.orderMetric).kind]||orderMetricInfo(options.orderMetric).kind==='exact_order');}
     };
     if(options.view){
       stop.reportView=options.view;
@@ -432,5 +482,5 @@
   }
   document.addEventListener('hope:admin-session',e=>adminSession(Boolean(e.detail?.signedIn)));
   if (window.HopeAdmin?.isSignedIn()) adminSession(true);
-  window.HopeReports={mount,dispose,closeFilter,scopeFilters,scopeKey,clear:()=>{for(const el of states.keys()) dispose(el);}};
+  window.HopeReports={mount,dispose,closeFilter,scopeFilters,scopeKey,beijingDay,clear:()=>{for(const el of states.keys()) dispose(el);}};
 })();

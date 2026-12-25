@@ -129,7 +129,7 @@
           <div class="op-stats" id="ops-ledger-figures"></div><section class="op-card">
             <div class="op-card-heading"><h3>按事件成功时间归集</h3><div class="op-heading-actions"><a href="/h5/admin/bills">核对微信账单 ›</a><span id="ops-ledger-export"></span></div></div>
             <div id="ops-report-ledger"></div>
-            <div class="op-ledger-maintenance op-action-list"><details class="op-more op-ledger-details"><summary>订单日对账与累计指标</summary><div class="op-disclosure-body"><p>码数为系统生成量，不等于线下已发放量；有效扫码为成功产生推广资格的访问。转化率只统计其中的推广成交。</p><pre id="admin-metrics"></pre><h2>北京时间订单日对账</h2><label>账期 <input type="date" id="ledger-day"></label><button id="previous-exceptions">上一页异常</button><button id="next-exceptions">下一页异常</button><pre id="admin-ledger" class="small"></pre></div></details>
+            <div class="op-ledger-maintenance op-action-list"><details class="op-more op-ledger-details"><summary>订单日对账与累计指标</summary><div class="op-disclosure-body"><p>码数为系统生成量，不等于线下已发放量；有效扫码为成功产生推广资格的访问。转化率只统计其中的推广成交。</p><pre id="admin-metrics"></pre><h2>北京时间订单日对账</h2><label>账期 <input type="date" id="ledger-day"></label><button id="previous-exceptions">上一页异常</button><button id="next-exceptions">下一页异常</button><pre id="admin-ledger" class="small"></pre><p id="daily-ledger-status" class="op-hint" role="status" hidden></p></div></details>
                 <details class="op-more op-ledger-details">
                   <summary>单日流水核查（按渠道事件成功日）</summary>
                   <p>北京时间；没有成功日期凭证的事件不算进任何日账。</p>
@@ -139,7 +139,7 @@
                     <button type="submit">查询</button>
                   </form>
                   <button type="button" id="cash-flow-next" disabled>下一页流水</button>
-                  <pre id="cash-flow-items"></pre>
+                  <pre id="cash-flow-items"></pre><p id="cash-query-status" class="op-hint" role="status" hidden></p>
                 </details>
             </div>
           </section>
@@ -167,7 +167,7 @@
                     <button type="submit">筛选待处理</button>
                   </form></details><time id="ops-cases-time">北京时间</time></div>
                 <div class="op-card"><h3><span id="ops-case-heading">全站未结项</span><a href="#ops-payments">查询订单 ›</a></h3>
-                  <div id="admin-work-items" class="op-table"></div>
+                  <div id="admin-work-items" class="op-table"></div><p id="work-query-status" class="op-hint" role="status" hidden></p>
                 </div>
           <div id="ops-case-detail" class="duo" hidden></div>
           <div class="op-card">

@@ -59,6 +59,12 @@
     if(params)a.onclick=e=>{e.preventDefault();openReport(target,params,metric);};
     return a;
   }
+  // The seller aggregate uses a narrower server-side attribution
+  // predicate than the original-order report exposes. Limit the latter
+  // to the same source and scope, and mark it as a comparison, not the
+  // exact vendor-attributed set.
+  const promoScope=scope=>({...scope,source:scope.source||'DIRECT_SCAN'});
+  const vendorMetric=(kind,value,data)=>({kind,value,asOf:data.as_of,from:data.from,to:data.to,filters:promoScope(window.HopeReports.scopeFilters(data))});
   function openReport(target,filters,orderMetric=null) {
     drill={key:target,filters,orderMetric};
     if(target==='codes')document.dispatchEvent(new CustomEvent('hope:code-scope',{detail:filters}));
@@ -164,7 +170,9 @@
     // no batch-of-original-orders predicate; inspect each original order
     // and its existing exact-reference cross-day flow instead.
     const scope=window.HopeReports.scopeFilters(data);
-    const metrics=[null,'refund_fen',null,'reference_balance_fen',null,null];
+    const ledgerLink=$('ops-commission').closest('.op-card').querySelector('h3 a');
+    if(ledgerLink){ledgerLink.onclick=ev=>{ev.preventDefault();openReport('ledger',scope);};ledgerLink.title='按所选范围的事件成功日查看，与原支付日汇总口径不同';}
+    const metrics=['known_customer_fen','refund_fen','expected_fen','reference_balance_fen','non_promo_count',null];
     $('ops-summary-figures').querySelectorAll('a').forEach((a,i)=>a.onclick=e=>{
       e.preventDefault();openReport('payments',i===5?{...scope,payment:'ANOMALY_REVIEW'}:scope,metrics[i]);
     });
@@ -183,8 +191,13 @@
       ['已到账',total('settled_fen')==null?'—':money(total('settled_fen')),'原支付日 · 待核实 '+money(s.verify_fen),'payments'],
     ]);
     const scope=window.HopeReports.scopeFilters(data);
+    const headingLink=$('ops-report-shops').closest('.op-card').querySelector('h3 a');
+    if(headingLink)headingLink.onclick=ev=>{ev.preventDefault();openReport('payments',promoScope(scope),'vendor_orders');};
     $('ops-shops-figures').querySelectorAll('a').forEach((a,i)=>{
-      if(i>=2)a.onclick=ev=>{ev.preventDefault();openReport('payments',scope,i===3?'settled_fen':'vendor_orders');};
+      if(i>=2)a.onclick=ev=>{
+        ev.preventDefault();
+        openReport('payments',promoScope(scope),vendorMetric(i===3?'vendor_settled':'vendor_gross',i===3?total('settled_fen'):s.gross_fen,data));
+      };
     });
     const detail=$('ops-shop-detail');
     const savedVendor=detail.querySelector('select')?.value;
@@ -204,7 +217,7 @@
       line('成交额',money(r.gross_fen)),
       line('已到账',money(r.settled_fen)),
       line('待核实',money(r.verify_fen)),
-    ],link('payments','按摊位查单',{...scope,vendor_id:r.vendor_id},'vendor_orders'),link('codes','历次用码',{...scope,vendor_id:r.vendor_id})));
+    ],link('payments','按摊位查单',{...promoScope(scope),vendor_id:r.vendor_id},'vendor_orders'),link('codes','历次用码',{...scope,vendor_id:r.vendor_id})));
     };
     if(data.items.some(r=>String(r.vendor_id)===savedVendor))select.value=savedVendor;
     select.onchange=selected;selected();
@@ -219,6 +232,8 @@
   }
   function populateBooths(data,notice='',failed=false) {
     const el=$('ops-summary-shops');el.replaceChildren();
+    const more=el.closest('.op-card').querySelector('h3 a');
+    if(more)more.onclick=data?ev=>{ev.preventDefault();openReport('shops',window.HopeReports.scopeFilters(data));}:null;
     if(data){
       el.append(table(['摊位与编号','扫码','去重','成交率','支付','成交额','已到账','待核实'],
         data.items.slice(0,10).map(r=>[r.vendor_name+' · '+r.vendor_id,r.visits,r.visitors,percent(r.conversion_rate),
@@ -241,6 +256,8 @@
     for(const id of ids)$('ops-'+id).replaceChildren();
     if(key==='shops')$('ops-shop-detail').hidden=true;
     if(key==='payments')$('ops-payment-detail').hidden=true;
+    const linkRoot={summary:'ops-commission',shops:'ops-report-shops',payments:'ops-report-payments'}[key];
+    if(linkRoot){const a=$(linkRoot).closest('.op-card').querySelector('h3 a[href],.op-heading-actions a[href]');if(a)a.onclick=null;}
     const time=$('ops-'+key+'-time');time.textContent='等待本次查询';time.title='';
     filterText(key,'本次查询尚无结果');
   }
@@ -272,16 +289,55 @@
   }
   function renderPayments(data){
     renderPaymentDetail(data.items[0]);
+    const ledgerLink=$('ops-report-payments').closest('.op-card').querySelector('a[href="#ops-ledger"]');
+    if(ledgerLink){
+      const scope=window.HopeReports.scopeFilters(data);
+      ledgerLink.onclick=ev=>{ev.preventDefault();openReport('ledger',scope);};
+      ledgerLink.title='按所选原单范围的事件成功日查看；不是当前指标子集资金流水';
+    }
     when('payments',data);
   }
   function renderCaseDetail(item){
     const box=$('ops-case-detail');
     if(!item){box.replaceChildren();box.hidden=true;return;}
     const refs=item.out_trade_no?{search:item.out_trade_no}:undefined;
+    const lookup=node('p',undefined,'op-hint');lookup.setAttribute('role','status');lookup.hidden=true;
+    let originalLink;
+    if(refs){
+      originalLink=node('a','查原单 ›');originalLink.href='#ops-payments';
+      originalLink.onclick=async event=>{
+        event.preventDefault();
+        if(originalLink.getAttribute('aria-disabled')==='true'||!originalLink.isConnected)return;
+        originalLink.setAttribute('aria-disabled','true');lookup.hidden=false;lookup.textContent='正在按原单号核对归集日期…';
+        const version=session,ref=refs.search,active=()=>version===session&&originalLink.isConnected&&window.HopeAdmin.isSignedIn();
+        try{
+          const q=new URLSearchParams({search:ref,crossday:'true',event:'PAYMENT'});
+          const response=await reportRequest(endpoint+'funds?'+q);
+          const data=await response.json();
+          if(!active())return;
+          if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'暂时无法核对原单付款日');
+          const payments=data.items.filter(x=>x.order_no===ref&&x.event_type==='PAYMENT'&&x.moment);
+          const dates=[...new Set(payments.map(x=>window.HopeReports.beijingDay(x.moment)).filter(Boolean))];
+          let day=dates.length===1?dates[0]:null,basis=day?'已核实的原付款日':'';
+          if(!day&&!dates.length){
+            // The current backend generates HP + Beijing creation timestamp
+            // + 12 hexadecimal characters. This is NOT proof of payment
+            // and must never replace a verified channel date.
+            const m=/^HP(\d{4})(\d{2})(\d{2})\d{6}[0-9A-F]{12}$/.exec(ref);
+            if(m){const candidate=m.slice(1,4).join('-'),date=new Date(candidate+'T00:00:00+08:00');
+              if(window.HopeReports.beijingDay(date)===candidate){day=candidate;basis='原单号记录的创建日（付款日尚未核实）';}}
+          }
+          openReport('payments',{search:ref,...(day?{start:day,end:day}:{})},
+            {kind:'exact_order',ref,basis,needsDate:!day});
+        }catch(err){if(active())lookup.textContent='原单归集日期查询失败：'+err.message+'。请再次点查原单重试。';}
+        finally{if(active())originalLink.removeAttribute('aria-disabled');}
+      };
+    }
     let operation;
     if(item.target?.startsWith('/h5/')){
-      operation=node('a',item.target.startsWith('/h5/cases')?'查看工单及处理进展 ›':'查看账单差异与预警 ›');
-      operation.href=item.target;
+      const isCase=item.key?.startsWith('CASE:')&&item.target.startsWith('/h5/cases');
+      operation=node('a',isCase?'查看本笔工单及处理进展 ›':'打开账单差异与预警（按账期核对） ›');
+      operation.href=isCase?item.target+'&case_no='+encodeURIComponent(item.key.slice(5)):item.target;
     }
     box.replaceChildren(card('事项摘要',[
       line('原因',item.reason_label||item.reason),
@@ -290,8 +346,8 @@
     ],operation),card('内部核对',[
       line('原单号',item.out_trade_no||'—'),
       line('当前状态',window.HopeAdmin.label(item.status)),
-      node('p','本地待处理信号不是资金到账凭证；以核对原单结果为准。','op-hint'),
-    ],refs?link('payments','查原单',refs):undefined));
+      node('p','本地待处理信号不是资金到账凭证；以核对原单结果为准。','op-hint'),lookup,
+    ],originalLink));
     box.hidden=false;
   }
   function renderLedger(data) {
@@ -306,9 +362,16 @@
     // Reference balance is a separate original-payment view, not this net.
     const scope=window.HopeReports.scopeFilters(data);
     $('ops-ledger-figures').querySelectorAll('a').forEach((a,i)=>{
-      a.href='#ops-ledger';a.onclick=ev=>{
+      a.href='#ops-ledger';
+      const excluded=i<3&&scope.event&&scope.event!==['PAYMENT','SPLIT','REFUND'][i];
+      if(excluded){a.setAttribute('aria-disabled','true');a.title='当前事件筛选不包含此类流水';}
+      a.onclick=ev=>{
         ev.preventDefault();const query={...scope};
-        if(i<3)query.event=['PAYMENT','SPLIT','REFUND'][i];
+        if(i<3){
+          const event=['PAYMENT','SPLIT','REFUND'][i];
+          if(query.event&&query.event!==event)return;
+          query.event=event;
+        }
         openReport('ledger',query);
       };
     });
@@ -459,6 +522,9 @@
     filterText('cases',dates,scope);
   });
   document.addEventListener('hope:metrics',e=>renderGlobalCodes(e.detail.funnel.promo_codes));
+  document.addEventListener('hope:code-inventory-cleared',()=>{
+    codeMetrics=null;codeScope={};$('ops-codes-figures').replaceChildren();
+  });
   document.addEventListener('hope:code-inventory-metrics',e=>{
     codeMetrics=e.detail.totals;codeScope=e.detail.scope;renderCodes();
   });

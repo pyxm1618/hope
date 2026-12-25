@@ -5,7 +5,7 @@ const vm=require('node:vm');
 const el=new Map(), requests=[], listeners={};
 let invalidCapacity=false,expired=false,reloads=0,seedAppeal=false;
 const answers=[];
-function node(){return {value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
+function node(){return {isConnected:true,dataset:{},value:'',valueAsNumber:NaN,hidden:false,children:[],style:{},get childElementCount(){return this.children.length},addEventListener(){},append(...a){this.children.push(...a)},replaceChildren(...a){this.children=a},remove(){},click(){},reset(){},select(){},focus(){},querySelector(){return this.button??=node()}};}
 function find(id){if(!el.has(id))el.set(id,node());return el.get(id);}
 const document={getElementById:find,createElement:node,body:node(),
  addEventListener(name,callback){listeners[name]=callback;},
@@ -24,7 +24,7 @@ async function fetch(url,opt={}) {
    appeal_no:'A-MOCK',out_trade_no:'O-MOCK',status:'SUBMITTED',reason_code:'DUPLICATE_CHARGE',
    reason_detail:'合成订单',created_at:'2026-12-25T03:00:00+00:00',
  }]:[],refunds:[]});
- if(url.includes('/reconciliation?'))fake.json=async()=>({day:'2026-12-20',next_offset:null});
+ if(url.includes('/reconciliation?'))fake.json=async()=>({day:'2026-12-20',generated_at:'2026-12-20T03:00:00+00:00',next_offset:null});
  if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
 }

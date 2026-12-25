@@ -5,7 +5,7 @@ const path = "/api/hope/admin/bills";
 let csrf = "";
 let preview = null;
 let after = 0, billEpoch = 0;
-let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false;
+let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false,lastBill=null,lastAlert=null;
 const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
 const reasons = {EXTERNAL_ONLY:"微信独有", LOCAL_ONLY:"本地独有", IDENTIFIER_MISMATCH:"单号不符",
@@ -54,8 +54,19 @@ async function render(cursor = 0) {
   const generation=++billEpoch;
   const query = period();
   query.set("after", cursor);
-  const data = await api(path + "?" + query);
+  const key=query.toString(),old=lastBill?.key===key?lastBill:null,list=get("differences");
+  list.inert=true;get("next").hidden=true;
+  if(!old){lastBill=null;list.replaceChildren();get("bill-state").textContent="所选账期查询中…";}
+  let data;
+  try{data=await api(path+"?"+query);}
+  catch(err){
+    if(generation===billEpoch&&csrf){
+      get("bill-state").textContent=old?old.label+" · 查询失败；保留上次成功读取 "+old.time+"，旧操作暂不启用。":"本次账期查询失败，暂无结果。";
+    }
+    throw err;
+  }
   if (generation!==billEpoch || query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
+  list.inert=false;
   get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${bjStamp(data.bill.checked_at)} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
   if (data.official_fetch) {
     const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
@@ -63,7 +74,7 @@ async function render(cursor = 0) {
                     FORMAT_REVIEW:"文件格式待核", SOURCE_CONFLICT:"已有不同证据"};
     get("bill-state").textContent += " · 官方取账：" + (phases[data.official_fetch.status] || "等待核实");
   }
-  const list = get("differences");
+  lastBill={key,label:get("bill-state").textContent,time:bjStamp(new Date())};
   list.replaceChildren();
   for (const row of data.differences) {
     const li = document.createElement("li");
@@ -106,12 +117,21 @@ async function render(cursor = 0) {
 }
 
 async function localAlerts(cursor = 0) {
-  const current = ++alertEpoch;
-  const data = await api(path + "/alerts?after=" + cursor + "&include_cleared=" + get("show-cleared").checked);
-  if(current !== alertEpoch) return;
-  const list = get("local-alert-list");
+  const current = ++alertEpoch,cleared=get("show-cleared").checked,key=String(cleared),list=get("local-alert-list");
+  const old=lastAlert?.key===key?lastAlert:null;
+  list.inert=true;get("local-next").hidden=true;
+  if(!old){lastAlert=null;list.replaceChildren();get("watch-time").textContent="所选预警范围查询中…";}
+  let data;
+  try{data=await api(path + "/alerts?after=" + cursor + "&include_cleared=" + cleared);}
+  catch(err){
+    if(current===alertEpoch&&csrf)get("watch-time").textContent=old?old.label+" · 查询失败；保留上次成功读取 "+old.time+"，旧操作暂不启用。":"本次预警范围查询失败，暂无结果。";
+    throw err;
+  }
+  if(current!==alertEpoch||get("show-cleared").checked!==cleared)return;
+  list.inert=false;
   if (cursor === 0) list.replaceChildren();
   get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + bjStamp(data.last_scan_at) : "没有本地扫描记录";
+  lastAlert={key,label:get("watch-time").textContent,time:bjStamp(new Date())};
   const labels = {ORDER_CLOSE_REVIEW:"原单关单待核",PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
     SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
     DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
@@ -150,8 +170,9 @@ async function localAlerts(cursor = 0) {
 
 function guarded(button, action) {
   return async () => {
-    if(!csrf||parked||document.hidden||!button.isConnected)return;
-    const epoch=sessionEpoch,live=()=>epoch===sessionEpoch&&!!csrf&&!parked&&!document.hidden;
+    if(!csrf||parked||document.hidden||!button.isConnected||button.closest('[inert]'))return;
+    const epoch=sessionEpoch,sessionLive=()=>epoch===sessionEpoch&&!!csrf&&!parked&&!document.hidden&&button.isConnected,
+      live=()=>sessionLive()&&!button.closest('[inert]');
     button.disabled = true;
     try {
       get("message").textContent = "";
@@ -159,20 +180,20 @@ function guarded(button, action) {
     } catch (err) {
       if(live())get("message").textContent = err.message;
     } finally {
-      if(live())button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
+      if(sessionLive())button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
     }
   };
 }
 
 function reset() {
-  billEpoch++;
+  billEpoch++;lastBill=null;
   setPreview(null);
-  get("differences").replaceChildren();
+  get("differences").replaceChildren();get("differences").inert=false;
   get("bill-state").textContent = "";
   get("next").hidden = true;
 }
 function clearSession(label) {
-  csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;
+  csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;lastAlert=null;
   get("desk").hidden=true;get("bill-mock").hidden=true;
   window.HopeOpsDialog.close();
   // In-flight static actions belonged to the invalidated session. Reset
@@ -183,7 +204,7 @@ function clearSession(label) {
   get("file").value="";
   get("day").value="";
   get("show-cleared").checked=false;
-  get("local-alert-list").replaceChildren();
+  get("local-alert-list").replaceChildren();get("local-alert-list").inert=false;
   get("watch-time").textContent="";
   get("local-next").hidden=true;
   get("message").textContent="";

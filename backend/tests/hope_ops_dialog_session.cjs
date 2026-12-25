@@ -34,8 +34,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const nav=()=>page.goto(origin+(isCase?'/h5/cases?role=admin':'/h5/admin/bills'));
    const modal=()=>page.locator('.ops-prompt[open]');
    await nav();await entry().waitFor();
-   phase='hold';await page.locator(isCase?'#refresh':'#load').click();await hold;
-   // Open a private form. Reopen via the shared dialog API to exercise its
+   if(!isCase){phase='hold';await page.locator('#load').click();await hold;}
+   // Open a private form. Staff rows are now inert while their own query
+   // is pending; open before that query instead of defeating the gate. Reopen via the shared dialog API to exercise its
    // single active resolver: displaced inputs must not survive or submit.
    await entry().click();await modal().waitFor();
    await modal().locator('textarea').fill(sample);
@@ -49,6 +50,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const staleButton=await entry().elementHandle();
    await entry().click();await modal().locator('textarea').fill(sample);
    const staleForm=await modal().locator('form').elementHandle();
+   if(isCase){
+     phase='hold';
+     // An already-open form can overlap a programmatically queued refresh.
+     // The network result must still clear it and every private field.
+     await page.evaluate(()=>{document.getElementById('refresh').onclick();});await hold;
+     assert.equal(await staleButton.evaluate(el=>Boolean(el.closest('[inert]'))),true);
+   }
    await held.fulfill({status,json:{detail:'fixture session ended'}});
    if(isCase)await page.locator('#case-gate').waitFor();
    else await page.getByText('会话已结束，请返回运营后台登录。',{exact:true}).waitFor();
