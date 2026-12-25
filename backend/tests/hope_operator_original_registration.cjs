@@ -17,11 +17,12 @@ assert.equal(local.protocol, 'http:'); assert.equal(local.hostname, '127.0.0.1')
     const action = page.getByRole('button',{name:'核对已发出的原登记',exact:true});
     await action.click();
     const dialog = page.locator('dialog[open]');
-    await dialog.locator('input').fill('fixture-recheck-record');
+    const evidence='🔎'+'核'.repeat(114)+'证据135';assert.equal([...evidence].length,120);
+    const evidenceField=dialog.locator('input');await evidenceField.focus();await page.keyboard.insertText(evidence);assert.equal(await evidenceField.inputValue(),evidence);
     const completed = page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/recheck-registration')&&r.request().method()==='POST');
     await dialog.getByRole('button',{name:'核对原登记',exact:true}).click();
     const result=await completed;
-    assert.equal(result.status(),200);
+    assert.equal(result.status(),200);assert.equal(result.request().postDataJSON().evidence,evidence);
     assert.equal((await result.json()).state,'BOUND');
     await action.waitFor({state:'detached'});
   } finally { await browser.close(); }

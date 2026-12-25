@@ -404,8 +404,10 @@
     form.elements.start.value=dayAgo(days);form.elements.end.value=days===1?dayAgo(1):today;
     form.elements.begin_clock.value=form.elements.finish_clock.value='';form.requestSubmit();
   });
+  window.HopeText.bind($('ops-summary-query').elements.batch,60,{trimmed:false});
   $('ops-summary-query').onsubmit=e=>{
     e.preventDefault();
+    if(!window.HopeText.check(e.currentTarget.elements.batch))return;
     // Refresh both data sources and all parameterized summary snapshots,
     // without invalidating the unrelated usage panel or its controls.
     for(const key of scalars.keys())if(/^(orders|vendors)(?:\?|$)/.test(key))scalars.delete(key);

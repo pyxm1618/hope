@@ -17,10 +17,13 @@ window.HopeOpsDialog=(()=>{
         label.textContent=field.label;
         if(!field.long)control.type='text';
         control.value=field.value||'';control.required=field.required!==false;
-        control.maxLength=field.max||300;control.autocomplete='off';
+        control.autocomplete='off';
         if(field.mode)control.inputMode=field.mode;
         if(field.long)control.rows=3;
         if(field.pattern)control.pattern=field.pattern;
+        if(field.pattern||['decimal','numeric','tel'].includes(field.mode)){
+          control.maxLength=field.max||300;control.oninput=()=>control.setCustomValidity('');
+        }else window.HopeText.bind(control,field.max||300);
         label.append(control);f.append(label);return control;
       });
       const row=document.createElement('div'),cancel=document.createElement('button'),submit=document.createElement('button');
@@ -44,13 +47,13 @@ window.HopeOpsDialog=(()=>{
       f.onsubmit=e=>{
         e.preventDefault();
         if(finished)return;
+        controls.forEach(window.HopeText.validate);
         if(!f.reportValidity())return;
-        const values=controls.map(c=>c.value.trim());
+        const values=controls.map(c=>c.dataset.codepointMax?window.HopeText.trim(c.value):c.value.trim());
         const missing=controls.find((c,i)=>fields[i].required!==false&&!values[i]);
         if(missing){missing.setCustomValidity('请填写有效内容。');missing.reportValidity();return;}
         finish(values);
       };
-      for(const input of controls)input.oninput=()=>input.setCustomValidity('');
       if(typeof dlg.showModal==='function')dlg.showModal();
       else{
         dlg.open=true;dlg.classList.add('ops-prompt-fallback');dlg.setAttribute('role','dialog');dlg.setAttribute('aria-modal','true');

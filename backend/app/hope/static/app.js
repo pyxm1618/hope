@@ -2227,7 +2227,7 @@
           const [recipientName=realName,author='我',attached='',personal=s.buyer_private_memo]=invitationDraft||[];
           const values=await friends.form('请你写 · 私人邀请',[
             field('收件人备注',{value:recipientName,max:40}),field('我的署名',{value:author,max:40}),
-            field('夹一张密封便笺 · 可选',{value:attached,long:true,max:1000}),field('仅我可见的备注（可选）',{value:personal,max:120})],
+            field('夹一张密封便笺 · 可选',{value:attached,long:true,max:1000}),field('仅我可见的备注（可选，最多80字）',{value:personal,max:80})],
             '生成私人邀请卡','只私发本人。首位符合条件并确认者使用名额；逾期未领取则失效。'+(s.active_invite_token?'重新生成会作废原邀请及旧便笺。':''),
             {id:'10',heading:'请你一起许愿',intro:friends.ornament('留一份给你')+friends.title('和我一起写给明年吧。'),
               afterFields:friends.hint('便笺到开封日才能读。','key'),
@@ -2363,7 +2363,7 @@
         const openGiftDraft = async ({recipientName='',author='我',personal=s.buyer_private_memo}={}) => {
           const values=await friends.form('我替你许 · 封存礼物',[
             field('用自己的话写',{long:true,required:true,max:1000}),field('署名',{value:author,max:40}),
-            field('收礼人称呼（可选）',{value:recipientName,max:40}),field('仅我可见的备注（可选）',{max:120,value:personal})],
+            field('收礼人称呼（可选）',{value:recipientName,max:40}),field('仅我可见的备注（可选，最多80字）',{max:80,value:personal})],
             '确认并封存礼物','封存占一席，正文不可改。现在或到期可送，凭6位短码绑定。'+(s.active_invite_token?'原邀请和便笺将作废。':''),
             {id:'12',heading:'替朋友许愿',private:true,intro:friends.ornament('一份代写礼物')+friends.title('我希望你……')});
           if(!values)return;const [body,sender,label,memo]=values;

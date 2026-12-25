@@ -133,3 +133,66 @@ def test_v2_invitation_editor_draft_and_input_boundaries(mode):
         pytest.skip("requires isolated local Chromium")
     with local_browser_server() as (_, run):
         run("hope_gift_draft_boundaries.cjs", HOPE_GIFT_DRAFT_CASE=mode)
+
+
+@pytest.mark.parametrize("mode", ("invite", "gift"))
+def test_v1_legacy_memo_bounds_preserve_original_contract(mode):
+    import os
+
+    from app.hope.auth import resolve_or_create_user
+    from tests.test_hope_h5_browser_smoke import local_browser_server
+    from tests.test_hope_m3_experiences import _buy_legacy_experience
+
+    if os.getenv("HOPE_BROWSER_SMOKE") != "1":
+        pytest.skip("requires isolated local Chromium")
+    with local_browser_server() as (clock, run):
+        state = run.app.state
+        with state.hope_pg.transaction() as conn:
+            user = resolve_or_create_user(conn, state.hope_cfg, openid="legacy-memo-"+mode, now=clock.now_utc())
+        exp = _buy_legacy_experience(state.hope_pg, state.hope_pay_gw, state.hope_cfg, clock, user)
+        run("hope_legacy_memo_boundaries.cjs", HOPE_LEGACY_MEMO_MODE=mode,
+            HOPE_LEGACY_MEMO_EXP=str(exp["experience_id"]))
+
+
+@pytest.mark.parametrize("mode", ("alert", "difference", "case", "inventory"))
+def test_operator_text_boundaries_real_api(mode):
+    import os
+    from datetime import date, datetime
+
+    from app.hope.auth import resolve_or_create_user
+    from app.hope.bill_reconcile import apply_bill
+    from app.hope.clock import BJ_TZ
+    from tests.test_hope_h5_browser_smoke import local_browser_server
+    from tests.test_hope_m3_experiences import _buy_legacy_experience
+    from tests.test_hope_operator_bills import _txfile
+
+    if os.getenv("HOPE_BROWSER_SMOKE") != "1":
+        pytest.skip("requires isolated local Chromium")
+    with local_browser_server() as (clock, run):
+        state = run.app.state
+        pg, cfg = state.hope_pg, state.hope_cfg
+        args = {}
+        if mode == "alert":
+            now = clock.now_utc()
+            with pg.transaction() as conn:
+                conn.execute("""INSERT INTO hope_financial_watch(mchid,appid,signal,event_key,order_ref,local_state,
+                                first_seen_at,last_seen_at,updated_at) VALUES(%s,%s,'ORDER_CLOSE_REVIEW','text-fixture-alert',
+                                'fixture-original','UNPAID',%s,%s,%s)""",
+                             (cfg.wxpay_mchid,cfg.wx_appid,now,now,now))
+        elif mode == "difference":
+            clock.set(datetime(2026,12,25,0,1,tzinfo=BJ_TZ))
+            day = date(2026,12,24)
+            raw = _txfile(cfg.wxpay_mchid,cfg.wx_appid)
+            preview = apply_bill(pg,cfg,clock,"TRANSACTION",day,raw,None,operator="fixture")
+            apply_bill(pg,cfg,clock,"TRANSACTION",day,raw,preview["file_digest"],operator="fixture")
+        elif mode == "case":
+            with pg.transaction() as conn:
+                user = resolve_or_create_user(conn,cfg,openid="operator-text-fixture",now=clock.now_utc())
+            order = _buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,user)
+            args["HOPE_OPERATOR_CASE_ORDER"] = str(order["out_trade_no"])
+        run("hope_operator_text_boundaries.cjs", HOPE_OPERATOR_TEXT_MODE=mode,
+            HOPE_OPS_PASS=cfg.admin_password, **args)
+        if mode == "inventory":
+            with pg.transaction() as conn:
+                row=conn.execute("SELECT name,location FROM code_batches").fetchone()
+                assert row == {"name": "🔎"+"记"*57+"批次", "location":"🔎"+"记"*97+"地点"}

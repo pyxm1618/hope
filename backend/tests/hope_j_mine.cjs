@@ -445,7 +445,10 @@ try{
    const pendingFeedback=q.getByRole('link',{name:'反馈或查看工单'});
    assert.equal(new URL(await pendingFeedback.getAttribute('href'),base).searchParams.get('ref'),expected.case_ref);
    await pendingFeedback.click();await tap(q,'新建反馈');
-   await q.locator('#message').fill('仅用于本地验收的未到账反馈。');await tap(q,'提交反馈');await text(q,'仅用于本地验收的未到账反馈。');
+   const message=q.locator('#message'),feedbackBoundary='🔎'+'反馈'.repeat(497)+'待办137';assert.equal([...feedbackBoundary].length,1000);
+   await message.focus();await q.keyboard.insertText(feedbackBoundary);assert.equal(await message.inputValue(),feedbackBoundary);
+   await message.fill(feedbackBoundary+'另');assert.equal(await message.evaluate(e=>e.validity.valid),false);await tap(q,'提交反馈');assert.equal(await message.inputValue(),feedbackBoundary+'另');
+   await message.fill(feedbackBoundary);const filed=q.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.url().endsWith('/case'));await tap(q,'提交反馈');assert.equal((await filed).request().postDataJSON().message,feedbackBoundary);await text(q,feedbackBoundary);
  }
  assert.deepEqual(errors,[]);
 }finally{await b.close();}

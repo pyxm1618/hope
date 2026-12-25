@@ -84,15 +84,17 @@ async function render(cursor = 0) {
         select.add(new Option(label, value, false, row.status === value));
       }
       const note = document.createElement("input");
-      note.maxLength = 300;
+      note.required = true;
       note.placeholder = "处理依据或下一步（不要填写私密信息）";
       note.setAttribute("aria-label", "处理依据或下一步");
       note.value = row.next_step;
+      window.HopeText.bind(note,300);
       const save = document.createElement("button");
       save.textContent = "保存处置";
       save.addEventListener("click", guarded(save, async () => {
+        if(!window.HopeText.check(note))return;
         await api(path + `/differences/${row.id}/disposition`, {method:"POST",
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value, next_step:note.value})});
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value, next_step:window.HopeText.trim(note.value)})});
         await render(cursor);
       }));
       li.append(select, note, save);
@@ -130,7 +132,7 @@ async function localAlerts(cursor = 0) {
       review.onclick=guarded(review, async live=>{
         const result=await window.HopeOpsDialog.form("登记核查",[
           {label:"负责人",value:item.assigned_to||"",max:64},
-          {label:"下一步（勿填写姓名、手机号、密钥或原始回执）",value:item.next_step||"",long:true}
+          {label:"下一步（勿填写姓名、手机号、密钥或原始回执）",value:item.next_step||"",long:true,max:300}
         ],"确认登记");
         if(!result||!live())return;const [assigned,next]=result;
         await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},

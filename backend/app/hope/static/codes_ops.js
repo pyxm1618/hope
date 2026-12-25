@@ -2,6 +2,10 @@
 (() => {
   const get = id => document.getElementById(id);
   const api = (...args) => window.HopeAdmin.api(...args);
+  const text=window.HopeText;
+  const createForm=get('codes-create');
+  // Batch names/locations are stored as entered, and are also used verbatim by filters.
+  for(const [name,max] of [['name',60],['location',100]])text.bind(createForm.elements[name],max,{trimmed:false});
   const status = msg => { get('codes-status').textContent = msg; };
   const clear = () => { get('codes-private').value = ''; get('codes-secret').hidden = true; };
   let inventoryFilters={},offset=0, epoch=0, sessionEpoch=0, requestId=null, count=0, selected=null;
@@ -22,9 +26,12 @@
       const ask=document.createElement('dialog');ask.className='op-card op-codes-form';
       const form=document.createElement('form'), h=document.createElement('h2');
       h.id='ops-code-form-heading';h.textContent=title;ask.setAttribute('aria-labelledby',h.id);form.append(h);
-      const inputs=fields.map(([title,value,type='text',max=120])=>{
+      const inputs=fields.map(([title,value,type='text',max=120,fixed=false])=>{
         const lab=document.createElement('label'),input=document.createElement('input');
-        lab.append(title,input);input.type=type;input.value=value||'';input.maxLength=max;input.required=title!=='摊位备注';form.append(lab);
+        lab.append(title,input);input.type=type;input.value=value||'';input.required=title!=='摊位备注';
+        if(type==='text'&&!fixed)text.bind(input,max);
+        else input.maxLength=max;
+        form.append(lab);
         return input;
       });
       const cancel=document.createElement('button'),submit=document.createElement('button');
@@ -33,7 +40,10 @@
       const prior=document.activeElement,close=values=>{if(closeActive!==abort)return;closeActive=null;ask.close?.();ask.remove();if(window.HopeAdmin.isSignedIn())prior?.focus();resolve(values);};
       const abort=()=>close(null);closeActive=abort;
       cancel.onclick=()=>close(null);ask.oncancel=e=>{e.preventDefault();close(null);};
-      form.onsubmit=e=>{e.preventDefault();close(inputs.map(input=>input.value.trim()));};
+      form.onsubmit=e=>{
+        e.preventDefault();inputs.forEach(text.validate);if(!form.reportValidity())return;
+        close(inputs.map(input=>input.dataset.codepointMax?text.trim(input.value):input.value.trim()));
+      };
       if(typeof ask.showModal==='function')ask.showModal();else ask.open=true;
       (inputs[0]||cancel).focus();
     });
@@ -137,7 +147,7 @@
         if(r.delivered_at)binding.append(button('签发／重发私密邀请',()=>change('invite')),
           button('输入核对码',async()=>{
             const input=await collect('确认摊主本人已授权登记',
-              [['摊主核对码','','text',10],['核验凭证编号（不要填证件或手机号）','']],'核验并登记');
+              [['摊主核对码','','text',10,true],['核验凭证编号（不要填证件或手机号）','']],'核验并登记');
             if(input)await change('confirm',{short_code:input[0].toUpperCase(),evidence:input[1]});
           }));
       }
@@ -209,7 +219,10 @@
   get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);selected=null;clear();refresh();};
   get('codes-next').onclick=()=>{if(count===30){offset+=30;selected=null;clear();refresh();}};
   get('codes-create').onsubmit=async e=>{
-    e.preventDefault();const form=e.currentTarget,data=Object.fromEntries(new FormData(form));
+    e.preventDefault();const form=e.currentTarget;
+    for(const name of ['name','location'])text.validate(form.elements[name]);
+    if(!form.reportValidity())return;
+    const data=Object.fromEntries(new FormData(form));
     const submit=e.submitter;if(submit)submit.disabled=true;
     try {
       if(!requestId)requestId=crypto.randomUUID();

@@ -200,7 +200,7 @@ try{
   const privateMemo=alternative.getByLabel('仅自己可见的备注（可选）',{exact:true});
   assert.equal(await privateMemo.evaluate(x=>getComputedStyle(x).fontSize),'14px');
   await privateMemo.press('Enter');
-  const memo=alternative.getByLabel('仅我可见的备注（可选）',{exact:true});
+  const memo=alternative.getByLabel('仅我可见的备注（可选，最多80字）',{exact:true});
   await memo.fill('可改、未提交的私人备注');
   assert.equal(await memo.inputValue(),'可改、未提交的私人备注');
   assert.equal(changed,0);
