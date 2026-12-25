@@ -36,10 +36,8 @@
   // carry it across identity/order/role. A response loss is not a rejection.
   let pendingSubmission=null;
   const authorRole=vendor?'VENDOR':'BUYER';
-  const matchingContent=(item,submission)=>Boolean(item&&typeof item.case_no==='string'&&item.case_no&&
-    item.author_role===authorRole&&item.reason===submission.reason&&Array.isArray(item.entries)&&
-    item.entries.some(entry=>entry.actor_role===authorRole&&entry.kind==='MESSAGE'&&entry.body===submission.message));
-  const validReceipt=(item,submission)=>matchingContent(item,submission)&&Object.prototype.hasOwnProperty.call(statusText,item.status);
+  const receiptContract=window.HopeSupportReceipt;
+  const validReceipt=(item,submission)=>receiptContract.direct(item,authorRole,submission.reason,submission.message);
   function receiptRows(items,receipt){
     return [receipt,...items.filter(item=>item.case_no!==receipt.case_no)];
   }
@@ -126,8 +124,8 @@
     if(!j)return;
     const refLabel=authorized?(vendor?'查询编号 ':'订单 ')+ref:'只显示本人的记录';
     const old=main.querySelector('.j-screen');
-    const form=$('submit-case'), back=$('back'), notice=$('notice'), refresh=$('refresh'), cards=$('cases');
-    if(!form||!back||!notice||!refresh||!cards)return;
+    const form=$('submit-case'), back=$('back'), notice=$('notice'), refreshButton=$('refresh'), cards=$('cases');
+    if(!form||!back||!notice||!refreshButton||!cards)return;
     const submit=$('case-send');
     const reason=$('reason'),input=$('message');
     const generation=sessionEpoch, live=()=>generation===sessionEpoch&&canAct();
@@ -139,7 +137,7 @@
     const submitNow=()=>{
       if(live()&&!pendingSubmission&&!busy){mode='submit';layout(displayed,true);}
     };
-    const focusRefresh=!!old&&!vendor&&document.activeElement===refresh;
+    const focusRefresh=!!old&&!vendor&&document.activeElement===refreshButton;
     let screen;
     if(mode==='submit'&&authorized){
       const choices=Object.entries(reasons).map(([value,title])=>{
@@ -166,12 +164,12 @@
         reference,j.node('h3','','发生了什么？'),form,
         j.sub(vendor?'会附上这笔推广订单的查询编号。请勿填写密码、验证码、银行卡号或愿望内容。':'会附上当前订单编号。请勿填写密码、验证码、银行卡号或愿望内容。'),j.hint('提交后可在原订单里跟进。'),notice],
         [submit,j.secondary(vendor?'查看处理进度':'再查一次原单',vendor?progress:backToOrder)],vendor?'records':'records j-customer-complaint',backToOrder);
-      cards.hidden=true;refresh.hidden=true;
+      cards.hidden=true;refreshButton.hidden=true;
     } else {
       // Keep the native form and button connected while switching between screens.
       if(submit.parentElement!==form)form.append(submit);
       form.hidden=true;
-      cards.hidden=false;refresh.hidden=false;
+      cards.hidden=false;refreshButton.hidden=false;
       cards.replaceChildren();
       for(const x of items){
         const title=!vendor&&x.status==='IN_REVIEW'?'已受理':statusText[x.status]||x.status;
@@ -191,9 +189,9 @@
       }
       if(!items.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
       const more=!vendor&&j.node('details','j-case-more',
-        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',refresh,authorized&&!pendingSubmission&&j.secondary('提出申诉',submitNow)));
+        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',refreshButton,authorized&&!pendingSubmission&&j.secondary('提出申诉',submitNow)));
       if(more&&old?.querySelector('.j-case-more')?.open)more.open=true;
-      const side=vendor?refresh:null;
+      const side=vendor?refreshButton:null;
       screen=j.screen(vendor?36:28,vendor?'反馈进度':'申诉进度',side,
         [vendor||!items.length?j.label(refLabel):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
         [vendor?(authorized&&!pendingSubmission&&j.primary('新建反馈',submitNow)):j.primary('查看原单',backToOrder),
@@ -202,11 +200,11 @@
     }
     // Keep all original control IDs discoverable even in the alternate state.
     const stash=j.node('div');stash.hidden=true;stash.append(back,$('scope'),$('filter-box'),$('next'));
-    for(const control of [form,cards,refresh])if(!screen.contains(control))stash.append(control);
+    for(const control of [form,cards,refreshButton])if(!screen.contains(control))stash.append(control);
     screen.append(stash);
     if(old)old.replaceWith(screen);else main.replaceChildren($('case-mock'),screen);
     updateSubmitControls();
-    if(focusRefresh&&!refresh.hidden&&!refresh.disabled)refresh.focus({preventScroll:true});
+    if(focusRefresh&&!refreshButton.hidden&&!refreshButton.disabled)refreshButton.focus({preventScroll:true});
   }
   function lock(){
     locked=true;epoch++;sessionEpoch++;csrf='';offset=0;staffLast=null;staffRowsLive=false;
@@ -334,16 +332,22 @@
             items=receiptRows(items,known);mode='progress';
           }
         }else if(!busy){
-          const found=items.find(item=>validReceipt(item,checkingSubmission));
-          if(found){
+          const proof=checkingSubmission.sent?receiptContract.reconcile(items,authorRole,checkingSubmission.reason,
+            checkingSubmission.message,checkingSubmission.before):{state:'missing'};
+          if(proof.state==='received'||proof.state==='existing'){
+            const found=proof.record;
             pendingSubmission=null;$('message').value='';mode='progress';
-            receiptMessage='已在原单查到相同反馈，编号 '+found.case_no+'。请查看处理进度，无需重复提交。';
-          }else{
-            // Only a fresh authenticated read of this original can unlock
-            // manual retry. No automatic POST, no inference from network loss.
+            receiptMessage=proof.state==='existing'?'已有未结工单包含相同反馈，编号 '+found.case_no+'，无需重复提交。':
+              '已在原单查到相同反馈的新记录，编号 '+found.case_no+'。'+(found.status==='CLOSED'?
+                '该记录现已结案，可查看实际处理结果。':'请查看处理进度，无需重复提交。');
+          }else if(proof.state==='missing'){
+            // Only a new authenticated read, compared against the
+            // pre-submit snapshot, can unlock manual retry.
             pendingSubmission=null;mode='submit';
             receiptMessage='已核对本单，暂未发现这次填写的反馈。请检查后再提交；系统不会自动重发。';
           }
+          // An inconsistent or incomplete history cannot prove a new
+          // receipt or absence. Keep the original draft and recovery action.
         }
       }
       if(j){
@@ -383,10 +387,16 @@
     e.preventDefault();
     if(staff||busy||pendingSubmission||!canAct())return;
     if(!window.HopeText.check($('message')))return;
-    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),receipt:null};
+    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),receipt:null,before:null,sent:false};
     pendingSubmission=submission;busy=true;updateSubmitControls();
     const stillOwned=()=>!locked&&pendingSubmission===submission&&generation===sessionEpoch;
     try {
+      // A fresh authorized read before dispatch distinguishes a new
+      // reopening from a retained old receipt, even when text is identical.
+      const before=await request(url);
+      if(!stillOwned())return;
+      submission.before=receiptContract.baseline(before.items,authorRole,submission.reason);
+      submission.sent=true;
       const receipt=await request(url,{reason:submission.reason,message:submission.message});
       if(!stillOwned())return;
       if(!validReceipt(receipt,submission))throw Error('无法确认工单回执');
@@ -400,7 +410,9 @@
       await refresh();
     } catch(err) {
       if(!stillOwned()||err.name==='StalePage')return;
-      if(!submission.receipt&&[400,404,409,422,429].includes(err.status)){
+      if(!submission.sent){
+        pendingSubmission=null;submissionNotice('尚未提交：暂时无法核对本单已有工单。填写内容已保留，请稍后重试。');
+      }else if(!submission.receipt&&[400,404,409,422,429].includes(err.status)){
         pendingSubmission=null;submissionNotice(err.message,[409,429].includes(err.status));
       }else pendingNotice(true);
     } finally {

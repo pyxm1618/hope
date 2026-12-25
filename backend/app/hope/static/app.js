@@ -893,9 +893,9 @@
         if(!reopen||record.status!=='CLOSED')return;
       }
       if(!live())return;
-      let unresolved=null,receipt=null,helpInput=null,recovered=false;
-      const belongs=(record,body)=>record?.author_role==='COMPANION'&&typeof record.case_no==='string'&&record.case_no&&
-        Array.isArray(record.entries)&&record.entries.some(e=>e.actor_role==='COMPANION'&&e.kind==='MESSAGE'&&e.body===body);
+      let unresolved=null,receipt=null,helpInput=null,recovered=null;
+      const role='COMPANION',reason='EXPERIENCE_HELP',contract=window.HopeSupportReceipt;
+      const belongs=(record,body)=>contract.direct(record,role,reason,body);
       const setCheck=waiting=>{
         if(!live()||!helpInput?.isConnected||$('sheet-fields').querySelector('textarea')!==helpInput)return;
         helpInput.readOnly=waiting;
@@ -909,10 +909,20 @@
             try{data=await api(path,'GET',undefined,undefined,'modal');if(!Array.isArray(data.items))throw Error('无效回执');}
             catch(e){if(e.name==='StalePage'||!live())throw stale();throw Error('暂时无法核对原单，请重试读取，不要重复提交。');}
             if(!live())throw stale();
-            const existing=data.items.find(x=>belongs(x,unresolved));
-            if(existing){receipt=existing;recovered=true;return;}
+            const proof=contract.reconcile(data.items,role,reason,unresolved.body,unresolved.before);
+            if(proof.state==='received'||proof.state==='existing'){receipt=proof.record;recovered=proof.state;return;}
+            if(proof.state==='unknown')throw Error('现有记录尚不能证明这次求助是否受理，请继续核对原单，不要重复提交。');
             unresolved=null;setCheck(false);
             throw Error('已核对本单，暂未发现这次求助。请检查后再提交，系统不会自动重发。');
+          }
+          let before;
+          try{
+            const data=await api(path,'GET',undefined,undefined,'modal');
+            if(!live())throw stale();
+            before=contract.baseline(data.items,role,reason);
+          }catch(e){
+            if(e.name==='StalePage'||!live())throw stale();
+            throw Error('尚未提交：暂时无法核对本单已有求助。填写内容已保留，请稍后重试。');
           }
           try{
             const result=await api(path,'POST',{message:body},undefined,'modal');
@@ -922,13 +932,15 @@
           }catch(e){
             if(e.name==='StalePage'||!live())throw stale();
             if([400,403,404,409,422,429].includes(e.status))throw e;
-            unresolved=body;setCheck(true);
+            unresolved={body,before};setCheck(true);
             throw Error('尚不能确认这次求助是否受理，已保留填写内容。请先核对本次求助，不要重复提交。');
           }
         });
       helpInput=$('sheet-fields').querySelector('textarea');
       const answer=await helpForm;
-      if(answer&&receipt&&live())toast((recovered?'已在原单查到相同求助，编号 ':'已受理，编号 ')+receipt.case_no);
+      if(answer&&receipt&&live())toast((recovered==='existing'?'已有未结求助包含相同内容，编号 ':
+        recovered==='received'?'已在原单查到相同求助的新记录，编号 ':'已受理，编号 ')+receipt.case_no+
+        (recovered==='received'&&receipt.status==='CLOSED'?'，该记录现已结案。':''));
     }catch(error){if(live()&&error.name!=='StalePage')toast(error.message);}
 
   }

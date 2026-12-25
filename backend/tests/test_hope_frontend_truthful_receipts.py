@@ -63,7 +63,7 @@ def test_operator_receipts_are_exact_and_truthful(monkeypatch,mode):
             A=a["out_trade_no"],B=b["out_trade_no"])
 
 
-@pytest.mark.parametrize("mode",["accepted-outage","lost-accepted","lost-unreceived","definite-rejection","hide-restore","identity-change"])
+@pytest.mark.parametrize("mode",["accepted-outage","lost-accepted","lost-unreceived","definite-rejection","hide-restore","identity-change","preflight-failure"])
 def test_owned_case_receipt_recovery(monkeypatch,mode):
     @contextmanager
     def seeded(start):
@@ -78,7 +78,7 @@ def test_owned_case_receipt_recovery(monkeypatch,mode):
     monkeypatch.setattr(fixture,"_env",seeded)
     fixture.test_operations_acceptance_document_example()
 
-@pytest.mark.parametrize("mode",["lost-accepted","lost-unreceived"])
+@pytest.mark.parametrize("mode",["lost-accepted","lost-unreceived","closed-missing","closed-received","reclosed"])
 def test_companion_help_receipt_loss(mode):
     from app.hope import experiences as ex
     from app.hope.privacy_cases import scoped_delete
@@ -100,7 +100,11 @@ def test_companion_help_receipt_loss(mode):
         clock.advance(seconds=2)
         with pg.transaction() as c:
             scoped_delete(c,uid=donor['id'],eid=eid,request_no=request['request_no'],now=clock.now_utc(),actor='synthetic')
-        run("hope_frontend_companion_receipt.cjs",MODE=mode,INV=inv["token"],EID=str(eid))
+        if mode.startswith("closed-") or mode=="reclosed":
+            run("hope_frontend_reopen_receipt.cjs",MODE=mode,INV=inv["token"],EID=str(eid),
+                OPS_LOGIN=cfg.admin_password,COMPANION="1")
+        else:
+            run("hope_frontend_companion_receipt.cjs",MODE=mode,INV=inv["token"],EID=str(eid))
         with pg.transaction() as c:
             rows=c.execute("SELECT author_role,author_user_id FROM support_cases").fetchall()
         assert rows==[{"author_role":"COMPANION","author_user_id":friend["id"]}]
@@ -122,3 +126,52 @@ def test_work_scope_delayed_action_receipt(monkeypatch):
             run("hope_frontend_work_receipt.cjs",A=old["out_trade_no"],OPS_LOGIN=state.hope_cfg.admin_password)
     monkeypatch.setattr(fixture,"_env",seeded)
     fixture.test_operations_acceptance_document_example()
+
+@pytest.mark.parametrize("mode",["closed-missing","closed-received","reclosed","open-duplicate"])
+def test_buyer_vendor_reopen_receipt_evidence(monkeypatch,mode):
+    @contextmanager
+    def seeded(start):
+        with local_browser_server(ai_day_attempt_budget=3200) as (clock,run):
+            clock.set(start);state=run.app.state
+            yield state.hope_pg,state.hope_pay_gw,state.hope_cfg,clock
+            with state.hope_pg.transaction("api") as c:
+                row=c.execute("SELECT out_trade_no,vendor_case_ref::text AS seller_ref FROM orders WHERE checkout_intent='acceptance_a2'").fetchone()
+            run("hope_frontend_reopen_receipt.cjs",MODE=mode,BUY=row["out_trade_no"],SELL=row["seller_ref"],OPS_LOGIN=state.hope_cfg.admin_password)
+    monkeypatch.setattr(fixture,"_env",seeded)
+    fixture.test_operations_acceptance_document_example()
+
+@pytest.mark.parametrize("mode",["created-lost","unreceived","inflight-edit","exact-retry","recovery-rejected"])
+def test_batch_intent_payload_not_reused_for_changed_form(mode):
+    with local_browser_server() as (clock,run):
+        state=run.app.state
+        assert state.hope_cfg.mock_mode
+        run("hope_frontend_batch_intent.cjs",MODE=mode,OPS_LOGIN=state.hope_cfg.admin_password)
+        with state.hope_pg.transaction("api") as conn:
+            rows=conn.execute("""SELECT b.name,b.location,count(p.id) AS count,array_agg(p.label ORDER BY p.id) AS labels
+                FROM code_batches b JOIN promo_codes p ON p.inventory_batch_id=b.id
+                GROUP BY b.id ORDER BY b.id""").fetchall()
+        by_name={r["name"]:r for r in rows}
+        assert set(by_name)==({"核对甲组"} if mode=="exact-retry" else {"核对甲组","核对乙组"})
+        assert by_name["核对甲组"]["location"]=="北门" and by_name["核对甲组"]["count"]==1
+        assert by_name["核对甲组"]["labels"][0].startswith("AA")
+        if mode!="exact-retry":
+            assert by_name["核对乙组"]["location"]=="南门" and by_name["核对乙组"]["count"]==3
+            assert all(x.startswith("BB") for x in by_name["核对乙组"]["labels"])
+
+
+@pytest.mark.parametrize("mode",["ordinary","late-success","late-error","file-change","leave-return"])
+def test_bill_import_receipt_bound_to_current_selection(mode,tmp_path):
+    from tests.test_hope_operator_bills import _txfile
+    with local_browser_server() as (clock,run):
+        state=run.app.state;cfg=state.hope_cfg
+        assert cfg.mock_mode
+        clock.advance(days=2)
+        wire=tmp_path/"bill.csv";wire.write_bytes(_txfile(cfg.wxpay_mchid,cfg.wx_appid))
+        run("hope_frontend_bill_receipt.cjs",MODE=mode,OPS_LOGIN=cfg.admin_password,CSV=str(wire))
+
+@pytest.mark.parametrize("mode",["success","error"])
+def test_selected_code_action_receipt_does_not_pollute_new_selection(mode):
+    with local_browser_server() as (clock,run):
+        state=run.app.state
+        assert state.hope_cfg.mock_mode
+        run("hope_frontend_code_row_receipt.cjs",MODE=mode,OPS_LOGIN=state.hope_cfg.admin_password)

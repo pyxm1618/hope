@@ -11,6 +11,7 @@ try{
   if(u.pathname!==path)return r.continue();
   if(r.request().method()==='GET')return outage?r.fulfill({status:503,json:{detail:'合成读取失败'}}):r.continue();
   posts++;
+  if(mode==='lost-unreceived'||mode==='lost-accepted')outage=true;
   if(mode==='lost-unreceived')return r.abort('failed');
   if(mode==='lost-accepted'){const res=await r.fetch();assert(res.ok());receipt=await res.json();return r.abort('failed')}
   return r.continue();
@@ -18,7 +19,7 @@ try{
  await p.goto(base+'/h5/c/'+encodeURIComponent(env.INV)+'?mock_openid=mock-support-friend');
  await p.getByRole('button',{name:'本笔求助与进度',exact:true}).first().click();
  const text=p.locator('#sheet-fields textarea'),note=p.locator('#sheet-note'),send=p.locator('#sheet-submit'),draft='合成求助：请核实这份邀请。';
- await text.fill(draft);outage=true;
+ await text.fill(draft);
  const lost=p.waitForEvent('requestfailed',r=>new URL(r.url()).pathname===path&&r.method()==='POST');
  await send.click();await lost;
  await p.waitForFunction(()=>document.querySelector('#sheet-note')?.textContent.includes('尚不能确认')||!document.querySelector('#page-feedback').hidden);

@@ -6,6 +6,8 @@ let csrf = "";
 let preview = null;
 let after = 0, billEpoch = 0;
 let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false,lastBill=null,lastAlert=null;
+let billScopeEpoch=0,fileEpoch=0,alertScopeEpoch=0,messageEpoch=0;
+const billScope=()=>get("day").value+'|'+get("kind").value;
 const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
 const reasons = {EXTERNAL_ONLY:"微信独有", LOCAL_ONLY:"本地独有", IDENTIFIER_MISMATCH:"单号不符",
@@ -66,6 +68,12 @@ async function render(cursor = 0) {
     throw err;
   }
   if (generation!==billEpoch || query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
+  // The documented WAITING_BILL reply omits day/kind; it is bound to
+  // the exact current request. An imported bill always carries both.
+  if((data.day!=null&&data.day!==query.get("day"))||(data.kind!=null&&data.kind!==query.get("kind"))||
+    (data.status!=="WAITING_BILL"&&(data.day!==query.get("day")||data.kind!==query.get("kind")))){
+    get("bill-state").textContent="无法核实所选账日和类型，请重新查询。";return;
+  }
   list.inert=false;
   get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${bjStamp(data.bill.checked_at)} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
   if (data.official_fetch) {
@@ -102,11 +110,11 @@ async function render(cursor = 0) {
       window.HopeText.bind(note,300);
       const save = document.createElement("button");
       save.textContent = "保存处置";
-      save.addEventListener("click", guarded(save, async () => {
+      save.addEventListener("click", guarded(save, async live => {
         if(!window.HopeText.check(note))return;
         await api(path + `/differences/${row.id}/disposition`, {method:"POST",
           headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value, next_step:window.HopeText.trim(note.value)})});
-        await render(cursor);
+        if(live())await render(cursor);
       }));
       li.append(select, note, save);
     }
@@ -158,7 +166,7 @@ async function localAlerts(cursor = 0) {
         await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({assigned_to:assigned,next_step:next})});
         if(live())await localAlerts();
-      });
+      },'alert');
       row.append(review);
     }
     list.append(row);
@@ -168,32 +176,39 @@ async function localAlerts(cursor = 0) {
   get("local-next").hidden = !alertAfter;
 }
 
-function guarded(button, action) {
+function guarded(button, action, family='bill') {
   return async () => {
-    if(!csrf||parked||document.hidden||!button.isConnected||button.closest('[inert]'))return;
-    const epoch=sessionEpoch,sessionLive=()=>epoch===sessionEpoch&&!!csrf&&!parked&&!document.hidden&&button.isConnected,
-      live=()=>sessionLive()&&!button.closest('[inert]');
+    if(!csrf||parked||document.hidden||!button.isConnected||button.closest('[inert]')||button.disabled)return;
+    const epoch=sessionEpoch,scope=billScope(),billScopeAt=billScopeEpoch,fileAt=fileEpoch,alertAt=alertScopeEpoch,actionAt=++messageEpoch;
+    const sessionLive=()=>epoch===sessionEpoch&&!!csrf&&!parked&&!document.hidden&&button.isConnected;
+    const live=()=>sessionLive()&&!button.closest('[inert]')&&
+      (family==='alert'?alertAt===alertScopeEpoch:
+        billScopeAt===billScopeEpoch&&scope===billScope()&&(family!=='file'||fileAt===fileEpoch));
+    const feedback=()=>live()&&actionAt===messageEpoch;
     button.disabled = true;
     try {
       get("message").textContent = "";
-      await action(live);
+      await action(live,feedback);
     } catch (err) {
-      if(live())get("message").textContent = err.message;
+      if(feedback()&&err.name!=='StalePage')get("message").textContent = err.message;
     } finally {
+      // A displaced action must not leave a live static button disabled;
+      // the currently selected preview/confirmation alone controls send.
       if(sessionLive())button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
     }
   };
 }
 
 function reset() {
-  billEpoch++;lastBill=null;
+  billScopeEpoch++;billEpoch++;messageEpoch++;after=0;lastBill=null;
+  get("message").textContent="";
   setPreview(null);
   get("differences").replaceChildren();get("differences").inert=false;
-  get("bill-state").textContent = "";
+  get("bill-state").textContent = get("day").value?"所选账期尚未查询，请查看账单状态。":"";
   get("next").hidden = true;
 }
 function clearSession(label) {
-  csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;lastAlert=null;
+  csrf="";sessionEpoch++;alertEpoch++;alertScopeEpoch++;fileEpoch++;after=0;alertAfter=0;lastAlert=null;
   get("desk").hidden=true;get("bill-mock").hidden=true;
   window.HopeOpsDialog.close();
   // In-flight static actions belonged to the invalidated session. Reset
@@ -213,10 +228,10 @@ function clearSession(label) {
 window.addEventListener("pagehide",()=>{parked=true;clearSession("正在确认运营登录…");});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 for (const id of ["day", "kind"]) get(id).addEventListener("change", reset);
-get("file").addEventListener("change", () => setPreview(null));
+get("file").addEventListener("change", () => {fileEpoch++;messageEpoch++;get("message").textContent="";setPreview(null);});
 get("confirmed").addEventListener("change", () => { get("send").disabled = !preview || !get("confirmed").checked; });
 
-async function sendFile(which) {
+async function sendFile(which,live,feedback) {
   const file = get("file").files[0];
   const query = period().toString();
   if (!file || file.size < 1 || file.size > 2 * 1024 * 1024) throw Error("请选择至多 2 MiB 的 CSV 文件");
@@ -224,26 +239,38 @@ async function sendFile(which) {
     throw Error("请先预览并确认核对");
   }
   const headers = {"Content-Type":"text/csv"};
-  if (which === "import") headers["X-Reviewed-File-Digest"] = preview.file_digest;
+  const expectedDigest=which==="import"?preview.file_digest:null;
+  if (which === "import") headers["X-Reviewed-File-Digest"] = expectedDigest;
   const data = await api(path + "/" + which + "?" + query, {method:"POST", headers, body:file});
-  if (period().toString() !== query || get("file").files[0] !== file) return;
+  if (!live() || period().toString() !== query || get("file").files[0] !== file) return;
+  const selected=new URLSearchParams(query);
+  if(data.bill_day!==selected.get("day")||data.bill_kind!==selected.get("kind")||
+    typeof data.file_digest!=="string"||!data.file_digest||
+    (which==="preview"?data.status!=="PREVIEW":
+      !["ALREADY_IMPORTED","IMPORTED"].includes(data.status)||data.file_digest!==expectedDigest)){
+    setPreview(null);throw Error("无法核实这份文件的账单回执，请查看所选账单状态。");
+  }
   if (which === "preview") {
     setPreview({...data, query, file});
   } else {
     setPreview(null);
-    get("message").textContent = data.status === "ALREADY_IMPORTED" ? "相同账单已经导入。" : "账单已导入并核对。";
+    if(feedback())get("message").textContent = data.status === "ALREADY_IMPORTED" ? "相同账单已经导入。" : "账单已导入并核对。";
     await render();
   }
 }
 
 const actions = {load: () => Promise.all([render(), localAlerts()]), next: () => render(after),
-                 "local-next": () => localAlerts(alertAfter), preview: () => sendFile("preview"),
-                 send: () => sendFile("import"), check: async () => {
-                   await api(path + "/recheck?" + period(), {method:"POST"}); await render();
+                 "local-next": () => localAlerts(alertAfter), preview: (live,feedback) => sendFile("preview",live,feedback),
+                 send: (live,feedback) => sendFile("import",live,feedback), check: async live => {
+                   await api(path + "/recheck?" + period(), {method:"POST"});if(live())await render();
                  }};
-for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click", guarded(get(id), action));
+for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click",
+  guarded(get(id),action,id==='local-next'?'alert':['preview','send'].includes(id)?'file':'bill'));
 
-get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{if(e.name!=="StalePage")get("message").textContent=e.message;}));
+get("show-cleared").addEventListener("change", () => {
+  const scope=++alertScopeEpoch,session=sessionEpoch,action=++messageEpoch;
+  localAlerts().catch(e=>{if(e.name!=="StalePage"&&scope===alertScopeEpoch&&session===sessionEpoch&&action===messageEpoch)get("message").textContent=e.message;});
+});
 async function bootstrap(){
   const epoch=sessionEpoch;
   get("access-retry").hidden=true;

@@ -8,7 +8,33 @@
   for(const [name,max] of [['name',60],['location',100]])text.bind(createForm.elements[name],max,{trimmed:false});
   const status = msg => { get('codes-status').textContent = msg; };
   const clear = () => { get('codes-private').value = ''; get('codes-secret').hidden = true; };
-  let inventoryFilters={},offset=0, epoch=0, sessionEpoch=0, requestId=null, count=0, selected=null,lastInventory=null,lastMetricKey=null;
+  let inventoryFilters={},offset=0, epoch=0, sessionEpoch=0, pendingBatch=null,creating=false,count=0, selected=null,lastInventory=null,lastMetricKey=null;
+  let batchAttempts=0,selectionEpoch=0,createEditEpoch=0;
+  const createStatus=get('codes-create-status'),createSubmit=createForm.querySelector('button[type=submit]');
+  const batchInput=()=>{const data=Object.fromEntries(new FormData(createForm));return {
+    name:data.name,location:data.location,prefix:data.prefix,count:Number(data.count)};};
+  const sameBatch=(a,b)=>a.name===b.name&&a.location===b.location&&a.prefix===b.prefix&&a.count===b.count;
+  const batchDescription=data=>'「'+data.name+'」'+(data.location?'／'+data.location:'')+'／前缀 '+data.prefix+'／'+data.count+' 张';
+  function batchNotice(message='',recover=false){
+    createStatus.replaceChildren(document.createTextNode(message));createStatus.hidden=!message;
+    if(recover&&pendingBatch){
+      const chosen=pendingBatch,owner=sessionEpoch,retry=document.createElement('button');
+      retry.type='button';retry.textContent='核对并完成原批次';retry.disabled=creating;
+      retry.onclick=()=>{if(owner===sessionEpoch&&chosen===pendingBatch&&!creating)generateBatch(chosen);};
+      createStatus.append(' ',retry);
+    }
+  }
+  function pendingNotice(extra=''){
+    if(!pendingBatch)return;
+    batchNotice(extra+'原批次 '+batchDescription(pendingBatch.payload)+' 结果尚未确认。核对将使用原请求编号；若原请求未送达，将完成原批次生成。不会生成当前新填写的批次。',true);
+  }
+  function validBatchReceipt(result,payload){
+    return Number.isSafeInteger(result?.batch_id)&&result.batch_id>0&&Array.isArray(result.items)&&result.items.length===payload.count&&
+      new Set(result.items.map(x=>x?.code)).size===payload.count&&result.items.every((item,index)=>{
+        const label=payload.prefix+result.batch_id+'-'+String(index+1).padStart(3,'0');
+        return item?.label===label&&typeof item.code==='string'&&item.code.startsWith(label+'_');
+      });
+  }
   const received=()=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date())+'（北京时间，本机成功读取）';
   function markStale(value){
     get('codes-list').dataset.stale=String(value);
@@ -17,7 +43,14 @@
   function button(title, callback) {
     const b = document.createElement('button');
     b.type='button'; b.textContent=title;
-    b.onclick=async()=>{ b.disabled=true; try {await callback();} catch(e){status(e.message);} finally {b.disabled=false;} };
+    b.onclick=async()=>{
+      const owner=sessionEpoch,scope=epoch,selection=selectionEpoch;
+      const live=()=>owner===sessionEpoch&&scope===epoch&&selection===selectionEpoch&&b.isConnected&&
+        !b.closest('[inert]')&&window.HopeAdmin.isSignedIn();
+      if(!live()||b.disabled)return;
+      b.disabled=true;
+      try{await callback();}catch(e){if(live())status(e.message);}finally{b.disabled=false;}
+    };
     return b;
   }
   let closeActive=null;
@@ -120,11 +153,16 @@
       state.append(badge);tr.append(state,row);
       const path='/api/hope/admin/codes/'+encodeURIComponent(r.code);
       const change=async (action,data={})=>{
-        if(!active()||get('codes-list').inert)return;
-        const owner=sessionEpoch;
+        if(!active()||get('codes-list').inert||r.code!==selected)return;
+        const owner=sessionEpoch,selection=selectionEpoch;
         const out=await api(path+'/'+action,'POST',{...data,version:r.version});
         if(owner!==sessionEpoch || !active())return;
         document.dispatchEvent(new Event('hope:code-inventory-change'));
+        if(r.code!==selected||selection!==selectionEpoch){
+          // A really changed on the server. Refresh the inventory facts,
+          // but do not present the old operation or private URL as B's.
+          await load();return;
+        }
         if(r.code===selected){
           if(out.private_activation_url){
             get('codes-private').value=out.private_activation_url;
@@ -202,7 +240,7 @@
           }
           previous.setAttribute('aria-pressed','false');
         }
-        selected=r.code;select.setAttribute('aria-pressed','true');displayCode();
+        ++selectionEpoch;selected=r.code;select.setAttribute('aria-pressed','true');displayCode();
       };
       rowSelectors.push([select,binding,printing]);row.append(select);
       if(r.code===selected)showSelected=displayCode;
@@ -231,28 +269,69 @@
   get('codes-refresh').onclick=refresh;
   get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);selected=null;clear();refresh();};
   get('codes-next').onclick=()=>{if(count===30){offset+=30;selected=null;clear();refresh();}};
-  get('codes-create').onsubmit=async e=>{
-    e.preventDefault();const form=e.currentTarget;
-    for(const name of ['name','location'])text.validate(form.elements[name]);
-    if(!form.reportValidity())return;
-    const data=Object.fromEntries(new FormData(form));
-    const submit=e.submitter;if(submit)submit.disabled=true;
+  // A request identifier is an immutable intent, not a form-wide retry key.
+  // The existing API replays the original batch on the same identifier.
+  async function generateBatch(intent){
+    if(creating||pendingBatch!==intent||!window.HopeAdmin.isSignedIn())return;
+    const owner=sessionEpoch,live=()=>owner===sessionEpoch&&window.HopeAdmin.isSignedIn(),hasPrior=++batchAttempts>1;
+    let unresolvedMessage='未收到可核实的批次回执。';
+    creating=true;createSubmit.disabled=true;batchNotice('正在确认批次 '+batchDescription(intent.payload)+'…');
     try {
-      if(!requestId)requestId=crypto.randomUUID();
-      const owner=sessionEpoch;
-      await api('/api/hope/admin/codes','POST',{...data,count:Number(data.count),request_id:requestId});
-      if(owner!==sessionEpoch || !window.HopeAdmin.isSignedIn())return;
-      requestId=null;form.reset();
+      const response=await window.HopeAdmin.request('/api/hope/admin/codes','POST',{...intent.payload,request_id:intent.id});
+      const data=await response.json().catch(()=>null);
+      if(!live()||pendingBatch!==intent)return;
+      if(!response.ok){
+        if([400,404,409,422,429].includes(response.status)){
+          const reason=typeof data?.detail==='string'?data.detail:'请核对批次参数后重试。';
+          // A first known rejection is safe to correct with a new ID.
+          // A later rejection cannot prove the earlier uncertain request
+          // never generated codes; keep the original ID until verified.
+          if(!hasPrior){pendingBatch=null;batchAttempts=0;batchNotice('原批次未获受理：'+reason);return;}
+          unresolvedMessage='本次原批次核对被拒绝：'+reason+'。此前生成结果仍未确认。';return;
+        }
+        throw Error('未收到确认');
+      }
+      if(!validBatchReceipt(data,intent.payload))throw Error('未能核实原批次回执');
+      const unchanged=sameBatch(batchInput(),intent.payload);
+      pendingBatch=null;batchAttempts=0;
+      const originalMessage='已确认原批次 '+batchDescription(intent.payload)+'；当前新填写尚未提交。';
+      const savedMessage=unchanged?'已批量生成推广码':originalMessage;
+      if(unchanged){createForm.reset();batchNotice();}
+      else batchNotice(savedMessage);
+      const editAtReceipt=createEditEpoch;
       document.dispatchEvent(new Event('hope:code-inventory-change'));
-      await load('已批量生成推广码');
-    } catch(ex){status(ex.message);}
-    finally {if(submit)submit.disabled=false;}
+      await load(savedMessage);
+      if(live()&&createEditEpoch!==editAtReceipt){batchNotice(originalMessage);status(originalMessage);}
+    }catch(ex){
+      // The original immutable request remains pending if no receipt.
+    }finally{
+      if(live()){
+        creating=false;createSubmit.disabled=false;
+        if(pendingBatch===intent)pendingNotice(unresolvedMessage);
+      }
+    }
+  }
+  createForm.onsubmit=e=>{
+    e.preventDefault();
+    if(creating||!window.HopeAdmin.isSignedIn())return;
+    for(const name of ['name','location'])text.validate(createForm.elements[name]);
+    if(!createForm.reportValidity())return;
+    const data=batchInput();
+    if(pendingBatch&&!sameBatch(data,pendingBatch.payload)){
+      pendingNotice('当前参数已改变；请先处理原批次。');return;
+    }
+    if(!pendingBatch){batchAttempts=0;pendingBatch=Object.freeze({id:crypto.randomUUID(),payload:Object.freeze(data)});}
+    generateBatch(pendingBatch);
   };
+  createForm.addEventListener('input',()=>{
+    ++createEditEpoch;
+    if(!creating&&pendingBatch)pendingNotice(sameBatch(batchInput(),pendingBatch.payload)?'':'当前参数已改变；请先处理原批次。');
+  });
   document.addEventListener('hope:admin-session', e=>{
     sessionEpoch++;
     if(e.detail.signedIn)refresh();
     else {
-      closeActive?.();epoch++; offset=0; selected=null; count=0; requestId=null;lastInventory=null;lastMetricKey=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
+      closeActive?.();epoch++; offset=0; selected=null; count=0; pendingBatch=null;batchAttempts=0;++selectionEpoch;++createEditEpoch;creating=false;createSubmit.disabled=false;batchNotice();lastInventory=null;lastMetricKey=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
       get('codes-selected').textContent='请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }

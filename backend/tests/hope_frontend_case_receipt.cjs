@@ -14,6 +14,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     if(u.pathname!==path)return r.continue();
     if(req.method()==='GET')return readOutage?r.fulfill({status:503,json:{detail:'合成读取失败'}}):r.continue();
     posts++;
+    if(['accepted-outage','lost-accepted','lost-unreceived'].includes(postMode))readOutage=true;
     if(postMode==='lost-unreceived')return r.abort('failed');
     if(postMode==='definite-rejection')return r.fulfill({status:422,json:{detail:'合成明确拒绝'}});
     const actual=await r.fetch();assert(actual.ok());receipt=await actual.json();
@@ -29,7 +30,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const history=async()=>{const r=await p.request.get(base+path);assert(r.ok());return (await r.json()).items};
   await input.fill(draft);
   if(mode==='accepted-outage'){
-   readOutage=true;await send.click();
+   await send.click();
    await notice.filter({hasText:'处理进度暂不可读取'}).waitFor();assert(receipt&&receipt.case_no);
    assert.match(await notice.innerText(),new RegExp(receipt.case_no));
    assert.equal(await send.isVisible(),false);assert.equal(await retry.isVisible(),true);
@@ -41,11 +42,15 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    const real=await history();assert.equal(real.length,1);assert.equal(real[0].case_no,receipt.case_no);
    assert.equal(await p.locator('#cases .j-case-item').evaluate((x,no)=>x.innerText.includes(no)||[...x.querySelectorAll('input[readonly]')].some(el=>el.value===no),receipt.case_no),true);
   }else if(mode==='lost-accepted'||mode==='lost-unreceived'){
-   readOutage=true;await send.click();await notice.filter({hasText:'尚不能确认这次提交是否受理'}).waitFor();
+   await send.click();await notice.filter({hasText:'尚不能确认这次提交是否受理'}).waitFor();
    assert.equal(await input.inputValue(),draft);assert.equal(await send.isDisabled(),true);assert.equal(await retry.isVisible(),true);
    assert.equal(await input.evaluate(x=>x.readOnly),true);
    assert.equal((await notice.innerText()).includes('已受理，编号'),false);
-   await retry.click();await notice.filter({hasText:'暂时无法核对原单'}).waitFor();
+   const read=p.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');
+   // Both the notice recovery and seller's original bottom progress
+   // control are genuine GET-only paths while the POST is uncertain.
+   if(role==='vendor')await p.getByRole('button',{name:'查看处理进度',exact:true}).click();else await retry.click();
+   assert.equal((await read).status(),503);await notice.filter({hasText:'暂时无法核对原单'}).waitFor();
    assert.equal(await input.inputValue(),draft);assert.equal(await send.isDisabled(),true);assert.equal(posts,1);
    readOutage=false;await retry.click();
    if(mode==='lost-accepted'){
@@ -71,6 +76,12 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await p.locator('#message').inputValue(),'');assert.equal(await p.locator('main').isVisible(),false);
    assert.equal(await p.locator('#case-receipt-retry').count(),0);
    assert.equal((await p.request.get(base+path)).status(),404);assert.equal(posts,1);
+  }else if(mode==='preflight-failure'){
+   readOutage=true;await send.click();
+   await notice.filter({hasText:'尚未提交：暂时无法核对本单已有工单'}).waitFor();
+   assert.equal(posts,0);assert.equal(await input.inputValue(),draft);assert.equal(await send.isEnabled(),true);
+   readOutage=false;postMode='normal';await send.click();await p.locator('#cases .j-case-item:visible').waitFor();
+   assert.equal(posts,1);assert.equal((await history()).length,1);
   }else if(mode==='definite-rejection'){
    await send.click();await notice.filter({hasText:'请检查填写内容与长度后再提交'}).waitFor();
    assert.equal(await input.inputValue(),draft);assert.equal(await send.isEnabled(),true);
