@@ -2387,13 +2387,10 @@
     if(!gift)throw Error('这份礼物现在无法查看，请返回我的存折。');
     const page=friends.openedGift($('gift-letter-content'),gift,mobile.back,loadHome,renewWish);
     if(gift.role==='RECIPIENT')page.append(reportControl('GIFTED_WISH',gift.gift_id,'这份礼物'));
-    const heading=page.querySelector('.bar h2');
-    heading.tabIndex=-1;
+    // The mobile router announces the heading only while it still owns focus.
+    // Do not refocus it after the reader has already selected an action.
     page.addEventListener('keydown',event=>{
       if(event.key==='Escape'){event.preventDefault();mobile.back();}
-    });
-    requestAnimationFrame(()=>{
-      if(epoch===viewEpoch&&page.isConnected)heading.focus({preventScroll:true});
     });
   }
 
