@@ -124,3 +124,27 @@ def test_real_operator_code_inventory_scope_and_trade_period(monkeypatch):
                     JOIN background_jobs f ON f.dedupe_key='refund:'||r.out_refund_no WHERE r.out_refund_no=%s""",
                     (number,)).fetchone()=={"channel_payment_verified":True,"requested_fen":amount,
                         "external_dispatched":False,"status":"PENDING","job_status":"FAILED"}
+
+
+@pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="set HOPE_BROWSER_SMOKE=1 to use Chromium")
+def test_operator_recovers_same_dispatched_receiver_when_invite_expired(monkeypatch):
+    from app.hope.auth import resolve_or_create_user
+    from app.hope import codes_ops as op
+    from app.wechat_pay import PayResult
+    with local_browser_server() as (clock, run_case):
+        state=run_case.app.state
+        pg,gw,cfg=state.hope_pg,state.hope_pay_gw,state.hope_cfg
+        code=op.make_batch(pg,clock,request_id='ui-original-recheck',name='现场',location='',prefix='UI',count=1,actor='fixture')['items'][0]['code']
+        with pg.transaction() as c:
+            seller=resolve_or_create_user(c,cfg,openid='isolated-ui-seller',now=clock.now_utc())
+        d=op.change_code(pg,clock,code=code,version=1,action='deliver',actor='fixture',name='测试',delivered_at=clock.now_utc())
+        i=op.change_code(pg,clock,code=code,version=d['version'],action='invite',actor='fixture')
+        short=op.apply(pg,clock,token=i['activation_token'],user_id=seller['id'],secret=cfg.app_secret)['short_code']
+        with monkeypatch.context() as m:
+            m.setattr(gw,'add_profitsharing_receiver',lambda **_: PayResult(503,'',{}))
+            assert op.confirm(pg,clock,gw,code=code,version=i['version'],short=short,actor='fixture',evidence='original-check',secret=cfg.app_secret)['state']=='UNKNOWN'
+        del short
+        clock.advance(seconds=901)
+        run_case("hope_operator_original_registration.cjs",HOPE_OPS_PASS=cfg.admin_password)
+        row=op.inventory(pg,clock,batch_id=None,code=code,offset=0,limit=1)[0]
+        assert row['available'] and row['status']=='BOUND' and row['original_registration_id'] is None

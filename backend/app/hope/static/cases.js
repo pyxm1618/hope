@@ -22,6 +22,12 @@
   const root = staff ? '/api/hope/admin/cases' : vendor ? '/api/hope/vendor/orders/' : '/api/hope/orders/';
   const url = staff ? root : root + encodeURIComponent(ref) + '/case';
   const statusText = {SUBMITTED:'待受理', IN_REVIEW:'核实中', WAITING_EXTERNAL:'等待外部结果', CLOSED:'已关闭', REOPENED:'重新打开'};
+  function eventText(body){
+    if(body==='ORIGINAL_APPEAL_FOLLOWUP')return '新异议已登记；原财务申诉保留，不会新发退款。';
+    if(body?.startsWith('REFUND_CLOSED:'))return '原退款已关闭：'+body.slice(14).trim();
+    return statusText[body]||'状态已更新';
+  }
+  const appealText=st=>({SUBMITTED:'已提交',UNDER_REVIEW:'核实中',APPROVED_REFUND:'已批准退款',REJECTED:'已驳回',COMPLETED:'已完成',MANUAL_CHANNEL_REQUIRED:'待人工渠道处理'})[st]||'待核验';
   let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false, displayed=[];
   const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
   let ready=false;
@@ -63,7 +69,7 @@
         entry.actor_role==='BUYER'&&i===entries.length-1?'收到申诉':entry.actor_role==='ADMIN'?'项目方留言':'买家留言';
       const text=entry.kind==='STATUS'&&entry.body==='IN_REVIEW'?
         (reason==='DUPLICATE'?'正在核对这笔付款记录，请勿重复付款。':'正在核对你提交的问题。'):
-        entry.kind==='STATUS'?(statusText[entry.body]||entry.body):entry.body;
+        entry.kind==='STATUS'?eventText(entry.body):entry.body;
       const historicalOriginal=hasReview&&i>0&&i===entries.length-1&&rows.length===1&&
         entry.actor_role==='BUYER'&&entry.kind==='MESSAGE';
       const detail=historicalOriginal?j.node('details','j-case-original',
@@ -135,7 +141,7 @@
         const entries=[...x.entries].reverse();
         const defaultHeading=x.status==='CLOSED'?'本工单已关闭。':x.status==='SUBMITTED'?'我们已收到你的反馈。':'我们正在核对原单。';
         const heading=!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
-        const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+(x.appeal_status||'待核验')):null;
+        const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+appealText(x.appeal_status)):null;
         const receipt=vendor?j.sub('受理编号　'+x.case_no):j.idDisclosure(x.case_no,'受理编号','explain j-case-context',
           '受理编号　'+(x.case_no.length>16?x.case_no.slice(0,4)+'…'+x.case_no.slice(-8):x.case_no));
         if(!vendor)receipt.append(j.sub('关联订单　'+ref),...(finance?[finance]:[]));
@@ -161,7 +167,7 @@
     const stash=j.node('div');stash.hidden=true;stash.append(back,$('scope'),$('filter-box'),$('next'));
     for(const control of [form,cards,refresh])if(!screen.contains(control))stash.append(control);
     screen.append(stash);
-    if(old)old.replaceWith(screen);else main.replaceChildren(screen);
+    if(old)old.replaceWith(screen);else main.replaceChildren($('case-mock'),screen);
     if(focusRefresh&&!refresh.hidden&&!refresh.disabled)refresh.focus({preventScroll:true});
   }
   function lock(){
@@ -231,11 +237,11 @@
   function draw(item) {
     const card = document.createElement('article');
     card.append(text('h2',item.case_no),text('p',statusText[item.status] || item.status));
-    if (item.appeal_no) card.append(text('p','财务申诉：'+item.appeal_no+' · '+(item.appeal_status || '待核验')));
+    if (item.appeal_no) card.append(text('p','财务申诉：'+item.appeal_no+' · '+appealText(item.appeal_status)));
     if (staff) card.append(text('p','原单：'+item.order_no),text('p','经办人：'+(item.assigned_to || '未分派')));
     for (const x of item.entries) {
       const who = x.actor_role === 'ADMIN' ? '项目方' : x.actor_role === 'VENDOR' ? '摊主' : x.actor_role === 'COMPANION' ? '受邀人' : '买家';
-      card.append(text('p',who+(x.visibility==='INTERNAL'?'（内部）':'')+' · '+(statusText[x.body] || x.body)));
+      card.append(text('p',who+(x.visibility==='INTERNAL'?'（内部）':'')+' · '+(x.kind==='STATUS'?eventText(x.body):x.body)));
     }
     if (staff) {
       const act = async payload => {
@@ -309,6 +315,7 @@
       else {
         const s=await request(sessionPath);
         if(generation!==sessionEpoch||document.hidden)throw stale();
+        $('case-mock').hidden=s.mock!==true;
         csrf=staff?s.csrf_token:s.csrf;
         if(!csrf)throw Error('无法确认会话，请刷新。');
       }

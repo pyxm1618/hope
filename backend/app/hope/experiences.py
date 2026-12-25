@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import psycopg
+
 import hashlib
 import json
 import secrets
@@ -436,12 +438,16 @@ def preview_self_write_invite(
         safe = base if inv["sender_user_id"] == viewer_user_id else {}
         if inv["status"] == "CLAIMED":
             if inv["claimed_by_user_id"] == viewer_user_id:
+                if exp["product_version"]==2 and _deleted_pair_note(conn,inv["seat_id"],viewer_user_id):
+                    return {"product_version":2,"status":"PAIR_UNAVAILABLE","reason":JOINT_WISH_UNAVAILABLE}
                 return {**base, "status": "ALREADY_MINE", "seat_id": int(inv["seat_id"]), "experience_id": int(exp["id"])}
             return {**safe, "status": "ALREADY_CLAIMED", "reason": "这份邀请已被领取（不会扣费）"}
         if inv["status"] == "REVOKED":
             return {**safe, "status": "REVOKED", "reason": "发送人已撤回或更换此邀请（不会扣费）"}
         if inv["status"] == "EXPIRED" or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"]):
             return {**safe, "status": "EXPIRED", "reason": "已超过填写期，该邀请已失效（不会扣费）"}
+        if exp["product_version"]==2 and not has_note:
+            return {"product_version":2,"status":"REVOKED","reason":"这张邀请已不可领取，请联系赠礼人。"}
         if int(inv["sender_user_id"]) == int(viewer_user_id):
             return {**base, "status": "SELF_SENDER", "reason": "这是你自己发出的邀请卡，请转发给朋友领取"}
         return {**base, "status": "CLAIMABLE"}
@@ -502,6 +508,9 @@ def confirm_claim_invite(
         if existing_seat is not None:
             raise HTTPException(409, "你在本单中已拥有一个席位，每人每单只能占一份")
 
+        if exp["product_version"]==2 and not conn.execute("""SELECT 1 FROM sealed_notes WHERE attached_invite_id=%s AND status='PENDING_CLAIM'
+                AND sender_user_id=%s AND body_encrypted<>''""",(inv["id"],inv["sender_user_id"])).fetchone():
+            raise HTTPException(409,"这张邀请已不可领取，请联系赠礼人。")
         final_name = claimer_display_name or inv["recipient_label"] or f"同伴 {seat['seat_index']}"
         conn.execute(
             """
@@ -1056,6 +1065,25 @@ def answered_pairs(turns: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
     ]
 
 
+JOINT_WISH_UNAVAILABLE = "这份邀请的祝愿已不可用，不能一起锁上礼盒。你的草稿仍保留，请联系赠礼人从原订单求助。"
+
+
+def _deleted_pair_note(conn, seat_id, user_id):
+    # A private owner-deletion tombstone, not a missing-row heuristic; never
+    # suppress unrelated invitations or an already binding pair.
+    return bool(conn.execute("""SELECT 1 FROM seat_invites i JOIN sealed_notes n
+        ON n.attached_invite_id=i.id AND n.sender_user_id=i.sender_user_id
+        JOIN experiences e ON e.id=i.experience_id JOIN orders o ON o.id=e.order_id
+        WHERE o.product_version=2 AND i.seat_id=%s AND i.claimed_by_user_id=%s
+          AND i.status='CLAIMED' AND n.status='UNDELIVERED_VOID' AND n.void_reason='OWNER_DELETED'
+          AND NOT EXISTS(SELECT 1 FROM sealed_wishes w WHERE w.seat_id=i.seat_id) LIMIT 1""",(seat_id,user_id)).fetchone())
+
+
+def _require_joint_wish_possible(conn, seat_id, user_id):
+    if _deleted_pair_note(conn,seat_id,user_id):
+        raise HTTPException(409, JOINT_WISH_UNAVAILABLE)
+
+
 def _claimed_invite(conn, seat_id, user_id):
     inv = conn.execute("""SELECT id,sender_display_name FROM seat_invites
         WHERE seat_id=%s AND claimed_by_user_id=%s AND status='CLAIMED'""", (seat_id,user_id)).fetchone()
@@ -1087,6 +1115,7 @@ def save_reply(pg, cipher, clock, *, seat_id, user_id, invite_id, expected_reply
         if not seat or seat["holder_user_id"] != user_id or seat["role"] != "COMPANION":
             raise HTTPException(403, "只有领取人可以写回赠")
         exp = _require_experience(conn, seat["experience_id"])
+        _require_joint_wish_possible(conn,seat_id,user_id)
         inv = _claimed_invite(conn, seat_id, user_id)
         if exp["product_version"] != 2 or inv["id"] != invite_id or not _may_finish_wish(conn, seat_id):
             raise HTTPException(409, "请核对邀请并先梳理本人愿望")
@@ -1185,6 +1214,10 @@ def get_or_init_draft(
                 "unlock_date": exp["unlock_date"].isoformat(),
             }
 
+        if exp["product_version"]==2 and seat["role"]=="COMPANION" and _deleted_pair_note(conn,seat_id,user_id):
+            return {"seat_id":seat_id,"status":"PAIR_UNAVAILABLE","message":JOINT_WISH_UNAVAILABLE,
+                    "current_wish":cipher.decrypt_text(draft["current_wish_encrypted"],aad=_draft_aad(seat_id,"current_wish"))
+                    if draft and draft["current_wish_encrypted"] else ""}
         if draft is None:
             draft = conn.execute(
                 """
@@ -1585,15 +1618,14 @@ def list_live_shared_sentences_for_target(
 ) -> list[dict[str, Any]]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        exp = _require_experience(conn, experience_id)
-        if exp["product_version"] == 2:
-            return []
-        if not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"]):
+        exp = conn.execute("""SELECT e.paid_at,e.write_deadline_at,o.product_version FROM experiences e JOIN orders o ON o.id=e.order_id WHERE e.id=%s AND EXISTS(
+                SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%s)""",(experience_id,viewer_user_id)).fetchone()
+        if not exp or exp["product_version"] == 2 or not is_within_write_window(exp["paid_at"], now,exp["write_deadline_at"]):
             return []
 
         rows = conn.execute(
             """
-            SELECT ss.*, s.holder_display_name AS author_name, d.status AS draft_status, d.draft_version AS cur_version
+            SELECT ss.*, s.seat_index AS author_seat, s.holder_display_name AS author_name, d.status AS draft_status, d.draft_version AS cur_version
             FROM shared_sentences ss
             JOIN seats s ON s.id = ss.seat_id
             JOIN wish_drafts d ON d.seat_id = ss.seat_id
@@ -1618,7 +1650,7 @@ def list_live_shared_sentences_for_target(
                 SELECT id, responder_user_id, body_encrypted, created_at
                 FROM shared_responses
                 WHERE shared_sentence_id = %s AND status = 'ACTIVE'
-                ORDER BY created_at ASC
+                ORDER BY created_at ASC, id ASC LIMIT 51
                 """,
                 (r["id"],),
             ).fetchall()
@@ -1628,14 +1660,14 @@ def list_live_shared_sentences_for_target(
                     "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"shared_responses:{r['id']}:{rr['responder_user_id']}:body"),
                     "created_at": rr["created_at"].isoformat(),
                 }
-                for rr in resp_rows
+                for rr in resp_rows[:50]
             ]
             result.append(
                 {
                     "shared_sentence_id": int(r["id"]),
-                    "author_display_name": r["author_name"] or "同伴",
+                    "author_display_name": r["author_name"] or "同伴", "author_seat": int(r["author_seat"]),
                     "sentence": sentence,
-                    "responses": responses,
+                    "responses": responses, "response_limit": 50, "additional_history": len(resp_rows)>50,
                 }
             )
         return result
@@ -1675,6 +1707,10 @@ def respond_to_shared_sentence(
         if ss["status"] != "ACTIVE" or draft is None or draft["status"] != "EDITING" or int(draft["draft_version"]) != int(ss["draft_version"]):
             raise HTTPException(409, "对方已封存或改稿，原分享已结束回应")
 
+        # Serialize on the shared sentence held FOR UPDATE above. Existing
+        # replies remain available even when a new reply would exceed budget.
+        if conn.execute("SELECT count(*) AS n FROM shared_responses WHERE shared_sentence_id=%s",(ss["id"],)).fetchone()["n"]>=50:
+            raise HTTPException(429,"这次分享的回应已达上限，已有回应不受影响")
         enc = cipher.encrypt_text(body, aad=f"shared_responses:{ss['id']}:{responder_user_id}:body")
         row = conn.execute(
             """
@@ -1833,44 +1869,53 @@ def confirm_seal_wish(
             draft["mode"] == "AI_GUIDED" and bool(ai_analysis or (wish_text == cur_saved and draft["ai_candidate_encrypted"]))
         )
 
-        ticket_no = _gen_ticket_no(now)
         blessing_token = "bls_" + secrets.token_urlsafe(20) if exp["product_version"] == 1 else None
         rem_days = remaining_days_to_unlock(exp["unlock_date"], now)
 
-        sealed = conn.execute(
-            """
-            INSERT INTO sealed_wishes (
-                seat_id, experience_id, owner_user_id, ticket_no, blessing_card_token,
-                mode, original_input_encrypted, qa_history_encrypted, ai_analysis_encrypted,
-                revisit_question_encrypted, revisit_old_answer_encrypted, final_wish_encrypted,
-                ai_assisted_label, confirmed_by_user_id, sealed_at, unlock_date,
-                remaining_days_at_seal, created_at
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING id
-            """,
-            (
-                seat_id,
-                exp["id"],
-                user_id,
-                ticket_no,
-                blessing_token,
-                draft["mode"],
-                cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")),
-                cipher.encrypt_json(qa_history, aad=_seal_aad(seat_id, user_id, "qa_history")) if qa_history else "",
-                cipher.encrypt_text(ai_analysis, aad=_seal_aad(seat_id, user_id, "ai_analysis")) if ai_analysis else "",
-                cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
-                cipher.encrypt_text(revisit_a, aad=_seal_aad(seat_id, user_id, "revisit_a")) if revisit_a else "",
-                cipher.encrypt_text(wish_text, aad=_seal_aad(seat_id, user_id, "final_wish")),
-                ai_assisted,
-                user_id,
-                now,
-                exp["unlock_date"],
-                rem_days,
-                now,
-            ),
-        ).fetchone()
-        assert sealed is not None
+        for attempt in range(4):
+            ticket_no = _gen_ticket_no(now)
+            try:
+                with conn.transaction():
+                    sealed = conn.execute(
+                        """
+                        INSERT INTO sealed_wishes (
+                            seat_id, experience_id, owner_user_id, ticket_no, blessing_card_token,
+                            mode, original_input_encrypted, qa_history_encrypted, ai_analysis_encrypted,
+                            revisit_question_encrypted, revisit_old_answer_encrypted, final_wish_encrypted,
+                            ai_assisted_label, confirmed_by_user_id, sealed_at, unlock_date,
+                            remaining_days_at_seal, created_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            seat_id,
+                            exp["id"],
+                            user_id,
+                            ticket_no,
+                            blessing_token,
+                            draft["mode"],
+                            cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")),
+                            cipher.encrypt_json(qa_history, aad=_seal_aad(seat_id, user_id, "qa_history")) if qa_history else "",
+                            cipher.encrypt_text(ai_analysis, aad=_seal_aad(seat_id, user_id, "ai_analysis")) if ai_analysis else "",
+                            cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
+                            cipher.encrypt_text(revisit_a, aad=_seal_aad(seat_id, user_id, "revisit_a")) if revisit_a else "",
+                            cipher.encrypt_text(wish_text, aad=_seal_aad(seat_id, user_id, "final_wish")),
+                            ai_assisted,
+                            user_id,
+                            now,
+                            exp["unlock_date"],
+                            rem_days,
+                            now,
+                        ),
+                    ).fetchone()
+                break
+            except psycopg.errors.UniqueViolation as exc:
+                if exc.diag.constraint_name != "sealed_wishes_ticket_no_key" or attempt == 3:
+                    raise
+
+        if sealed is None:
+            raise RuntimeError('SEALED_WISH_INSERT_NO_RESULT')
 
         return {
             "sealed_wish_id": int(sealed["id"]),
@@ -2018,21 +2063,39 @@ def require_participant_experience(conn, experience_id: int, user_id: int, *, op
     return row
 
 
-def can_save_return_card(conn, experience_id: int, user_id: int, now: datetime | None = None) -> bool:
-    """One ownership rule for the Home capability and the actual PNG route."""
-    if now and conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
-        JOIN orders o ON o.id=e.order_id WHERE o.product_version=2 AND e.id=%s AND s.holder_user_id=%s
-        AND e.paid_at<=%s AND e.write_deadline_at>%s""", (experience_id,user_id,now,now)).fetchone():
-        return True
-    return bool(conn.execute("""SELECT 1 WHERE
-      EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=%(exp)s AND n.status='BOUND'
-        AND (n.sender_user_id=%(uid)s OR n.recipient_user_id=%(uid)s))
-      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=%(exp)s AND g.body_encrypted<>''
-        AND (g.recipient_user_id=%(uid)s OR g.author_user_id=%(uid)s))
-      OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=%(exp)s AND w.owner_user_id=%(uid)s AND NOT w.deleted_by_owner)
-      OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=%(exp)s AND t.status='LOCKED'
-        AND (t.author_user_id=%(uid)s OR t.target_user_id=%(uid)s))
-      """,{"exp":experience_id,"uid":user_id}).fetchone())
+# Both the archive capability and actual PNG use these scoped facts. A
+# numbered commemorative ticket is separate and remains post-seal only.
+_RETURN_CARD_CONTENT = """(
+      EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND'
+        AND (n.sender_user_id=%(u)s OR n.recipient_user_id=%(u)s))
+      OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.body_encrypted<>''
+        AND (g.recipient_user_id=%(u)s OR g.author_user_id=%(u)s))
+      OR EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.experience_id=e.id AND w.owner_user_id=%(u)s AND NOT w.deleted_by_owner)
+      OR EXISTS (SELECT 1 FROM shared_sentences t WHERE t.experience_id=e.id AND t.status='LOCKED'
+        AND (t.author_user_id=%(u)s OR t.target_user_id=%(u)s))
+)"""
+_RETURN_CARD_ACCESS = f"""(e.buyer_user_id=%(u)s
+      OR EXISTS(SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%(u)s AND s.status='CLAIMED')
+      OR {_RETURN_CARD_CONTENT})"""
+
+
+def _return_card_access(version_sql):
+    # Only hardcoded column references, no request data. One predicate for
+    # both what the archive offers and what the PNG endpoint authorizes.
+    return f"""({_RETURN_CARD_CONTENT} OR
+        ({version_sql}=1 AND {_RETURN_CARD_ACCESS}) OR
+        ({version_sql}=2 AND e.paid_at <= %(now)s + interval '60 seconds'
+         AND e.write_deadline_at > %(now)s AND EXISTS (
+           SELECT 1 FROM seats rs WHERE rs.experience_id=e.id AND rs.holder_user_id=%(u)s
+             AND rs.mode='SELF_WRITE' AND rs.status='CLAIMED')))"""
+
+
+def can_save_return_card(conn, experience_id: int, user_id: int, now: datetime | None = None, *, reminder: bool = False) -> bool:
+    """A saved home entry does not confer permission to create reminder cards."""
+    access = _RETURN_CARD_CONTENT if reminder else _return_card_access("o.product_version")
+    return bool(conn.execute(f"""SELECT 1 FROM experiences e JOIN orders o ON o.id=e.order_id
+                            WHERE e.id=%(exp)s AND {access}""",
+                             {"exp": experience_id, "u": user_id, "now": now}).fetchone())
 
 
 def _can_delete_all_private_content(conn, user_id: int) -> bool:
@@ -2050,9 +2113,9 @@ def list_my_wishes(
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
-        member = {"u": user_id, "id": experience_id, "limit": limit+1, "offset": offset}
+        member = {"u": user_id, "now": now, "id": experience_id, "limit": limit+1, "offset": offset}
         exps = conn.execute(
-            """WITH reachable AS (
+            f"""WITH reachable AS (
                 SELECT id AS experience_id FROM experiences WHERE buyer_user_id=%(u)s
                 UNION SELECT experience_id FROM seats WHERE holder_user_id=%(u)s
                 UNION SELECT experience_id FROM sealed_notes WHERE (recipient_user_id=%(u)s OR sender_user_id=%(u)s) AND status='BOUND'
@@ -2074,17 +2137,16 @@ def list_my_wishes(
                 (SELECT count(*) FROM shared_sentences ss WHERE ss.experience_id=e.id AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s) AND ss.status='LOCKED') AS locked,
                 (SELECT d.request_no FROM deletion_requests d WHERE d.experience_id=e.id AND d.user_id=%(u)s ORDER BY d.id DESC LIMIT 1) AS deletion_request_no,
                 (SELECT d.status FROM deletion_requests d WHERE d.experience_id=e.id AND d.user_id=%(u)s ORDER BY d.id DESC LIMIT 1) AS deletion_request_status,
-                (SELECT sub.status FROM sms_subscriptions sub WHERE sub.experience_id=e.id AND sub.user_id=%(u)s
-                   AND sub.purpose='UNLOCK_REMINDER' AND sub.unlock_date=e.unlock_date) AS reminder_status,
-                (SELECT (EXISTS (SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id AND n.status='BOUND'
-                        AND (n.sender_user_id=%(u)s OR n.recipient_user_id=%(u)s))
-                        OR EXISTS (SELECT 1 FROM gifted_wishes g WHERE g.experience_id=e.id AND g.body_encrypted<>''
-                        AND (g.recipient_user_id=%(u)s OR g.author_user_id=%(u)s))
-                        OR (sw.id IS NOT NULL AND NOT sw.deleted_by_owner)
-                        OR EXISTS (SELECT 1 FROM shared_sentences ss WHERE ss.experience_id=e.id AND ss.status='LOCKED'
-                        AND (ss.author_user_id=%(u)s OR ss.target_user_id=%(u)s)))) AS return_card
+                sub.status AS reminder_status,
+                CASE WHEN sub.status='FAILED_FINAL' THEN CASE
+                    WHEN sub.last_error IN ('PROVIDER_REPORTED_FAIL','LATE_PROVIDER_REPORTED_FAIL','REMINDER_SEND_FAILED')
+                        THEN 'FAILED' ELSE 'UNCONFIRMED' END END AS reminder_terminal,
+                {_return_card_access("e.product_version")} AS return_card,
+                {_RETURN_CARD_CONTENT} AS reminder_card
               FROM page e LEFT JOIN seats s ON s.experience_id=e.id AND s.holder_user_id=%(u)s AND s.mode='SELF_WRITE'
               LEFT JOIN sealed_wishes sw ON sw.seat_id=s.id
+              LEFT JOIN sms_subscriptions sub ON sub.experience_id=e.id AND sub.user_id=%(u)s
+                  AND sub.purpose='UNLOCK_REMINDER' AND sub.unlock_date=e.unlock_date
               ORDER BY e.unlock_date DESC,e.created_at DESC,e.id DESC""",member
         ).fetchall()
         ids=[row["id"] for row in exps[:limit] if row["product_version"] == 1 and row["my_seat"] and now<row["write_deadline_at"]]
@@ -2139,8 +2201,10 @@ def list_my_wishes(
                     "received_gifts_count": received_gifts_count,
                     "authored_gifts_count": authored_gifts_count,
                     "locked_shares_count": locked_shares_count,
-                    "can_save_return_card": exp["return_card"] or bool(exp["product_version"] == 2 and my_seat and write_active),
+                    "can_save_return_card": bool(exp["return_card"]),
+                    "can_share_reminder_card": exp["reminder_card"],
                     "sms_reminder_status": exp["reminder_status"] or "NOT_SUBSCRIBED",
+                    "sms_reminder_terminal": exp["reminder_terminal"],
                     "companions_for_notes": companions.get(eid,[]),
                     "has_unlockable_content": bool(
                         (my_seal is not None and not my_seal["deleted_by_owner"])
@@ -2276,6 +2340,33 @@ def read_letter(pg, cipher, clock, *, experience_id, user_id, note_id):
                     aad=f"sealed_notes:{experience_id}:{row['sender_user_id']}:{user_id}:body")}
 
 
+def _open_response(row,sentence_id,user_id,cipher):
+    return {"response_id":int(row["id"]), "is_mine":row["responder_user_id"]==user_id,
+            "body":cipher.decrypt_text(row["body_encrypted"],aad=f"shared_responses:{sentence_id}:{row['responder_user_id']}:body"),
+            "created_at":row["created_at"].isoformat()}
+
+
+def open_response_page(pg,cipher,clock,*,user_id,experience_id,sentence_id,after):
+    """Cursor is an existing locked response to this same authorized, opened sentence."""
+    with pg.transaction("api") as conn:
+        exp=require_participant_experience(conn,experience_id,user_id,opening=True)
+        if not is_unlocked(exp["unlock_date"],clock.now_utc()):
+            raise HTTPException(403,"尚未到达开封日")
+        if exp["product_version"] != 1:
+            raise HTTPException(404,"未找到这条回应")
+        cursor=conn.execute("""SELECT r.created_at,r.id FROM shared_sentences s JOIN shared_responses r
+             ON r.shared_sentence_id=s.id AND r.status='LOCKED' WHERE s.experience_id=%s AND s.id=%s
+             AND s.status='LOCKED' AND (s.author_user_id=%s OR s.target_user_id=%s) AND r.id=%s""",
+             (experience_id,sentence_id,user_id,user_id,after)).fetchone()
+        if not cursor:
+            raise HTTPException(404,"未找到这条回应")
+        rows=conn.execute("""SELECT id,responder_user_id,body_encrypted,created_at FROM shared_responses
+             WHERE shared_sentence_id=%s AND status='LOCKED' AND (created_at,id)>(%s,%s)
+             ORDER BY created_at,id LIMIT 51""",(sentence_id,cursor["created_at"],cursor["id"])).fetchall()
+        return {"responses":[_open_response(r,sentence_id,user_id,cipher) for r in rows[:50]],
+                "next_response_after":int(rows[49]["id"]) if len(rows)>50 else None}
+
+
 def open_experience_items(
     pg: PgDatabase,
     cipher: FieldCipher,
@@ -2372,9 +2463,11 @@ def open_experience_items(
         ).fetchall()
         response_map={}
         if ss_rows:
-            for response in conn.execute("""SELECT id,shared_sentence_id,responder_user_id,body_encrypted,created_at
-                       FROM shared_responses WHERE shared_sentence_id=ANY(%s) AND status='LOCKED'
-                       ORDER BY created_at,id""",([ss["id"] for ss in ss_rows],)):
+            for response in conn.execute("""SELECT r.* FROM unnest(%s::bigint[]) AS p(id)
+                 CROSS JOIN LATERAL (SELECT id,shared_sentence_id,responder_user_id,body_encrypted,created_at
+                     FROM shared_responses WHERE shared_sentence_id=p.id AND status='LOCKED'
+                     ORDER BY created_at,id LIMIT 51) AS r
+                 ORDER BY r.shared_sentence_id,r.created_at,r.id""",([ss["id"] for ss in ss_rows],)):
                 response_map.setdefault(response["shared_sentence_id"],[]).append(response)
         shared_items: list[dict[str, Any]] = []
         for ss in ss_rows:
@@ -2383,22 +2476,14 @@ def open_experience_items(
                 aad=f"shared_sentences:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}:sentence",
             )
             r_rows = response_map.get(ss["id"], [])
-            responses = [
-                {
-                    "response_id": int(rr["id"]),
-                    "is_mine": int(rr["responder_user_id"]) == int(user_id),
-                    "body": cipher.decrypt_text(rr["body_encrypted"], aad=f"shared_responses:{ss['id']}:{rr['responder_user_id']}:body"),
-                    "created_at": rr["created_at"].isoformat(),
-                }
-                for rr in r_rows
-            ]
+            responses = [_open_response(rr,ss["id"],user_id,cipher) for rr in r_rows[:50]]
             shared_items.append(
                 {
                     "shared_sentence_id": int(ss["id"]),
                     "role": "AUTHOR" if int(ss["author_user_id"]) == int(user_id) else "TARGET",
                     "author_display_name": ss["author_name"] or "同伴",
                     "sentence": sentence,
-                    "responses": responses,
+                    "responses": responses,"next_response_after":responses[-1]["response_id"] if len(r_rows)>50 else None,
                 }
             )
 

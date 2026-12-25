@@ -38,7 +38,7 @@
     RESOLVED_NO_REFUND:'已结案（未退款）',FULFILLED_ORIGINAL:'原单已补发',PENDING:'等待处理',PROCESSING:'处理中',
     SUCCEEDED:'处理完成',SUCCESS:'已成功',FAILED:'待人工核对',FAILED_FINAL:'已停止重试',ABNORMAL:'渠道异常',
     SHORT_REFUND_REVIEW:'退款金额待核实',UNKNOWN_PENDING_QUERY:'待查询确认',CLOSED:'已关闭',MANUAL_COMPLETED:'线下处理完成',
-    UNFREEZE_QUERY_ONLY:'仅可查询原解冻单',UNFREEZING:'解冻待确认',UNFROZEN:'已解冻',PAUSED:'已暂停',
+    UNFREEZE_CLOSED_NEEDS_REVIEW:'原解冻单已关闭，余额未确认；请在账单预警登记核查',ORIGINAL_SPLIT_STILL_UNCONFIRMED:'原分账尚未确认，须核对原单渠道终态',NOT_ENOUGH:'渠道明确余额不足，未受理原退款',UNFREEZE_QUERY_ONLY:'仅可查询原解冻单',UNFREEZING:'解冻待确认',UNFROZEN:'已解冻',PAUSED:'已暂停',
     MANUAL_REVIEW:'待人工核实',ANOMALY_REVIEW:'付款待核实',PAID:'已支付',REFUNDED:'已退款',UNPAID:'待支付',
     OPEN_COMPLAINT:'投诉待核实',REFUND_WAITING_FOR_UNFREEZE:'等待核实原解冻单',
     REFUND_ORIGINAL_UNVERIFIED:'原单实付尚未核实',HISTORICAL_REFUND_RESUME_REVIEW:'原退款待人工复核',
@@ -56,6 +56,27 @@
   const formatTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'});
   const localTime=stamp=>stamp?formatTime.format(new Date(stamp)):'—';
   const yuan=fen=>fen==null?'待核实':'¥'+(Number(fen)/100).toFixed(2);
+  function followup(order,original,kind){
+    const panel=document.createElement('details'),summary=document.createElement('summary'),state=document.createElement('select');
+    summary.textContent='原单人工跟进（不改变资金）';panel.append(summary);
+    for(const [v,t] of Object.entries({TAKEN:'接手核查',EVIDENCE_RECORDED:'登记证据',ESCALATED:'升级处理',REOPENED:'重新跟进'})){
+      const option=document.createElement('option');option.value=v;option.textContent=t;state.append(option);
+    }
+    const ref=document.createElement('input'),when=document.createElement('input'),out=document.createElement('p');
+    ref.placeholder='证据编号，不含密钥/个人资料';ref.maxLength=64;ref.setAttribute('aria-label',ref.placeholder);
+    when.type='datetime-local';when.setAttribute('aria-label','下次复查时间（本机时区）');out.setAttribute('role','status');
+    const path=adminPrefix+'orders/'+encodeURIComponent(order)+'/review-followups';
+    const words={TAKEN:'接手核查',EVIDENCE_RECORDED:'登记证据',ESCALATED:'升级处理',REOPENED:'重新跟进'};
+    let readEpoch=0;const read=async()=>{const version=++readEpoch;let r=await api(path);if(version!==readEpoch)return;out.textContent=r.items.filter(x=>x.kind===kind&&x.original_ref===original)
+      .map(x=>localTime(x.checked_at)+' '+(words[x.state]||'已记录')+' · '+x.evidence_ref+' · 下次 '+localTime(x.next_check_at)).join('；')||'暂无跟进。';};
+    panel.append(state,ref,when,button('保存跟进',async()=>{
+      if(!/^[a-zA-Z0-9_.:-]{3,64}$/.test(ref.value)||!Number.isFinite(when.valueAsNumber)){++readEpoch;out.textContent='请填写证据编号和复查时间。';return;}
+      await api(path,'POST',{kind,original_ref:original,state:state.value,evidence_ref:ref.value,next_check_at:new Date(when.value).toISOString()});
+      await read();
+    },false),out);
+    panel.ontoggle=()=>{if(panel.open)read().catch(e=>{out.textContent=e.message;});};
+    return panel;
+  }
   function enteredFen(raw) {
     const parts=/^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(raw.trim());
     const value=parts ? Number(parts[1])*100+Number((parts[2]||'').padEnd(2,'0')) : NaN;
@@ -71,14 +92,16 @@
   function announceSession(signedIn) {
     document.dispatchEvent(new CustomEvent('hope:admin-session', {detail: {signedIn}}));
   }
-  function button(label, action) {
+  function button(label, action, refreshAfter=true) {
     const btn = document.createElement('button');
     btn.className = 'btn small'; btn.textContent = label;
     btn.onclick = async () => {
+      if(btn.disabled)return;
       const myEpoch = epoch;
       btn.disabled = true;
-      try { await action(); if (myEpoch === epoch) await refresh(); }
-      catch (err) { if (myEpoch === epoch) message(err.message); }
+      try { await action(); if (myEpoch===epoch&&btn._errorNote){btn._errorNote.remove?.();btn._errorNote=null;} if (refreshAfter && myEpoch === epoch) await refresh(); }
+      catch (err) { if (myEpoch === epoch){message(err.message);const note=btn._errorNote||document.createElement('small');btn._errorNote=note;
+        note.setAttribute?.('role','status');note.textContent=err.message;btn.after?.(note);} }
       finally { btn.disabled = false; }
     };
     return btn;
@@ -222,13 +245,13 @@
             block.scrollIntoView({block:'nearest'});
           };
           const inspect=document.createElement('button');inspect.type='button';inspect.textContent='查看摘要';inspect.onclick=()=>show(item);
-          if(item.status==='UNFREEZE_QUERY_ONLY'){
+          if(['UNFREEZE_QUERY_ONLY','UNFREEZE_CLOSED_NEEDS_REVIEW'].includes(item.status)){
             const recheck=button('只查询原解冻单',async()=>{
               const r=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-residual','POST',{});
               message('原解冻单核对结果：'+label(r.outcome));
-            });cell.append(inspect,recheck);
+            });cell.append(inspect,recheck,followup(item.out_trade_no,item.out_trade_no,'RESIDUAL_UNFREEZE'));
           }else if(item.reason==='ORDER_CLOSE_REVIEW'){
-            a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
+            cell.append(followup(item.out_trade_no,item.out_trade_no,'ORDER_CLOSE'));a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
               const result=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
               alert(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+label(result.status));
             });cell.append(inspect,retry);
@@ -274,10 +297,12 @@
       const card = document.createElement('div'); card.className = 'subcard';
       const info = document.createElement('p');
       info.textContent = `${ref.out_refund_no} · ${label(ref.status)} · 核准 ${yuan(ref.requested_fen)} · ${localTime(ref.updated_at)}（北京时间）\n`
+        + (ref.status==='SHORT_REFUND_REVIEW'?' 实退 '+yuan(ref.actual_refund_fen)+'，仍待核 '+yuan(ref.short_refund_diff_fen)+'。只查原退款单，不另发差额退款。':'')
         + (ref.manual_check_required ? '需要人工核查。' : '')
         + (ref.next_query_at ? `低频任务 ${label(ref.slow_job_status)}，下次：${localTime(ref.next_query_at)}（北京时间）。` : '')
         + (ref.last_error ? `\n${label(ref.last_error,'请核对原单或联系运营负责人')}` : '');
       card.append(info);
+      if(ref.status==='SHORT_REFUND_REVIEW')card.append(followup(ref.out_trade_no,ref.out_refund_no,'SHORT_REFUND'));
       if (ref.last_error === 'REFUND_WAITING_FOR_UNFREEZE' && ref.needs_original_resume) {
         card.append(button('只查询原解冻单', async () => {
           const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/recheck-residual`,'POST',{});
@@ -295,9 +320,13 @@
           const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
           message(originalPaymentMessage(out));
         }));
-      } else if (ref.needs_original_resume) {
-        card.append(button('核准恢复原未发送退款', async () => {
-          if (!confirm('确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。')) return;
+      } else if (ref.needs_original_resume || ref.rejected_recovery_available) {
+        const rejected=ref.rejected_recovery_available;
+        const action=rejected?'核准恢复渠道已拒绝的原退款':'核准恢复原未发送退款';
+        const warning=rejected?'上次已请求，渠道明确拒绝。确认仅恢复同一退款号和原核准金额？不会新建退款。':
+          '确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。';
+        card.append(button(action, async () => {
+          if (!confirm(warning)) return;
           const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
           message('原退款排队状态：' + label(out.outcome));
         }));
@@ -354,7 +383,11 @@
     const data = await api('/api/hope/admin/cash-flow?' + params);
     if (epoch !== myEpoch || !csrf || generation !== flowGeneration) return;
     if (data.day) $('cash-flow-day').value = data.day;
-    $('cash-flow-items').textContent = JSON.stringify(data, null, 2);
+    const types={payment:'渠道收款',refund:'退款',split:'已分佣金'};
+    const events=data.events.map(row=>[types[row.type]||'渠道事项',yuan(row.amount_fen),
+      localTime(row.event_at),'原单尾号 '+String(row.out_trade_no||'—').slice(-8)].join(' · '));
+    $('cash-flow-items').textContent = ['渠道收款 '+yuan(data.summary.payment.amount_fen)+' · 已分佣金 '+yuan(data.summary.split.amount_fen)
+      +' · 退款 '+yuan(data.summary.refund.amount_fen),'净流量 '+yuan(data.net_amount_fen),...events].join('\n');
     flowNext = data.next_offset;
     $('cash-flow-next').disabled = flowNext === null;
   }

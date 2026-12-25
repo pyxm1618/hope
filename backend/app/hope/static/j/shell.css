@@ -117,7 +117,7 @@ body:not([data-j-customer]) .j-sound {display:none}
 /* Keep the established base affordance for fallback actions only. Bespoke
    J friend/studio dialogs and primary/secondary J buttons own their styling. */
 :is(#input-sheet:not(.j-friends-overlay,.j-guide-sheet), #share-card-modal:not(.j-friends-overlay),
-    .j-more, .j-unlock-extra, .j-live-shares, nav[aria-label="愿望记录分页"],
+    .j-more, .j-unlock-extra, .j-live-shares, nav[aria-label="愿望记录分页"], nav[aria-label="订单记录分页"],
     .j-vendor-recovery) button.btn, #page-retry.btn {
   border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer; font:revert-layer;
 }
@@ -162,3 +162,6 @@ body:not([data-j-customer]) .j-sound {display:none}
 
 .hope-j .j-screen .brand{font:600 20px/1.2 var(--body);letter-spacing:1px;white-space:nowrap}
 .hope-j .postmark em{font:8px/1.2 var(--body);letter-spacing:0;white-space:nowrap}
+
+/* A deletion may leave an independently owned draft, but not a sealable pair. */
+#view-studio:has(> #joint-unavailable) > :not(#joint-unavailable) { display: none !important; }

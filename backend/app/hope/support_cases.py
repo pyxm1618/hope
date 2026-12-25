@@ -135,6 +135,8 @@ def _submit(pg, clock, ref, role, user, req):
                                   closed_at=NULL, updated_at=%s WHERE id=%s RETURNING *""",
                                (appeal_no,now,row["id"])).fetchone()
             _entry(conn,row,role,str(user["uid"]),"STATUS","REOPENED",now)
+            if previous_appeal and not reopen_rejected:
+                _entry(conn,row,role,str(user["uid"]),"STATUS","ORIGINAL_APPEAL_FOLLOWUP",now)
             if reopen_rejected:
                 _entry(conn,row,role,str(user["uid"]),"STATUS",f"PRIOR_REVIEW: {previous_appeal}",now)
         else:

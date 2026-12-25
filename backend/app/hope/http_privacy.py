@@ -52,8 +52,11 @@ class SafeHttpFormatter(logging.Formatter):
             if (type(group) is str and group in SURFACES and type(status) is int and 100 <= status <= 599
                     and type(ms) is int and 0 <= ms <= 3_600_000):
                 return f"{level} http.completed surface={group} status={status} elapsed_ms={ms}"
+        if record.name == "hope.alerts" and record.msg == "LOCAL_ALERT_SCAN_FAILED":
+            return f"{level} alerts.LOCAL_ALERT_SCAN_FAILED"
         if record.name == "hope.worker" and type(record.msg) is str and record.msg in {
                 "WORKER_JOB_ERROR", "WORKER_UNKNOWN_JOB", "WORKER_STOPPED_ERROR",
+                "WORKER_DATABASE_RETRY", "WORKER_DB_RECOVERED", "WORKER_CLEANUP_RETRY", "WORKER_SMS_ERROR",
                 "HOPE background worker started", "HOPE background worker stopped"}:
             return f"{level} worker.{record.msg.replace(' ', '_')}"
         source = ("server" if record.name.startswith("uvicorn") else

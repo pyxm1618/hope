@@ -103,9 +103,10 @@
           if(out.private_activation_url){
             get('codes-private').value=out.private_activation_url;
             get('codes-secret').hidden=false;
-          }else if(['deliver','pause','revoke'].includes(action) || out.state==='BOUND')clear();
+          }else if(['deliver','pause','revoke'].includes(action) || ['BOUND','VERIFIED_EXPIRED'].includes(out.state))clear();
         }
-        await load(out.state ? '已保存，核对结果：'+out.state : '已记录操作');
+        const outcomes={BOUND:'已绑定',REVIEW:'仍待核实',UNKNOWN:'渠道结果暂未确认',VERIFIED_EXPIRED:'原收款登记已核清；旧码已过期，不能推广，可办理新码'};
+        await load(out.state ? '已保存，核对结果：'+(outcomes[out.state]||'待核实') : '已记录操作');
       };
       if(r.batch_id){
         const print=document.createElement('a');
@@ -115,7 +116,14 @@
         single.href='/api/hope/admin/codes/'+encodeURIComponent(r.code)+'/print.png';
         single.textContent='单张查看／打印'; single.target='_blank'; single.rel='noopener'; printing.append(single);
       }
-      if(r.status==='UNBOUND'&&!r.paused_at){
+      if(r.status==='UNBOUND'&&r.original_registration_id&&(!r.paused_at||r.expired)){
+        binding.append(button('核对已发出的原登记',async()=>{
+          const input=await collect('仅核对原申请人的同一收款关系，不会改绑',
+            [['原登记的核验凭证编号（不要填证件或手机号）','']],'核对原登记');
+          if(input)await change('recheck-registration',{original_registration_id:r.original_registration_id,evidence:input[0]});
+        }));
+      }
+      if(r.status==='UNBOUND'&&!r.paused_at&&!r.expired){
         binding.append(button('登记／更正交付',async()=>{
           const input=await collect('登记实际交付',[['接收人',r.delivery_name,'text',60],['摊位备注',r.delivery_note,'text',240],
             ['实际交付时间（北京时间）',localStamp(r.delivered_at||Date.now()),'datetime-local']],'确认交付');

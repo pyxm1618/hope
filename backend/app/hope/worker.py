@@ -7,10 +7,11 @@ import signal
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import time
-import psycopg
-from psycopg_pool import PoolTimeout
 from datetime import datetime, timedelta
 from typing import Any
+
+import psycopg
+from psycopg_pool import PoolTimeout
 
 from ..wechat_pay import WeChatPayGateway
 from .clock import Clock
@@ -31,6 +32,24 @@ logger = logging.getLogger("hope.worker")
 def _worker_backoff_seconds(attempts: int) -> int:
     schedule = [15, 30, 60, 120, 300, 600]
     return schedule[min(max(0, attempts - 1), len(schedule) - 1)]
+
+
+def _transient_database_error(exc):
+    state=getattr(exc,"sqlstate",None)
+    return isinstance(exc,PoolTimeout) or isinstance(exc,psycopg.OperationalError) and (
+        state is None or state.startswith("08") or state in {"57P01","57P02","57P03"})
+
+
+def _return_interrupted_job(pg,job,clock):
+    # Compare-and-set: a different worker or completed result always wins.
+    check=clock.now_utc()
+    with pg.transaction("worker") as conn:
+        conn.execute("""UPDATE background_jobs SET status='PENDING',run_after=%s,
+            payload_json=CASE WHEN job_type='PROFIT_SHARE' THEN
+              payload_json||'{"reconcile_dispatched_hold":true}'::jsonb ELSE payload_json END,
+            attempts=GREATEST(0,attempts-1),lease_until=NULL,lease_owner='',updated_at=%s
+            WHERE id=%s AND status='RUNNING' AND lease_version=%s AND lease_owner=%s""",
+            (check+timedelta(seconds=30),check,job.id,job.lease_version,job.lease_owner))
 
 
 def run_worker_cycle(
@@ -98,8 +117,22 @@ def run_worker_cycle(
             else:
                 logger.warning("WORKER_UNKNOWN_JOB")
                 complete_job(pg, job, clock=clock)
-        except Exception:
-            logger.warning("WORKER_JOB_ERROR")
+        except Exception as exc:
+            if _transient_database_error(exc):
+                # Do not charge a domain retry for infrastructure. Only this
+                # lease may be returned; never undo an already settled job.
+                # Mark split recovery query-only when a dispatch may have occurred.
+                try:
+                    _return_interrupted_job(pg,job,clock)
+                except (psycopg.OperationalError,PoolTimeout) as unavailable:
+                    if not _transient_database_error(unavailable):
+                        raise
+                    # Database is still offline. Carry only the immutable lease
+                    # identity into the existing bounded reconnect loop.
+                    unavailable.hope_interrupted_job=job
+                    raise
+                raise  # outer loop applies bounded backoff, not the business retry policy
+            logger.warning("WORKER_JOB_ERROR",extra={"hope_job_id":job.id, "hope_job_type":job.job_type})
             # Fix I01: ONLY escalate when our lease CAS actually won (ok and exhausted)!
             ok, exhausted = reschedule_job(
                 pg,
@@ -133,6 +166,7 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
     next_sms=0.0
     next_cleanup=0.0
     cleanup_errors=poll_errors=0
+    interrupted=None
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
         while not stop.is_set():
             if time.monotonic()>=next_cleanup:
@@ -153,9 +187,17 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
             if future is None and not stop.is_set() and time.monotonic()>=next_sms:
                 future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
             try:
+                if interrupted is not None:
+                    _return_interrupted_job(pg,interrupted,clock)
+                    interrupted=None
                 res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+                if poll_errors:
+                    logger.info("WORKER_DB_RECOVERED")
                 poll_errors=0
-            except (psycopg.OperationalError,PoolTimeout):
+            except (psycopg.OperationalError,PoolTimeout) as exc:
+                if not _transient_database_error(exc):
+                    raise
+                interrupted=getattr(exc,"hope_interrupted_job",interrupted)
                 poll_errors+=1
                 logger.warning("WORKER_DATABASE_RETRY")
                 stop.wait(min(60.,2.**min(poll_errors,6)))

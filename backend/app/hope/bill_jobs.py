@@ -60,10 +60,10 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock, wx_profile=None) -> 
           FROM scoped o JOIN after_sales_appeals a ON a.order_id=o.id
           WHERE a.reason_code IN ('DUPLICATE','DUPLICATE_CHARGE') AND a.status IN ('SUBMITTED','UNDER_REVIEW')
           UNION ALL
-          SELECT CASE WHEN s.status IN ('FAILED','MANUAL_REVIEW','UNFROZEN') THEN 'SPLIT_REVIEW' ELSE 'SPLIT_STALE' END,
+          SELECT CASE WHEN s.unfreeze_channel_closed_at IS NOT NULL OR s.status IN ('FAILED','MANUAL_REVIEW','UNFROZEN') THEN 'SPLIT_REVIEW' ELSE 'SPLIT_STALE' END,
                  o.out_trade_no,s.status
           FROM scoped o JOIN profit_sharing_intents s ON s.order_id=o.id
-          WHERE s.status IN ('FAILED','MANUAL_REVIEW')
+          WHERE s.unfreeze_channel_closed_at IS NOT NULL OR s.status IN ('FAILED','MANUAL_REVIEW')
              OR (s.status='UNFROZEN' AND NOT (o.pay_status='REFUNDED' AND s.unfreeze_executed
                   AND s.receiver_success_at IS NULL AND o.amount_fen <= COALESCE((
                     SELECT sum(r.actual_refund_fen) FROM refunds r WHERE r.order_id=o.id AND (

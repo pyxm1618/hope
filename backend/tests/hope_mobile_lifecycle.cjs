@@ -133,8 +133,8 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await seller.locator('#apply').tap();await text(seller,'同意收款登记');
       assert.equal(mutations.length,0);
       await seller.locator('#agree').check();await seller.locator('#apply').tap();
-      await seller.locator('#status').getByText(/核对码：[A-Z0-9]{10}/).waitFor();
-      state.short=(await seller.locator('#status').innerText()).split('：').at(-1);
+      await seller.locator('#private-code').getByText(/核对码：[A-Z0-9]{10}/).waitFor();
+      state.short=(await seller.locator('#private-code').innerText()).split('：').at(-1);
       assert.equal(mutations.length,1);
       fs.writeFileSync(file,JSON.stringify(state));
     }else if(phase==='vendor-sale'){

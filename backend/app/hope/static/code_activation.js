@@ -4,7 +4,17 @@
   const storageKey='hopeActivationInvite';
   const valid=t=>typeof t==='string'&&/^[A-Za-z0-9_-]{8,96}$/.test(t);
   let token=location.hash.slice(1), csrf='', timer=0, revision=0, busy=false, done=false, parked=false;
-  let short='', stall='', reason='';
+  let short='', stall='', reason='',expiresAt=0,expiryTimer=0;
+  const showCode=()=>{const el=$('private-code');el.textContent=short&&performance.now()<expiresAt?'仅向项目方提供核对码：'+short:'';el.hidden=!el.textContent;};
+  function armExpiry(d){
+    clearTimeout(expiryTimer);
+    const life=Date.parse(d.expires_at)-(d.server_now?Date.parse(d.server_now):Date.now());
+    if(!Number.isFinite(life))return;
+    expiresAt=performance.now()+Math.max(0,life);
+    if(life<=0){short='';showCode();return;}
+    expiryTimer=setTimeout(()=>{short='';showCode();refresh();},Math.min(life,2147483647));
+  }
+
   const resume=new URLSearchParams(location.search).get('resume')==='1';
   history.replaceState(null,'',location.pathname);
   try{
@@ -24,12 +34,13 @@
   };
   function clearStorage(){try{sessionStorage.removeItem(storageKey);}catch(_){}}
   function clearPrivate(){
+    $('private-code').textContent='';$('private-code').hidden=true;
     $('status').textContent='';$('stall').textContent='';$('stall-name').textContent='核对摊位信息';
     $('activation-expiry').textContent='';$('activation-expiry').hidden=true;
     $('agree').checked=false;$('consent').hidden=true;$('apply').disabled=true;$('apply').hidden=true;
   }
   function finish(msg,changed=false){
-    ++revision;done=true;clearTimeout(timer);short='';stall='';csrf='';token='';clearStorage();clearPrivate();
+    ++revision;done=true;clearTimeout(expiryTimer);clearTimeout(timer);short='';stall='';csrf='';token='';clearStorage();clearPrivate();
     $('apply').hidden=true;$('retry').hidden=true;$('status').textContent=msg;
     if(changed)$('signin').hidden=true;
     $('activation-back').replaceChildren('前往摊主工作台');
@@ -71,7 +82,7 @@
       if(state==='BOUND'){finish('已通过核验，可以前往摊主工作台。');return;}
       if(state==='EXPIRED'){finish('邀请已失效，请联系项目方重新发起。');return;}
       if(state==='REVIEW'){
-        short='';$('apply').disabled=true;$('apply').hidden=true;$('consent').hidden=true;
+        short='';showCode();$('apply').disabled=true;$('apply').hidden=true;$('consent').hidden=true;
         $('status').textContent='正在核对微信收款关系，核验完成前不能推广。';
       }else{
         const preview=await post(id,'preview',false);if(!active(id))return;
@@ -81,13 +92,13 @@
         stall=d.delivery_name;
         $('stall-name').textContent=stall||'摊位名称未填写';
         $('stall').textContent='顾客码 · '+d.code;
-        if(d.expires_at){
+        if(d.expires_at){armExpiry(d);if(done)return;
           $('activation-expiry').textContent='邀请有效至 '+new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(new Date(d.expires_at))+'（北京时间）';
           $('activation-expiry').hidden=false;
         }
         $('consent').hidden=false;$('apply').hidden=false;$('apply').disabled=false;
         $('apply').textContent=state==='PENDING'?'再次查看我的核对码':'同意规则，出示核对码';
-        $('status').textContent=short?'仅向项目方提供核对码：'+short:state==='PENDING'?'已申请，请查看本人核对码并交给项目方。':reason;
+        showCode();$('status').textContent=short?'请勿公开此码。':state==='PENDING'?'已申请，请查看本人核对码并交给项目方。':reason;
       }
       $('retry').hidden=false;
     }catch(e){if(active(id)){$('status').textContent=e.message||'网络未确认，请重试。';$('retry').hidden=false;}}
@@ -101,7 +112,8 @@
       const r=await post(id,'apply',true), d=await r.json();
       if(!active(id))return;
       if(!r.ok)throw Error(d.detail||'申请暂未确认，请刷新状态。');
-      short=d.short_code;reason='';$('status').textContent='仅向项目方提供核对码：'+short;
+      if(d.expires_at){armExpiry(d);if(done)return;}
+      short=d.short_code;reason='';showCode();$('status').textContent='请勿公开此码。';
     }catch(e){if(active(id))reason=e.message||'申请结果未确认，请先查询状态。';}
     finally{busy=false;if(!done&&!document.hidden)refresh();}
   };
@@ -110,7 +122,8 @@
     clearTimeout(timer);++revision;
     if(document.hidden)clearPrivate();else refresh();
   });
-  window.addEventListener('pagehide',()=>{parked=true;clearTimeout(timer);++revision;clearPrivate();short='';stall='';reason='';});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){short='';showCode();}});
+  window.addEventListener('pagehide',()=>{parked=true;clearTimeout(expiryTimer);clearTimeout(timer);++revision;clearPrivate();short='';stall='';reason='';});
   window.addEventListener('pageshow',e=>{if(e.persisted){parked=false;refresh();}});
   if(!token){finish('请重新打开项目方私发的邀请。');return;}
   await refresh();

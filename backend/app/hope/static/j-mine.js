@@ -40,7 +40,11 @@ window.HopeJMine = (() => {
     if(item.received_gifts_count)info.push(item.received_gifts_count+' 份礼物');
     if(!info.length)info.push(item.is_buyer?'自己购买':item.my_seat_id?'来自好友的邀请':'收礼或便笺');
     if(main){main.className='j-inline-link';main.append(icon('right'));}
-    const meta=item.has_unlockable_content&&({ACTIVE:'已开启短信提醒',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',FAILED:'短信发送失败',CANCELLED:'短信已取消'})[item.sms_reminder_status];
+    const meta=item.has_unlockable_content&&({ACTIVE:'已开启短信提醒',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',
+      FAILED:'短信发送失败',CANCELLED:'短信已取消',
+      FAILED_FINAL:item.sms_reminder_terminal==='FAILED'
+        ?'开封短信发送失败。仍可用原微信在「历史记录」免费开封。'
+        :'未能确认开封短信送达，不会自动重发。仍可用原微信在「历史记录」免费开封。'})[item.sms_reminder_status];
     if(item.product_version===2&&window.HopeAlbum)return window.HopeAlbum.archiveCard(item,state,when,info,main,rest,meta);
     const toggle=rest.length?node('summary','','⋯'):null;
     if(toggle)toggle.setAttribute('aria-label','更多操作');
@@ -64,6 +68,8 @@ window.HopeJMine = (() => {
       sub((item.blessing_count?'还有 '+item.blessing_count+' 份朋友留给你的祝福。\n':'')+'不用等同伴，今天就可以自己拆开。'),
       seam(),hint('开封和以后回看都免费。')],[primary('打开这份礼物',open),share&&secondary('提醒同伴回来',share)],'arrival',back);
   }
+  // No phone number is kept. A new navigation reads the server's authoritative
+  // cooldown if necessary; old timers retire when their view leaves the DOM.
   function reminder(item,{request,save,ticket,back,mock}) {
     const phone=node('input','j-sms-phone'),code=node('input','j-sms-code'),note=sub('');
     Object.assign(phone,{type:'tel',inputMode:'tel',autocomplete:'tel-national',pattern:'1[3-9][0-9]{9}',required:true,maxLength:11,placeholder:'请输入本人手机号'});
@@ -74,9 +80,12 @@ window.HopeJMine = (() => {
       note.toggleAttribute('data-sms-fit',sent);note.textContent=text;
     };
     let currentPhone='',requesting=false,saving=false,verifyFromArchive=false,phoneEdit=0;
+    let until=0, ticker=0;
     const ready=()=>!!currentPhone&&phone.value===currentPhone&&code.validity.valid;
     const sync=()=>{
-      submit.disabled=requesting||saving||verifyFromArchive||!ready();get.disabled=requesting||saving||verifyFromArchive;
+      submit.disabled=requesting||saving||verifyFromArchive||!ready();const left=Math.max(0,Math.ceil((until-Date.now())/1000));
+      get.disabled=requesting||saving||verifyFromArchive||left>0;
+      get.textContent=left?left+' 秒后重发':currentPhone?'重新获取验证码':'获取验证码';
       phone.disabled=code.disabled=saving||verifyFromArchive;
     };
     const submit=primary('开启短信提醒',async()=>{
@@ -104,23 +113,31 @@ window.HopeJMine = (() => {
     });
     phone.oninput=()=>{++phoneEdit;currentPhone='';code.value='';code.hidden=true;status('');sync();};
     code.oninput=sync;
+    const cooldown=(seconds)=>{
+      until=Date.now()+1000*Math.max(0,Math.min(60,seconds));clearInterval(ticker);
+      sync();ticker=setInterval(()=>{if(!get.isConnected||Date.now()>=until)clearInterval(ticker);if(get.isConnected)sync();},250);
+    };
     const get=button('获取验证码',async()=>{
-      if(requesting||saving||verifyFromArchive||!phone.reportValidity())return;
+      if(requesting||saving||verifyFromArchive||Date.now()<until||!phone.reportValidity())return;
       const number=phone.value,edit=phoneEdit;
       // A replacement may become the newest server challenge before its reply
       // arrives. Never reuse the six digits typed for the previous challenge.
       code.value='';requesting=true;sync();
       note.removeAttribute('data-sms-fit');
       try{
-        await request(number);
+        const receipt=await request(number);
         if(phone.isConnected&&edit===phoneEdit&&phone.value===number){
-          currentPhone=number;code.value='';code.hidden=false;
-          status(mock?'模拟环境，不发送真实短信。':'请使用 5 分钟内收到的验证码。',true);
+          currentPhone=number;code.value='';code.hidden=false;cooldown(60);
+          status(receipt?.delivery_status==='UNKNOWN'?'渠道尚未确认发送。如已收到，请输入最新验证码；不会自动重发。':mock?'模拟环境，不发送真实短信。':'请使用 5 分钟内收到的验证码。',true);
           code.focus();
         }
       }catch(err){
         if(!note.isConnected||edit!==phoneEdit||phone.value!==number||err?.name==='StalePage')return;
         if(err?.reason==='SMS_DAILY_LIMIT')status('今日验证码请求已达限额。不开启也能按时开封。');
+        else if(err?.reason==='SMS_COOLDOWN'&&err.retryAfter>0){
+          cooldown(err.retryAfter);
+          status('请等待倒计时结束后重发；没有确认本次发送成功。');
+        }
         else if(err?.status===429)status('验证码请求已受限，请稍后再试。不开启也能开封。');
         else if(err?.reason==='SMS_OPEN_NOW'){
           verifyFromArchive=true;status('已到开封日。请返回「我的存折」直接打开，不用开启短信提醒。');
@@ -160,7 +177,7 @@ window.HopeJMine = (() => {
       sub('这次记录只留给自己。即使曾经分享过愿望，也不会自动发给朋友。')],
       [submit,secondary('再读一次',back)],'stationery j-outcome-form',back);
   }
-  function orders(items,detail,back,evaluatedAt,buyerCasePath) {
+  function orders(items,detail,back,evaluatedAt,buyerCasePath,pager={}) {
     const year=dateTime(evaluatedAt).slice(0,4);
     const eligible=items.map(o=>[o,buyerCasePath(o)]).filter(([,path])=>path);
     // This is only a chooser: no default order, submission or mutation on open.
@@ -181,7 +198,10 @@ window.HopeJMine = (() => {
     function closePicker(){chooser.hidden=true;chooser.replaceChildren();toggle.setAttribute('aria-expanded','false');toggle.focus();}
     if(toggle){toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',chooser.id);}
     chooser.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closePicker();}};
-    return screen(25,'我的订单',toggle,[chooser,div('list-title',node('h3','','最近的订单'),node('p','','只显示你付款的记录')),
+    const pages=pager.previous||pager.next?node('nav','j-pages',
+      pager.previous&&button('上一页',pager.previous,'btn small'),pager.next&&button('更早订单',pager.next,'btn small')):null;
+    if(pages)pages.setAttribute('aria-label','订单记录分页');
+    return screen(25,'我的订单',toggle,[chooser,div('list-title',node('h3','',pager.previous?'更早的订单':'最近的订单'),node('p','','只显示你付款的记录')),
       ...(items.length?items.map(o=>{
         const ref=String(o.out_trade_no);
         const toggle=node('summary','',node('b','',ref.length>14?ref.slice(0,2)+'…'+ref.slice(-8):ref),icon('right'));
@@ -201,7 +221,7 @@ window.HopeJMine = (() => {
           div('slipbottom',node('strong','',amount),button('查看详情',()=>detail(o),'j-purchase-detail','right')),
           node('p','explain',time,paid?'　·　':null,o.seat_count+' 人'));
       }):[slip(sub('暂无订单记录。'))]),
-      sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的存折',back)],'free purchases',back);
+      pages,sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的存折',back)],'free purchases',back);
   }
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);
@@ -217,7 +237,7 @@ window.HopeJMine = (() => {
       line('套餐',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
       line('填写截止',dateTime(o.write_deadline_at)),line('统一开封',date(o.unlock_date)+' 00:00'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
-      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,x.status+(x.resolution_note?' · '+x.resolution_note:'')))
+      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')))
     ],actions,'records j-customer-order',back);
   }
   function idDisclosure(ref,caption,cls,visible=''){
@@ -311,6 +331,7 @@ window.HopeJMine = (() => {
     return screen(36,d.vendor_name,node('span','',o.payout_status),[reference,
       total(pending?'待核实佣金':'佣金',money(o.commission_fen)),
       line('付款时间',dateTime(o.paid_at,true)),line(o.customer_amount_fen!=null?'顾客实付':'订单原价',money(o.customer_amount_fen??o.order_amount_fen)),
+      line('退款情况',o.refund_fen>0?'已退 '+money(o.refund_fen):'暂无已确认退款'),
       line('到账时间',dateTime(o.receiver_success_at,true)),block(pending?'还没有确认到账':o.payout_status,
         pending?'收款明细正在核对。请保留查询编号，无需重复操作。':'请以上方核验结果为准。'),
       line('反馈原因',tag(pending?'到账待确认':'工单')),vendorUpdated(d)],
