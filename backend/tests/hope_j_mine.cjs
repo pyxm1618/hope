@@ -52,12 +52,12 @@ try{
    const next=async()=>{
      await tap(p,'下一页');
      await archive.getByRole('button',{name:'上一页'}).waitFor();
-     assert.equal(await archive.locator('.slip').count(),1);
+     assert.equal(await archive.locator('.slip,.fa-slip').count(),1);
      await verifyNoGlobal();
      await archive.getByLabel('更多操作').click();
    };
    await verifyNoGlobal();
-   assert.equal(await archive.locator('.slip').count(),40);
+   assert.equal(await archive.locator('.slip,.fa-slip').count(),40);
    await next();
    const remove=archive.getByRole('button',{name:'申请删除本笔私密内容',exact:true});
    await remove.click();await p.locator('#sheet-cancel').click();
@@ -236,7 +236,7 @@ try{
  if(E.PHASE==='archive-four'){
    const p=await page('/h5','j-archive-four-owner');
    const archive=p.locator('[data-j-page="21"]:visible');
-   const cards=archive.locator('.slip');
+   const cards=archive.locator('.slip,.fa-slip');
    await archive.getByRole('button',{name:'查看纪念票',exact:true}).waitFor();
    assert.equal(await cards.count(),4);
    assert.deepEqual(await cards.locator('.archive-row > span').allTextContents(),['已封存','待填写','可以拆了','已开封']);
@@ -292,7 +292,7 @@ try{
    await archive.locator('footer').getByRole('button',{name:'我送出的愿望',exact:true}).click();
    assert.equal(new URL((await delivery).url()).pathname,'/api/hope/experiences/'+E.SENT_EXP+'/sent');
    const empty=await page('/h5','j-archive-four-empty');
-   await empty.locator('[data-j-page="21"]').getByText('还没有愿望记录。',{exact:true}).waitFor();
+   await empty.locator('[data-design="27"]').getByText('还没有这类记录。',{exact:true}).waitFor();
    await tap(empty,'许愿选购');
    await empty.locator('[data-j-page="01"]:visible').waitFor();
  }

@@ -109,3 +109,15 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+
+Folio visual restoration subsets (assets/folio/serif-regular.woff2,
+serif-emphasis.woff2, serif-regular-extra.woff2, serif-emphasis-extra.woff2,
+handwriting-core.woff2, handwriting-extra.woff2):
+Noto Serif SC: (c) 2017-2024 Adobe (http://www.adobe.com/).
+Ma Shan Zheng: Copyright 2018 The MaShanZheng Project Authors
+(https://github.com/googlefonts/mashanzheng).
+All these derived font files are distributed under the SIL Open Font
+License Version 1.1 above; family names have been changed to Hope Folio
+Serif and Hope Folio Hand. Their source hashes and subset evidence are
+recorded in Docs/frozen-consumer-visual-register.md.

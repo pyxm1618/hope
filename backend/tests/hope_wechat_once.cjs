@@ -29,8 +29,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await p.goto(origin+'/h5?mock_openid=fixture-owner');
    const archive=p.locator('[data-j-page="21"]'),sheet=p.locator('#input-sheet');
    const view=async()=>{
-     await archive.getByLabel('更多操作').click();
-     await archive.getByRole('button',{name:'开封时微信提醒我',exact:true}).click();
+     await archive.getByRole('button',{name:'设置提醒',exact:true}).click();
+     const d=p.locator('dialog[data-design="16"]');const b=d.getByRole('button',{name:/^(开启|取消)微信提醒$/});await b.click();
    };
    for(const choice of ['cancel','confirm']){
      action=choice;
@@ -43,4 +43,4 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await sheet.getByText('已取消微信提醒',{exact:true}).waitFor();
    assert.equal(n,2);assert.deepEqual(errors,[]);
  }finally{await browser.close();}
-})().catch(e=>{console.error(e.name);process.exitCode=1;});
+})().catch(e=>{console.error(e.name,String(e.message).slice(0,320));process.exitCode=1;});

@@ -1,0 +1,178 @@
+/* BEGIN generated album signature fonts */
+@font-face{font-family:"Hope Album Signature";font-style:normal;font-weight:400;font-display:swap;src:url(assets/visual-c/signature-core.woff2) format("woff2");unicode-range:U+20-7E,U+4E00-4E01,U+4E0A,U+4E25,U+4E39,U+4E50,U+4E8E,U+4E91,U+4EAE,U+4EB2,U+4EBA,U+4ED8,U+4EFB,U+4F0A,U+4F1F,U+4F55,U+4F73,U+4FAF,U+4FDE,U+5085,U+5149,U+5154,U+51AF,U+51E4,U+5218,U+52C7,U+534E,U+5357,U+535A,U+5362,U+536B,U+53CB,U+53D4,U+53EF,U+53F6,U+53F8,U+540C,U+5415,U+5434,U+5468,U+54E5,U+54F2,U+5510,U+55BB,U+5609,U+590F,U+5927,U+5976,U+597D,U+5988,U+59B9,U+59D0-59D1,U+59DA,U+59DC,U+59E5,U+59E8,U+5A49,U+5A77,U+5B50,U+5B54,U+5B59,U+5B5F,U+5B66,U+5B81,U+5B87,U+5B89,U+5B8B,U+5B98,U+5B9D,U+5BAB,U+5BB6,U+5BB8,U+5C0F,U+5C24,U+5C71,U+5CF0,U+5DDD,U+5E06,U+5E08,U+5E38,U+5E73,U+5EB7,U+5F1F-5F20,U+5F64,U+5F6D,U+5F90,U+5FC3,U+601D,U+6021,U+607A,U+60A6,U+621A,U+6234,U+654F,U+6587,U+65B9,U+65BD,U+660A,U+660C,U+660E,U+6615,U+661F,U+6625,U+6653,U+6668,U+6674,U+66F9,U+66FE,U+6708,U+670B,U+6728,U+6731,U+674E,U+675C,U+6768,U+6770,U+6797,U+679C,U+67CF,U+67F3,U+6843,U+6850,U+6881,U+6893,U+68EE,U+6960,U+6B23,U+6B27,U+6B66,U+6BB5,U+6BCD,U+6C34,U+6C5F,U+6C6A,U+6C88,U+6D01,U+6D0B,U+6D2A,U+6D69,U+6D77,U+6D9B,U+6DB5,U+6DFC,U+6E05,U+6E29,U+6EAA,U+6F58,U+7136,U+718A,U+7199,U+7231,U+7236-7238,U+7389,U+738B,U+7433,U+745E,U+7476,U+747E,U+7487,U+7530,U+7533,U+777F,U+77F3,U+79BE,U+79CB,U+79E6,U+7A0B,U+7AA6,U+7AE0,U+7C73,U+7EA2,U+7F57,U+8001,U+8096,U+80E1,U+8205,U+822A,U+82B1,U+82B3,U+82CF,U+82D7,U+8303,U+83F2,U+845B,U+8463,U+848B,U+8521,U+854A,U+859B,U+8881,U+891A,U+8BB8,U+8C22,U+8D1D,U+8D3E,U+8D75,U+8D85,U+8F69,U+8FB0,U+9038,U+9093,U+90B1,U+90B9,U+90CE,U+90D1,U+90ED,U+91D1,U+94B1,U+95EB,U+9633,U+963F,U+9646,U+9648,U+9676,U+96C5,U+96E8,U+96EA,U+9759,U+97E6,U+97E9,U+9A6C,U+9AD8,U+9B4F,U+9C81,U+9EA6,U+9EC4,U+9ECE,U+9F9A}
+@font-face{font-family:"Hope Album Signature";font-style:normal;font-weight:400;font-display:swap;src:url(assets/visual-c/signature-extra.woff2) format("woff2");unicode-range:U+A5,U+2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+2212,U+3000-3002,U+3008-3011,U+3014-3017,U+4E09,U+4E0B,U+4E0D-4E0E,U+4E13-4E14,U+4E1A,U+4E1D,U+4E24,U+4E2A,U+4E2D,U+4E3A-4E3B,U+4E3E,U+4E45,U+4E48,U+4E4B,U+4E5F,U+4E70,U+4E86,U+4E8B-4E8C,U+4EA4,U+4EA7,U+4EAB-4EAC,U+4EC0,U+4EC5,U+4ECA-4ECB,U+4ECD-4ECE,U+4ED6,U+4EE3-4EE5,U+4EEC,U+4EF6-4EF7,U+4EFD,U+4F18,U+4F1A,U+4F30,U+4F34,U+4F3C,U+4F46,U+4F4D-4F4F,U+4F53,U+4F59,U+4F5C,U+4F60,U+4F63,U+4F7F,U+4F9B,U+4F9D,U+4FBF,U+4FDD,U+4FE1,U+4FEE,U+5012,U+5019,U+503C,U+505A,U+505C,U+50CF,U+5143,U+5145,U+5148,U+514D,U+5165,U+5168,U+516B-516C,U+5171,U+5173,U+5176,U+5185,U+518C-518D,U+5199,U+51B3,U+51B5,U+51BB,U+51C0,U+51C6,U+51E0,U+51ED,U+51FA-51FB,U+5200,U+5206-5207,U+5217,U+5219-521B,U+521D,U+5220,U+522B,U+5230,U+5236-5237,U+523B,U+524D,U+5269,U+529B,U+529E-52A1,U+52A8-52AA,U+52FE-52FF,U+5305,U+5316-5317,U+5339-533A,U+5355,U+5360-5361,U+5370,U+5373,U+5386,U+538B,U+539F,U+53BB,U+53C2,U+53C8,U+53CA,U+53CC-53CD,U+53D1,U+53D6-53D8,U+53E3,U+53E5-53E6,U+53EA-53EB,U+53F0,U+53F2-53F3,U+53F7,U+5404,U+5408,U+540D-540E,U+5411,U+5417,U+5426-5427,U+542B,U+542F,U+544A,U+5458,U+5462,U+547C,U+548C,U+54A8,U+54C1,U+54CD,U+54EA,U+5524,U+552E,U+5531,U+5546,U+5566,U+5668,U+56DE,U+56E0,U+56F4,U+56FA,U+56FD-56FE,U+5708,U+5728,U+5730,U+573A,U+5740,U+5747,U+5750,U+575A,U+578B,U+586B,U+5883,U+589E,U+58F0,U+5904,U+5907,U+590D,U+5916,U+591A,U+591C,U+5929-592A,U+5931,U+5934,U+5939,U+594F,U+5957,U+5982,U+59CB,U+59D3,U+5B57-5B58,U+5B83,U+5B8C,U+5B9A,U+5B9E,U+5BA1-5BA2,U+5BB9,U+5BBD,U+5BC4,U+5BC6,U+5BDF,U+5BF9,U+5BFC,U+5C01,U+5C06,U+5C11,U+5C1A,U+5C31,U+5C3E,U+5C40,U+5C55,U+5C5E,U+5C65,U+5D14,U+5D58,U+5DE5,U+5DEE,U+5DF1-5DF2,U+5E01,U+5E0C,U+5E26,U+5E2D-5E2E,U+5E74,U+5E76,U+5E78,U+5E7F,U+5E8F,U+5E94-5E95,U+5E9F,U+5EA6,U+5EF6,U+5EFA,U+5F00,U+5F02-5F03,U+5F0F,U+5F15,U+5F39,U+5F52-5F53,U+5F55,U+5F71,U+5F7C,U+5F80,U+5F84-5F85,U+5F88,U+5F97,U+5FAE,U+5FC5,U+5FD8-5FD9,U+5FEB,U+5FF5,U+6001,U+600E,U+6015,U+6027,U+603B,U+6062,U+606F,U+60C5,U+60E6,U+60F3,U+610F,U+611F,U+613F,U+6210-6211,U+6216,U+622A,U+6233,U+6237,U+6240,U+624B,U+624D,U+6253,U+6263,U+6267,U+626B,U+6279,U+627E,U+6280,U+628A,U+6295,U+6298,U+62A5,U+62AB,U+62C6,U+62C9,U+62CD,U+62DF,U+62E9,U+6301,U+6307,U+6309,U+6311,U+631A,U+6362,U+636E,U+6388-6389,U+6392,U+63A5,U+63A8,U+63CF-63D0,U+63D2,U+63ED,U+641C,U+644A,U+6458,U+6491,U+64A4,U+64AD,U+64CD,U+652F,U+6536,U+6539,U+653E,U+6545,U+6548,U+6570,U+6574,U+6599,U+65B0,U+65E0,U+65E5-65E7,U+65E9,U+65F6,U+6613,U+6628,U+662F,U+663E,U+665A,U+666E-666F,U+6682,U+66F2,U+66F4,U+66FF-6700,U+6709,U+670D,U+671B,U+671F,U+672A-672C,U+673A,U+6743,U+675F,U+6761,U+6765,U+677F,U+6790,U+67D4,U+67E5,U+6807,U+680F,U+6837-6838,U+683C,U+6846,U+6848,U+6863,U+68B3,U+68C0,U+695A,U+6982,U+69DB,U+6A21,U+6B21,U+6B3E,U+6B4C,U+6B62-6B65,U+6BCF,U+6BD4,U+6C14,U+6C38,U+6C42,U+6C47,U+6C9F,U+6CA1,U+6CBF,U+6CD5,U+6CE8,U+6D3B,U+6D3E,U+6D41,U+6D4F,U+6D88-6D89,U+6DA6,U+6E20,U+6E90,U+6EE1,U+6F14,U+6F2B,U+6FC0,U+7075,U+70B9,U+70E6,U+7167,U+7247-7248,U+7259,U+7269,U+7279,U+72B6,U+72EC,U+7387,U+73AF-73B0,U+73ED,U+7406,U+751F,U+7528,U+7531,U+753B,U+7559,U+7591,U+767B,U+767D,U+7684,U+76CA,U+76D2,U+76D6,U+76EE,U+76F4,U+76F8,U+770B,U+771F,U+773C,U+7740-7741,U+77AC,U+77E5,U+77ED,U+7801,U+786E,U+793A,U+793C,U+795D,U+7968,U+798F,U+79BB,U+79C1,U+79CD,U+79D1,U+79F0,U+7A0D,U+7A3F,U+7A7A,U+7A97,U+7ACB,U+7AD9,U+7AEF,U+7B11,U+7B14,U+7B26,U+7B2C,U+7B3A,U+7B49,U+7B54,U+7B5B,U+7B7E,U+7B80,U+7B97,U+7BA1,U+7C7B,U+7C98,U+7CFB,U+7D22,U+7D2F,U+7E41,U+7EA6,U+7EAA,U+7EB3,U+7EB8,U+7EBF,U+7EC6,U+7EC8,U+7ECD,U+7ECF,U+7ED1-7ED3,U+7ED9,U+7EDC,U+7EDF,U+7EE7,U+7EE9,U+7EED,U+7EF4,U+7F00,U+7F0E,U+7F16,U+7F29,U+7F3A,U+7F51,U+7F6E,U+7F72,U+7FA4,U+7FCA,U+8003,U+8005,U+804A,U+804C,U+8054,U+80FD,U+8170,U+81EA,U+81F3-81F4,U+820D,U+821E,U+8272,U+82E5,U+8349,U+83B7,U+8425,U+8427,U+843D,U+884C,U+8865,U+8868,U+88AB,U+8981,U+8986,U+89C1-89C2,U+89C4,U+89C6,U+89C8,U+89D2,U+89E3,U+8A00,U+8B66,U+8BA1-8BA2,U+8BA4,U+8BA9,U+8BB0,U+8BBA,U+8BBE-8BBF,U+8BC1,U+8BC6,U+8BC9,U+8BCD,U+8BD5,U+8BDD,U+8BE2,U+8BE5-8BE6,U+8BED,U+8BEF,U+8BF4,U+8BF7,U+8BFB,U+8C01,U+8C03,U+8C2D,U+8C61,U+8D1F,U+8D22-8D23,U+8D25-8D26,U+8D2D,U+8D34,U+8D39,U+8D44,U+8D60,U+8D77,U+8D8A,U+8DB3,U+8DDF,U+8DE8,U+8DEF,U+8DF3,U+8EAB,U+8F6C,U+8F6E,U+8F7B,U+8F7D,U+8F83,U+8F85,U+8F91,U+8F93,U+8F9E,U+8FBE,U+8FC7,U+8FD0-8FD1,U+8FD4,U+8FD8-8FD9,U+8FDB,U+8FDE,U+8FFD,U+9000-9001,U+9009,U+9010,U+9014,U+901A,U+903E,U+9047,U+904D,U+9053,U+9080,U+90A3,U+90AE,U+90E8,U+90FD,U+914D,U+9152,U+9192,U+91C7,U+91CA,U+91CC-91CD,U+91CF,U+949F,U+94A5,U+94AE,U+94F6,U+94FE,U+9500-9501,U+9519,U+957F,U+95E8,U+95ED-95EE,U+95F0,U+95F4,U+9605,U+961F,U+963B,U+9644-9645,U+9650,U+9664,U+9669-966A,U+968F-9690,U+969C,U+96C6,U+96F6,U+9700,U+9732,U+975E,U+9762,U+97F3,U+9875-9876,U+9879,U+987B,U+987E,U+9884,U+9886,U+9891,U+9898,U+989D,U+98CE,U+9910,U+9988,U+9996,U+9A73,U+9A8C,U+9ED8,U+FF01-FF5E}
+/* END generated album signature fonts */
+/* Original plates 27–33. Illustration layers are separate from live data.
+   No fixed-height dynamic controls, and no transformed long-content parent. */
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]){
+ --c-wine:#801627;--c-ink:#593721;--c-serif:"Hope Folio Serif","Songti SC","Noto Serif CJK SC",JSong,serif;--c-script:"Hope Folio Hand","Kaiti SC",KaiTi,JInk,var(--c-serif);
+ padding:0 0 4cqi;gap:0;display:flex;min-width:0;max-width:100%;color:var(--c-ink);background:#faecdf url(assets/visual-c/cream-grain.webp) repeat;background-size:55cqi auto;font-family:var(--c-serif);box-sizing:border-box;}
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]) .ff-bar{
+ position:relative;z-index:2;padding:env(safe-area-inset-top,0px) 4.5cqi 0;margin:0;min-height:11.7cqi;line-height:1.15;color:var(--c-wine);
+ font:650 4.1cqi/1.2 var(--c-serif);letter-spacing:.03em;}
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]) .ff-bar span,
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]) .ff-bar span button{font:500 3.65cqi/1.2 var(--c-serif);letter-spacing:.08em;color:var(--c-ink);text-decoration:none;}
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]) :is(.ff-actions,.fc-page-actions) button{
+ display:block;margin:0;white-space:normal;overflow-wrap:anywhere;max-width:100%;letter-spacing:.045em}
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]) .ff-main{
+ background:linear-gradient(110deg,#95162b,#800c20 60%,#96152b);border:0;border-radius:999px;color:#fff1dd;font:650 5.3cqi/1.35 var(--c-serif);min-height:max(44px,12cqi);width:100%;padding:2.1cqi 3.8cqi}
+.hope-j .ff-surface:is([data-design="27"],[data-design="28"],[data-design="29"],[data-design="30"],[data-design="31"],[data-design="32"],[data-design="33"]) .ff-link{
+ color:var(--c-ink);font:550 4.1cqi/1.35 var(--c-serif);text-underline-offset:.33em;min-height:44px;letter-spacing:.075em}
+.fc-page-actions{width:100%;display:grid;justify-items:center;gap:.7cqi}
+.hope-j .ff-surface[data-design="27"]{padding-inline:5.6cqi}
+.hope-j .ff-surface[data-design="27"]>.ff-bar{margin-inline:-5.6cqi}
+.hope-j .ff-surface[data-design="27"] h2{font:650 9cqi/1.2 var(--c-serif);margin:5.2cqi 0 1.4cqi;color:var(--c-wine)}
+.hope-j .fa-tabs{border-color:#d9b991;gap:6.6cqi}.hope-j .fa-tabs button{font:550 4.65cqi/1.3 var(--c-serif);position:relative;padding:0 1.4cqi;min-height:11.6cqi}
+.hope-j .fa-tabs button[aria-pressed="true"]{border-bottom:none}.fa-tabs button[aria-pressed="true"]:after{content:"";position:absolute;bottom:0;left:17%;right:17%;height:3px;border-radius:9px;background:var(--c-wine)}
+.hope-j .fa-records{margin-top:5.1cqi;gap:6.6cqi;min-height:calc(100svh - 45cqi);align-content:start}
+.hope-j .fa-slip{margin:0 -1.5cqi 0 .9cqi;border:.2cqi solid #d7bb99;border-left:none;border-radius:4px 13px 12px 4px;box-shadow:1px 5px 9px #65452c40;background:#f9eadd url(assets/visual-c/cream-grain.webp);padding:5.6cqi 4.5cqi 2.5cqi 7.5cqi;position:relative}
+.hope-j .fa-slip:before{content:"";position:absolute;top:-3px;bottom:-5cqi;left:-3.75cqi;width:6cqi;pointer-events:none;background:url(assets/visual-c/slip-binding.webp) center/100% 100% no-repeat;mask-image:linear-gradient(90deg,transparent,#000 14% 85%,transparent)}
+.hope-j .fa-record{min-height:24cqi;padding-right:24cqi}.hope-j .fa-record>span{font:550 4.4cqi/1.45 var(--c-serif)}
+.hope-j .fa-record h3{font:650 9.1cqi/1.2 Georgia,var(--c-serif);margin:1.1cqi 0 0}.hope-j .fa-record>small{font:500 3.7cqi/1.4 var(--c-serif)}
+.hope-j .fa-record [data-art="history-lock"]{background:url(assets/visual-c/slip-box.webp) center/contain no-repeat;width:29cqi;height:27cqi;top:-2.2cqi;right:-.7cqi;mix-blend-mode:multiply;mask-image:radial-gradient(ellipse 64% 67%,#000 61%,transparent 100%)}
+.hope-j .fa-row{border-block-start:1px solid #d9bb9c;justify-content:space-around;gap:0 1cqi}.hope-j .fa-present{align-items:center;justify-content:space-between;padding-top:2cqi}
+.hope-j .fa-present button{min-height:32px;font:550 3.9cqi/1.4 var(--c-serif);padding:.8cqi 3cqi}.hope-j .fa-slip .fc-deadline{font:500 3.35cqi/1.5 var(--c-serif);color:#755340}
+.hope-j .ff-surface[data-design="28"]{overflow-x:clip}
+.fc-return-hero{position:relative;min-height:112.8cqi;isolation:isolate;overflow:hidden}
+.hope-j .ff-surface[data-design="28"] .fc-return-hero h2{position:relative;z-index:1;font:650 12cqi/1.12 var(--c-serif);margin:4.4cqi 0 0 9.7cqi;letter-spacing:.035em;color:var(--c-wine)}
+.hope-j .ff-surface[data-design="28"] .fc-return-hero p{position:relative;z-index:1;font:550 4.4cqi/1.35 var(--c-serif);margin:6.5cqi 0 0 13cqi;letter-spacing:.045em;color:var(--c-ink)}
+.fc-arrival-art{pointer-events:none;position:absolute;z-index:0;right:-6.4cqi;bottom:1.6cqi;width:111cqi;aspect-ratio:820/545;background:url(assets/visual-c/gift-open.webp) center/contain no-repeat;}
+.hope-j .fa-arrival-note{font:570 5.0cqi/1.5 var(--c-serif);margin:2.3cqi 4.5cqi 0;text-align:center;color:var(--c-ink);letter-spacing:.055em}
+.fa-arrival-note>div{font-size:4.45cqi;margin-top:.8cqi}.fa-arrival-note>div b{font:500 8.2cqi/1 Georgia,serif;color:var(--c-wine)}
+.hope-j .ff-surface[data-design="28"] .ff-actions{margin:6.1cqi 6.3cqi 0}.hope-j .ff-surface[data-design="28"] .ff-main{font-size:6.2cqi;min-height:13.2cqi}
+.hope-j .ff-surface[data-design="29"] .fc-question{position:relative;display:flex;gap:0;min-height:154.7cqi;margin:6.5cqi 3.2cqi 2cqi;padding:11.3cqi 5cqi 10.4cqi;border:1px solid #eddbc6;border-radius:16px 16px 20px 11px;box-shadow:0 2px 2px #a56f3929;background:url(assets/visual-c/notebook-top.webp) center top/100% auto no-repeat,url(assets/visual-c/notebook-bottom.webp) center bottom/100% auto no-repeat,url(assets/visual-c/cream-grain.webp) repeat}
+.fc-question>p{padding-inline:2cqi}.hope-j .fc-question h2{font:650 7.3cqi/1.41 var(--c-serif);min-height:31.9cqi;margin:5.7cqi 1.6cqi 5.9cqi;color:var(--c-wine)}
+.hope-j .fc-question label{position:relative;border-top:1px solid #d6b190;height:4.4cqi;margin:4cqi .2cqi 0}.fc-question label span{position:absolute;left:0;top:-3.5cqi;color:#fff2df;background:linear-gradient(105deg,#8e192a,#a53841);clip-path:polygon(0 0,100% 0,90% 100%,0 100%);font:500 3.75cqi/1.5 var(--c-serif);padding:.4cqi 4.5cqi .4cqi 2.5cqi}
+.hope-j .fc-question textarea,.hope-j .fc-journal textarea{resize:vertical;border:0;min-width:0;display:block;box-sizing:border-box;color:#513a29;font:500 5.95cqi/10.1cqi var(--c-script);letter-spacing:.10em;background:repeating-linear-gradient(transparent 0 calc(10.1cqi - 1px),#d9bca0 calc(10.1cqi - 1px) 10.1cqi);padding:0 3cqi;margin:0;width:100%;min-height:32.5cqi;border-radius:0}
+.hope-j .fc-question .fc-page-actions{margin-top:auto;padding-top:9cqi}
+.hope-j .ff-surface[data-design="29"]>.ff-actions{margin:2cqi 5cqi 0}
+.hope-j .ff-surface[data-design="30"] .fa-wish{margin:0;min-height:166cqi;border:0;border-radius:0;box-shadow:none;transform:none;isolation:isolate;padding:12.8cqi 8.6cqi 29.3cqi;gap:0;background:none;}
+.hope-j .fa-wish>small{background:#fdedda;color:var(--c-wine);border:1px solid #d1aa7f;border-radius:5px;box-shadow:0 2px 3px #845b3334;margin-left:3cqi;padding:.55cqi 3.4cqi;font:600 3.6cqi/1.55 var(--c-serif);letter-spacing:.08em}
+.hope-j .fa-wish h2{margin:6.2cqi .5cqi 6.8cqi 5.4cqi;font:600 8.4cqi/1.26 var(--c-serif);letter-spacing:.025em;color:var(--c-wine);white-space:pre-wrap}
+.hope-j .fa-compare{gap:3.1cqi;margin:0 0 2cqi 3.3cqi}.hope-j .fa-compare>div+div{padding-left:4.3cqi}
+.hope-j .fa-compare b{font:650 3.75cqi/1.5 var(--c-serif);border-left:2px solid #d6a779;padding-left:2cqi;color:var(--c-wine)}
+.hope-j .fa-compare p{margin-top:2.9cqi;line-height:1.5;font-size:4cqi}
+.hope-j .fa-wish details summary{padding:2cqi 0;min-height:44px;display:grid;place-items:center;line-height:1.4;text-align:center}.fa-wish details>p{white-space:pre-wrap}
+.hope-j .fa-wish .fc-page-actions{margin-top:1.2cqi}.hope-j .fa-wish .ff-main{min-height:11.3cqi;font-size:4.9cqi}
+.hope-j .ff-surface[data-design="30"]>.ff-actions{margin:0 5cqi}
+.hope-j .ff-surface[data-design="31"] h2{margin:6.2cqi 5.8cqi 0;font:570 9.7cqi/1.22 var(--c-serif);letter-spacing:.025em;color:var(--c-wine)}
+.hope-j .ff-surface[data-design="31"]>p{margin:1cqi 5.9cqi 0;font:500 4.05cqi/1.55 var(--c-serif);letter-spacing:.075em}
+.hope-j .fa-gift-list{margin:6.5cqi 3.4cqi 0;gap:2.1cqi}.hope-j .fa-letter{padding:.7cqi 0;grid-template-columns:59% 39%;gap:2%;min-width:0;min-height:53.7cqi;}
+.hope-j .fa-letter:nth-child(even){grid-template-columns:36% 62%;}.fa-letter:nth-child(even) .fc-gift{grid-column:2;grid-row:1}
+.fa-letter .fc-gift{position:relative;width:100%;aspect-ratio:670/637;background:none;container-type:inline-size}
+.fc-gift time{position:absolute;display:block;left:48%;top:70.1%;transform:translate(-50%,-50%) rotate(1.7deg);font:600 7.4cqi/1 Georgia,serif;color:#79152a;white-space:nowrap}
+.hope-j .fa-letter strong{font:500 12.7cqi/1.13 var(--c-script);letter-spacing:.005em;color:#513524;white-space:normal;overflow-wrap:anywhere}
+.hope-j .fa-letter small{font:550 4.0cqi/1.35 var(--c-serif);padding:2.8cqi 0 0;letter-spacing:.07em}
+.hope-j .ff-surface[data-design="31"]>.ff-actions{margin:7.9cqi 5cqi 0}.hope-j .ff-surface[data-design="31"]>.ff-actions>.ff-link:first-child{margin-bottom:5cqi;align-self:center}
+.hope-j .ff-surface[data-design="32"]{overflow-x:clip}.fc-stationery{position:relative;isolation:isolate;padding:17.7cqi 3.8cqi 10.4cqi}
+.fc-envelope{position:absolute;z-index:-1;top:-7cqi;bottom:0;inset-inline:0;background:url(assets/visual-c/envelope.webp) 50% 0 / 113% auto no-repeat;pointer-events:none}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page{position:relative;min-height:96cqi;margin:0;padding:9.1cqi 9cqi 18cqi;gap:0;transform:none;box-shadow:none;border:0;border-radius:0;isolation:isolate;background:none;overflow-wrap:anywhere}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page:before{pointer-events:none;content:"";position:absolute;inset:0;z-index:-1;transform:rotate(-2deg);clip-path:none;height:auto;background:url(assets/visual-c/letter-paper.webp) center/100% 100% no-repeat;}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page:after{content:none}
+.hope-j .fa-letter-page small{font:550 4.45cqi/1.45 var(--c-serif);text-align:center;letter-spacing:.05em;color:#753d31}.fa-letter-page small:after{content:"";display:block;margin:.8cqi auto 0;width:28%;height:4px;border-bottom:1px solid #c9a276;border-radius:50%;transform:rotate(-2deg)}
+.hope-j .fa-letter-page h2{font:500 8.9cqi/1.24 var(--c-script);margin:5.6cqi 0 2.1cqi;color:var(--c-ink);letter-spacing:.045em}
+.hope-j .fa-letter-page p{font:500 6.4cqi/1.46 var(--c-script);letter-spacing:.09em;white-space:pre-wrap;margin:0 0 3cqi 4.2cqi}
+.hope-j .fa-letter-page>strong{font:500 7.4cqi/1.45 var(--c-script);padding-right:4cqi;margin-top:auto;overflow-wrap:anywhere}
+.fc-wax{position:absolute;bottom:-1.8cqi;left:41%;width:14.7cqi;aspect-ratio:1;background:url(assets/visual-c/wax.webp) center/contain no-repeat;pointer-events:none}
+.fc-ribbon{position:absolute;bottom:-1cqi;right:-4cqi;width:75cqi;height:15.5cqi;background:url(assets/visual-c/ribbon.webp) center/100% 100% no-repeat;pointer-events:none}
+.hope-j .ff-surface[data-design="32"]>.ff-actions{margin:8.9cqi 7.9cqi 0;gap:2cqi}.hope-j .ff-surface[data-design="32"] .ff-main{font-size:5.8cqi}
+.hope-j .ff-surface[data-design="33"] .fc-journal{margin:0;position:relative;display:flex;gap:0;min-height:166.5cqi;padding:12.4cqi 6cqi 6.4cqi;border:0;border-radius:0;box-shadow:none;isolation:isolate;background:none}
+.hope-j .fc-journal h2{font:650 9.15cqi/1.13 var(--c-serif);color:var(--c-wine);letter-spacing:.055em;margin:0 0 3.9cqi 3.5cqi}.hope-j .fc-journal>p{font:550 4.05cqi/1.5 var(--c-serif);margin:0 0 6.9cqi 3.2cqi}
+.fc-journal>p:before{content:"";display:inline-block;width:9.7cqi;height:2.4cqi;border:1px solid #bb8a5b;border-radius:100% 0;transform:rotate(-12deg);margin-right:3cqi}
+.hope-j .fc-journal label{display:flex;align-items:center;gap:3.1cqi;margin:0 0 3.1cqi 1.3cqi;font:600 4.05cqi/1.3 var(--c-serif)}
+.hope-j .fc-journal select{display:inline-block;width:auto;min-height:35px;padding:.6cqi 3.1cqi;font:550 4.1cqi/1.4 var(--c-serif);color:var(--c-wine);background:#faeddf;border:1px solid #b99477}
+.hope-j .fc-journal textarea{min-height:54cqi;font:500 5.65cqi/8.8cqi var(--c-script);letter-spacing:.09em;padding-inline:5.5cqi;background:repeating-linear-gradient(transparent 0 calc(8.8cqi - 1px),#ddc8b5 calc(8.8cqi - 1px) 8.8cqi);}
+.hope-j .fc-journal .fc-page-actions{margin-top:auto;padding-top:7cqi}
+@media (prefers-reduced-motion: reduce){.fc-gift,.fa-letter,.fc-page-actions button{transition:none}}
+.fc-phrase{display:block}
+.hope-j .fc-question textarea,.hope-j .fc-journal textarea{resize:none;height:auto;outline:0;box-shadow:none}
+.hope-j .fc-question textarea:focus-visible,.hope-j .fc-journal textarea:focus-visible{outline:0;box-shadow:inset 2px 0 #b68274}
+.hope-j .fa-wish h2 .fc-phrase{white-space:pre-wrap}.hope-j .fa-wish h2{font-size:8.35cqi;letter-spacing:0;margin-right:-4cqi}
+.hope-j .fc-question h2{font-size:7.5cqi;letter-spacing:.01em}.hope-j .fc-question textarea{font-size:6.22cqi;letter-spacing:.10em;padding-right:10cqi}
+.hope-j .fa-letter .fc-gift time{font-weight:500;font-size:5.05cqi}
+.fa-letter:nth-child(even) .fc-gift{background:none;isolation:isolate}
+.fa-letter:nth-child(even) .fc-gift time{left:42.75%;top:72.7%;transform:translate(-50%,-50%) rotate(6deg)}
+.hope-j .fa-gift-list{margin-top:5.55cqi}.hope-j .fa-letter:nth-child(odd)>span{transform:translateY(-2.4cqi)}
+.hope-j .fa-letter strong{font-size:13.3cqi}.hope-j .fa-letter[data-long-name] strong{font-size:6.8cqi}
+.hope-j .ff-surface[data-design="31"]>.ff-actions{margin-top:6.75cqi}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page{min-height:99.9cqi}
+.hope-j .ff-surface[data-design="32"] .fa-letter-page:before{background:none;border-style:solid;border-width:5cqi 5cqi 13cqi;border-color:transparent;border-image:url(assets/visual-c/letter-paper.webp) 80 87 230 fill / 5.5cqi 6.5cqi 16cqi / 0 stretch;}
+.fc-stationery:before{content:"";position:absolute;z-index:1;pointer-events:none;left:-16.5cqi;top:15cqi;width:44cqi;height:11.3cqi;transform:rotate(-57deg);background:url(assets/visual-c/ribbon.webp) center/100% 100% no-repeat}
+.hope-j .fa-letter-page p{padding-right:2.8cqi;letter-spacing:.12em;font-size:6.85cqi}
+.hope-j .fc-journal textarea{min-height:63.2cqi;font-size:5.55cqi;letter-spacing:.02em;padding-left:5.25cqi;padding-right:0;line-height:9cqi}
+.hope-j .fc-question h2{max-width:73cqi;text-wrap:balance}
+.fc-phrase{display:inline-block;width:100%;vertical-align:top}
+.fc-return-hero:before,.fc-return-hero:after{content:"";position:absolute;pointer-events:none;z-index:0;background-size:100% 100%;background-repeat:no-repeat}
+.fc-return-hero:before{top:29.3cqi;left:1.0cqi;width:53cqi;height:23cqi;background-image:url(assets/visual-c/arrival-trail.webp)}
+.fc-return-hero:after{bottom:-.8cqi;left:0;width:40cqi;height:34cqi;background-image:url(assets/visual-c/arrival-curl.webp)}
+.fc-art-message{position:absolute;right:4cqi;top:11.3cqi;z-index:2;border:1px solid #ddc5ab;border-radius:999px;padding:1cqi 2cqi;font:normal 12px/1.4 var(--c-serif);color:#634a38;background:#f9efdf;pointer-events:none}
+
+/* A single blank physical sheet per style. Only its empty middle extends;
+   the real UI, including the complete historical transcript, scrolls freely. */
+.hope-j .ff-surface[data-design="30"] .fa-wish:before,.hope-j .ff-surface[data-design="33"] .fc-journal:before{content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;border-style:solid;border-color:transparent}
+.hope-j .ff-surface[data-design="30"] .fa-wish:before{border-width:74cqi 4cqi 38cqi;border-image:url(assets/visual-c/wish-sheet.webp) 537 32 279 fill / 74cqi 4cqi 38cqi / 0 stretch}
+.hope-j .ff-surface[data-design="33"] .fc-journal:before{border-width:58cqi 4cqi 7.5cqi;border-image:url(assets/visual-c/journal.webp) 409 30 54 fill / 58cqi 4cqi 7.5cqi / 0 stretch}
+.hope-j .fa-record [data-art="history-lock"]{mask-image:none;mix-blend-mode:normal;filter:drop-shadow(1.5px 3px 2px #79563435)}
+.hope-j .fa-record h3{font:650 9.55cqi/1.18 'Times New Roman',Georgia,var(--c-serif);font-variant-numeric:lining-nums tabular-nums}
+.hope-j .fa-slip .fc-keepsake{float:right;position:relative;z-index:1;font-size:3.5cqi;min-height:40px}
+.hope-j .ff-surface[data-design="28"] .fc-return-hero p{margin-top:5.15cqi}.hope-j .ff-surface[data-design="28"] .ff-actions{margin-top:4.8cqi}
+.hope-j .ff-surface[data-design="29"] .fc-question{padding-top:10.25cqi;padding-bottom:12.3cqi}
+.hope-j .fc-question h2{margin-top:4.45cqi}.hope-j .fc-question textarea{padding-right:14.5cqi}
+.hope-j .fa-compare{grid-template-columns:39% minmax(0,1fr);margin-right:-4.6cqi;gap:1.5cqi}
+.hope-j .fa-compare>div+div{padding-left:3.9cqi}.hope-j .fa-compare p{font-size:3.9cqi}
+.hope-j .fa-letter strong{font-size:14.25cqi}.hope-j .fa-letter:nth-child(odd)>span{transform:translate(-.9cqi,-4.7cqi)}
+.hope-j .fa-letter:nth-child(even)>span{transform:translate(1.3cqi,-2.4cqi)}.hope-j .fa-letter:nth-child(even) .fc-gift{transform:translate(-2.4cqi,-3.9cqi)}
+.hope-j .fa-letter .fc-gift time{font-family:'Times New Roman',Georgia,serif;font-variant-numeric:lining-nums;font-size:6.05cqi;font-weight:600}
+.hope-j .fa-letter-page>strong{padding-right:9.5cqi;transform:translateY(-3.0cqi)}
+.hope-j .ff-surface[data-design="32"]>.ff-actions{margin-top:7.45cqi}
+.hope-j .fc-journal h2{line-height:1.24;margin-bottom:4.5cqi}
+.hope-j .fc-journal .fc-page-actions{padding-top:3cqi}.hope-j .fc-journal textarea{min-height:59cqi}
+/* If a connection is slow or art fails the real letter is still printed
+   on an opaque sheet, not over the envelope flap. No private text fetch. */
+.hope-j .ff-surface[data-design="32"] .fa-letter-page:after{
+ content:"";position:absolute;inset:.7% .6%;width:auto;height:auto;z-index:-2;transform:rotate(-2deg);mask-image:none;
+ border:1px solid #dec4a1;border-radius:3px;background:#fff0dc;box-shadow:0 2px 5px #71432c22;pointer-events:none}
+.hope-j .ff-surface[data-design="33"] .fc-journal{min-height:163.7cqi}
+.hope-j .ff-surface[data-design="33"] .fa-paper.fc-journal>textarea{min-height:60.5cqi;height:60.5cqi;flex:0 0 auto}
+.hope-j .ff-surface[data-design="30"] .fa-wish .fc-page-actions{margin-top:4.4cqi}
+
+/* Measured against the independent 390px plates. The handwriting treatment
+   is opt-in only when the actual font covers the complete visible name. */
+.hope-j .ff-surface[data-design="27"] h2{letter-spacing:.13em;font-size:9.18cqi}
+.hope-j .fc-question h2{letter-spacing:.115em;max-width:80cqi}
+.hope-j .fa-wish h2{letter-spacing:.082em}
+.hope-j .fa-letter .fc-gift{filter:drop-shadow(2.7cqi 2.3cqi 2.8cqi #71472e35)}
+.hope-j .ff-surface[data-design="33"] .ff-main{letter-spacing:.095em}
+.hope-j .ff-surface[data-design="30"] .fa-wish .ff-main{font-size:4.7cqi}
+@media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:0}}
+
+/* Ribbons are cut from the physical reference, without type or controls.
+   Both remain pinned to the outside of the paper when a longer note grows. */
+.fc-stationery:before{z-index:1;top:4.1cqi;left:0;transform:none;width:37.95cqi;height:36.15cqi;background-image:url(assets/visual-c/ribbon-loop.webp)}
+.fc-ribbon{z-index:1;bottom:-4.05cqi;right:0;width:72.82cqi;height:20.25cqi}
+.fc-envelope:after{content:"";position:absolute;inset:auto 0 -5.1cqi;height:68.2cqi;background:url(assets/visual-c/letter-underlay.webp) center/100% 100% no-repeat}
+.hope-j .fc-question textarea{margin-top:2.65cqi;caret-color:var(--c-wine)}
+.hope-j .fc-question textarea:focus-visible{box-shadow:inset 0 -1.5px #ad8470}
+.hope-j .fa-letter-page p{font-size:7.14cqi;line-height:1.24;letter-spacing:.108em;transform:scaleY(1.085);transform-origin:0 0;-webkit-text-stroke:.014em #f3e1ce;paint-order:fill stroke}
+.hope-j .fa-letter-page>strong{transform:translateY(-4.1cqi)}
+.hope-j .ff-surface[data-design="33"] .fc-journal h2{font-size:10.12cqi;line-height:1.13;margin-bottom:4.34cqi}
+.hope-j .fc-journal textarea{font-size:5.93cqi;letter-spacing:.018em;background:repeating-linear-gradient(transparent 0 calc(9cqi - 1px),#e8d4c1 calc(9cqi - 1px) 9cqi)}
+@media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter-page p{-webkit-text-stroke:0}}
+/* The second parcel retains its own physical right-facing source silhouette. */
+.hope-j .fa-letter:nth-child(even) .fc-gift{width:95%;aspect-ratio:1;transform:translate(-1.8cqi,-6.45cqi);filter:drop-shadow(6cqi 7.1cqi 6.8cqi #70472e66)}
+.hope-j .ff-surface[data-design="33"] .fc-journal h2{letter-spacing:.073em}
+.hope-j .fa-letter:nth-child(odd) strong.fc-fine-signature{position:relative}
+.hope-j .fa-letter:nth-child(odd) strong.fc-fine-signature:after{content:"";position:absolute;right:7%;bottom:-.025em;width:54%;height:.12em;box-sizing:border-box;border:solid currentColor;border-width:1.3px 1.3px 0 0;border-radius:100% 75% 0 0;transform:rotate(-12deg);pointer-events:none}
+
+.fc-color-plate{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.hope-j .fa-letter strong{font-family:'Kaiti SC',STKaiti,KaiTi,var(--c-serif)}
+.hope-j .fa-letter strong.fc-signature-face{font-family:"Hope Album Signature",'Kaiti SC',STKaiti,KaiTi,var(--c-serif);font-weight:400}
+.fc-gift-draft{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hope-j .fa-letter strong.fc-fine-signature{transform:translateY(-.055em) scale(.97,1.16);transform-origin:center;letter-spacing:.005em;paint-order:fill stroke;-webkit-text-stroke:.012em #f7e8dc}
+@media(forced-colors:active),(prefers-contrast:more){.hope-j .fa-letter strong.fc-fine-signature{-webkit-text-stroke:0}}
+
+/* No mirrored artwork. Individual assets decode over their own right-sized fallback. */
+.fc-gift-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;visibility:hidden}
+.fc-gift[data-gift-art="ready"] .fc-gift-photo{visibility:visible}
+.fc-gift[data-gift-art="ready"] .fc-gift-draft{visibility:hidden}
+.fc-gift time{z-index:1}

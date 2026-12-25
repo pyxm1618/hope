@@ -11,7 +11,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():(external.push(r.request().url()),r.abort()));
    p.on('pageerror',e=>errors.push(e.message));
    await p.goto(base+'/h5?mock_openid=buyer-order-picker-owner');
-   await p.getByRole('button',{name:'订单',exact:true}).click();
+   await p.getByRole('button',{name:/^(我的)?订单$/}).click();
    p.on('request',r=>{if(r.method()!=='GET')writes.push(r.method());});
    const list=p.locator('[data-j-page="25"]:visible'),toggle=list.getByRole('button',{name:'申诉',exact:true});
    const panel=list.getByRole('region',{name:'选择售后订单'});
@@ -69,7 +69,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
       }finally{for(const release of pending)release();await p.unroute('**/api/hope/session',routeHandler);}
     }
    }
-   await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.getByRole('button',{name:'订单',exact:true}).click();
+   await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.getByRole('button',{name:/^(我的)?订单$/}).click();
    await p.getByText('暂无订单记录。',{exact:true}).waitFor();assert.equal(await toggle.count(),0);
    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await ctx.close();
   }

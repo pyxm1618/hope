@@ -645,6 +645,75 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
+            "folio.css",
+            "folio-album.js",
+            "assets/visual-c/gift-closed.webp", "assets/visual-c/gift-closed-right.webp",
+            "assets/folio/film-paper.webp",
+            "assets/folio/film-corner.webp",
+            "assets/folio/film-corner-right.webp",
+            "assets/folio/film-corner-bottom-left.webp",
+            "assets/folio/film-corner-bottom-right.webp",
+            "assets/folio/pair-small.webp",
+            "assets/folio/recovery-top.webp",
+            "assets/folio/recovery-paper.webp",
+            "assets/folio/recovery-bottom.webp",
+            "assets/folio/serif-regular.woff2",
+            "assets/folio/serif-regular-extra.woff2",
+            "assets/folio/serif-emphasis.woff2",
+            "assets/folio/serif-emphasis-extra.woff2",
+            "assets/folio/handwriting-core.woff2",
+            "assets/folio/handwriting-extra.woff2",
+            "assets/folio/film-scene.webp",
+            "assets/folio/folio-edge-ribbon.webp",
+            "folio-b.css",
+            "folio-b.js",
+            "assets/folio-b/arrival.webp",
+            "assets/folio-b/gold-bow.webp",
+            "assets/folio-b/corner-fold.webp",
+            "assets/folio-b/arrival-silk.webp",
+            "assets/folio-b/card-frame.webp",
+            "assets/folio-b/corner-present.webp",
+            "assets/folio-b/envelopes.webp",
+            "assets/folio-b/expired.webp",
+            "assets/folio-b/intro.webp",
+            "assets/folio-b/open-lid.webp",
+            "assets/folio-b/paper.webp",
+            "assets/folio-b/present-mini.webp",
+            "assets/folio-b/private-present.webp",
+            "assets/folio-b/quill.webp",
+            "assets/folio-b/revoke.webp",
+            "assets/folio-b/revoke-frame.webp",
+            "assets/folio-b/claimed-slip.webp",
+            "assets/folio-b/sprig.webp",
+            "assets/folio-b/floret.webp",
+            "assets/folio-b/mini-lock.webp",
+            "assets/folio-b/pending-slip.webp",
+            "assets/folio-b/ribbon-edge.webp",
+            "assets/folio-b/ribbon-loop.webp",
+            "assets/folio-b/velvet.webp",
+            "assets/folio-b/write-frame.webp",
+            "visual-c.css",
+            "assets/visual-c/arrival-curl.webp",
+            "assets/visual-c/arrival-trail.webp",
+            "assets/visual-c/cream-grain.webp",
+            "assets/visual-c/envelope.webp",
+            "assets/visual-c/gift-open.webp",
+            "assets/visual-c/journal.webp",
+            "assets/visual-c/letter-paper.webp",
+            "assets/visual-c/notebook-bottom.webp",
+            "assets/visual-c/notebook-top.webp",
+            "assets/visual-c/ribbon.webp",
+            "assets/visual-c/ribbon-loop.webp",
+            "assets/visual-c/signature-core.woff2",
+            "assets/visual-c/signature-extra.woff2",
+            "assets/visual-c/LongCang-OFL.txt",
+            "assets/visual-c/letter-underlay.webp",
+            "assets/visual-c/slip-binding.webp",
+            "assets/visual-c/slip-box.webp",
+            "assets/visual-c/wax.webp",
+            "assets/visual-c/wish-sheet.webp",
+            "assets/folio/folio-letter-ribbon.webp", "assets/folio/folio-lifted-page.webp", "assets/folio/anniversary.webp", "assets/folio/history-lock.webp", "assets/folio/intro-art.webp", "assets/folio/family.webp", "assets/folio/lock-top.webp", "assets/folio/lock-bottom.webp", "assets/folio/lock-left.webp", "assets/folio/lock-right.webp", "folio.js", "assets/folio/pen.webp", "assets/folio/gift-corner.webp", "assets/folio/gift-single.webp", "assets/folio/gift-arrival.webp", "assets/folio/envelopes.webp", "assets/folio/closed-envelope.webp", "assets/folio/ribbon.webp", "assets/folio/seal.webp", "assets/folio/small-box.webp", "assets/folio/envelope-tab.webp", "folio-studio.js", "assets/folio/open-box.webp", "assets/folio/mark.webp", "assets/folio/pair.webp", "assets/folio/friend.webp",
+            "assets/folio/parents.webp", "assets/folio/custom.webp",
             "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
@@ -700,6 +769,8 @@ def create_hope_app(
     def h5_app_page() -> HTMLResponse:
         sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- HOPE_WECHAT_SDK -->", sdk)
+        from .config import price_fen_for_seats
+        html = html.replace("{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
         return HTMLResponse(html.replace("/h5/static/", f"/h5/static/v/{ui_version}/"), headers=SECURITY_HEADERS)
 
     @app.get("/admin")
@@ -1395,6 +1466,12 @@ def create_hope_app(
         if kind == "home_reminder":
             url = f"{base}/h5"
             header, sub = "HOPE Unlock Reminder", "Scan in WeChat to open My Wishes"
+        elif kind == "product_intro":
+            if token:
+                raise HTTPException(400, "产品介绍不含私人标识")
+            # Public, unowned entry. Never recycle a vendor or personal invitation QR.
+            return Response(render_compact_blessing_qr_png(url=f"{base}/h5/share"),
+                            media_type="image/png", headers=SECURITY_HEADERS)
         elif kind == "invite":
             from .cards import render_invite_qr_png
             from .clock import BJ_TZ
@@ -1405,6 +1482,9 @@ def create_hope_app(
             invite=preview_self_write_invite(pg,app_clock,token=token,viewer_user_id=int(user["uid"]))
             if invite["status"]!="SELF_SENDER":
                 raise HTTPException(404,"这张邀请卡不可导出")
+            if compact:
+                return Response(render_compact_blessing_qr_png(url=f"{base}/h5/c/{token}"),
+                                media_type="image/png", headers=SECURITY_HEADERS)
             deadline=datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
             return Response(render_invite_qr_png(url=f"{base}/h5/c/{token}",
                 sender=invite["sender_display_name"],deadline=deadline,unlock_date=invite["unlock_date"]),
