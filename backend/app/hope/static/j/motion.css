@@ -43,8 +43,13 @@
 
   /* Short sheets rise from the hand. A full letter opens from its top edge.
      No transition keeps a dismissed private dialog or its backdrop alive. */
-  :where([data-j-customer]) dialog[open]:not(.j-friends-overlay,#share-card-modal) {
+  :where([data-j-customer]) dialog[open]:not(.j-friends-overlay,#share-card-modal,#daylight) {
     animation:j-drawer var(--j-turn) var(--j-ease);
+  }
+  /* A full-screen film is already in place on its first frame. Moving its
+     skip button under a pressed finger can lose the native touch click. */
+  :where([data-j-customer]) #daylight[open] {
+    animation:j-film-fade var(--j-turn) var(--j-ease);
   }
   :where([data-j-customer]) dialog[open]::backdrop {animation:j-veil 190ms ease-out}
   :where([data-j-customer]) .j-friends-overlay[open] :is(.stationery,.sharing) > .paper {
@@ -146,6 +151,7 @@
 @keyframes j-quill {0%,100%{rotate:0deg}42%{rotate:-18deg}75%{rotate:5deg}}
 @keyframes j-read {from{background-position:100% 0}to{background-position:0 0}}
 @keyframes j-drawer {from{translate:0 26px;opacity:.75}to{translate:0 0;opacity:1}}
+@keyframes j-film-fade {from{opacity:.75}to{opacity:1}}
 @keyframes j-drawer-small {from{translate:0 -5px;opacity:.6}to{translate:0 0;opacity:1}}
 @keyframes j-veil {from{opacity:0}to{opacity:1}}
 @keyframes j-line {from{translate:0 7px;opacity:.72}to{translate:0 0;opacity:1}}
