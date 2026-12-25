@@ -63,11 +63,11 @@ window.HopeAlbum=(()=>{
   return card;
  }
  function archive(cards,h){
-  const p=surface('27',bar('')+'<h2>历史记录</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>',[h.extra,h.vendor&&action('我的摊位',h.vendor),h.history&&action('历史邀请',h.history),action('返回',h.back)]);
+  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'历史记录')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>',[h.extra,h.vendor&&action('我的摊位',h.vendor),h.history&&action('历史邀请',h.history),action(h.backLabel||'返回',h.back)]);
   const top=p.querySelector('.ff-bar span');top.append(action('我的订单',h.orders));const container=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
   const paged=cards.some(c=>c.tagName==='NAV');const initial=h.initialFilter||cards.find(c=>c.dataset.purchase)?.dataset.purchase||'own';
   function show(type){h.onFilter?.(type);const filtered=cards.filter(c=>!c.dataset.purchase||c.dataset.purchase===type);container.replaceChildren(...filtered);
-    if(!filtered.some(c=>c.tagName!=='NAV')){const label=document.createElement('p');label.textContent=paged?'本页没有这类记录。':'还没有这类记录。';container.prepend(label);if(!cards.some(x=>x.dataset.purchase)&&h.offer)container.append(h.offer);}
+    if(!filtered.some(c=>c.tagName!=='NAV')){const label=document.createElement('p');label.textContent=h.scoped?'本笔不属于这类记录。':paged?'本页没有这类记录。':'还没有这类记录。';container.prepend(label);if(!cards.some(x=>x.dataset.purchase)&&h.offer)container.append(h.offer);}
     tabs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===type)));}
   [['own','我买的'],['gift','朋友送的']].forEach(([key,label])=>{const b=action(label,()=>show(key));b.dataset.filter=key;tabs.append(b)});show(initial);return artwork(p,'27');
  }
@@ -84,6 +84,8 @@ window.HopeAlbum=(()=>{
  }
  function open(root,w,items,h){
   const letters=items.received_notes.map(x=>({...x}));let current,seq=0,busy=false;
+  const inviteRef=F.inviteReferences(letters,l=>l.sender_display_name);
+  const sender=l=>l.sender_display_name+(inviteRef(l)?'（'+inviteRef(l)+'）':'');
   function mount(id,html,buttons){++seq;busy=false;const p=surface(id,html,buttons);p.id='j-unlock-screen';root.replaceChildren(p);current=p;window.scrollTo(0,0);if(id==='31')return p;return artwork(p,id);}
   function wish(){if(!h.valid())return;if(!w)return list();const n=letters.filter(x=>!x.read).length;
     if(letters.length)prewarm('31',letters.length>1?['gift-closed','gift-closed-right']:['gift-closed']);const cmp=w.revisit_question&&w.revisit_old_answer&&w.revisit_valid!==false;
@@ -103,7 +105,7 @@ window.HopeAlbum=(()=>{
     artwork(p,'31',giftNames);
     if(count)prewarm('31',giftNames).then(()=>{if(current===p&&p.isConnected&&h.valid())prewarm('32')});
     const dest=p.querySelector('.fa-gift-list');
-    letters.forEach((l,index)=>{const b=action('',()=>read(l));b.className='fa-letter';if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+l.sender_display_name+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 '+(index%2?'260':'247')+'" aria-hidden="true" focusable="false"><use href="#fc-gift-draft'+(index%2?'-right':'')+'"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+ (l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);thinSignature(b.querySelector('strong'));
+    letters.forEach((l,index)=>{const b=action('',()=>read(l));b.className='fa-letter';if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+sender(l)+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 '+(index%2?'260':'247')+'" aria-hidden="true" focusable="false"><use href="#fc-gift-draft'+(index%2?'-right':'')+'"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+(inviteRef(l)?e(inviteRef(l))+'<br>':'')+(l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);thinSignature(b.querySelector('strong'));
       // Each gift keeps its own in-place placeholder until its real image
       // decodes. Failure of one asset cannot erase the other or a true date.
       const box=b.querySelector('.fc-gift'),name=giftNames[index%2];
@@ -119,7 +121,7 @@ window.HopeAlbum=(()=>{
     // Report the actual authorized opened note, not an illustration, another
     // sender's note, a list index, or a guessed note identifier.
     if(result.note_id!==l.note_id)throw Error('来信结果不一致，请重新打开。');l.read=true;
-    const next=letters.find(x=>!x.read);const p=mount('32',bar('')+'<div class="fc-stationery"><i class="fc-envelope" aria-hidden="true"></i><section class="fa-paper fa-letter-page"><small>'+e(l.sender_display_name)+'送给你的祝福</small><h2>写给你，</h2><p>'+e(result.body)+'</p><strong>'+e(l.sender_display_name)+'</strong>'+'<i class="fc-wax" aria-hidden="true"></i></section><i class="fc-ribbon" aria-hidden="true"></i></div>',[next&&action('拆开'+next.sender_display_name+'的礼物',()=>read(next),true),!next&&action('全部礼物',list,true),w&&action('记下后来的事',outcome),action('历史记录',h.back),action('再许一个愿',h.restart)]);
+    const next=letters.find(x=>!x.read);const p=mount('32',bar('')+'<div class="fc-stationery"><i class="fc-envelope" aria-hidden="true"></i><section class="fa-paper fa-letter-page"><small>'+e(l.sender_display_name)+'送给你的祝福'+(inviteRef(l)?' · '+e(inviteRef(l)):'')+'</small><h2>写给你，</h2><p>'+e(result.body)+'</p><strong>'+e(l.sender_display_name)+'</strong>'+'<i class="fc-wax" aria-hidden="true"></i></section><i class="fc-ribbon" aria-hidden="true"></i></div>',[next&&action('拆开'+sender(next)+'的礼物',()=>read(next),true),!next&&action('全部礼物',list,true),w&&action('记下后来的事',outcome),action('历史记录',h.back),action('再许一个愿',h.restart)]);
     p.querySelector('.ff-bar span').append(action('全部礼物',list));
     const report=h.reportLetter(result.note_id);report.className='ff-link fa-report';
     p.querySelector('.ff-actions').append(report);

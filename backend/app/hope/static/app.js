@@ -275,7 +275,8 @@
     $('vendor-body')?.replaceChildren();
   }
 
-  function showView(name,...args) {
+  function showView(name,...args) {return showViewWithNavigation(name,args);}
+  function showViewWithNavigation(name,args,replace=false) {
     if(stopped||parked)throw stale();
     window.HopeJCheckout?.dismiss();
     velvet?.reset();
@@ -298,7 +299,7 @@
     $('sealed-ticket-meta').textContent=''; $('blessing-link').textContent='';
     $('sealed-ticket-img').removeAttribute('src');$('blessing-qr-img').removeAttribute('src');
     if(name!=='checkout'){ $('pay-result').replaceChildren();$('pay-result').hidden=true; }
-    mobile.enter(name,key,()=>views[name](...args));
+    mobile.enter(name,key,()=>views[name](...args),replace);
     document.querySelectorAll('.view').forEach(v=>{v.hidden=true;});
     $('view-'+name).hidden=false;
     if($('j-navigation')){$('j-navigation').hidden=false;$('j-navigation').open=false;}
@@ -899,11 +900,25 @@
 
   }
 
-  async function loadHome(panel='',expId=null,offset=0,purchaseFilter=null) {
+  async function loadHome(panel='',expId=null,offset=0,purchaseFilter=null,claimedInvite=null) {
     $('btn-delete-mine').hidden=true;
-    showView('home',panel,expId);
+    const resumed=panel==='claimed-invite';
+    if(resumed)showViewWithNavigation('home',[panel,expId,0,'gift',claimedInvite],true);
+    else showView('home',panel,expId);
     if(window.HopeJAssets)await activateScreen('home');
     const data = await api('/api/hope/wishes/mine'+(expId?'?experience_id='+expId:offset?'?offset='+offset:''));
+    if(resumed){
+      // Preview already identified the original claimer. A separate fresh
+      // authenticated archive receipt must corroborate that exact seat and
+      // experience before showing any record or enabling any action.
+      const own=data.items.find(x=>x.experience_id===expId&&x.my_seat_id===claimedInvite?.seatId&&x.product_version===2&&!x.is_buyer);
+      if(!own){
+        const node=document.createElement('p');node.textContent='暂时无法核实这份礼物的本人记录。请用原领取微信重新打开。';
+        const back=document.createElement('button');back.type='button';back.textContent='查看全部历史记录';back.onclick=()=>loadHome();
+        $('my-wishes-list').replaceChildren(node,back);return;
+      }
+      data.items=[own];data.next_offset=null;purchaseFilter='gift';
+    }
     const allowWholeAccount=data.can_delete_all_private_content===true;
     $('btn-delete-mine').hidden=!allowWholeAccount;
     const list = $('my-wishes-list');
@@ -975,6 +990,7 @@
         b.onclick = () => openStudio(item.my_seat_id, item.experience_id);
         if(j){b.textContent='查看纪念票';main=b;}else actions.append(b);
       }
+      if(resumed)actions.append(reportControl('INVITE_CARD',claimedInvite.inviteId,'邀请卡',claimedInvite.token));
       if (item.is_buyer) {
         const b = document.createElement('button');
         b.className = 'btn small'; b.textContent = expiredEmpty?'历史邀请':item.product_version===2?'我的邀请':'我送出的愿望';
@@ -1163,7 +1179,8 @@
       initialFilter:purchaseFilter,onFilter:type=>{purchaseFilter=type;},orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
       sent:buyer?()=>loadSentSeats(buyer.experience_id):null,
       history:history?()=>loadSentSeats(history.experience_id):null,canSubscribe:data.items.some(canSubscribe),
-      offer:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('许愿选购',loadCheckout),extra,back:()=>loadCheckout()}));
+      offer:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('许愿选购',loadCheckout),extra,back:resumed?homeBack:()=>loadCheckout(),
+      backLabel:resumed?'全部历史记录':null,scoped:resumed}));
   }
 
   function reminderSettings(item){
@@ -2260,10 +2277,12 @@
     $('sent-meta').replaceChildren(deadline,document.createTextNode(data.write_window_ended?' 填写期已结束':' 前领取并写完'));
     $('sent-heading').innerHTML=friends.sentHeader(data);
     const list = $('sent-seats-list');
+    const reference=data.product_version===2?window.HopeFolio.inviteReferences(data.seats.filter(s=>!s.available),s=>s.display_label):()=>'';
     list.replaceChildren(...data.seats.map(s => {
+      const inviteRef=reference(s);
       const card = document.createElement('div');
       card.className = 'slip';
-      card.innerHTML = friends.sentItem({...s,product_version:data.product_version});
+      card.innerHTML = friends.sentItem({...s,product_version:data.product_version},inviteRef);
       const row = document.createElement('div'); row.className = 'row';
       if (!s.is_used && !s.write_window_ended) {
         let invitationDraft;
@@ -2396,7 +2415,7 @@
             const epoch=viewEpoch;
             const accepted=data.product_version===2?await giftForm('40','要撤回这份邀请吗？',[],'确认撤回',
               '旧卡和原来的祝福都会作废。截止前，这一份可以重新送给别人。',{back:'保留邀请',lead:window.HopeFolio.art('envelope-tab'),
-                upper:'<p>给 '+esc(s.display_label)+' 的邀请 · 待领取</p><p>'+esc(window.HopeGiftFolio.due(data.write_deadline_at))+' 截止</p>'}):
+                upper:'<p>给 '+esc(s.display_label)+' 的邀请 · 待领取'+(inviteRef?' · '+esc(inviteRef):'')+'</p><p>'+esc(window.HopeGiftFolio.due(data.write_deadline_at))+' 截止</p>'}):
               await decide('撤回邀请','这张旧卡及其中的祝愿会立即作废。','撤回');
             if(!accepted||epoch!==viewEpoch)return;
             await api(`/api/hope/seats/${s.seat_id}/invite/revoke${data.product_version===2?'?expected_seat_version='+s.seat_version:''}`, 'POST', {});
@@ -2476,7 +2495,7 @@
       }
       if(data.product_version===2){
         card.classList.add('ff-record');card.dataset.available=String(!!s.available);card.dataset.claimed=String(!!s.is_used);
-        for(const a of row.querySelectorAll('button')){a.className='ff-record-action';}
+        for(const a of row.querySelectorAll('button')){a.className='ff-record-action';if(inviteRef)a.setAttribute('aria-label',a.textContent+' · '+s.display_label+' · '+inviteRef);}
         card.append(row);
       }else friends.arrangeSeatActions(card,row);
       return card;
@@ -2514,6 +2533,11 @@
     $('invite-unbox').hidden=true;$('invite-detail').hidden=true;
     const infoAtEntry=await api('/api/hope/invites/'+encodeURIComponent(token));
     if($('view-invite').hidden)return;
+    if(infoAtEntry.product_version===2&&infoAtEntry.status==='ALREADY_MINE'){
+      const {experience_id:expId,seat_id:seatId,invite_id:inviteId}=infoAtEntry;
+      if(![expId,seatId,inviteId].every(v=>Number.isSafeInteger(v)&&v>0))throw Error('暂时无法核实这份礼物的本人记录。');
+      return loadHome('claimed-invite',expId,0,'gift',{seatId,inviteId,token});
+    }
     const skipEnvelope=friends.folioInvite(infoAtEntry);
     $('invite-unbox').hidden=skipEnvelope;
     $('btn-unbox-skip').onclick = async () => {
@@ -2736,18 +2760,21 @@
     };
     renderBlock('寄出的便笺', items.sent_notes_status, n=>`<p>${esc(n.status_label)}</p>`);
     if(items.product_version===2){
+      const reference=window.HopeFolio.inviteReferences(items.received_notes,l=>l.sender_display_name);
       for(const letter of items.received_notes){
         const button=document.createElement('button'),body=document.createElement('p');
         button.className='btn';body.className='j-private-text';
-        button.textContent=(letter.read?'重读':'拆信')+' · '+letter.sender_display_name+' · 邀请 #'+letter.invite_id;
+        button.textContent=(letter.read?'重读':'拆信')+' · '+letter.sender_display_name+(reference(letter)?' · '+reference(letter):'');
         button.onclick=async()=>{
           try{
             const result=await api('/api/hope/experiences/'+expId+'/letters/'+letter.note_id+'/read','POST',{});
             if(viewAtEntry!==viewEpoch)return;
-            body.textContent=result.body;button.textContent='已读 · '+letter.sender_display_name+' · 邀请 #'+letter.invite_id;
+            body.textContent=result.body;button.textContent='已读 · '+letter.sender_display_name+(reference(letter)?' · '+reference(letter):'');
           }catch(e){toast(e.message);}
         };
-        out.append(button,body,reportControl('SEALED_NOTE',letter.note_id,'这封信'));
+        const report=reportControl('SEALED_NOTE',letter.note_id,'这封信');
+        if(reference(letter))report.setAttribute('aria-label','举报这封信 · '+letter.sender_display_name+' · '+reference(letter));
+        out.append(button,body,report);
       }
     }else if(!journey)renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
     if(items.product_version!==2)(items.received_notes||[]).forEach(n=>out.append(reportControl('SEALED_NOTE',n.note_id,'这条便笺')));

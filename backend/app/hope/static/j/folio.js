@@ -17,6 +17,14 @@ window.HopeFolio=(()=>{
  const anniversary=(earlier,later)=>/^\d{4}-\d{2}-\d{2}$/.test(earlier||'')&&/^\d{4}-\d{2}-\d{2}$/.test(later||'')&&
    Number(later.slice(0,4))-Number(earlier.slice(0,4))===1&&earlier.slice(4)===later.slice(4);
  const nextAnniversary=date=>anniversary(today(),date);
+ // The invitation number already comes from the authorized response. It
+ // disambiguates an actual repeated recipient/signature, not a UI counter,
+ // seat number or sealed-note id; unique labels keep their original style.
+ function inviteReferences(rows,name){
+   const counts=new Map();
+   for(const row of rows){const label=name(row);counts.set(label,(counts.get(label)||0)+1);}
+   return row=>counts.get(name(row))>1&&Number.isSafeInteger(row.invite_id)&&row.invite_id>0?'邀请 #'+row.invite_id:'';
+ }
  const previousYear=date=>!!date&&Number(today().slice(0,4))-Number(date.slice(0,4))===1;
  const dates=(due,open)=>'<p class="ff-dates"><time>'+e(due)+'</time> 前领取并锁上礼盒<br><time>'+e(shortDate(open))+'</time> 拆礼物</p>';
  const block=(t,html)=>'<section class="ff-block"><h3>'+e(t)+'</h3>'+html+'</section>';
@@ -192,5 +200,5 @@ window.HopeFolio=(()=>{
   if(sub.status==='fulfilled')sms=sub.value;
   if(!guard())return;draw();window.HopeMobile.openDialog(d);ticker=setInterval(()=>{if(!guard()){clearInterval(ticker);return;}syncGet();},250);
  }
- return {e,bar,art,shortDate,longDate,chinaDate,today,nextYear,anniversary,nextAnniversary,previousYear,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
+ return {e,bar,art,shortDate,longDate,chinaDate,today,nextYear,anniversary,nextAnniversary,previousYear,inviteReferences,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
 })();

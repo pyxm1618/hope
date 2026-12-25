@@ -384,8 +384,8 @@ window.HopeJFriends=(()=>{
     return '<div class="salute"><h3>'+label+
       '</h3><p>共同开封日　'+e(date(data.unlock_date))+'</p>'+gift+'</div>';
   }
-  function sentItem(s){
-    if(s.product_version===2)return '<h4>'+e(s.display_label)+'</h4><p class="fb-status">'+
+  function sentItem(s,inviteRef=''){
+    if(s.product_version===2)return '<h4>'+e(s.display_label)+(inviteRef?'<small>'+e(inviteRef)+'</small>':'')+'</h4><p class="fb-status">'+
       e(s.usage_status)+'</p>'+
       (s.buyer_private_memo?'<details class="fb-memo"><summary>我的备注</summary>'+explain(s.buyer_private_memo)+'</details>':'');
     const withdrawn=s.mode==='GIFT_BY_BUYER'&&!s.gift;

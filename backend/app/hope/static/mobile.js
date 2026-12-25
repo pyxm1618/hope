@@ -82,11 +82,18 @@ window.HopeMobile = (() => {
     observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','aria-busy']});
     requestAnimationFrame(visibleHeading);
   }
-  function enter(name, key, reload) {
+  function enter(name, key, reload, replace=false) {
     closeSheet();
     const previous=active()?.name;
     ++serial;
     if(restoring!=null){current=restoring;restoring=null;}
+    else if(replace&&active()&&active().key!==key){
+      // A completed private-invite landing has become the recipient's own
+      // record. Replace that transient entry, avoiding a Back→redirect loop.
+      const parent=active().parent;
+      history.replaceState({hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'},'');
+      entries.set(current,{key,name,reload,scroll:0,parent});
+    }
     else if(!active() || active().key!==key){
       if(active())active().scroll=window.scrollY;
       const old=current;
