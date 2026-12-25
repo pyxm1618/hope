@@ -80,6 +80,16 @@
     const when=new Date(value);
     return value!=null&&Number.isFinite(+when)?dateOnly.format(when):null;
   };
+  // Totals are from the whole authorized snapshot, not the page of rows.
+  // A known sum of zero cannot distinguish missing payer_total from true zero.
+  function customerPaidReceipt(paid,known,unknown){
+    if(![paid,known,unknown].every(Number.isInteger)||paid<0||known<0||unknown<0||unknown>paid)
+      return '实付口径待核实';
+    if(!paid)return '无确认付款原单';
+    if(unknown===paid)return '待核实（'+unknown+' 笔，尚无已核实实付）';
+    const amount='¥'+(known/100).toFixed(2);
+    return unknown?'已核实 '+amount+'，另有 '+unknown+' 笔待核':amount;
+  }
   function orderMetricInfo(metric){
     return typeof metric==='string'?{kind:metric}:metric||{};
   }
@@ -188,10 +198,25 @@
       extra.append(node('summary','汇总与统计口径'),summary);footer.append(extra);
     }else details.append(summary);
     const detail=node('div'); detail.setAttribute('role','status'); details.append(detail);
-    function renderChecks(items) {
-      detail.replaceChildren();
+    let checkGeneration=0,selectedOrder=null;
+    function clearChecks(){++checkGeneration;selectedOrder=null;detail.replaceChildren();}
+    stop.clearChecks=clearChecks;
+    function selectOrder(item){
+      if(selectedOrder!==item.order_no){clearChecks();selectedOrder=item.order_no;}
+      options.inspect?.(item);
+    }
+    function checkTitle(orderNo,message){
+      detail.replaceChildren(node('p','原单 '+orderNo),node('p',message));
+    }
+    function renderChecks(orderNo,items) {
+      // The response of this same-origin endpoint includes the actual reference.
+      // Never render even one returned record under a different original.
+      if(!Array.isArray(items)||items.some(x=>x.order_no!==orderNo)){
+        checkTitle(orderNo,'无法确认本次核对回执所属原单，请查询核对历史。');return;
+      }
+      checkTitle(orderNo,items.length?'原单核对记录':'尚无原单核对记录。');
       if(items.length)detail.scrollIntoView?.({block:'nearest'});
-      if(!items.length){detail.textContent='尚无原单核对记录。';return;}
+      if(!items.length)return;
       const reasons={ORDER_NUMBER:'订单号不符',MERCHANT_APP:'商户或应用不符',TRANSACTION:'交易编号不符',
         TOTAL:'订单金额不符',PAYER:'付款身份不符',CURRENCY:'币种不符或缺失',SUCCESS_TIME:'成功时间不符或缺失',
         CUSTOMER_PAID:'实付不符或未核验',TRADE_STATE:'渠道与本地支付状态不符',DETAIL:'接收明细不符',
@@ -234,7 +259,7 @@
     async function load(page=false,closeOnSuccess=false) {
       if (!el.isConnected) {dispose(el);return;}
       if (stopped || (page && !cursor)) return;
-      const token=++generation;
+      const token=++generation;clearChecks();dataTable.inert=true;
       const requestedView=page?frozenView:view.value;
       const requestedQuery=page?snapshotQuery:params();
       const p=new URLSearchParams(requestedQuery);
@@ -281,7 +306,9 @@
               '当前筛选已改变，不再沿用原摊位核验金额。';
             status.append(node('br'),document.createTextNode(original+'以下按原支付日列出'+(metric.kind==='vendor_settled'?'已到账的':'')+'推广扫码确认付款原单，仅供对照；现接口不返回逐单摊位业绩归属标记，可能包含未计入业绩的原单，不能把原单表或其金额当成核验业绩名单。'));
           }else if(label){
-            const value=metric.kind==='non_promo_count'?result.summary.non_promo_count+' 笔':fmt(result.summary[metric.kind]);
+            const value=metric.kind==='non_promo_count'?result.summary.non_promo_count+' 笔':
+              metric.kind==='known_customer_fen'?customerPaidReceipt(result.summary.paid_count,result.summary.known_customer_fen,result.summary.unknown_customer_count):
+              fmt(result.summary[metric.kind]);
             status.append(node('br'),document.createTextNode('按原支付日归集 · 当前原单报表'+label+' '+value+
               '。按当前快照的真实确认付款、来源及本指标条件逐页展示；逐笔点“跨日流水”核对事件成功日期。'));
           }else if(metric.kind==='vendor_orders'){
@@ -300,11 +327,14 @@
         if(options.onResult)options.onResult(subset?{...result,items}:result);
         if(closeOnSuccess)closeFilter(form);
         if(options.view)summary.parentElement.querySelector('summary').textContent=subset?'原单母集汇总（不是本页明细）':'汇总与统计口径';
+        if(!vendor&&requestedView==='orders'){
+          summary.append(node('p','顾客实付：'+customerPaidReceipt(result.summary.paid_count,result.summary.known_customer_fen,result.summary.unknown_customer_count)));
+        }
         const labels={...heading,rows:'记录数',refund_fen:'成功退款（分）',reference_balance_fen:'参考余额（分）',
           known_customer_fen:'已核验顾客实付（分）',payment_fen:'支付（分）',split_fen:'分账（分）',
           promotion:'推广概览',generated:'截至快照累计生成',period_delivered:'所选时段已交付',period_bound:'所选时段已绑定',available:'截至快照可推广'};
         for(const [key,value] of Object.entries(result.summary)) {
-          if(value==null || !labels[key]) continue;
+          if(value==null || !labels[key] || (!vendor&&requestedView==='orders'&&key==='known_customer_fen')) continue;
           if(typeof value==='object') {
             summary.append(node('h4',labels[key]));
             for(const [k,v] of Object.entries(value)) if(v!=null && labels[k]) summary.append(node('p',viewLabel(labels[k],k)+'：'+viewValue(k,v)));
@@ -328,7 +358,7 @@
             }
             return card;
           });
-          dataTable.replaceChildren(...rows);
+          dataTable.replaceChildren(...rows);dataTable.inert=false;
           return;
         }
         const thead=node('thead'), head=node('tr'), tbody=node('tbody');
@@ -350,6 +380,8 @@
         if(actions || hiddenCols.length)head.append(node('th',actions?'操作':'明细'));thead.append(head);
         for(const item of items) {
           const r=node('tr');
+          const rowLive=()=>!stopped&&generation===token&&snapshot===result.snapshot&&r.isConnected&&!dataTable.inert&&
+            !document.hidden&&!el.closest('[hidden]');
           for(const k of cols){
             const cell=node('td');
             if(vendor && k==='case_ref' && item[k]){
@@ -357,7 +389,7 @@
             } else if(options.inspect && k==='order_no'){
               const select=node('button',item[k],'op-order-link');select.type='button';
               select.setAttribute('aria-label','查看原单摘要 '+item[k]);
-              select.onclick=()=>options.inspect(item);cell.append(select);
+              select.onclick=()=>{if(rowLive())selectOrder(item);};cell.append(select);
             } else if(options.view && k.endsWith('_fen')){
               const money=item[k]==null?'待核实':(requestedView==='funds' && k==='amount_fen'?(item.event_type==='PAYMENT'?'+ ':'− '):'')+'¥'+(Number(item[k])/100).toFixed(2);
               cell.textContent=money;
@@ -377,41 +409,40 @@
               const quote=k==='expected_fen'&&item.payment==='ANOMALY_REVIEW'&&item.paid_verified===false;
               disclosure.append(node('p',(quote?'佣金报价快照（元，未核实，不计应付）':viewLabel(heading[k],k))+'：'+viewValue(k,item[k])));
             }
+            if(actions&&item.order_no)disclosure.querySelector('summary').addEventListener('click',()=>{if(!disclosure.open&&rowLive())selectOrder(item);});
             actionsCell.append(disclosure);
           }
           if (actions && item.order_no) {
             const drill=node('button','跨日流水'), check=node('button','微信原单核对'), history=node('button','查看核对历史');
             drill.type=check.type=history.type='button';
             drill.onclick=()=>{
+              if(!rowLive())return;
               if(options.drill)options.drill('ledger',{search:item.order_no,crossday:true});
               else {view.value='funds';search.value=item.order_no;crossday.checked=true;load();}
             };
-            check.onclick=async()=>{
-              check.disabled=true;
-              try {
-                const live=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(item.order_no)+'/channel-check','POST');
-                if (!stopped) renderChecks([live]);
-              }catch(e){if(!stopped)detail.textContent=e.message;}
-              finally{check.disabled=false;}
-            };
-            history.onclick=async()=>{
+            const action=async(btn,suffix,method,present)=>{
+              if(!rowLive()||btn.disabled)return;
+              selectOrder(item);
+              const orderNo=item.order_no,serial=++checkGeneration;
+              const live=()=>rowLive()&&selectedOrder===orderNo&&serial===checkGeneration;
+              checkTitle(orderNo,'正在核对所选原单…');
+              // Repeated read requests may overlap; the latest user action wins.
+              // Leave write controls disabled until their original request ends.
+              if(method==='POST')btn.disabled=true;
               try{
-                const data=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(item.order_no)+'/channel-check');
-                if(!stopped) renderChecks(data.items);
-              }catch(e){if(!stopped)detail.textContent=e.message;}
+                const result=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(orderNo)+suffix,method);
+                if(live())present(orderNo,result);
+              }catch(e){if(live()&&e.name!=='StalePage')checkTitle(orderNo,e.message||'暂时无法核对，请稍后查询。');}
+              finally{if(method==='POST'&&btn.isConnected)btn.disabled=false;}
             };
+            check.onclick=()=>action(check,'/channel-check','POST',(orderNo,receipt)=>renderChecks(orderNo,[receipt]));
+            history.onclick=()=>action(history,'/channel-check','GET',(orderNo,receipt)=>renderChecks(orderNo,receipt.items));
             if(options.view && disclosure){
               actionsCell.prepend(drill);disclosure.append(check,history);
               if(item.payment==='PAID'&&item.channel_payment_verified===false){
                 const proof=node('button','核实历史原单实付');proof.type='button';
-                proof.onclick=async()=>{
-                  proof.disabled=true;
-                  try{
-                    const outcome=await window.HopeAdmin.api('/api/hope/admin/orders/'+encodeURIComponent(item.order_no)+'/verify-original-payment','POST');
-                    if(!stopped)detail.textContent=window.HopeAdmin.originalPaymentMessage(outcome);
-                  }catch(e){if(!stopped)detail.textContent=e.message;}
-                  finally{proof.disabled=false;}
-                };
+                proof.onclick=()=>action(proof,'/verify-original-payment','POST',
+                  (orderNo,outcome)=>checkTitle(orderNo,window.HopeAdmin.originalPaymentMessage(outcome)));
                 disclosure.append(proof);
               }
             }else actionsCell.append(drill,check,history);
@@ -419,6 +450,7 @@
           if (actions && requestedView==='vendors' && item.vendor_id) {
             const b=node('button','该摊位逐单对账','op-row-drill'); b.type='button';
             b.onclick=()=>{
+              if(!rowLive())return;
               const scope={...scopeFilters(result),vendor_id:item.vendor_id,source:result.filters?.source||'DIRECT_SCAN'};
               if(options.drill)options.drill('payments',scope,'vendor_orders');
               else {view.value='orders';applyFilters(form,scope,true);load();}
@@ -428,7 +460,7 @@
           if(actions || hiddenCols.length)r.append(actionsCell);
           tbody.append(r);
         }
-        dataTable.replaceChildren(thead,tbody);
+        dataTable.replaceChildren(thead,tbody);dataTable.inert=false;
       } catch(err) {
         if(!stopped && generation===token){
           status.textContent=(lastOk?'查询失败，保留上次快照 '+lastOk+'（北京时间）：':'查询失败：')+err.message+' ';
@@ -436,7 +468,7 @@
         }
       }
     }
-    if(!options.view) details.ontoggle=()=>{if(details.open && !snapshot) load();};
+    if(!options.view) details.ontoggle=()=>{if(!details.open)clearChecks();else if(!snapshot)load();};
     form.onsubmit=e=>{
       e.preventDefault();
       if(options.view==='codes' && e.submitter){
@@ -458,7 +490,7 @@
         if(stopped || epoch!==generation || !el.isConnected) return;
         const url=URL.createObjectURL(blob), a=node('a');a.href=url;a.download='hope_report.csv';
         document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-      } catch(err) {if(!stopped) status.textContent=err.message;}
+      } catch(err) {if(!stopped&&epoch===generation) status.textContent=err.message;}
       finally {if(epoch===generation) exportBtn.disabled=!snapshot||Boolean(contributor[orderMetricInfo(options.orderMetric).kind]||orderMetricInfo(options.orderMetric).kind==='exact_order');}
     };
     if(options.view){
@@ -482,5 +514,9 @@
   }
   document.addEventListener('hope:admin-session',e=>adminSession(Boolean(e.detail?.signedIn)));
   if (window.HopeAdmin?.isSignedIn()) adminSession(true);
-  window.HopeReports={mount,dispose,closeFilter,scopeFilters,scopeKey,beijingDay,clear:()=>{for(const el of states.keys()) dispose(el);}};
+  // Navigation can hide then re-show a mounted report before a reply arrives.
+  // Invalidate the action, rather than accepting it after return.
+  window.addEventListener('hashchange',()=>{for(const state of states.values())state.clearChecks?.();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const state of states.values())state.clearChecks?.();});
+  window.HopeReports={mount,dispose,closeFilter,scopeFilters,scopeKey,beijingDay,customerPaidReceipt,clear:()=>{for(const el of states.keys()) dispose(el);}};
 })();

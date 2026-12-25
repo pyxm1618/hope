@@ -149,7 +149,8 @@
   function renderSummary(data) {
     const s=data.summary;
     stats('summary',[
-      ['顾客实付',s.unknown_customer_count ? '部分待核' : money(s.known_customer_fen),count(s.paid_count)+' 笔 · 订单总额 '+money(s.gross_fen),'payments'],
+      ['顾客实付',!s.paid_count?'无确认付款':s.unknown_customer_count===s.paid_count?'待核实':s.unknown_customer_count?'部分待核':money(s.known_customer_fen),
+        count(s.paid_count)+' 笔 · 订单总额 '+money(s.gross_fen)+(s.unknown_customer_count?' · '+window.HopeReports.customerPaidReceipt(s.paid_count,s.known_customer_fen,s.unknown_customer_count):''),'payments'],
       ['成功退款',money(s.refund_fen),'按原支付日归集 · 仅成功退款','payments'],
       ['应分佣金',money(s.expected_fen),'按服务端核验规则汇总','payments'],
       ['参考余额',money(s.reference_balance_fen),'订单额扣退款和应分（原支付日）','payments'],

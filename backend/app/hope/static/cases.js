@@ -32,6 +32,38 @@
   const appealText=st=>({SUBMITTED:'已提交',UNDER_REVIEW:'核实中',APPROVED_REFUND:'已批准退款',REJECTED:'已驳回',COMPLETED:'已完成',MANUAL_CHANNEL_REQUIRED:'待人工渠道处理'})[st]||'待核验';
   let csrf = '', offset = 0, epoch = 0, sessionEpoch=0, locked=false, busy=false, displayed=[];
   let staffLast=null,staffRowsLive=false;
+  // Per-page and per-author receipt only; never persist private input or
+  // carry it across identity/order/role. A response loss is not a rejection.
+  let pendingSubmission=null;
+  const authorRole=vendor?'VENDOR':'BUYER';
+  const matchingContent=(item,submission)=>Boolean(item&&typeof item.case_no==='string'&&item.case_no&&
+    item.author_role===authorRole&&item.reason===submission.reason&&Array.isArray(item.entries)&&
+    item.entries.some(entry=>entry.actor_role===authorRole&&entry.kind==='MESSAGE'&&entry.body===submission.message));
+  const validReceipt=(item,submission)=>matchingContent(item,submission)&&Object.prototype.hasOwnProperty.call(statusText,item.status);
+  function receiptRows(items,receipt){
+    return [receipt,...items.filter(item=>item.case_no!==receipt.case_no)];
+  }
+  function updateSubmitControls(){
+    const blocked=Boolean(pendingSubmission)||busy;
+    $('case-send').disabled=blocked;$('message').readOnly=Boolean(pendingSubmission);$('reason').disabled=blocked;
+    main.querySelectorAll('[data-reason]').forEach(btn=>btn.disabled=blocked);
+  }
+  function submissionNotice(message,offerRead=false){
+    const notice=$('notice');notice.replaceChildren(document.createTextNode(message));
+    if(offerRead){
+      const generation=sessionEpoch,action=()=>{if(generation===sessionEpoch&&canAct()){if(!pendingSubmission)mode='progress';refresh();}};
+      const retry=j?j.secondary('核对本单处理进度',action):button('核对本单处理进度',action);
+      retry.id='case-receipt-retry';notice.append(' ',retry);
+    }
+  }
+  function pendingNotice(failed=false){
+    if(!pendingSubmission)return;
+    const receipt=pendingSubmission.receipt;
+    if(receipt)submissionNotice('已受理，编号 '+receipt.case_no+'。'+
+      (failed?'处理进度暂不可读取，已保留受理编号，请重试读取，不要重复提交。':'正在读取处理进度。'),true);
+    else submissionNotice('尚不能确认这次提交是否受理，已保留填写内容。'+
+      (failed?'暂时无法核对原单，请稍后重试读取。':'请先核对本单处理进度。')+' 不要重复提交。',true);
+  }
   const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
   let ready=false;
   const canAct=()=>ready&&!locked&&!document.hidden&&!!csrf;
@@ -102,17 +134,17 @@
     const backToList=()=>{ if(live())location.href=back.href; };
     const backToOrder=()=>{ if(live())location.href=vendor?back.href:'/h5/app?view=orders&order='+encodeURIComponent(ref); };
     const progress=()=>{
-      if(live()){mode='progress';layout(displayed,true);}
+      if(live()){if(pendingSubmission)refresh();else{mode='progress';layout(displayed,true);}}
     };
     const submitNow=()=>{
-      if(live()){mode='submit';layout(displayed,true);}
+      if(live()&&!pendingSubmission&&!busy){mode='submit';layout(displayed,true);}
     };
     const focusRefresh=!!old&&!vendor&&document.activeElement===refresh;
     let screen;
     if(mode==='submit'&&authorized){
       const choices=Object.entries(reasons).map(([value,title])=>{
         const b=j.button(title,()=>{
-          if(!live())return;
+          if(!live()||pendingSubmission||busy)return;
           reason.value=value;choices.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.reason===value)));
         });
         b.dataset.reason=value;b.setAttribute('aria-pressed',String(value===reason.value));return b;
@@ -157,14 +189,14 @@
         cards.append(j.node('section','j-case-item',j.label(title),j.node('h3','',heading),receipt,
           ...timeline,vendor&&finance));
       }
-      if(!items.length)cards.append(j.sub(authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
+      if(!items.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
       const more=!vendor&&j.node('details','j-case-more',
-        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',refresh,authorized&&j.secondary('提出申诉',submitNow)));
+        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',refresh,authorized&&!pendingSubmission&&j.secondary('提出申诉',submitNow)));
       if(more&&old?.querySelector('.j-case-more')?.open)more.open=true;
       const side=vendor?refresh:null;
       screen=j.screen(vendor?36:28,vendor?'反馈进度':'申诉进度',side,
         [vendor||!items.length?j.label(refLabel):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
-        [vendor?(authorized&&j.primary('新建反馈',submitNow)):j.primary('查看原单',backToOrder),
+        [vendor?(authorized&&!pendingSubmission&&j.primary('新建反馈',submitNow)):j.primary('查看原单',backToOrder),
           vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',j.secondary('我的订单',backToList),more)],
         vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);
     }
@@ -173,6 +205,7 @@
     for(const control of [form,cards,refresh])if(!screen.contains(control))stash.append(control);
     screen.append(stash);
     if(old)old.replaceWith(screen);else main.replaceChildren($('case-mock'),screen);
+    updateSubmitControls();
     if(focusRefresh&&!refresh.hidden&&!refresh.disabled)refresh.focus({preventScroll:true});
   }
   function lock(){
@@ -182,7 +215,7 @@
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
     $('notice').textContent='身份已变化或会话失效，请从原微信重新进入。';
-    displayed=[];if(j)layout([],false);
+    pendingSubmission=null;busy=false;displayed=[];if(j)layout([],false);
   }
   async function verify(){
     if(!csrf)return;
@@ -269,6 +302,7 @@
   async function refresh(restoring=false) {
     if(!restoring&&!canAct())return;
     const id = ++epoch,filter = new URLSearchParams({offset});
+    const checkingSubmission=pendingSubmission;
     if (staff && $('filter').value&&!selectedCase) filter.set('status',$('filter').value);
     const key=selectedCase?'case:'+selectedCase:filter.toString(),old=staffLast?.key===key?staffLast:null;
     if(staff){
@@ -286,26 +320,54 @@
         if(![1,2].includes(data.product_version))throw Error('无法核实原订单版本');
         window.HopeText.bind($('message'),data.product_version===2?300:1000);
       }else if(vendor)window.HopeText.bind($('message'),1000);
+      let items=data.items,receiptMessage='';
+      if(!staff&&checkingSubmission&&checkingSubmission===pendingSubmission){
+        if(checkingSubmission.receipt){
+          const known=checkingSubmission.receipt;
+          if(items.some(item=>item.case_no===known.case_no)){
+            pendingSubmission=null;mode='progress';
+            receiptMessage='已受理，编号 '+known.case_no+'。';
+          }else{
+            // A successful POST receipt remains authoritative even if a
+            // subsequent list is incomplete or temporarily delayed.
+            items=receiptRows(items,known);mode='progress';
+          }
+        }else if(!busy){
+          const found=items.find(item=>validReceipt(item,checkingSubmission));
+          if(found){
+            pendingSubmission=null;$('message').value='';mode='progress';
+            receiptMessage='已在原单查到相同反馈，编号 '+found.case_no+'。请查看处理进度，无需重复提交。';
+          }else{
+            // Only a fresh authenticated read of this original can unlock
+            // manual retry. No automatic POST, no inference from network loss.
+            pendingSubmission=null;mode='submit';
+            receiptMessage='已核对本单，暂未发现这次填写的反馈。请检查后再提交；系统不会自动重发。';
+          }
+        }
+      }
       if(j){
-        displayed=data.items;layout(displayed,true);
+        displayed=items;layout(displayed,true);
       }else{
-        $('cases').replaceChildren(...data.items.map(draw));
-        $('cases').hidden=false;$('submit-case').hidden=staff;
-        if (!data.items.length) $('cases').append(text('p','没有符合范围的工单。'));
+        displayed=items;$('cases').replaceChildren(...items.map(draw));
+        $('cases').hidden=false;$('submit-case').hidden=staff||mode==='progress';
+        if (!items.length) $('cases').append(text('p','没有符合范围的工单。'));
+        if(!staff)updateSubmitControls();
       }
       $('next').hidden = !staff || data.next_offset == null;
       $('next').onclick = () => { if(canAct()&&(!staff||staffRowsLive)){offset=data.next_offset;refresh();} };
       if(staff){
         staffLast={key,time:new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date())+'（北京时间，本机成功读取）'};
         staffRowsLive=true;$('cases').inert=false;$('notice').textContent='更新：'+staffLast.time;
-      }else $('notice').textContent = '';
+      }else if(pendingSubmission)pendingNotice(Boolean(pendingSubmission.receipt));
+      else submissionNotice(receiptMessage);
       if(restoring){ready=true;$('case-gate').hidden=true;main.hidden=false;main.inert=false;}
     } catch (e) {
       if(e.name==='StalePage'||locked||id!==epoch)return;
       if(restoring)mask(selectedCase&&e.status===404?'找不到指定工单，请返回运营后台查看全部工单。':staff?'暂时无法核对运营会话。请重试；如已退出请从运营后台重新登录。':
         vendor?'暂时无法核对摊主会话。请重试，或返回摊主工作台。':'暂时无法核对工单。请重试，或从自己的订单重新进入。',true);
       else if(staff)$('notice').textContent='工单查询失败。'+(old?'保留上次成功 '+old.time+'，旧操作暂不启用。':'本次范围无结果。')+(selectedCase&&e.status===404?'找不到指定工单，请查看全部工单。':'请点击刷新重试。');
-      else $('notice').textContent=e.status?e.message:'暂时无法加载工单，请重试。';
+      else if(pendingSubmission)pendingNotice(true);
+      else submissionNotice(e.status?e.message:'暂时无法加载工单，请重试。',true);
     }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
@@ -318,13 +380,34 @@
   for(const [value,label] of Object.entries(reasons)){const o=text('option',label);o.value=value;$('reason').append(o);}
   $('submit-case').onsubmit=async e=>{
     e.preventDefault();
-    if(busy||!canAct())return;
-    if(!staff&&!window.HopeText.check($('message')))return;
-    busy=true;
+    if(staff||busy||pendingSubmission||!canAct())return;
+    if(!window.HopeText.check($('message')))return;
+    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),receipt:null};
+    pendingSubmission=submission;busy=true;updateSubmitControls();
+    const stillOwned=()=>!locked&&pendingSubmission===submission&&generation===sessionEpoch;
     try {
-      await request(url,{reason:$('reason').value,message:!staff?window.HopeText.trim($('message').value):$('message').value});
-      $('message').value='';mode='progress';await refresh();
-    } catch(err) { if(err.name!=='StalePage')$('notice').textContent=err.message; } finally {busy=false;}
+      const receipt=await request(url,{reason:submission.reason,message:submission.message});
+      if(!stillOwned())return;
+      if(!validReceipt(receipt,submission))throw Error('无法确认工单回执');
+      // Render the confirmed receipt immediately; do not depend on the
+      // list GET to tell the user their submission succeeded.
+      submission.receipt=receipt;$('message').value='';mode='progress';
+      displayed=receiptRows(displayed,receipt);
+      if(j)layout(displayed,true);
+      else{$('cases').replaceChildren(...displayed.map(draw));$('cases').hidden=false;$('submit-case').hidden=true;}
+      pendingNotice();
+      await refresh();
+    } catch(err) {
+      if(!stillOwned()||err.name==='StalePage')return;
+      if(!submission.receipt&&[400,404,409,422,429].includes(err.status)){
+        pendingSubmission=null;submissionNotice(err.message,[409,429].includes(err.status));
+      }else pendingNotice(true);
+    } finally {
+      // On a same-identity hide/restore the uncertain draft remains in memory.
+      // The old completion is not allowed to render a stale page.
+      busy=false;
+      if(!locked)updateSubmitControls();
+    }
   };
   // Hide the entire dynamic surface, including J footer controls outside the
   // native form. Old async completions and mode switches belong to one generation.

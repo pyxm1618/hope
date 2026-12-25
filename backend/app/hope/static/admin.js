@@ -100,13 +100,18 @@
     btn.onclick = async () => {
       if(btn.disabled||!btn.isConnected||!workReady||scope!==workGeneration)return;
       const myEpoch = epoch;
-      const scopedApi=(...args)=>{
-        if(!btn.isConnected||!workReady||scope!==workGeneration||myEpoch!==epoch)throw stale();
-        return api(...args);
+      const live=()=>btn.isConnected&&workReady&&scope===workGeneration&&myEpoch===epoch;
+      const scopedApi=async(...args)=>{
+        if(!live())throw stale();
+        const receipt=await api(...args);
+        // The original action might have succeeded, but its result must
+        // never open a notice or update a different selected work scope.
+        if(!live())throw stale();
+        return receipt;
       };
       btn.disabled = true;workActionCount++;
-      try { await action(scopedApi); if (myEpoch===epoch&&btn._errorNote){btn._errorNote.remove?.();btn._errorNote=null;} if (refreshAfter && myEpoch === epoch) await refresh(); }
-      catch (err) { if (myEpoch === epoch){message(err.message);const note=btn._errorNote||document.createElement('small');btn._errorNote=note;
+      try { await action(scopedApi); if (live()&&btn._errorNote){btn._errorNote.remove?.();btn._errorNote=null;} if (refreshAfter && live()) await refresh(); }
+      catch (err) { if (live()&&err.name!=='StalePage'){message(err.message);const note=btn._errorNote||document.createElement('small');btn._errorNote=note;
         note.setAttribute?.('role','status');note.textContent=err.message;btn.after?.(note);} }
       finally { workActionCount=Math.max(0,workActionCount-1);btn.disabled = false; }
     };
@@ -243,7 +248,12 @@
       const ledger=ledgerResult.value;$('ledger-day').value=ledger.day;
       ledgerNext=ledger.next_offset;lastLedger={key:ledger.day+'|'+ledgerOffset,time:localTime(ledger.generated_at)+'（北京时间）'};
       $('previous-exceptions').disabled=ledgerOffset===0;$('next-exceptions').disabled=ledgerNext===null;
-      $('admin-ledger').textContent=JSON.stringify(ledger,null,2);noticeAt(ledgerStatus,'');
+      // payer_total_fen is intentionally the known-only sum in the API.
+      // Keep the raw reconciliation fields and label the actual receipt basis
+      // so zero with missing provider facts is never presented as true zero.
+      const paid=ledger.orders,receipt=paid&&window.HopeReports?.customerPaidReceipt(paid.paid_orders,paid.payer_total_fen,paid.unknown_customer_count);
+      const view=paid?{...ledger,orders:{...paid,payer_total_receipt:receipt||'实付口径待核实',payer_total_basis:'payer_total_fen 仅为已核实实付合计（分），不是标价或含待核项的总实付'}}:ledger;
+      $('admin-ledger').textContent=JSON.stringify(view,null,2);noticeAt(ledgerStatus,'');
     }else{
       ledgerNext=null;$('previous-exceptions').disabled=$('next-exceptions').disabled=true;
       noticeAt(ledgerStatus,'订单日对账查询失败：'+ledgerResult.reason.message+(oldLedger?'。保留上次成功 '+oldLedger.time:'。本次范围无结果。'),()=>refresh().catch(e=>message(e.message)));

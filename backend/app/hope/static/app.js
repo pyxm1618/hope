@@ -881,7 +881,8 @@
     };
   }
   async function participantHelp(experienceId){
-    const path='/api/hope/experiences/'+experienceId+'/help';
+    const path='/api/hope/experiences/'+experienceId+'/help',generation=viewEpoch,owner=sessionOwner(session);
+    const live=()=>!stopped&&!parked&&generation===viewEpoch&&owner===sessionOwner(session);
     try{
       const record=(await api(path)).items[0];
       const history=record?.entries.filter(entry=>entry.kind==='MESSAGE')
@@ -891,12 +892,44 @@
         const reopen=record.status==='CLOSED'?await decide('求助进度 · '+status,record.case_no+'\n'+history,'再次求助'):(await inform('求助进度 · '+status,record.case_no+'\n'+history),false);
         if(!reopen||record.status!=='CLOSED')return;
       }
-      const answer=await mobile.form('本笔求助',[field('问题说明',{long:true,required:true,max:300})],
-        '提交求助','请勿填写愿望、回赠、手机号或支付凭据。退款须由付款人申请。');
-      if(!answer)return;
-      const result=await api(path,'POST',{message:answer[0]});
-      toast('已受理，编号 '+result.case_no);
-    }catch(error){if(error.name!=='StalePage')toast(error.message);}
+      if(!live())return;
+      let unresolved=null,receipt=null,helpInput=null,recovered=false;
+      const belongs=(record,body)=>record?.author_role==='COMPANION'&&typeof record.case_no==='string'&&record.case_no&&
+        Array.isArray(record.entries)&&record.entries.some(e=>e.actor_role==='COMPANION'&&e.kind==='MESSAGE'&&e.body===body);
+      const setCheck=waiting=>{
+        if(!live()||!helpInput?.isConnected||$('sheet-fields').querySelector('textarea')!==helpInput)return;
+        helpInput.readOnly=waiting;
+        $('sheet-submit').textContent=waiting?'核对本次求助':'再次提交求助';
+      };
+      const helpForm=mobile.form('本笔求助',[field('问题说明',{long:true,required:true,max:300})],
+        '提交求助','请勿填写愿望、回赠、手机号或支付凭据。退款须由付款人申请。',async([body])=>{
+          if(!live())throw stale();
+          if(unresolved!==null){
+            let data;
+            try{data=await api(path,'GET',undefined,undefined,'modal');if(!Array.isArray(data.items))throw Error('无效回执');}
+            catch(e){if(e.name==='StalePage'||!live())throw stale();throw Error('暂时无法核对原单，请重试读取，不要重复提交。');}
+            if(!live())throw stale();
+            const existing=data.items.find(x=>belongs(x,unresolved));
+            if(existing){receipt=existing;recovered=true;return;}
+            unresolved=null;setCheck(false);
+            throw Error('已核对本单，暂未发现这次求助。请检查后再提交，系统不会自动重发。');
+          }
+          try{
+            const result=await api(path,'POST',{message:body},undefined,'modal');
+            if(!live())throw stale();
+            if(!belongs(result,body))throw Error('未收到有效受理回执');
+            receipt=result;
+          }catch(e){
+            if(e.name==='StalePage'||!live())throw stale();
+            if([400,403,404,409,422,429].includes(e.status))throw e;
+            unresolved=body;setCheck(true);
+            throw Error('尚不能确认这次求助是否受理，已保留填写内容。请先核对本次求助，不要重复提交。');
+          }
+        });
+      helpInput=$('sheet-fields').querySelector('textarea');
+      const answer=await helpForm;
+      if(answer&&receipt&&live())toast((recovered?'已在原单查到相同求助，编号 ':'已受理，编号 ')+receipt.case_no);
+    }catch(error){if(live()&&error.name!=='StalePage')toast(error.message);}
 
   }
 
