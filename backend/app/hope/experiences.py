@@ -1083,7 +1083,7 @@ def _deleted_pair_note(conn, seat_id, user_id):
 
 def _require_joint_wish_possible(conn, seat_id, user_id):
     if _deleted_pair_note(conn,seat_id,user_id):
-        raise HTTPException(409, JOINT_WISH_UNAVAILABLE)
+        raise HTTPException(409, JOINT_WISH_UNAVAILABLE, headers={"X-Hope-Error":"PAIR_UNAVAILABLE"})
 
 
 def _claimed_invite(conn, seat_id, user_id):
@@ -1396,6 +1396,7 @@ def restart_wish_topic(
             raise HTTPException(403, "无权编辑该席位愿望")
         now = clock.now_utc()
         exp = _require_experience(conn, int(seat["experience_id"]))
+        _require_joint_wish_possible(conn,seat_id,user_id)
         _check_write_window(exp, now)
         lock_capacity(conn)
         now = clock.now_utc()
@@ -1458,6 +1459,7 @@ def save_wish_draft(
             raise HTTPException(403, "无权编辑该席位愿望")
         exp = _require_experience(conn, int(seat["experience_id"]))
         now = clock.now_utc()
+        _require_joint_wish_possible(conn,seat_id,user_id)
         _check_write_window(exp, now)
 
         if exp["product_version"] == 2 and original_input is not None:
@@ -1779,6 +1781,7 @@ def confirm_seal_wish(
                 "idempotent": True,
             }
 
+        _require_joint_wish_possible(conn,seat_id,user_id)
         _check_write_window(exp, now)
 
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()

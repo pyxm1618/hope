@@ -162,7 +162,8 @@ def test_return_card_offer_and_png_share_identical_v2_clock_boundary(setup):
 
 
 @pytest.mark.skipif(os.environ.get('HOPE_BROWSER_SMOKE')!='1',reason='enable Chromium smoke')
-def test_claimed_friend_can_read_own_draft_and_request_help_after_completed_donor_deletion():
+@pytest.mark.parametrize('stale_editor',[False,True])
+def test_claimed_friend_can_read_own_draft_and_request_help_after_completed_donor_deletion(stale_editor):
     from tests.test_hope_h5_browser_smoke import local_browser_server
     with local_browser_server() as (clock,run):
         state=run.app.state
@@ -182,11 +183,18 @@ def test_claimed_friend_can_read_own_draft_and_request_help_after_completed_dono
         preserved=ex.get_or_init_draft(pg,cipher,clock,user_id=friend['id'],seat_id=seat['seat_id'])['current_wish']
         request=ex.delete_own_private_content(pg,clock,user_id=donor['id'],impact_acknowledged=True,experience_id=eid)
         clock.advance(seconds=2)
-        with pg.transaction() as db:
-            scoped_delete(db,uid=donor['id'],eid=eid,request_no=request['request_no'],now=clock.now_utc(),actor='synthetic')
+        if stale_editor:
+            # A real administrator completes the existing pending request
+            # while the previous editor remains open in a separate context.
+            run('hope_pr8_blocked_invite.cjs',INV=inv['token'],EID=str(eid),WISH=preserved,
+                STALE='1',RECEIPT=request['request_no'],ADMIN_PASSWORD=cfg.admin_password)
+        else:
+            with pg.transaction() as db:
+                scoped_delete(db,uid=donor['id'],eid=eid,request_no=request['request_no'],now=clock.now_utc(),actor='synthetic')
+            run('hope_pr8_blocked_invite.cjs',INV=inv['token'],EID=str(eid),WISH=preserved)
         outsider=ex.preview_self_write_invite(pg,clock,token=inv['token'],viewer_user_id=other['id'])
         assert outsider['status']!='PAIR_UNAVAILABLE' and not {'seat_id','experience_id'}&outsider.keys()
-        run('hope_pr8_blocked_invite.cjs',INV=inv['token'],EID=str(eid),WISH=preserved)
+        assert ex.get_or_init_draft(pg,cipher,clock,user_id=friend['id'],seat_id=seat['seat_id'])['current_wish']==preserved
         with pg.transaction() as db:
             rows=db.execute('SELECT author_role,author_user_id FROM support_cases').fetchall()
         assert rows==[{'author_role':'COMPANION','author_user_id':friend['id']}]

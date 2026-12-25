@@ -222,6 +222,13 @@
     if (!resp.ok) {
       const err = new Error(typeof data.detail === 'string' ? data.detail : '操作未完成，请核对后重试');
       err.status = resp.status;err.retryAfter=Number(resp.headers.get('Retry-After'))||0;err.reason=resp.headers.get('X-Hope-Error')||'';
+      if(err.reason==='PAIR_UNAVAILABLE' && activeSeatId!=null && activeExpId!=null && !$('view-studio').hidden
+          && path.startsWith('/api/hope/seats/'+activeSeatId+'/')){
+        // A donor can finish a privacy deletion while a friend's old editor
+        // is open. Replace those now-invalid controls with the canonical read-only state.
+        await openStudio(activeSeatId,activeExpId);
+        throw stale();
+      }
       if(!signal && feedback==='page' && [409,410,429,502,503].includes(err.status))mobile.failure(err);
       throw err;
     }
@@ -1885,7 +1892,7 @@
         guideStatus(message);
         if(!current&&res.retryable===true&&guideAvailable){
           legacyRetry={input:text,finish:finishNow,displayStep:guideStep,displayVersion:seenVersion,liveEditor:$('draft-text').value,
-            feedbackMode:legacyFeedback,requestId,editorText,editorFeedback,
+            feedbackMode:legacyFeedback,requestId:res.retry_new_request?null:requestId,editorText,editorFeedback,
             requestStep:res.retry_original_request===false?guideStep:requestStep,
             requestVersion:res.retry_original_request===false?seenVersion:requestVersion};
         }
@@ -1893,7 +1900,7 @@
           if(code==='AI_DAILY_BUDGET'){guideAvailable=false;}
           const retry=res.retryable===true&&guideAvailable;
           Object.assign(current,{stage:'paused',input:newerInput||text||res.preserved_input||current.input,
-            failure:{message,retry,input:text,finish:finishNow,requestId,editorText,editorFeedback,
+            failure:{message,retry,input:text,finish:finishNow,requestId:res.retry_new_request?null:requestId,editorText,editorFeedback,
               requestVersion:res.retry_original_request===false?seenVersion:requestVersion,
               requestStep:res.retry_original_request===false?guideStep:requestStep},needsReload:false});
         }
