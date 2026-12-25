@@ -30,7 +30,9 @@ window.HopeJMine = (() => {
   }
   function archiveCard(item,main,rest) {
     const expiredEmpty=!item.write_window_active&&!item.has_unlockable_content&&item.my_wish_status==='EXPIRED';
-    const [state,mark]=expiredEmpty?['填写已截止','clock2']:item.wish_opened?['已开封','bookmark']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
+    const letters=window.HopeFolio?.letterProgress(item);
+    const [state,mark]=expiredEmpty?['填写已截止','clock2']:item.wish_opened||letters==='read'?['已开封','bookmark']:
+      letters==='remaining'?['还有 '+item.unread_letters+' 封未拆','openletter']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
       :item.product_version===2&&item.my_wish_status==='EXPIRED'&&item.has_unlockable_content?['来信待开封','mail']
       :({SEALED:['已封存','key'],DELETED:['已删除','mail'],EDITING:['待填写','pen'],EXPIRED:['未完成，已到截止','clock2'],NONE:['收到的礼物与便笺','mail']})[item.my_wish_status]||['愿望记录','mail'];
     const when=expiredEmpty?dateTime(item.write_deadline_at).slice(0,10):item.my_wish_status==='EDITING'?dateTime(item.write_deadline_at).slice(5)+' 截止':date(item.unlock_date)+(item.is_unlocked?'':' 开封');

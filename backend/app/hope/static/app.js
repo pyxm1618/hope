@@ -929,6 +929,11 @@
       '/api/hope/experiences/'+item.experience_id+'/return-card.png'+(reminder?'?reminder=true':''),
       new URL('/h5',location.origin).href);
     if(current&&panel==='arrival'&&current.is_unlocked&&current.has_unlockable_content){
+      const letters=window.HopeFolio.letterProgress(current);
+      // A previous arrival history entry may be restored after another tab
+      // has opened a letter. Re-read the receipt and show the actual list,
+      // replacing that stale history entry instead of replaying first-open.
+      if(letters==='remaining'||letters==='read')return loadUnlock(expId,current.sealed_wish_id,null,true);
       list.replaceChildren(j.arrival(current,{open:()=>loadUnlock(expId,current.sealed_wish_id),
         share:current.product_version!==2&&current.can_share_reminder_card?()=>share(current,true):null,back:homeBack}));
       window.HopeJMotion?.parcel(list,'arrival');
@@ -1059,8 +1064,9 @@
         b.className = 'btn primary small'; b.textContent = '免费开封';
         b.onclick = () => loadUnlock(item.experience_id, item.sealed_wish_id);
         if(j&&item.has_unlockable_content){
-          b.textContent=item.wish_opened?'回看':'打开';
-          if(!item.wish_opened)b.onclick=()=>loadHome('arrival',item.experience_id);
+          const letters=window.HopeFolio.letterProgress(item);
+          b.textContent=item.wish_opened||letters==='read'?'回看':letters==='remaining'?'继续拆':'打开';
+          if(!item.wish_opened&&letters!=='read'&&letters!=='remaining')b.onclick=()=>loadHome('arrival',item.experience_id);
           main=b;
         }else actions.append(b);
       }
@@ -2663,10 +2669,10 @@
     });
   }
 
-  async function loadUnlock(expId, sealedWishId, opened=null) {
+  async function loadUnlock(expId, sealedWishId, opened=null, replace=false) {
     const restoreFocus=giftReturn?.expId===expId?giftReturn.giftId:null;
     giftReturn=null;
-    showView('unlock',expId,sealedWishId);
+    showViewWithNavigation('unlock',[expId,sealedWishId],replace);
     if(window.HopeJAssets)await activateScreen('unlock');
     const out = $('unlock-content');
     out.replaceChildren();
@@ -3256,7 +3262,7 @@
             outcome=(await api('/api/hope/wechat-reminder/result','POST',{receipt},undefined,'inline')).status;
           }catch(err){if(err.name==='StalePage')return;}
           if(stopped||parked)return;
-          await inform('微信开封提醒',outcome==='CONFIRMED'?'已记录你的同意，开封当天提醒一次。请保留回访凭证。':
+          await inform('微信开封提醒',outcome==='CONFIRMED'?'已记录你的同意。请保留回访凭证，也可在对应存折核对微信提醒状态。':
             outcome==='DECLINED'?'已取消本次申请，短信选择不变。':'没有确认本次结果，请在对应存折核对提醒状态。','知道了');
         }
       }

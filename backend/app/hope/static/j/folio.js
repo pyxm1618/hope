@@ -25,6 +25,15 @@ window.HopeFolio=(()=>{
    for(const row of rows){const label=name(row);counts.set(label,(counts.get(label)||0)+1);}
    return row=>counts.get(name(row))>1&&Number.isSafeInteger(row.invite_id)&&row.invite_id>0?'邀请 #'+row.invite_id:'';
  }
+ // Before opening day the service deliberately returns zero unread
+ // letters. Only an unlocked V2 record without a personal wish can use
+ // the actual unread/total counts as its own opening progress.
+ function letterProgress(item){
+   const total=item.received_notes_count,unread=item.unread_letters;
+   if(item.product_version!==2||!item.is_unlocked||item.sealed_wish_id||!Number.isSafeInteger(total)||total<=0||
+      !Number.isSafeInteger(unread)||unread<0||unread>total)return null;
+   return unread===total?'first':unread===0?'read':'remaining';
+ }
  const previousYear=date=>!!date&&Number(today().slice(0,4))-Number(date.slice(0,4))===1;
  const dates=(due,open)=>'<p class="ff-dates"><time>'+e(due)+'</time> 前领取并锁上礼盒<br><time>'+e(shortDate(open))+'</time> 拆礼物</p>';
  const block=(t,html)=>'<section class="ff-block"><h3>'+e(t)+'</h3>'+html+'</section>';
@@ -174,11 +183,24 @@ window.HopeFolio=(()=>{
   d.oncancel=event=>{event.preventDefault();if(!busy)stop()};
   function draw(){
    d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=activeSms.includes(sms);
+   // Subscription consent is not evidence that the channel is currently
+   // eligible. Following is relevant only for ordinary service templates.
+   const wxOnce=wx?.mode==='one_time',wxAvailable=wx?.available===true;
+   const wxReady=wxAvailable&&(wxOnce||wx.following===true);
+   const wxLabel=enabled?(wxReady?'已开启':'已记录选择'):'';
+   const wxMessage=enabled?(wxReady?'拆礼物当天提醒一次。':'目前无法确认能否发送。请保存纪念卡，也可选择短信提醒。'):
+     !wx?'微信提醒未核实，请重新打开设置核对。':!wxAvailable?'微信提醒暂未开放。请保存纪念卡，也可选择短信提醒。':
+     wxOnce?'无需关注，确认一次即可。':'服务号通知，须关注并单独同意。';
    d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">'+(nextYear(item.unlock_date)?'明年，提醒我拆礼物':'开封日，提醒我拆礼物')+'</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
-     '<section><h3>微信提醒 <small>'+e(enabled?'已开启':'')+'</small></h3><p>'+e(enabled?'拆礼物当天提醒一次。':wx?.mode==='one_time'?'无需关注，确认一次即可。':wx?.available?'服务号通知，须关注并单独同意。':'微信提醒未核实或暂未开放。')+'</p></section>'+
+     '<section><h3>微信提醒 <small>'+e(wxLabel)+'</small></h3><p>'+e(wxMessage)+'</p></section>'+
      '<section><h3>短信提醒 <small>'+e(smsLabel[sms]??'暂未核实')+'</small></h3><p>仅在拆礼物当天发一次。</p></section>';
    const [wechat,sm]=d.querySelectorAll('section');wechat.className='ff-remind-wx';sm.className='ff-remind-sms';
-   if(expanded&&enabled){wechat.classList.add('ff-compact');}else if(wx&&(enabled||wx.available))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{await controls.wechat();if(valid())wx=await controls.state()}),!enabled));
+   if(expanded&&enabled){if(wxReady)wechat.classList.add('ff-compact');}else if(wx&&(enabled||wxAvailable))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{
+     await controls.wechat();if(!valid())return;
+     // The mutation may have committed even when the subsequent lookup
+     // fails. Never retain a previously healthy badge after that failure.
+     wx=null;const latest=await controls.state();if(valid())wx=latest;
+   }),!enabled));
    if(smsOn)sm.append(action('取消短信提醒',()=>sync(cancelSms)));
    else if(!knownSms.includes(sms))sm.append(action('重新核对短信状态',()=>sync(async()=>{sms=await controls.smsStatus();})));
    else if(['SENT','FAILED','FAILED_FINAL'].includes(sms)){/* Terminal delivery status is not an invitation to re-send. */}
@@ -200,5 +222,5 @@ window.HopeFolio=(()=>{
   if(sub.status==='fulfilled')sms=sub.value;
   if(!guard())return;draw();window.HopeMobile.openDialog(d);ticker=setInterval(()=>{if(!guard()){clearInterval(ticker);return;}syncGet();},250);
  }
- return {e,bar,art,shortDate,longDate,chinaDate,today,nextYear,anniversary,nextAnniversary,previousYear,inviteReferences,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
+ return {e,bar,art,shortDate,longDate,chinaDate,today,nextYear,anniversary,nextAnniversary,previousYear,inviteReferences,letterProgress,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
 })();
