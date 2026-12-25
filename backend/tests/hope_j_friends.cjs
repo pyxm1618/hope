@@ -660,9 +660,27 @@ try{
        new URL(resp.url()).pathname.endsWith('/open-items'));
      await p.goForward();await rechecked;await letter.waitFor();
      await letter.getByRole('button',{name:'返回',exact:true}).press('Enter');await read.waitFor();
+     // Select the home action as soon as the reopened letter mounts. Route
+     // announcements must not steal that focus on the next animation frame.
+     const watch=await p.evaluateHandle(()=>({settled:new Promise(resolve=>{
+       const host=document.getElementById('view-giftletter');
+       const observer=new MutationObserver(()=>{
+         const button=host.querySelector('.actions .primary');
+         if(!button||host.hidden||host.hasAttribute('aria-busy'))return;
+         observer.disconnect();
+         button.focus();
+         const selected=document.activeElement===button;
+         requestAnimationFrame(()=>resolve([selected,document.activeElement===button]));
+       });
+       observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-busy','hidden']});
+     })}));
      await read.press('Enter');await letter.waitFor();
+     assert.deepEqual(await watch.evaluate(w=>w.settled),[true,true],'home action must keep focus across the first frame');
+     await watch.dispose();
+     await p.keyboard.press('Enter'); // Do not silently refocus the button.
+   }else{
+     await letter.getByRole('button',{name:'回到我的存折',exact:true}).press('Enter');
    }
-   await letter.getByRole('button',{name:'回到我的存折',exact:true}).press('Enter');
    await p.locator('[data-j-page="21"]:visible').waitFor();
    assert.equal(await p.locator('#gift-letter-content').evaluate(el=>el.childElementCount),0);
  }
