@@ -184,3 +184,27 @@ def test_unprovable_no_text_failure_requires_new_deliberate_retry(family):
     ai.provider=MockAIGuideProvider()
     result=ai.submit_turn(**{**args,"request_id":"fresh-no-text"})
     assert result["type"]=="draft"
+
+
+def test_original_ai_receipt_lookup_is_indexed_in_fresh_schema(family):
+    pg,cfg,clock,_,who,_=family
+    with pg.transaction() as c:
+        index=c.execute("""SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema()
+             AND tablename='ai_usage_ledger' AND indexname='idx_ai_usage_ledger_seat_request'""").fetchone()
+        assert index and '(seat_id, request_id)' in index["indexdef"]
+        eid=c.execute("SELECT experience_id FROM seats WHERE id=%s",(who["seat_id"],)).fetchone()["experience_id"]
+        # Worst-case absent receipt in a historical ledger; local synthetic
+        # records only. No time-sensitive benchmark assertion.
+        c.execute("""INSERT INTO ai_usage_ledger(experience_id,seat_id,request_id,provider,model_name,attempt_no,success,created_at)
+                     SELECT %s,%s,'synthetic-index-'||n,'mock','synthetic',1,true,%s
+                     FROM generate_series(1,100000) n""",(eid,who["seat_id"],clock.now_utc()))
+        c.execute("ANALYZE ai_usage_ledger")
+        query="SELECT 1 FROM ai_usage_ledger WHERE seat_id=%s AND request_id=%s LIMIT 1"
+        args=(who["seat_id"],"missing")
+        plan=c.execute("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+query,args).fetchone()["QUERY PLAN"][0]
+        def nodes(node):
+            yield node
+            for child in node.get("Plans",[]):
+                yield from nodes(child)
+        assert any(n.get("Index Name")=="idx_ai_usage_ledger_seat_request" for n in nodes(plan["Plan"])),plan
+        assert c.execute(query,args).fetchone() is None
