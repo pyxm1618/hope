@@ -7,7 +7,9 @@ import signal
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import time
-from datetime import timedelta
+import psycopg
+from psycopg_pool import PoolTimeout
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..wechat_pay import WeChatPayGateway
@@ -15,7 +17,7 @@ from .clock import Clock
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import cleanup_expired_experience
 from .http_privacy import SafeHttpFormatter
-from .jobs import claim_due_jobs, complete_job, escalate_exhausted_job, reschedule_job
+from .jobs import claim_due_jobs, complete_job, defer_experience_cleanup, escalate_exhausted_job, reschedule_job
 from .orders import expire_and_close_order_job
 from .pg import PgDatabase
 from .profit_sharing import execute_profit_share_job, execute_refund_job, execute_residual_unfreeze_job
@@ -85,7 +87,13 @@ def run_worker_cycle(
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
                 out = cleanup_expired_experience(pg, clock, experience_id=int(job.payload["experience_id"]))
-                complete_job(pg, job, clock=clock)
+                if "retry_at" in out:
+                    run_after=out["retry_at"]
+                    assert isinstance(run_after,datetime)
+                    defer_experience_cleanup(pg,job,run_after=run_after,clock=clock)
+                    out={"deferred_until":run_after.isoformat()}
+                else:
+                    complete_job(pg, job, clock=clock)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             else:
                 logger.warning("WORKER_UNKNOWN_JOB")
@@ -123,9 +131,18 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
     """One bounded SMS task at a time, without blocking subsequent financial polls."""
     future=None
     next_sms=0.0
+    next_cleanup=0.0
+    cleanup_errors=poll_errors=0
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix="hope-reminder") as lane:
         while not stop.is_set():
-            cleanup()
+            if time.monotonic()>=next_cleanup:
+                try:
+                    cleanup()
+                    cleanup_errors=0
+                except (psycopg.OperationalError,PoolTimeout):
+                    cleanup_errors+=1
+                    next_cleanup=time.monotonic()+min(60,2**min(6,cleanup_errors))
+                    logger.warning("WORKER_CLEANUP_RETRY")
             if future is not None and future.done():
                 try:
                     future.result()
@@ -135,7 +152,14 @@ def run_background_lanes(pg,pay_gw,sms_svc,cfg,clock,*,worker_id,stop,cleanup=la
                 next_sms=time.monotonic()+2
             if future is None and not stop.is_set() and time.monotonic()>=next_sms:
                 future=lane.submit(sms_svc.dispatch_due_reminders,worker_id=worker_id+"-sms",limit=1)
-            res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+            try:
+                res=run_worker_cycle(pg,pay_gw,sms_svc,cfg,clock,worker_id=worker_id,include_sms=False)
+                poll_errors=0
+            except (psycopg.OperationalError,PoolTimeout):
+                poll_errors+=1
+                logger.warning("WORKER_DATABASE_RETRY")
+                stop.wait(min(60.,2.**min(poll_errors,6)))
+                continue
             if not res["jobs"]:
                 stop.wait(2.0)
 

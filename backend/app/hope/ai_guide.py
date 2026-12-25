@@ -626,6 +626,8 @@ class AIGuideService:
                 raise HTTPException(403, "填写期已结束，无法继续查看或编辑草稿")
             budget = c.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id=%s", (seat_id,)).fetchone()
             exhausted = bool(budget and budget["guide_attempts"] >= MAX_GUIDE_ATTEMPTS)
+            received = _has_guidance(c, seat_id)
+            eligible = exp["product_version"] != 2 or exhausted or received
             available = error_code != "AI_DAILY_BUDGET" and not exhausted
             step = c.execute("SELECT COALESCE(MAX(step_no),0) AS n FROM ai_turns WHERE seat_id=%s", (seat_id,)).fetchone()["n"]
             return {
@@ -639,7 +641,8 @@ class AIGuideService:
                 "preserved_input": orig_plain,
                 "current_wish": self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")),
                 "draft_version": expected_draft_version,
-                "can_handwrite": exp["product_version"] != 2 or exhausted or _has_guidance(c, seat_id),
+                "can_handwrite": eligible, "can_save_draft": True,
+                "can_confirm": eligible and bool(dr["current_wish_encrypted"]), "guide_received": received,
                 "followup_count": followup_count,
             }
 
@@ -1293,10 +1296,8 @@ class AIGuideService:
             if draft["tone_switch_used"]:
                 raise HTTPException(409, "换语气仅支持使用一次")
 
-            changed = rewritten != current_wish
-            new_version = int(draft["draft_version"]) + (1 if changed else 0)
-            if changed:
-                invalidate_active_shares_in_tx(conn, seat_id=seat_id, reason="TONE_REWRITTEN", now=now2)
+            # A charged rewrite is a proposal, not permission to overwrite or unshare.
+            new_version = int(draft["draft_version"])
 
             next_step = int(conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"]) + 1
             out = {"guide_step": next_step, "candidate_wish": rewritten, "tone_switch_used": True, "draft_version": new_version, "idempotent": False}
@@ -1319,22 +1320,6 @@ class AIGuideService:
                     now2,
                 ),
             )
-            conn.execute(
-                """
-                UPDATE wish_drafts
-                SET draft_version = %s,
-                    ai_candidate_encrypted = %s,
-                    current_wish_encrypted = %s,
-                    tone_switch_used = TRUE,
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (
-                    new_version,
-                    self.cipher.encrypt_text(rewritten, aad=_draft_aad(seat_id, "ai_candidate")),
-                    self.cipher.encrypt_text(rewritten, aad=_draft_aad(seat_id, "current_wish")),
-                    now2,
-                    draft_id,
-                ),
-            )
+            conn.execute("UPDATE wish_drafts SET tone_switch_used=TRUE,updated_at=%s WHERE id=%s",
+                         (now2,draft_id))
         return out

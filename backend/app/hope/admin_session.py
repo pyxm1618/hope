@@ -122,6 +122,10 @@ class AdminSessions:
                    RETURNING attempts""",
                 (client_key, now, oldest, oldest, oldest, LOGIN_ATTEMPTS),
             ).fetchone()
+            # Keep a bounded audit signal: one failure and one limit event per
+            # client/window. The durable counter already records attempt count.
+            if attempt and not matches and attempt["attempts"] in (1,LOGIN_ATTEMPTS):
+                self._audit(conn,"ADMIN_LOGIN_FAILED" if attempt["attempts"]==1 else "ADMIN_LOGIN_LIMIT_REACHED",now)
             if attempt and matches:
                 token = secrets.token_urlsafe(32)
                 csrf = secrets.token_urlsafe(32)

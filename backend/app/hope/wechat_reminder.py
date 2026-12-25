@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
+from .wechat_permissions import ready as role_ready
 from .clock import anniversary
 from .experiences import require_participant_experience
 from .sms import _user_has_unlockable_content
@@ -61,13 +62,17 @@ def approved_profile(cfg):
     return profile
 
 
+def profile_fingerprint(cfg,profile):
+    return hashlib.sha256(json.dumps([profile,cfg.public_base_url],sort_keys=True).encode()).hexdigest()
+
+
 class TemplateProvider:
     """One non-forcing stable-token cache per process. No transport retries."""
     def __init__(self, cfg, profile, *, transport=None):
         if cfg.mock_mode or not profile or profile != approved_profile(cfg):
             raise ValueError("Invalid WeChat reminder profile")
         self.cfg, self.profile, self.transport = cfg, profile, transport
-        self.key = hashlib.sha256(json.dumps([profile, cfg.public_base_url], sort_keys=True).encode()).hexdigest()
+        self.key = profile_fingerprint(cfg,profile)
         self.template_lock = Lock()
         self.template_expires = self.template_retry = 0.0
         self.lock = Lock()
@@ -105,6 +110,12 @@ class TemplateProvider:
                 self.token, self.expires = token, now + ttl - 120
             return self.token
 
+    def _token_rejected(self, token):
+        with self.lock:
+            if self.token == token:
+                self.expires = 0
+        return "TOKEN_REJECTED", None
+
     def verify_template(self):
         # A single bounded cache per process. No following or consent is cached.
         with self.template_lock:
@@ -119,8 +130,20 @@ class TemplateProvider:
             self._verify_template()
             self.template_expires = now + 600
 
+    def _checked_read(self, path, params=None):
+        # Only read-only preflight checks use this bounded refresh. Ambiguous
+        # errors never qualify; the dispatch path retains its send-once rule.
+        for attempt in range(2):
+            token=self._token()
+            reply=self._request(path, {**(params or {}), "access_token":token})
+            if type(reply.get("errcode")) is not int or reply["errcode"] not in (40014,42001):
+                return reply
+            self._token_rejected(token)
+            if attempt:
+                raise ChannelUnavailable
+
     def _verify_template(self):
-        reply = self._request("template/get_all_private_template", {"access_token": self._token()})
+        reply = self._checked_read("template/get_all_private_template")
         items = reply.get("template_list")
         if (reply.get("errcode", 0) != 0 or not isinstance(items, list)
                 or not any(isinstance(item, dict) and all(item.get(k) == self.profile[k]
@@ -128,7 +151,7 @@ class TemplateProvider:
             raise ChannelUnavailable
 
     def follows(self, openid):
-        reply = self._request("user/info", {"access_token": self._token(), "openid": openid, "lang": "zh_CN"})
+        reply = self._checked_read("user/info", {"openid": openid, "lang": "zh_CN"})
         flag = reply.get("subscribe")
         if (reply.get("errcode", 0) != 0 or type(flag) is not int or flag not in (0, 1)
                 or (flag and reply.get("openid") != openid)):
@@ -139,7 +162,8 @@ class TemplateProvider:
         if type(scene) is not int or not 0 <= scene <= 10000:
             return "FAILED", None
         question = "一年前的心愿，后来实现了吗？" if annual else "当时许下的心愿，后来实现了吗？"
-        reply = self._request("message/template/subscribe", {"access_token": self._token()}, {
+        token = self._token()
+        reply = self._request("message/template/subscribe", {"access_token": token}, {
             "touser": openid, "template_id": self.profile["template_id"], "scene": str(scene),
             "url": self.cfg.public_base_url.rstrip("/") + "/h5", "title": "时光存折开封提醒",
             "data": {"content": {"value": question + "你的时光存折今天可以开封了。点这里，用原微信打开「我的存折」。"}},
@@ -147,18 +171,23 @@ class TemplateProvider:
         code = reply.get("errcode")
         if type(code) is int and code == 0 and reply.get("errmsg") == "ok":
             return "ACCEPTED", None
+        if code in (40014,42001):
+            return self._token_rejected(token)
         if code == 48001:
             self.permission_denied = True
         return ("FAILED" if type(code) is int and code > 0 else "UNKNOWN"), None
 
     def send(self, openid, day):
         values = {"date": day.isoformat(), "time": day.isoformat() + " 00:00", "product": "时光存折"}
-        result = self._request("message/template/send", {"access_token": self._token()}, {
+        token = self._token()
+        result = self._request("message/template/send", {"access_token": token}, {
             "touser": openid, "template_id": self.profile["template_id"],
             "url": self.cfg.public_base_url.rstrip("/") + "/h5",
             "data": {name: {"value": values[source]} for name, source in self.profile["fields"].items()},
         })
         code, msgid = result.get("errcode"), result.get("msgid")
+        if code in (40014,42001):
+            return self._token_rejected(token)
         if code == 48001:
             self.permission_denied = True
         if type(code) is int and code > 0:
@@ -193,16 +222,11 @@ class WechatReminders:
     def inspect(self, uid, eid, openid):
         with self.pg.transaction() as conn:
             self._owner(conn, uid, eid)
+            if not conn.execute("SELECT has_table_privilege('wechat_unlock_reminders','SELECT') AS readable").fetchone()["readable"]:
+                return {"status":"UNAVAILABLE","following":None,"available":False}
             row = conn.execute("SELECT status,profile,scene FROM wechat_unlock_reminders WHERE user_id=%s AND experience_id=%s",
                                (uid, eid)).fetchone()
-            ready = self._ready(conn) and conn.execute("""
-                SELECT has_table_privilege('wechat_unlock_reminders','INSERT') AND
-                       has_table_privilege('wechat_unlock_reminders','UPDATE') AS writable
-            """).fetchone()["writable"]
-            if ready and self.one_time:
-                ready = conn.execute("""SELECT has_table_privilege('wechat_once_requests','SELECT') AND
-                    has_table_privilege('wechat_once_requests','INSERT') AND
-                    has_table_privilege('wechat_once_requests','UPDATE') AS writable""").fetchone()["writable"]
+            ready = bool(self.provider and role_ready(conn,"api",once=self.one_time) and self._ready(conn))
         follows = None
         if self.provider:
             try:
@@ -234,7 +258,7 @@ class WechatReminders:
             row = conn.execute("""INSERT INTO wechat_unlock_reminders
                 (user_id,experience_id,unlock_date,profile,consent_at,updated_at,status)
                 VALUES(%s,%s,%s,%s,%s,%s,'ACTIVE') ON CONFLICT(user_id,experience_id)
-                DO UPDATE SET status='ACTIVE',scene=NULL,cancelled_at=NULL,next_check_at=NULL,profile=excluded.profile,
+                DO UPDATE SET status='ACTIVE',scene=NULL,cancelled_at=NULL,next_check_at=NULL,token_retries=0,authorization_instance=gen_random_uuid(),profile=excluded.profile,
                     consent_at=excluded.consent_at,updated_at=excluded.updated_at
                 WHERE wechat_unlock_reminders.status='CANCELLED' RETURNING status""",
                 (uid, eid, day, self.provider.key, now, now)).fetchone()
@@ -258,13 +282,7 @@ class WechatReminders:
     def heartbeat(self):
         self.provider.verify_template()
         with self.pg.transaction("worker") as conn:
-            permissions = conn.execute("""SELECT
-                has_table_privilege('wechat_unlock_reminders','SELECT') AND
-                has_table_privilege('wechat_unlock_reminders','UPDATE') AND
-                has_column_privilege('users','id','SELECT') AND
-                has_column_privilege('users','appid','SELECT') AND
-                has_column_privilege('users','openid','SELECT') AS ready""").fetchone()
-            if not permissions["ready"]:
+            if not role_ready(conn,"worker",once=self.one_time):
                 raise ChannelUnavailable
             conn.execute("""INSERT INTO wechat_reminder_workers(profile,verified_at) VALUES(%s,%s)
                 ON CONFLICT(profile) DO UPDATE SET verified_at=excluded.verified_at""",
@@ -297,8 +315,8 @@ class WechatReminders:
         with self.pg.transaction("worker") as conn:
             current = conn.execute("""SELECT 1 FROM wechat_unlock_reminders
                 WHERE user_id=%s AND experience_id=%s AND status='ACTIVE'
-                  AND next_check_at=%s AND profile=%s FOR UPDATE""",
-                (uid, eid, row["next_check_at"], self.provider.key)).fetchone()
+                  AND next_check_at=%s AND profile=%s AND authorization_instance=%s FOR UPDATE""",
+                (uid, eid, row["next_check_at"], self.provider.key,row["authorization_instance"])).fetchone()
             if not current:
                 return False
             now = self.clock.now_utc()
@@ -337,12 +355,24 @@ class WechatReminders:
                 status, msgid = self.provider.send(row["openid"], row["unlock_date"])
         except ChannelUnavailable:
             status, msgid = "UNKNOWN", None
+        if status=="TOKEN_REJECTED":
+            # Only documented explicit nonacceptance enters this path. A new
+            # claim must recheck ownership, original authorization and local day.
+            now=self.clock.now_utc()
+            with self.pg.transaction("worker") as conn:
+                repeat=(row["token_retries"]==0 and row["unlock_date"]==self.clock.today_bj())
+                conn.execute("""UPDATE wechat_unlock_reminders SET status=%s,token_retries=1,
+                    next_check_at=%s,reason=%s,updated_at=%s WHERE user_id=%s AND experience_id=%s
+                    AND authorization_instance=%s AND status='SENDING'""",
+                    ("ACTIVE" if repeat else "FAILED",now+timedelta(seconds=5),"TOKEN_RETRY" if repeat else "REJECTED",
+                     now,row["user_id"],row["experience_id"],row["authorization_instance"]))
+            return True
         reason = {"ACCEPTED": None, "FAILED": "REJECTED", "UNKNOWN": "UNCONFIRMED"}[status]
         with self.pg.transaction("worker") as conn:
             if getattr(self.provider, "permission_denied", False):
                 conn.execute("UPDATE wechat_reminder_workers SET verified_at='-infinity' WHERE profile=%s",
                              (self.provider.key,))
             conn.execute("""UPDATE wechat_unlock_reminders SET status=%s,msgid=%s,reason=%s,updated_at=%s
-                WHERE user_id=%s AND experience_id=%s AND status='SENDING'""",
-                (status, msgid, reason, self.clock.now_utc(), row["user_id"], row["experience_id"]))
+                WHERE user_id=%s AND experience_id=%s AND status='SENDING' AND authorization_instance=%s""",
+                (status, msgid, reason, self.clock.now_utc(), row["user_id"], row["experience_id"],row['authorization_instance']))
         return True

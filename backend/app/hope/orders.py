@@ -991,7 +991,7 @@ def confirm_payment_from_wx_payload(
     """
     trade_state = str(resource.get("trade_state", "")).upper()
     out_trade_no = str(resource.get("out_trade_no", "")).strip()
-    transaction_id = str(resource.get("transaction_id", "")).strip()
+    transaction_id = str(resource.get("transaction_id") or "").strip()
     if not out_trade_no:
         raise HTTPException(400, "支付回调缺少 out_trade_no")
 
@@ -1005,7 +1005,7 @@ def confirm_payment_from_wx_payload(
 
         now = clock.now_utc()
         upgrading_cash_evidence = (
-            order["pay_status"] == "ANOMALY_REVIEW" and not order["channel_payment_verified"]
+            order["pay_status"] == "ANOMALY_REVIEW" and (not order["channel_payment_verified"] or order["paid_at"] is None)
             and order["write_deadline_at"] is None and trade_state == "SUCCESS"
         )
         if order["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW") and not upgrading_cash_evidence:
@@ -1057,14 +1057,21 @@ def confirm_payment_from_wx_payload(
         if paid_at is None:
             anomalies.append("INVALID_SUCCESS_TIME")
         channel_payment_verified = not anomalies
+        verified_time = paid_at
+        receipt_bound = order["first_confirmed_at"] if order["channel_payment_verified"] else now
         if paid_at is not None:
+            if paid_at < order["created_at"] - FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
+                anomalies.append("PAYMENT_CLOCK_BEFORE_ORDER")
+                verified_time = None
+            if paid_at > receipt_bound + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
+                verified_time = None
             if order["product_version"] == 1 and not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
                 anomalies.append(
                     f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
                 )
             if now >= order_deadline(order, paid_at):
                 anomalies.append("FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM")
-            elif paid_at > now + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
+            elif paid_at > receipt_bound + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
                 anomalies.append("PAYMENT_CLOCK_AHEAD_OF_CONFIRMATION")
 
         payer_total_int = wx_payer_total if (
@@ -1072,13 +1079,15 @@ def confirm_payment_from_wx_payload(
         ) else None
 
         if upgrading_cash_evidence:
-            if channel_payment_verified:
+            can_upgrade = (channel_payment_verified and verified_time is not None
+                           and (not order["transaction_id"] or order["transaction_id"] == transaction_id))
+            if can_upgrade:
                 # Correct only the evidence. The original quarantine remains an
                 # explicit operational decision; do not issue an experience,
                 # consume an entitlement, or schedule a split here.
                 conn.execute(
                     """UPDATE orders SET channel_payment_verified = TRUE, transaction_id = %s,
-                           payer_total_fen = %s, paid_at = %s, first_confirmed_at = %s, updated_at = %s
+                           payer_total_fen = %s, paid_at = %s, first_confirmed_at = CASE WHEN channel_payment_verified THEN first_confirmed_at ELSE %s END, updated_at = %s
                        WHERE id = %s""",
                     (transaction_id, payer_total_int, paid_at, now, now, order["id"]),
                 )
@@ -1094,7 +1103,7 @@ def confirm_payment_from_wx_payload(
                 "pay_status": "ANOMALY_REVIEW",
                 "anomaly_reason": order["anomaly_reason"],
                 "experience_id": None,
-                "idempotent": not channel_payment_verified,
+                "idempotent": not can_upgrade,
             }
 
         # A channel payment can be real even after local close. Never acquire or
@@ -1122,6 +1131,7 @@ def confirm_payment_from_wx_payload(
                     transaction_id = COALESCE(NULLIF(%s, ''), transaction_id),
                     payer_total_fen = %s,
                     paid_at = COALESCE(%s, paid_at),
+                    channel_reported_paid_at = %s,
                     first_confirmed_at = COALESCE(first_confirmed_at, %s),
                     anomaly_reason = %s,
                     promo_entitlement_detached = %s,
@@ -1132,6 +1142,7 @@ def confirm_payment_from_wx_payload(
                 (
                     transaction_id if channel_payment_verified else "",
                     payer_total_int if channel_payment_verified else None,
+                    verified_time if channel_payment_verified else None,
                     paid_at if channel_payment_verified else None,
                     now,
                     reason[:500],
@@ -1332,7 +1343,7 @@ def sync_order_with_wechat(
             raise HTTPException(404, "订单不存在")
         if order["pay_status"] != "UNPAID" and not (
             check_quarantined_payment and (
-                (order["pay_status"] == "ANOMALY_REVIEW" and not order["channel_payment_verified"]
+                (order["pay_status"] == "ANOMALY_REVIEW" and (not order["channel_payment_verified"] or order["paid_at"] is None)
                  and order["write_deadline_at"] is None)
                 or (order["pay_status"] == "CLOSED" and clock.now_utc() < order["updated_at"] + timedelta(hours=24))
             )
@@ -1422,7 +1433,7 @@ def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
         _require_frozen_channel(cfg,order,pay_gw)
         if order["pay_status"]!="PAID":
             raise HTTPException(409,"不属于历史已付原单的核对范围")
-        if order["channel_payment_verified"]:
+        if order["channel_payment_verified"] and order["payer_total_fen"] is not None:
             return {"status":"ALREADY_VERIFIED"}
         if not order["transaction_id"] or not order["buyer_openid"] or not order["paid_at"]:
             raise HTTPException(409,"缺少可复核的原交易记录，保持待核，不可退款")
@@ -1448,7 +1459,7 @@ def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
         current=conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(order["id"],)).fetchone()
         if not current or current["pay_status"]!="PAID" or tuple(current[key] for key in facts)!=snapshot:
             raise HTTPException(409,"原单状态已变更，请重新核实")
-        if current["channel_payment_verified"]:
+        if current["channel_payment_verified"] and current["payer_total_fen"] is not None:
             return {"status":"ALREADY_VERIFIED"}
         now=clock.now_utc()
         conn.execute("""UPDATE orders SET channel_payment_verified=TRUE,payer_total_fen=%s,
@@ -1457,6 +1468,16 @@ def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
         conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
             VALUES('ADMIN',%s,'HISTORICAL_ORIGINAL_PAYMENT_VERIFIED','ORDER',%s,'MATCHED_ORIGINAL_CHANNEL_PROOF',%s)""",
             (operator_id,out_trade_no,now))
+        # Resume only a never-dispatched intent fenced by this exact missing fact.
+        intent=conn.execute("SELECT * FROM profit_sharing_intents WHERE order_id=%s FOR UPDATE",(current["id"],)).fetchone()
+        if (intent and intent["status"]=="MANUAL_REVIEW" and intent["last_error"]=="SPLIT_ORIGINAL_UNVERIFIED"
+                and not intent["request_dispatched"] and intent["transaction_id"]==current["transaction_id"]):
+            resumed=conn.execute("""UPDATE background_jobs SET status='PENDING',lease_until=NULL,lease_owner='',
+                needs_escalation=FALSE,last_error='',run_after=%s,updated_at=%s,max_attempts=GREATEST(max_attempts,attempts+1)
+                WHERE job_type='PROFIT_SHARE' AND dedupe_key=%s AND status='FAILED'
+                AND last_error='SPLIT_ORIGINAL_UNVERIFIED' RETURNING id""",(now,now,"split:"+out_trade_no)).fetchone()
+            if resumed:
+                conn.execute("UPDATE profit_sharing_intents SET status='PENDING',last_error='',updated_at=%s WHERE id=%s",(now,intent["id"]))
         return {"status":"VERIFIED_ORIGINAL"}
 
 

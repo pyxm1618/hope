@@ -54,7 +54,7 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
             assert buyer.get(buyer_url).json()["items"] == []
             b = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"尚未交付"}).json()
             assert b["appeal_status"] == "SUBMITTED"
-            duplicate = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"重复点按"}).json()
+            duplicate = buyer.post(buyer_url,headers=bh,json={"reason":"DELIVERY","message":"尚未交付"}).json()
             assert duplicate == b
             assert {x["case_no"] for x in admin.get("/api/hope/admin/cases",headers=ah).json()["items"]} == {b["case_no"],v["case_no"]}
             queue="/api/hope/admin/financial-review-queue"
@@ -135,11 +135,11 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
             assert notify("CLOSED").status_code == 200
             reopened = buyer.post(case_url, headers=bh, json=case_payload).json()
             assert reopened["case_no"] == initial["case_no"]
-            assert reopened["appeal_no"] != appeal and reopened["appeal_status"] == "SUBMITTED"
+            assert reopened["appeal_no"] == appeal and reopened["appeal_status"] == "APPROVED_REFUND"
             assert buyer.post(case_url, headers=bh, json=case_payload).json()["appeal_no"] == reopened["appeal_no"]
             with app.state.hope_pg.transaction("api") as conn:
                 assert conn.execute("SELECT count(*) AS n FROM support_cases").fetchone()["n"] == 1
-                assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 2
+                assert conn.execute("SELECT count(*) AS n FROM after_sales_appeals").fetchone()["n"] == 1
                 assert conn.execute("SELECT status FROM refunds").fetchall() == [{"status": "CLOSED"}]
 
 

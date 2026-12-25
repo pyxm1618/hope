@@ -58,7 +58,17 @@ def check_database(cfg, *, migration: bool, expected_role: str, post_migration: 
             login_profile = "worker" if expected_role.endswith("_worker") else "api"
             if runtime_profile is not None and (runtime_profile != "alerts" or login_profile != "worker"):
                 raise RuntimeError("invalid runtime privilege profile")
-            verify_runtime_table_privileges(conn, role=runtime_profile or login_profile)
+            role=runtime_profile or login_profile
+            verify_runtime_table_privileges(conn,role=role)
+            if cfg.wx_unlock_profile:
+                # This configuration expressly enables provider integration;
+                # absent configuration never blocks financial workers.
+                from .wechat_reminder import approved_profile
+                profile=approved_profile(cfg)
+                if not profile:raise RuntimeError("invalid WeChat unlock template or HTTPS return URL")
+                from .wechat_permissions import ready
+                if not ready(conn,role,once=profile.get("mode")=="one_time"):
+                    raise RuntimeError("WeChat unlock permissions missing for "+role)
 
 
 def verify_runtime_table_privileges(conn, *, role: str) -> None:

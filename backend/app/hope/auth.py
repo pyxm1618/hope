@@ -166,14 +166,12 @@ def resolve_or_create_user(
 
 def reserved_pilot_code(conn, batch_id, label):
     """Only the recorded pilot identities are excluded from new retail purchases."""
-    if (batch_id, label) == (1, "HP1-051"):
-        return bool(conn.execute("""SELECT 1 FROM promo_codes p JOIN orders o ON o.promo_code=p.code
-            WHERE p.inventory_batch_id=%s AND p.label=%s AND o.pricing_version='HOPE_051_ONCE'
-              AND o.channel_payment_verified LIMIT 1""", (batch_id, label)).fetchone())
-    if (batch_id, label) == (2, "HP2-001"):
-        return bool(conn.execute("""SELECT 1 FROM code_batches WHERE id=%s
-            AND request_id='stall-pilot-20261222-b'""", (batch_id,)).fetchone())
-    return False
+    from .code_inventory_facts import RESERVED_PILOT_SQL
+    if (batch_id,label) not in ((1,"HP1-051"),(2,"HP2-001")):
+        return False
+    return bool(conn.execute("SELECT 1 FROM promo_codes p WHERE p.inventory_batch_id=%s AND p.label=%s AND "+RESERVED_PILOT_SQL,
+                             (batch_id,label)).fetchone())
+
 
 
 def issue_promo_entitlement_for_scan(
@@ -309,7 +307,7 @@ def require_h5_user(
                 raise HTTPException(401,"登录会话已注销，请重新从微信进入")
     if check_csrf and request.method not in {"GET", "HEAD", "OPTIONS"}:
         csrf = request.headers.get("X-Hope-CSRF", "")
-        if not csrf or not secrets.compare_digest(csrf, str(user.get("csrf", ""))):
+        if not csrf or not csrf.isascii() or not secrets.compare_digest(csrf, str(user.get("csrf", ""))):
             raise HTTPException(403, "页面状态已过期，请刷新后重试",headers={"X-Hope-Error":"SESSION_CSRF_CHANGED"})
     return user
 

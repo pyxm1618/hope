@@ -92,7 +92,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 command.execute(sql.SQL("""GRANT SELECT ON gift_claim_confirmation_windows,
                     hope_h5_sessions,hope_high_cost_windows TO {}""").format(ident(runtime)))
                 command.execute(sql.SQL("""GRANT SELECT ON oauth_nonces,hope_h5_sessions,
-                    hope_high_cost_windows,experiences,background_jobs TO {}""").format(ident(tasks)))
+                    hope_high_cost_windows,hope_admin_sessions,hope_admin_login_limits,experiences,background_jobs TO {}""").format(ident(tasks)))
             check_database(migrate_cfg, migration=True, expected_role=owner, post_migration=True)
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 with pytest.raises(RuntimeError, match="runtime table privilege missing"):
@@ -100,7 +100,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("""GRANT INSERT,UPDATE ON gift_claim_confirmation_windows,hope_h5_sessions,
                     hope_high_cost_windows TO {}""").format(ident(runtime)))
-                command.execute(sql.SQL("GRANT DELETE ON oauth_nonces,hope_h5_sessions,hope_high_cost_windows TO {}").format(ident(tasks)))
+                command.execute(sql.SQL("GRANT DELETE ON oauth_nonces,hope_h5_sessions,hope_high_cost_windows,hope_admin_sessions,hope_admin_login_limits TO {}").format(ident(tasks)))
                 command.execute(sql.SQL("""GRANT UPDATE (status,attempts,lease_owner,lease_until,lease_version,
                     needs_escalation,last_error,updated_at) ON background_jobs TO {}""").format(ident(tasks)))
                 assert command.execute("SELECT to_regclass('hope_high_cost_windows_expiry') IS NOT NULL").fetchone()==(True,)
@@ -156,9 +156,9 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 command.execute("""INSERT INTO background_jobs(job_type,dedupe_key,payload_json,run_after,created_at,updated_at)
                     VALUES ('EXPERIENCE_DEADLINE_CLEANUP','test-worker-first-claim','{"experience_id":99999}',%s,%s,%s)""",
                     (old,old,old))
-                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at"),("hope_admin_sessions","expires_at"),("hope_admin_login_limits","window_started_at")):
                     command.execute(sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(ident(col),ident(table),ident(tasks)))
-            for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+            for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at"),("hope_admin_sessions","expires_at"),("hope_admin_login_limits","window_started_at")):
                 with psycopg.connect(target(owner)) as command:
                     command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
                 with pytest.raises(RuntimeError,match="runtime cleanup column privilege missing"):
@@ -183,7 +183,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     assert cleaner.execute("SELECT status,attempts FROM background_jobs WHERE dedupe_key='test-worker-first-claim'").fetchone()==('SUCCEEDED',1)
                 lock.commit()
                 with psycopg.connect(target(tasks)) as cleaner:
-                    assert cleanup_expired_rows(cleaner,now=now,session_cutoff=now)==(0,1,0)
+                    assert cleanup_expired_rows(cleaner,now=now,session_cutoff=now)==(0,1,0,0,0)
                     assert cleaner.execute("SELECT session_ref FROM hope_h5_sessions").fetchall()==[('active',)]
             for statement in ("UPDATE hope_high_cost_windows SET used=2", "UPDATE oauth_nonces SET entry='other'"):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege), psycopg.connect(target(tasks)) as bounded:
@@ -205,6 +205,40 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     role_pg.close()
                 with pytest.raises(RuntimeError, match="role"):
                     check_database(cfg, migration=True, expected_role=role)
+            # Explicit activation checks the role actually used, not just configuration or a heartbeat.
+            from dataclasses import replace
+            from app.hope import wechat_reminder
+            with monkeypatch.context() as opt:
+                opt.setattr(wechat_reminder, "approved_profile", lambda cfg: {"mode":cfg.wx_unlock_profile})
+                for cfg,role in ((runtime_cfg,runtime),(worker_cfg,tasks)):
+                    with pytest.raises(RuntimeError,match="WeChat unlock"):
+                        check_database(replace(cfg,wx_unlock_profile="ordinary"),migration=False,expected_role=role)
+                with psycopg.connect(target(owner)) as grant:
+                    for role in (runtime,tasks):
+                        for table in ("wechat_unlock_reminders","wechat_reminder_workers","users","experiences",
+                                      "orders","seats","sealed_wishes","sealed_notes","gifted_wishes","shared_sentences"):
+                            grant.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(ident(table),ident(role)))
+                        grant.execute(sql.SQL("GRANT UPDATE ON wechat_unlock_reminders TO {}").format(ident(role)))
+                    grant.execute(sql.SQL("GRANT INSERT ON wechat_unlock_reminders TO {}").format(ident(runtime)))
+                    grant.execute(sql.SQL("GRANT INSERT,UPDATE ON wechat_reminder_workers TO {}").format(ident(tasks)))
+                for cfg,role in ((runtime_cfg,runtime),(worker_cfg,tasks)):
+                    check_database(replace(cfg,wx_unlock_profile="ordinary"),migration=False,expected_role=role)
+                with pytest.raises(RuntimeError,match="WeChat unlock"):
+                    check_database(replace(runtime_cfg,wx_unlock_profile="one_time"),migration=False,expected_role=runtime)
+                with psycopg.connect(target(owner)) as grant:
+                    grant.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE ON wechat_once_requests TO {}").format(ident(runtime)))
+                check_database(replace(runtime_cfg,wx_unlock_profile="one_time"),migration=False,expected_role=runtime)
+                check_database(replace(worker_cfg,wx_unlock_profile="one_time"),migration=False,expected_role=tasks)
+                for table,role,cfg in (("wechat_unlock_reminders", runtime,runtime_cfg),("wechat_reminder_workers",tasks,worker_cfg)):
+                    with psycopg.connect(target(owner)) as grant:
+                        grant.execute(sql.SQL("REVOKE SELECT ON {} FROM {}").format(ident(table),ident(role)))
+                    with pytest.raises(RuntimeError,match="WeChat unlock"):
+                        check_database(replace(cfg,wx_unlock_profile="ordinary"),migration=False,expected_role=role)
+                # Turning off the optional provider must leave existing services functional.
+                check_database(runtime_cfg,migration=False,expected_role=runtime)
+                check_database(worker_cfg,migration=False,expected_role=tasks)
+                with psycopg.connect(target(owner)) as grant:
+                    grant.execute(sql.SQL("REVOKE SELECT ON users,orders,seats,sealed_wishes,sealed_notes,gifted_wishes,shared_sentences FROM {}").format(ident(tasks)))
             # One real optional process cycle using the established Worker login,
             # with only the alert scanner's grants. Do not stub the scanner,
             # entrypoint or database; replace only the loop clock and 10s wait.
@@ -238,9 +272,9 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             assert release.run("alerts")==2 and cycles==[]
             with psycopg.connect(target(owner)) as command:
                 command.execute(sql.SQL("""REVOKE ALL PRIVILEGES ON oauth_nonces,hope_h5_sessions,
-                    hope_high_cost_windows,experiences,background_jobs FROM {}""").format(ident(tasks)))
+                    hope_high_cost_windows,hope_admin_sessions,hope_admin_login_limits,experiences,background_jobs FROM {}""").format(ident(tasks)))
                 # Explicitly remove the worker's previously granted columns.
-                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at")):
+                for table,col in (("oauth_nonces","expires_at"),("hope_h5_sessions","expires_at"),("hope_high_cost_windows","starts_at"),("hope_admin_sessions","expires_at"),("hope_admin_login_limits","window_started_at")):
                     command.execute(sql.SQL("REVOKE UPDATE ({}) ON {} FROM {}").format(ident(col),ident(table),ident(tasks)))
                 for table,grants in ALERT_SCAN_COLUMNS.items():
                     for verb,columns in grants.items():

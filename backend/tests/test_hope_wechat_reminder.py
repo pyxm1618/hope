@@ -194,3 +194,19 @@ def test_preflight_recovers_before_send_and_removed_content_is_never_sent(setup,
     assert service.dispatch_one()
     assert calls["sent"] == (0 if removed else 1)
     assert not service.dispatch_one()
+
+@pytest.mark.parametrize("second",["ok","invalid","timeout","cancel"])
+def test_recheck_after_one_definite_token_rejection(setup,second):
+    state,c,clock,path=setup
+    service=state.wechat_reminders
+    calls=dict(tokens=0,sent=0,following=1,approved=True,reply={"errcode":42001})
+    service.provider=synthetic_provider(state.hope_cfg,calls);service.heartbeat()
+    assert c.post(path,json=choice).status_code==200
+    clock.set(datetime(2027,12,24,tzinfo=BJ_TZ));service.dispatch_one()
+    if second=="cancel": assert c.delete(path).status_code==200
+    calls["reply"]={"errcode":0,"msgid":66} if second=="ok" else "timeout" if second=="timeout" else {"errcode":42001}
+    clock.advance(seconds=65);service.dispatch_one();clock.advance(minutes=5);service.dispatch_one()
+    with service.pg.transaction() as con:
+        r=con.execute("select status from wechat_unlock_reminders").fetchone()
+    assert r["status"]==dict(ok="ACCEPTED",invalid="FAILED",timeout="UNKNOWN",cancel="CANCELLED")[second]
+    assert calls["sent"]==(1 if second=="cancel" else 2)

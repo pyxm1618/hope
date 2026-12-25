@@ -16,8 +16,10 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
+from .request_text import DatabaseTextModel as BaseModel
 
 from ..wechat_auth import AuthError, verify_token
 from ..wechat_pay import WeChatPayError, WeChatPayGateway
@@ -89,7 +91,7 @@ from .http_privacy import WECHAT_SDK, browser_policy, request_finished
 from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
-    complete_manual_offline_refund,
+    complete_manual_offline_refund, authorize_closed_refund_followup, recheck_original_split,
     handle_refund_notify_resource,
     reconcile_refund_now,
     resume_original_refund,
@@ -175,6 +177,7 @@ class ConfirmGiftClaimReq(BaseModel):
 
 class SaveDraftReq(BaseModel):
     expected_draft_version: int = Field(ge=1)
+    adopt_tone_step: int | None = Field(default=None,ge=1)
     wish_text: str = Field(max_length=500)
     original_input: str | None = None
     mode: str | None = None
@@ -256,6 +259,7 @@ class SmsSubscribeReq(BaseModel):
 
 
 class ReportReq(BaseModel):
+    context_token: str | None = Field(default=None,max_length=160)
     target_type: str
     target_id: int
     reason: str = Field(min_length=1, max_length=500)
@@ -438,6 +442,12 @@ def create_hope_app(
             request_finished(path, response.status_code, started)
         return response
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError):
+        # Framework error details can contain arbitrary submitted secrets or
+        # values that JSON/UTF-8 cannot represent. Never reflect them.
+        return JSONResponse({"detail":"输入格式不正确，请检查后重试"},status_code=422)
+
     @app.exception_handler(500)
     async def internal_error(_request: Request, _error: Exception):
         # Starlette's outer error handler bypasses response middleware.
@@ -533,7 +543,7 @@ def create_hope_app(
             raise HTTPException(400, "网页授权已过期，请重新扫码或重新打开链接") from exc
         if (
             not code
-            or not state
+            or not state or not state.isascii() or not code.isascii()
             or not hmac.compare_digest(str(flow.get("state", "")), state)
             or flow.get("appid") != cfg.wx_appid
         ):
@@ -1160,6 +1170,7 @@ def create_hope_app(
                 wish_text=req.wish_text,
                 original_input=req.original_input,
                 mode=req.mode,
+                adopt_tone_step=req.adopt_tone_step,
             )
         )
 
@@ -1492,6 +1503,7 @@ def create_hope_app(
                 pg,
                 app_clock,
                 reporter_user_id=int(user["uid"]),
+                context_token=req.context_token,
                 target_type=req.target_type,
                 target_id=req.target_id,
                 reason=req.reason,
@@ -1662,6 +1674,16 @@ def create_hope_app(
             )
         )
 
+    @app.post("/api/hope/admin/orders/{out_trade_no}/recheck-original-split")
+    def api_recheck_original_split(out_trade_no: str, admin=Depends(_require_admin)):
+        return _json_no_store(recheck_original_split(pg,pay_gw,cfg,app_clock,
+                out_trade_no=out_trade_no,operator_id=str(admin["sub"])))
+
+    @app.post("/api/hope/admin/refunds/{out_refund_no}/closed-followup")
+    def api_closed_followup(out_refund_no: str, admin=Depends(_require_admin)):
+        return _json_no_store(authorize_closed_refund_followup(pg,pay_gw,cfg,app_clock,
+                out_refund_no=out_refund_no,operator_id=str(admin["sub"])))
+
     @app.post("/api/hope/admin/refunds/{out_refund_no}/manual-complete")
     def api_admin_manual_refund(out_refund_no: str, req: ManualRefundCompleteReq, admin: dict[str, Any] = Depends(_require_admin)) -> JSONResponse:
         return _json_no_store(
@@ -1779,6 +1801,24 @@ def create_hope_app(
     from .codes_router import register_codes
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
                    admin_dep=_require_admin, user_dep=_current_user)
+    @app.post("/api/hope/admin/experiences/{eid}/retry-expiry-cleanup")
+    def retry_expiry_cleanup(eid:int,operator=Depends(_require_admin)):
+        with pg.transaction() as c:
+            job=c.execute("""SELECT j.id,j.status,e.write_deadline_at FROM experiences e JOIN background_jobs j ON
+                j.job_type='EXPERIENCE_DEADLINE_CLEANUP' AND j.dedupe_key='deadline_cleanup:'||e.id AND
+                j.payload_json=jsonb_build_object('experience_id',e.id) WHERE e.id=%s FOR UPDATE OF j""",(eid,)).fetchone()
+            if not job:raise HTTPException(404,"没有原到期清理任务")
+            now=app_clock.now_utc()
+            if job["status"] in ("PENDING","RUNNING","SUCCEEDED"):return {"status":job["status"],"requeued":False}
+            if job["status"]!="FAILED" or job["write_deadline_at"]>now:raise HTTPException(409,"暂不可重试")
+            c.execute("""UPDATE background_jobs SET attempts=0,status='PENDING',run_after=%s,updated_at=%s,
+                       last_error='',lease_version=lease_version+1,lease_owner='',lease_until=NULL WHERE id=%s""",(now,now,job["id"]))
+            c.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                VALUES('ADMIN',%s,'CLEANUP_REQUEUED','EXPERIENCE',%s,'DEADLINE_CLEANUP_ONLY',%s)""",(operator["sub"],str(eid),now))
+            return {"status":"PENDING","requeued":True}
+
+    from .privacy_cases import register_privacy_cases
+    register_privacy_cases(app,pg,app_clock,_current_user,_require_admin)
     from .reporting import install_reports
     install_reports(app, pg, app_clock, _require_admin, _current_user)
 

@@ -316,6 +316,17 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
             UNION ALL
+            SELECT 'CLOCK:'||o.out_trade_no,'PAYMENT_REVIEW',o.out_trade_no,o.distributor_id,live.first_confirmed_at,
+                   'PAYMENT_DATE_UNVERIFIED','#admin-work-items' FROM order_scope o JOIN orders live ON live.id=o.id
+            WHERE (live.pay_status='ANOMALY_REVIEW' AND live.channel_payment_verified AND live.paid_at IS NULL) OR live.historical_payment_clock_review
+            UNION ALL
+            SELECT 'SPLITID:'||a.id,'SPLIT_REVIEW',o.out_trade_no,o.distributor_id,a.created_at,
+                   'CHANNEL_SPLIT_ID_MISMATCH','#admin-work-items'
+            FROM audit_events a JOIN order_scope o ON o.out_trade_no=a.resource_id
+            WHERE a.event_type='SPLIT_TERMINAL_ID_CONFLICT' AND a.resource_type='ORDER'
+            UNION ALL
+            SELECT 'OVERLAP:'||a.id,'REFUND',o.out_trade_no,o.distributor_id,a.created_at,'MANUAL_AND_WX_REFUND','#admin-refunds' FROM audit_events a JOIN order_scope o ON o.out_trade_no=a.resource_id WHERE a.event_type='OVERLAPPING_CHANNEL_REFUND' AND a.resource_type='ORDER'
+            UNION ALL
             SELECT 'WATCH:'||f.id,f.signal,o.out_trade_no,o.distributor_id,f.first_seen_at,f.local_state,'/h5/admin/bills'
             FROM hope_financial_watch f LEFT JOIN order_scope o ON o.out_trade_no=f.order_ref
             WHERE f.present AND f.mchid=%(mch)s AND f.appid=%(app)s
@@ -332,14 +343,14 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
         ORDER BY seen DESC,key DESC LIMIT 101""",p).fetchall()
         refunds = conn.execute(
             """
-            SELECT r.out_refund_no, r.channel, r.requested_fen, r.actual_refund_fen,
+            SELECT r.out_refund_no,r.closed_manual_authorized_at, r.channel, r.requested_fen, r.actual_refund_fen,
                    r.status, r.last_error, r.updated_at, o.out_trade_no, o.channel_payment_verified,
                    r.external_dispatched AS can_query_original,
                    (r.channel='WECHAT_API' AND r.status='PENDING' AND NOT r.external_dispatched
                     AND r.wx_refund_id='' AND r.attribution_verified_at IS NULL AND initial.status='FAILED'
                     AND initial.last_error=r.last_error
                     AND r.last_error IN ('REFUND_WAITING_FOR_UNFREEZE','REFUND_ORIGINAL_UNVERIFIED')) IS TRUE AS needs_original_resume,
-                   ap.appeal_no, slow.status AS slow_job_status, slow.run_after AS next_query_at,
+                   ap.appeal_no, ap.status AS appeal_status, slow.status AS slow_job_status, slow.run_after AS next_query_at,
                    slow.attempts AS query_attempts, slow.max_attempts AS max_query_attempts
             FROM refunds r JOIN orders o ON o.id = r.order_id
             LEFT JOIN after_sales_appeals ap ON ap.id = r.appeal_id
@@ -450,7 +461,7 @@ def get_cash_flow(pg: PgDatabase, *, clock: Clock, day: date | None = None,
     event_rows = """
         WITH events AS (
             SELECT 'payment' AS type, 'payment:'||o.out_trade_no AS event_id,
-                o.out_trade_no, o.transaction_id AS external_id, o.paid_at AS event_at,
+                o.out_trade_no, o.transaction_id AS external_id, CASE WHEN NOT o.historical_payment_clock_review THEN o.paid_at END AS event_at,
                 o.amount_fen AS amount_fen, o.payer_total_fen AS customer_amount_fen
             FROM orders o
             WHERE (o.channel_payment_verified OR o.pay_status IN ('PAID','REFUNDED') OR (
@@ -463,12 +474,16 @@ def get_cash_flow(pg: PgDatabase, *, clock: Clock, day: date | None = None,
             FROM profit_sharing_intents s WHERE s.status='SUCCESS'
             UNION ALL
             SELECT 'refund', 'refund:'||r.out_refund_no, o.out_trade_no,
-                   NULLIF(r.wx_refund_id,''), r.channel_event_at, r.actual_refund_fen, r.channel_customer_refund_fen
+                   CASE WHEN r.status!='MANUAL_COMPLETED' THEN NULLIF(r.wx_refund_id,'') END, r.channel_event_at, r.actual_refund_fen, r.channel_customer_refund_fen
             FROM refunds r JOIN orders o ON o.id=r.order_id
             WHERE r.actual_refund_fen>0 AND (
                 r.status IN ('SUCCESS','MANUAL_COMPLETED') OR (r.status='SHORT_REFUND_REVIEW'
                 AND r.attribution_verified_at IS NOT NULL AND r.channel_event_at IS NOT NULL
                 AND NULLIF(r.wx_refund_id,'') IS NOT NULL))
+            UNION ALL
+            SELECT 'refund','refund-wx:'||r.out_refund_no,o.out_trade_no,r.wx_refund_id,
+                r.overlapping_wx_event_at,r.overlapping_wx_refund_fen,r.overlapping_wx_customer_fen
+            FROM refunds r JOIN orders o ON o.id=r.order_id WHERE r.overlapping_wx_seen_at IS NOT NULL
         )
     """
     where = "event_at IS NULL" if undated else "event_at >= %s AND event_at < %s"

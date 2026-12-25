@@ -202,6 +202,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
                 pay_gw.query_profitsharing = lambda **kw: PayResult(200, "{}", {
                     "transaction_id": kw["transaction_id"], "out_order_no": kw["out_order_no"], "state": "FINISHED",
                     "receivers": [{"type": "PERSONAL_OPENID", "account": intent["receiver_openid"], "amount": 300, "result": "CLOSED", "detail_id": "CLOSED_DETAIL"}],
+                    "order_id": "original-channel-split",
                 })  # type: ignore[assignment]
                 dec_short = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
             finally:
@@ -344,8 +345,8 @@ def test_c05_historical_m1_schema_upgrade():
                 confirmed_at,created_at,updated_at) VALUES (1,1,2,%s,%s,%s,%s)""",
                 (cipher.encrypt_text("历史便笺",aad="note:1:1:2"),start,start,start))
             conn.execute("""INSERT INTO sms_subscriptions (experience_id,user_id,unlock_date,phone_hash,phone_encrypted,
-                consented_at,created_at,updated_at) VALUES (1,2,'2027-12-24','synthetic',%s,%s,%s,%s)""",
-                (cipher.encrypt_text("13800000000",aad="smssub:1:2"),start,start,start))
+                consented_at,created_at,updated_at) VALUES (1,2,'2027-12-24',%s,%s,%s,%s,%s)""",
+                (cipher.hash_phone("13800000000"),cipher.encrypt_text("13800000000",aad="smssub:1:2"),start,start,start))
 
         pg = PgDatabase(cfg, clock=clock)
         try:

@@ -1,6 +1,7 @@
 """Minimum grants for the standalone local scan in bill_jobs (not the bill reconciler)."""
 
 ALERT_SCAN_COLUMNS = {
+    "background_jobs":{"SELECT":("job_type","dedupe_key","status")},
     "orders": {"SELECT": ("id", "out_trade_no", "pay_status", "first_confirmed_at", "amount_fen",
                            "payment_mchid", "payment_appid")},
     "experiences": {"SELECT": ("id", "order_id")},

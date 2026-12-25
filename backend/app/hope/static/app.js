@@ -1012,8 +1012,11 @@
         }
       }
       if(item.product_version===2 || data.can_delete_all_private_content===false){
-        const remove=document.createElement('button');remove.className='btn small';remove.textContent=item.deletion_request_no?'已受理删除申请 '+item.deletion_request_no:'申请删除本笔私密内容';
-        remove.disabled=!!item.deletion_request_no;
+        const remove=document.createElement('button');remove.className='btn small';
+        const pendingDeletion=item.deletion_request_status==='PENDING';
+        remove.textContent=item.deletion_request_no?(pendingDeletion?'已受理删除申请 '+item.deletion_request_no:
+          '本笔私密内容删除已完成 '+item.deletion_request_no+' · 再次申请'):'申请删除本笔私密内容';
+        remove.disabled=pendingDeletion;
         remove.onclick=async()=>{
           if(!await decide('申请删除本笔记录','涉及本人草稿、问答、愿望与后来记录，可能影响双方祝愿。受理后先核对影响，日期和权限保持不变。','提交申请'))return;
           try{
@@ -1261,7 +1264,7 @@
           if(text.trim()&&text.trim()!==seenText){
             $('draft-text').value=text;jStudio.unsavedOriginal=true;jStudio.stage='ready';
           }
-          if(input.trim())rememberPhrase(input);
+          if(input.trim()&&current.stage!=='feedback')rememberPhrase(input);
           renderJStudio();
         }
       }:null,
@@ -1293,7 +1296,7 @@
       const value=event.target.value;
       $('draft-text').value=value;
       const edited=value.trim()!==seenText;
-      if(current.modern&&current.candidate){
+      if(current.modern&&current.revisitValid&&current.candidate){
         const normalize=text=>text.replace(/[\s\p{P}]/gu,'');
         const message=normalize(value)!==normalize(current.candidate)?'修改正文后，来年将直接读愿望，不再重答旧题。':'';
         let hint=root.querySelector('.revision-impact');
@@ -1301,7 +1304,7 @@
         hint.textContent=message;hint.hidden=!message;
       }
       $('j-unsaved').hidden=!edited;
-      const analysis=root.querySelector('.thought');if(analysis)analysis.hidden=edited;
+      const analysis=root.querySelector('.thought');if(analysis)analysis.hidden=value.replace(/[\s\p{P}]/gu,'')!==seenText.replace(/[\s\p{P}]/gu,'');
     });
     const incoming=$('incoming-shared-box');
     if(!incoming.hidden && root){
@@ -1418,12 +1421,12 @@
       reply:d.reply||{},replyVersion:d.reply_version,consented:false,
       stage:d.guide_exhausted?'ready':d.product_version===2&&!d.guide_received?'opening':d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
       candidate:d.ai_candidate||'',phrases:[],message:guideAvailable?'':d.guide_available===false
-        ?'梳理次数用完了。你的话还在，可以自己改完。':'AI 暂不可用，还可以用原话或自己写。',
+        ?'梳理次数用完了。你的话还在，可以自己改完。':(d.product_version===2&&!d.guide_received?'AI 暂不可用。可先保存草稿，完成梳理后再确认。':'AI 暂不可用，还可以用原话或自己写。'),
       starter:0,
       input:!d.guide_exhausted&&d.product_version===2&&!d.guide_received?(d.current_wish||d.original_input||''):'',previous:d.original_input||'',question:d.pending_question?.question||'',
       options:d.pending_question?.options||[],echoLabel:d.followup_count>1?'你最初说':'你刚才说',
-      analysis:d.current_wish===d.ai_candidate?(d.ai_analysis||''):'',deadline:d.write_deadline_at,
-      unsavedOriginal:!!d.current_wish&&d.current_wish!==d.ai_candidate,
+      analysis:d.analysis_valid?(d.ai_analysis||''):'',revisitValid:d.revisit_valid,deadline:d.write_deadline_at,
+      unsavedOriginal:!!d.current_wish&&!d.analysis_valid&&d.current_wish!==d.ai_candidate,
       when:d.write_deadline_at&&Number(d.unlock_date.slice(0,4))-
         Number(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric'}).formatToParts(
           new Date(Date.parse(d.write_deadline_at)-86400000)).find(x=>x.type==='year')?.value)===1?'明年':'到开封那天',
@@ -1441,7 +1444,7 @@
       $('ai-log').textContent = d.pending_question.question;
       $('ai-options').replaceChildren(...d.pending_question.options.map(opt => { const b = document.createElement('button'); b.textContent = opt; b.onclick = () => { $('ai-input').value = opt; }; return b; }));
     }
-    if (d.ai_analysis && d.current_wish===d.ai_candidate) {
+    if (d.analysis_valid && d.ai_analysis) {
       $('ai-analysis-box').hidden = false;
       $('ai-analysis-box').textContent = 'AI 简析（仅供参考）：' + d.ai_analysis;
     } else {
@@ -1645,7 +1648,7 @@
       seenVersion=res.draft_version;
       seenText=res.type==='draft'?res.candidate_wish:(res.current_wish??seenText);
       if(!localEdit)$('draft-text').value=seenText;
-      rememberPhrase(text);
+      if(!editorFeedback)rememberPhrase(text);
       if(current&&text)current.history.push(['你说',text]);
       guideStatus('');
       if(current)current.exhausted=res.guide_exhausted===true;
@@ -1668,7 +1671,7 @@
         $('btn-ai-revise').hidden=false;
         if(current){
           Object.assign(current,{stage:newerInput?'feedback':'ready',candidate:res.candidate_wish,
-            analysis:localEdit?'':res.analysis||'',unsavedOriginal:localEdit,input:newerInput,feedback:'',failure:null,editorContext:false});
+            analysis:localEdit?'':res.analysis||'',revisitValid:res.revisit_question_turn_id!=null,unsavedOriginal:localEdit,input:newerInput,feedback:'',failure:null,editorContext:false});
           if(localEdit||newerInput)guideStatus('你的新输入还在；试写没有覆盖它。');
           else if(useNewTrial&&unsaved)guideStatus('新试写还未封存。上次手改的正文仍可在本页选回。');
         }
@@ -1719,7 +1722,7 @@
       if(seenTargets.length && text!==seenText && !await decide('保存修改并撤销旧分享','旧分享与回应将失效。此前对方已经看过的内容无法收回。','保存修改'))return;
       const r = await api(`/api/hope/seats/${mySeat}/draft`, 'PUT', { wish_text: text, expected_draft_version: seenVersion });
       if (mySeat !== activeSeatId || myEpoch !== studioEpoch || studioSealed) return;
-      if(jStudio&&seenText!==text){jStudio.analysis='';jStudio.unsavedOriginal=true;}
+      if(jStudio){if(!r.analysis_valid)jStudio.analysis='';jStudio.revisitValid=r.revisit_valid;jStudio.unsavedOriginal=!r.analysis_valid&&jStudio.candidate!==text;}
       seenVersion = r.draft_version; seenText = text; if (r.shares_invalidated) seenTargets = [];
       toast(r.shares_invalidated ? '草稿已更新（原分享与回应已失效，新稿默认私密）' : '草稿已保存');
     } catch (e) { if (myEpoch === studioEpoch && mySeat === activeSeatId && !studioSealed) toast(e.message); }
@@ -1733,7 +1736,6 @@
     try {
       if(wishAtRequest.trim()!==seenText)return toast('请先保存你刚修改的原句，再换语气。');
       if(!seenText)return toast('请先写下并保存一句愿望。');
-      if(seenTargets.length && !toneIntent && !await decide('更换语气','若生成新稿，原分享与回应将失效。','确认'))return;
       const k=JSON.stringify([mySeat,seenVersion,tone]);
       if(toneIntent && toneIntent.key!==k)return toast('上一次换语气结果尚未确认，请重新打开草稿后核对。');
       toneIntent=toneIntent||{key:k,id:randId('tn_')};
@@ -1744,8 +1746,15 @@
       if ($('draft-text').value !== wishAtRequest) {
         return toast('换语气结果已保存；你的本地修改仍保留。请先复制修改，再重新打开草稿核对。');
       }
-      if (r.draft_version !== seenVersion) seenTargets = [];
-      seenVersion = r.draft_version; seenText = r.candidate_wish;
+      if(r.draft_version!==seenVersion)return toast('草稿已变化，未采用候选。');
+      if(!await decide('采用这版语气？',r.candidate_wish+(seenTargets.length?'（采用将撤销旧分享）':''),'采用这版'))return toast('已保留原稿。');
+      if(myEpoch!==studioEpoch||mySeat!==activeSeatId||studioSealed||$('draft-text').value!==wishAtRequest)return;
+      const saved=await api('/api/hope/seats/'+mySeat+'/draft','PUT',{wish_text:r.candidate_wish,expected_draft_version:r.draft_version,adopt_tone_step:r.guide_step});
+      if(myEpoch!==studioEpoch||mySeat!==activeSeatId||studioSealed)return;
+      if(saved.shares_invalidated)seenTargets=[];
+      if(jStudio){if(!saved.analysis_valid)jStudio.analysis='';jStudio.revisitValid=saved.revisit_valid;}
+      seenVersion=saved.draft_version; seenText=r.candidate_wish;
+      if($('draft-text').value!==wishAtRequest)return toast('候选已保存，本页后续手改仍保留。');
       $('draft-text').value = r.candidate_wish;
       if(jStudio){jStudio.candidate=r.candidate_wish;jStudio.unsavedOriginal=false;}
       toast('已完成换语气（每席限一次）');
@@ -2030,6 +2039,17 @@
   }
 
   // ---- 5. Invite / Gift / Blessing / Unlock / Orders / Vendor ----
+  function reportControl(kind,id,label,contextToken=null) {
+    const b=document.createElement('button');b.type='button';b.className='btn small';b.textContent='举报'+label;
+    b.onclick=async()=>{
+      const [reason]=await mobile.form('举报'+label,[field('原因（不要复制私密正文）',{required:true,long:true,max:500})],'提交举报')||[];
+      if(!reason?.trim())return;
+      try {await api('/api/hope/reports','POST',{target_type:kind,target_id:id,context_token:contextToken,reason});
+        b.disabled=true;b.textContent='已提交举报';}catch(ex){toast(ex.message);}
+    };
+    return b;
+  }
+
   async function loadInviteView(token) {
     showView('invite',token);
     if(window.HopeJAssets)await activateScreen('invite');
@@ -2060,6 +2080,7 @@
         };
         const invitation=friends.invite({target:box,info:{...info,deadline:bjTime(info.write_deadline_at)},
           claim:()=>claim(),note:info.product_version===2?null:()=>claim(true),studio:()=>openStudio(info.seat_id,info.experience_id),home:loadHome,checkout:loadCheckout});
+        if(['CLAIMABLE','ALREADY_MINE'].includes(info.status))box.append(reportControl('INVITE_CARD',info.invite_id,'邀请卡',token));
         if(info.status==='CLAIMABLE')window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
     };
@@ -2120,6 +2141,7 @@
     const gift=items.gifts?.find(item=>item.gift_id===giftId);
     if(!gift)throw Error('这份礼物现在无法查看，请返回我的存折。');
     const page=friends.openedGift($('gift-letter-content'),gift,mobile.back,loadHome,renewWish);
+    if(gift.role==='RECIPIENT')page.append(reportControl('GIFTED_WISH',gift.gift_id,'这份礼物'));
     const heading=page.querySelector('.bar h2');
     heading.tabIndex=-1;
     page.addEventListener('keydown',event=>{
@@ -2225,9 +2247,14 @@
             body.textContent=result.body;button.textContent='已读 · '+letter.sender_display_name+' · 邀请 #'+letter.invite_id;
           }catch(e){toast(e.message);}
         };
-        out.append(button,body);
+        out.append(button,body,reportControl('SEALED_NOTE',letter.note_id,'这封信'));
       }
     }else if(!journey)renderBlock('收到的密封便笺', items.received_notes, n => `<p><strong>${esc(n.sender_display_name)}</strong>：${esc(n.body)}</p>`);
+    if(items.product_version!==2)(items.received_notes||[]).forEach(n=>out.append(reportControl('SEALED_NOTE',n.note_id,'这条便笺')));
+    for(const s of items.shared_sentences||[]){
+      if(s.role==='TARGET')out.append(reportControl('SHARED_SENTENCE',s.shared_sentence_id,'这条约定'));
+      if(s.role==='AUTHOR')for(const r of s.responses||[])out.append(reportControl('SHARED_RESPONSE',r.response_id,'这条回应'));
+    }
     let giftFocus=null;
     if(items.gifts?.length){
       const list=document.createElement('div');list.className='subcard';list.innerHTML='<h3>代写愿望礼物</h3>';

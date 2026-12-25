@@ -92,6 +92,7 @@ def finish(service, user, params):
                 VALUES (%s,%s,%s,%s,%s,%s,%s,'ACTIVE')
                 ON CONFLICT(user_id,experience_id) DO UPDATE SET status='ACTIVE',
                     scene=excluded.scene,profile=excluded.profile,consent_at=excluded.consent_at,
+                    authorization_instance=gen_random_uuid(),token_retries=0,
                     cancelled_at=NULL,next_check_at=NULL,updated_at=excluded.updated_at
                 WHERE wechat_unlock_reminders.status='CANCELLED' RETURNING user_id""",
                 (uid, eid, row["scene"], day, provider.key, now, now)).fetchone()

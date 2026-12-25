@@ -1,5 +1,14 @@
 """One predicate per all-time metric and corresponding inventory list."""
 
+# Shared by the scan, checkout and inventory projections. The ordinary codes
+# in either batch stay untouched; historical deliveries/bindings still count.
+RESERVED_PILOT_SQL = """((p.inventory_batch_id=1 AND p.label='HP1-051'
+    AND EXISTS (SELECT 1 FROM orders pilot WHERE pilot.promo_code=p.code
+                AND pilot.pricing_version='HOPE_051_ONCE' AND pilot.channel_payment_verified))
+    OR (p.inventory_batch_id=2 AND p.label='HP2-001'
+    AND EXISTS (SELECT 1 FROM code_batches b WHERE b.id=p.inventory_batch_id
+                AND b.request_id='stall-pilot-20261222-b'))) IS TRUE"""
+
 def sellable_code_sql(*, snapshot: bool = False) -> str:
     """Mirror the buyer's lifecycle/receiver gates for the fixed p/d aliases.
 
@@ -10,7 +19,7 @@ def sellable_code_sql(*, snapshot: bool = False) -> str:
     moment = "%(asof)s" if snapshot else "%(now)s"
     delivered = f"p.delivered_at <= {moment}" if snapshot else "p.delivered_at IS NOT NULL"
     chronology = f"AND p.bound_at <= {moment}" if snapshot else ""
-    return f"""(p.status = 'BOUND'
+    return f"""(p.status = 'BOUND' AND NOT ({RESERVED_PILOT_SQL})
         AND (p.inventory_batch_id IS NULL OR {delivered})
         {chronology}
         AND p.paused_at IS NULL

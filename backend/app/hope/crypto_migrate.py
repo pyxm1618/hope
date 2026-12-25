@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from .clock import Clock
 from .config import load_hope_settings
-from .crypto import CryptoError, FieldCipher
+from .crypto import CryptoError, FieldCipher, normalize_cn_phone
 from .pg import MIGRATIONS_DIR, PgDatabase
 
 logger = logging.getLogger("hope.crypto_migrate")
@@ -31,8 +31,10 @@ def _try_reencrypt(
     if not raw_ct:
         return "", False
     try:
-        cipher.decrypt_text(raw_ct, aad=new_aad)
-        return raw_ct, False
+        plain=cipher.decrypt_text(raw_ct, aad=new_aad)
+        if raw_ct.startswith("v1:"+cipher.primary_key_id+":"):
+            return raw_ct,False
+        return cipher.encrypt_text(plain,aad=new_aad),True
     except CryptoError:
         pass
     for old_aad in legacy_aads:
@@ -41,7 +43,7 @@ def _try_reencrypt(
             return cipher.encrypt_text(plain, aad=new_aad), True
         except CryptoError:
             continue
-    raise CryptoError(f"Failed to decrypt ciphertext with new_aad={new_aad} or legacy_aads={legacy_aads}")
+    raise CryptoError("字段密文未能用受控密钥验证；未记录字段上下文或用户标识") from None
 
 
 def _cas_update_cols(
@@ -98,6 +100,7 @@ def migrate_legacy_ciphertexts_to_field_aad(
         "ai_turns": 0,
         "sealed_wishes": 0,
         "gifted_wishes": 0,
+        "gift_claim_requests": 0,
         "sealed_notes": 0,
         "shared_sentences": 0,
         "shared_responses": 0,
@@ -124,15 +127,19 @@ def migrate_legacy_ciphertexts_to_field_aad(
             # writers fail safely instead of restoring content that a deletion just erased.
             conn.execute("SET LOCAL lock_timeout = '5s'")
             conn.execute("""
-                LOCK TABLE ai_turns, distributors, experiences, free_blessings, gifted_wishes,
+                LOCK TABLE ai_turns, distributors, experiences, free_blessings, gift_claim_requests, gifted_wishes,
                     sealed_notes, sealed_wishes, seats, shared_responses, shared_sentences,
                     sms_subscriptions, wish_drafts, wish_openings, wish_outcomes
                 IN EXCLUSIVE MODE
             """)
         # Vendor phone/name AADs were already field-specific in the early layout.
         for dist in conn.execute("SELECT * FROM distributors").fetchall():
+            updates={}
             for col, field in [("phone_encrypted", "phone"), ("real_name_encrypted", "name")]:
-                _try_reencrypt(cipher, dist[col], legacy_aads=[], new_aad=f"dist:{dist['openid']}:{field}")
+                value,changed=_try_reencrypt(cipher, dist[col], legacy_aads=[], new_aad=f"dist:{dist['openid']}:{field}")
+                if changed: updates[col]=value
+            if apply_update(conn,"distributors",dist["id"],dist,updates,now=now):
+                counts["distributors"]+=1
 
         # 1) seats: legacy plaintext `buyer_private_memo` OR old `seat_memo:{sid}:{buyer_uid}` -> `seats:{sid}:{buyer_uid}:memo`
         has_old_memo = conn.execute(
@@ -287,6 +294,26 @@ def migrate_legacy_ciphertexts_to_field_aad(
             if changed and apply_update(conn, "gifted_wishes", int(g["id"]), g, {"body_encrypted": new_ct}, now=now):
                 counts["gifted_wishes"] += 1
 
+        # A claim's ciphertext and HMAC must rotate together. Preserve the
+        # currently issued six-digit code, failed-attempt budget and expiry.
+        # Expired/invalidated requests cannot verify; historical backups
+        # still require their original key rings, as described in the runbook.
+        for q in conn.execute("""SELECT id,gifted_wish_id,applicant_user_id,card_token,verify_code,verify_code_encrypted
+              FROM gift_claim_requests WHERE status='PENDING' AND expires_at>%s""",(now,)).fetchall():
+            salt = f"gift-verify:{q['gifted_wish_id']}:{q['applicant_user_id']}:{q['card_token']}"
+            try:
+                plain=cipher.decrypt_text(q["verify_code_encrypted"],aad=salt)
+                if not plain or not cipher.verify_code_hash(plain,salt,q["verify_code"]):
+                    raise CryptoError("活动礼物核对凭据不一致")
+                expected=cipher.hash_code(plain,salt)
+                encrypted,changed=_try_reencrypt(cipher,q["verify_code_encrypted"],legacy_aads=[],new_aad=salt)
+            except CryptoError:
+                raise CryptoError("活动礼物核对凭据未能验证；请保留原钥并核对或重签有效申请") from None
+            if changed or expected!=q["verify_code"]:
+                if apply_update(conn,"gift_claim_requests",int(q["id"]),q,
+                       {"verify_code":expected,"verify_code_encrypted":encrypted},now=now,has_updated_at=False):
+                    counts["gift_claim_requests"]+=1
+
         # 6) sealed_notes: `note:{eid}:{sender}:{recip}` / `note_inv:{inv}` -> `sealed_notes:...:body`
         for n in conn.execute("SELECT * FROM sealed_notes WHERE body_encrypted <> ''").fetchall():
             if n["status"] == "BOUND" and n["recipient_user_id"] is not None:
@@ -353,13 +380,23 @@ def migrate_legacy_ciphertexts_to_field_aad(
 
         # 12) sms_subscriptions: `smssub:{eid}:{uid}` -> `sms_subscriptions:{eid}:{uid}:phone`
         for sub in conn.execute("SELECT * FROM sms_subscriptions WHERE phone_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, sub["phone_encrypted"],
-                legacy_aads=[f"smssub:{sub['experience_id']}:{sub['user_id']}"],
-                new_aad=f"sms_subscriptions:{sub['experience_id']}:{sub['user_id']}:phone",
-            )
-            if changed and apply_update(conn, "sms_subscriptions", int(sub["id"]), sub, {"phone_encrypted": new_ct}, now=now):
-                counts["sms_subscriptions"] += 1
+            aad=f"sms_subscriptions:{sub['experience_id']}:{sub['user_id']}:phone"
+            try:
+                new_ct, changed = _try_reencrypt(cipher, sub["phone_encrypted"],
+                    legacy_aads=[f"smssub:{sub['experience_id']}:{sub['user_id']}"], new_aad=aad)
+                phone=normalize_cn_phone(cipher.decrypt_text(new_ct,aad=aad))
+                # Rotation of the ciphertext and of the lookup identifier
+                # may have occurred separately in the past. Verify the
+                # existing identifier against the *same* authenticated number.
+                if sub["phone_hash"] not in cipher.phone_hash_candidates(phone):
+                    raise CryptoError("历史短信订阅指纹不对应")
+                new_hash=cipher.hash_phone(phone)
+            except CryptoError:
+                raise CryptoError("短信订阅原号码或指纹未能验证；保留旧钥并逐笔核对") from None
+            if changed or new_hash!=sub["phone_hash"]:
+                if apply_update(conn,"sms_subscriptions",int(sub["id"]),sub,
+                    {"phone_encrypted":new_ct,"phone_hash":new_hash},now=now,has_updated_at=False):
+                    counts["sms_subscriptions"] += 1
 
         if any(counts.values()) and not verify_only:
             conn.execute(

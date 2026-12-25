@@ -223,19 +223,21 @@ def _detect(conn: Any, kind: str, day: date, mchid: str, appid: str,
 
     if kind == "TRANSACTION":
         orders = conn.execute("""
-            SELECT out_trade_no, transaction_id, paid_at, pay_status, amount_fen, payer_total_fen,
+            SELECT out_trade_no, transaction_id, CASE WHEN NOT historical_payment_clock_review THEN paid_at END AS paid_at, pay_status, amount_fen, payer_total_fen,
                    (channel_payment_verified OR pay_status IN ('PAID','REFUNDED')) AS paid_verified
             FROM orders WHERE payment_mchid=%s AND payment_appid=%s AND
               (out_trade_no=ANY(%s) OR transaction_id=ANY(%s) OR
                ((channel_payment_verified OR pay_status IN ('PAID','REFUNDED')) AND paid_at >= %s AND paid_at < %s))
             """, (mchid, appid, [r["trade_no"] for r in rows], txn_ids, start, end)).fetchall()
         refunds = conn.execute("""
-            SELECT r.out_refund_no, r.wx_refund_id, r.requested_fen, r.actual_refund_fen,
-                   r.requested_at, r.status, r.channel, r.attribution_verified_at, o.out_trade_no, o.transaction_id
+            SELECT r.out_refund_no, r.wx_refund_id, r.requested_fen,
+                   CASE WHEN r.status='MANUAL_COMPLETED' THEN r.overlapping_wx_refund_fen ELSE r.actual_refund_fen END AS actual_refund_fen,
+                   r.requested_at, CASE WHEN r.overlapping_wx_seen_at IS NOT NULL THEN 'SUCCESS' ELSE r.status END AS status,
+                   r.channel,COALESCE(r.overlapping_wx_seen_at,r.attribution_verified_at) AS attribution_verified_at, o.out_trade_no, o.transaction_id
             FROM refunds r JOIN orders o ON o.id=r.order_id
             WHERE o.payment_mchid=%s AND o.payment_appid=%s AND
                 (r.out_refund_no=ANY(%s) OR r.wx_refund_id=ANY(%s) OR
-                 (r.channel='WECHAT_API' AND r.status IN ('SUCCESS','SHORT_REFUND_REVIEW')
+                 (r.channel='WECHAT_API' AND (r.status IN ('SUCCESS','SHORT_REFUND_REVIEW') OR r.overlapping_wx_seen_at IS NOT NULL)
                      AND r.requested_at >= %s AND r.requested_at < %s))
             """, (mchid, appid, [r["key"] for r in rows if r["kind"] == "REFUND"],
                   [r["wx_refund_id"] for r in rows if r["kind"] == "REFUND"], start, end)).fetchall()

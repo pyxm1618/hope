@@ -6,29 +6,31 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .profit_sharing import _compute_committed_refund_fen, submit_after_sales_appeal
 
 Status = Literal["SUBMITTED", "IN_REVIEW", "WAITING_EXTERNAL", "CLOSED"]
 
 
-class BuyerCase(BaseModel):
+from .request_text import DatabaseTextModel as CaseText
+
+class BuyerCase(CaseText):
     reason: Literal["DELIVERY", "DUPLICATE", "REFUND", "OTHER"]
     message: str = Field(min_length=1, max_length=1000)
 
 
-class CompanionCase(BaseModel, extra="forbid"):
+class CompanionCase(CaseText, extra="forbid"):
     reason: Literal["EXPERIENCE_HELP"] = "EXPERIENCE_HELP"
     message: str = Field(min_length=1, max_length=300)
 
 
-class VendorCase(BaseModel):
+class VendorCase(CaseText):
     reason: Literal["NOT_RECEIVED", "AMOUNT_MISMATCH", "OTHER"]
     message: str = Field(min_length=1, max_length=1000)
 
 
-class CaseAction(BaseModel):
+class CaseAction(CaseText):
     action: Literal["STATUS", "ASSIGN", "REPLY", "NOTE"]
     status: Status | None = None
     message: str = Field(default="", max_length=1000)
@@ -110,25 +112,18 @@ def _submit(pg, clock, ref, role, user, req):
             raise HTTPException(404, "找不到该工单")
         appeal_no = row["appeal_no"] if row else None
         previous_appeal = appeal_no
-        retry_after_closed_refund = False
-        if role == "BUYER" and appeal_no and o["pay_status"] != "REFUNDED":
-            # Only an attributed terminal close frees the old attempt for
-            # reconsideration. An unknown/processing or paid refund must never
-            # turn a repeated form submission into a new refund request.
-            closed_refund = conn.execute(
-                """SELECT 1 FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id
-                   WHERE a.appeal_no=%s AND a.order_id=%s AND a.status='COMPLETED'
-                     AND r.channel='WECHAT_API' AND r.status='CLOSED'
-                     AND r.attribution_verified_at IS NOT NULL""",
-                (appeal_no, o["id"]),
-            ).fetchone()
-            retry_after_closed_refund = (
-                closed_refund is not None
-                and _compute_committed_refund_fen(conn, int(o["id"])) < int(o["amount_fen"])
-            )
-        if row and row["status"] != "CLOSED" and not retry_after_closed_refund:
-            return _serialize(conn, row)
-        if role == "BUYER" and (not appeal_no or retry_after_closed_refund):
+        if row and row["status"] != "CLOSED":
+            # A repeat of the same message is harmless; different information
+            # is appended to the same human-reviewed case. Never open a refund.
+            duplicate=conn.execute("""SELECT 1 FROM support_case_entries WHERE case_id=%s AND actor_role=%s
+                AND actor_ref=%s AND kind='MESSAGE' AND body=%s LIMIT 1""",(row["id"],role,str(user["uid"]),message)).fetchone()
+            if not duplicate:
+                _entry(conn,row,role,str(user["uid"]),"MESSAGE",message,now)
+                row=conn.execute("UPDATE support_cases SET updated_at=%s WHERE id=%s RETURNING *",(now,row["id"])).fetchone()
+            return _serialize(conn,row)
+        prior=conn.execute("SELECT status FROM after_sales_appeals WHERE appeal_no=%s AND order_id=%s",(appeal_no,o["id"])).fetchone() if appeal_no else None
+        reopen_rejected = bool(prior and prior["status"]=="REJECTED" and o["pay_status"]!="REFUNDED")
+        if role == "BUYER" and (not appeal_no or reopen_rejected):
             # The common routine reuses a live receipt only for compatible case
             # types. A refund/support case cannot attach itself to a delivery election.
             appeal_no = submit_after_sales_appeal(
@@ -140,8 +135,8 @@ def _submit(pg, clock, ref, role, user, req):
                                   closed_at=NULL, updated_at=%s WHERE id=%s RETURNING *""",
                                (appeal_no,now,row["id"])).fetchone()
             _entry(conn,row,role,str(user["uid"]),"STATUS","REOPENED",now)
-            if retry_after_closed_refund:
-                _entry(conn,row,role,str(user["uid"]),"STATUS",f"REFUND_CLOSED: {previous_appeal}",now)
+            if reopen_rejected:
+                _entry(conn,row,role,str(user["uid"]),"STATUS",f"PRIOR_REVIEW: {previous_appeal}",now)
         else:
             row = conn.execute("""INSERT INTO support_cases
                 (case_no,order_id,author_user_id,author_role,reason,appeal_no,status,created_at,updated_at)

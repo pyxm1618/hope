@@ -284,6 +284,12 @@
           message('原解冻单核对结果：'+label(out.outcome));
         }));
       }
+      if (ref.channel === 'WECHAT_API' && ref.status === 'CLOSED' && ref.appeal_status === 'APPROVED_REFUND') {
+        card.append(button('核实原退款并转人工续办', async () => {
+          if (!confirm('仅核对原退款并保留原核准金额，不会自动退款或结案。')) return;
+          await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/closed-followup`, 'POST', {});
+        }));
+      }
       if (ref.needs_original_resume && !ref.channel_payment_verified) {
         card.append(button('只核实历史原单实付', async () => {
           const out=await api(`/api/hope/admin/orders/${encodeURIComponent(ref.out_trade_no)}/verify-original-payment`,'POST',{});
@@ -299,7 +305,7 @@
         const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/reconcile`, 'POST', {});
         message('原退款单查询结果：' + label(out.outcome));
       }));
-      else if (ref.channel === 'MANUAL_OFFLINE') card.append(button('录入已执行的线下凭证', async () => {
+      if (ref.channel === 'MANUAL_OFFLINE' || (ref.closed_manual_authorized_at && ref.status==='CLOSED')) card.append(button('录入已执行的线下凭证', async () => {
         const voucher = prompt('线下退款已实际完成后，填写凭证号及处理说明：');
         if (!voucher || !confirm(`确认已向顾客退还完整 ${yuan(ref.requested_fen)}？`)) return;
         await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/manual-complete`, 'POST', {
