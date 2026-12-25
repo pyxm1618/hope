@@ -2086,7 +2086,7 @@ def _return_card_access(version_sql):
     # both what the archive offers and what the PNG endpoint authorizes.
     return f"""({_RETURN_CARD_CONTENT} OR
         ({version_sql}=1 AND {_RETURN_CARD_ACCESS}) OR
-        ({version_sql}=2 AND e.paid_at <= %(now)s + interval '60 seconds'
+        ({version_sql}=2 AND e.paid_at <= %(now)s::timestamptz + interval '60 seconds'
          AND e.write_deadline_at > %(now)s AND EXISTS (
            SELECT 1 FROM seats rs WHERE rs.experience_id=e.id AND rs.holder_user_id=%(u)s
              AND rs.mode='SELF_WRITE' AND rs.status='CLAIMED')))"""
