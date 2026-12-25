@@ -13,7 +13,14 @@
   const nav = [...document.querySelectorAll('#operations aside nav a')];
   const reportTypes = {codes:'codes',shops:'vendors',payments:'orders',ledger:'funds'};
   const loaded = new Set(), scalars = new Map();
-  let session = 0, summaryGeneration=0, drill = null, codeMetrics = null, codeScope = {}, reportQueue=Promise.resolve();
+  // In-memory, signed-session-only cache of the last successful data per
+  // exact scope, kept separately for the two independent summary sources.
+  const summarySnapshots={orders:new Map(),vendors:new Map()};
+  const summaryStatus=document.createElement('p');
+  summaryStatus.className='op-hint';summaryStatus.setAttribute('role','status');summaryStatus.hidden=true;
+  $('ops-summary-figures').before(summaryStatus);
+  const retrySummary=()=>$('ops-summary-query').requestSubmit();
+  let session = 0, summaryGeneration=0, drill = null, codeMetrics = null, codeScope = {}, lastUsage=null, reportQueue=Promise.resolve();
   // Each snapshot creation competes for an insertion slot on the server.
   // Serialize creation/exports from this workbench, including rapid tab changes.
   function reportRequest(path) {
@@ -47,13 +54,13 @@
     card.append(heading,...children);
     return card;
   }
-  function link(target,label,params) {
+  function link(target,label,params,metric=null) {
     const a=node('a',label+' ›');a.href='#ops-'+target;
-    if(params)a.onclick=e=>{e.preventDefault();openReport(target,params);};
+    if(params)a.onclick=e=>{e.preventDefault();openReport(target,params,metric);};
     return a;
   }
-  function openReport(target,filters) {
-    drill={key:target,filters};
+  function openReport(target,filters,orderMetric=null) {
+    drill={key:target,filters,orderMetric};
     if(target==='codes')document.dispatchEvent(new CustomEvent('hope:code-scope',{detail:filters}));
     const hash='#ops-'+target;
     if(location.hash===hash)navigate();
@@ -137,9 +144,9 @@
     const s=data.summary;
     stats('summary',[
       ['顾客实付',s.unknown_customer_count ? '部分待核' : money(s.known_customer_fen),count(s.paid_count)+' 笔 · 订单总额 '+money(s.gross_fen),'payments'],
-      ['成功退款',money(s.refund_fen),'仅成功退款','ledger'],
+      ['成功退款',money(s.refund_fen),'按原支付日归集 · 仅成功退款','payments'],
       ['应分佣金',money(s.expected_fen),'按服务端核验规则汇总','payments'],
-      ['参考余额',money(s.reference_balance_fen),'订单额扣退款和应分','ledger'],
+      ['参考余额',money(s.reference_balance_fen),'订单额扣退款和应分（原支付日）','payments'],
       ['非推广确认支付',count(s.non_promo_count)+' 笔','自然、分享等非推广来源','payments'],
       ['付款待核',count(s.anomaly_count)+' 笔','未作正常履约或到账确认','payments'],
     ]);
@@ -152,10 +159,14 @@
     checks.append(node('span','未核实事项'),link('cases','查看待处理'));
     $('ops-commission').replaceChildren(split,track,line('处理中',money(s.processing_fen)),line('退款后平台承担的佣金成本',money(s.absorbed_fen)),checks,
       node('p','到账以指定收款人接收成功为准。参考余额未扣其他成本。','op-hint'));
-    const scope=Object.fromEntries(Object.entries(data.filters||{}).filter(([k,v])=>v&&
-      ['start','end','from_time','to_time','vendor_id','batch','batch_id','code'].includes(k)));
-    $('ops-summary-figures').querySelectorAll('a').forEach(a=>a.onclick=e=>{
-      e.preventDefault();openReport(a.hash.slice(5),scope);
+    // These sums belong to the original-payment cohort, not to the days
+    // when a subsequent refund or split happened. The funds endpoint has
+    // no batch-of-original-orders predicate; inspect each original order
+    // and its existing exact-reference cross-day flow instead.
+    const scope=window.HopeReports.scopeFilters(data);
+    const metrics=[null,'refund_fen',null,'reference_balance_fen',null,null];
+    $('ops-summary-figures').querySelectorAll('a').forEach((a,i)=>a.onclick=e=>{
+      e.preventDefault();openReport('payments',i===5?{...scope,payment:'ANOMALY_REVIEW'}:scope,metrics[i]);
     });
     when('summary',data);
   }
@@ -169,8 +180,12 @@
       ['有效扫码',scans==null?'—':scans+' 次','按有效访问归集','shops'],
       ['扫码成交率',percent(scans?converts/scans:null),'按扫码发生日归集','shops'],
       ['推广成交额',money(s.gross_fen),'按报表周期归集','payments'],
-      ['已到账',total('settled_fen')==null?'—':money(total('settled_fen')),'待核实 '+money(s.verify_fen),'ledger'],
+      ['已到账',total('settled_fen')==null?'—':money(total('settled_fen')),'原支付日 · 待核实 '+money(s.verify_fen),'payments'],
     ]);
+    const scope=window.HopeReports.scopeFilters(data);
+    $('ops-shops-figures').querySelectorAll('a').forEach((a,i)=>{
+      if(i>=2)a.onclick=ev=>{ev.preventDefault();openReport('payments',scope,i===3?'settled_fen':'vendor_orders');};
+    });
     const detail=$('ops-shop-detail');
     const savedVendor=detail.querySelector('select')?.value;
     if(!data.items.length){
@@ -189,20 +204,54 @@
       line('成交额',money(r.gross_fen)),
       line('已到账',money(r.settled_fen)),
       line('待核实',money(r.verify_fen)),
-    ],link('payments','按摊位查单',{vendor_id:r.vendor_id}),link('codes','历次用码',{vendor_id:r.vendor_id})));
+    ],link('payments','按摊位查单',{...scope,vendor_id:r.vendor_id},'vendor_orders'),link('codes','历次用码',{...scope,vendor_id:r.vendor_id})));
     };
     if(data.items.some(r=>String(r.vendor_id)===savedVendor))select.value=savedVendor;
     select.onchange=selected;selected();
     detail.hidden=!detail.childElementCount;
     when('shops',data);
-    if(!$('ops-summary-shops').childElementCount && !('vendor_id' in (data.filters||{}) && data.filters.vendor_id!=null)) {
-      populateBooths(data);
-    }
   }
-  function populateBooths(data) {
-    $('ops-summary-shops').replaceChildren(table(['摊位与编号','扫码','去重','成交率','支付','成交额','已到账','待核实'],
-      data.items.slice(0,10).map(r=>[r.vendor_name+' · '+r.vendor_id,r.visits,r.visitors,percent(r.conversion_rate),
-        r.paid_count,money(r.gross_fen),money(r.settled_fen),money(r.verify_fen)])));
+  function snapshotStamp(data){return '北京时间 '+snapshotTime.format(new Date(data.as_of));}
+  function retryNotice(message,retry){
+    const p=node('p',message+' ','op-hint');p.setAttribute('role','status');
+    if(retry){const b=node('button','重试');b.type='button';b.onclick=retry;p.append(b);}
+    return p;
+  }
+  function populateBooths(data,notice='',failed=false) {
+    const el=$('ops-summary-shops');el.replaceChildren();
+    if(data){
+      el.append(table(['摊位与编号','扫码','去重','成交率','支付','成交额','已到账','待核实'],
+        data.items.slice(0,10).map(r=>[r.vendor_name+' · '+r.vendor_id,r.visits,r.visitors,percent(r.conversion_rate),
+          r.paid_count,money(r.gross_fen),money(r.settled_fen),money(r.verify_fen)])),
+        node('p',(notice?'上次成功：':'更新：')+snapshotStamp(data),'op-hint'));
+    }
+    if(notice)el.append(retryNotice(notice,failed?retrySummary:null));
+  }
+  function remembered(view,range){
+    return summarySnapshots[view].get(window.HopeReports.scopeKey(view,range))||null;
+  }
+  function remember(view,range,data){
+    const cache=summarySnapshots[view],key=window.HopeReports.scopeKey(view,range,data);
+    cache.delete(key);cache.set(key,data);
+    while(cache.size>4)cache.delete(cache.keys().next().value);
+  }
+  function clearReport(key){
+    const ids={summary:['summary-figures','commission'],shops:['shops-figures','shop-detail'],
+      payments:['payment-detail'],ledger:['ledger-figures']}[key]||[];
+    for(const id of ids)$('ops-'+id).replaceChildren();
+    if(key==='shops')$('ops-shop-detail').hidden=true;
+    if(key==='payments')$('ops-payment-detail').hidden=true;
+    const time=$('ops-'+key+'-time');time.textContent='等待本次查询';time.title='';
+    filterText(key,'本次查询尚无结果');
+  }
+  function previousSummary(range,notice=''){
+    const data=remembered('orders',range),time=$('ops-summary-time');
+    summaryStatus.hidden=!notice;summaryStatus.textContent=notice;
+    if(data){
+      renderSummary(data);
+      if(notice)time.textContent='上次成功：'+snapshotStamp(data);
+    }else clearReport('summary');
+    return data;
   }
   function renderPaymentDetail(item){
     const box=$('ops-payment-detail');
@@ -253,6 +302,16 @@
       ['退款成功','− '+money(s.refund_fen),'仅收录退款成功事件','ledger'],
       ['事件净额',money(s.payment_fen-s.split_fen-s.refund_fen),'与订单日参考余额口径不同','cases'],
     ]);
+    // An event-day money card must remain on the same event-day scope.
+    // Reference balance is a separate original-payment view, not this net.
+    const scope=window.HopeReports.scopeFilters(data);
+    $('ops-ledger-figures').querySelectorAll('a').forEach((a,i)=>{
+      a.href='#ops-ledger';a.onclick=ev=>{
+        ev.preventDefault();const query={...scope};
+        if(i<3)query.event=['PAYMENT','SPLIT','REFUND'][i];
+        openReport('ledger',query);
+      };
+    });
     when('ledger',data);
   }
   function renderUsage(data) {
@@ -298,12 +357,14 @@
     if(!window.HopeAdmin.isSignedIn())return;
     const version=session;
     if(reportTypes[key]) {
-      const filters=drill?.key===key?drill.filters:undefined;
+      const selectedDrill=drill?.key===key?drill:null;
+      const filters=selectedDrill?.filters;
       if(filters)drill=null;
       if(loaded.has(key)&&!filters)return;
       loaded.add(key);
       window.HopeReports.mount($('ops-report-'+key),false,reportRequest,{
-        view:reportTypes[key],filters,drill:openReport,
+        view:reportTypes[key],filters,drill:openReport,orderMetric:selectedDrill?.orderMetric,
+        onClear:()=>clearReport(key),
         toolbar:$('ops-toolbar-'+key),
         exportMount:key==='codes'?$('codes-report-export'):$('ops-'+key+'-export'),
         inspect:key==='payments'?renderPaymentDetail:undefined,
@@ -317,7 +378,8 @@
     const begin=range.get('begin_clock'),end=range.get('finish_clock');
     if(begin||end){
       if(!range.has('start')||!range.has('end')){
-        $('ops-summary-time').textContent='按时刻筛选时，请先选择开始与结束日。';
+        ++summaryGeneration;clearReport('summary');populateBooths(null);
+        summaryStatus.textContent='按时刻筛选时，请先选择开始与结束日。';summaryStatus.hidden=false;
         loaded.delete(key);return;
       }
       const next=new Date(Date.parse(range.get('end')+'T00:00:00Z')+86400000).toISOString().slice(0,10);
@@ -326,20 +388,32 @@
       range.delete('start');range.delete('end');
     }
     range.delete('begin_clock');range.delete('finish_clock');
-    const reply=key==='summary'?scopedReport('orders',range):scopedReport('usage');
     const selection=key==='summary'?++summaryGeneration:0;
     const active=()=>version===session && (key!=='summary'||selection===summaryGeneration) && window.HopeAdmin.isSignedIn();
+    if(key==='summary'){
+      previousSummary(range,'经营汇总更新中…');
+      populateBooths(remembered('vendors',range),'摊位数据更新中…');
+    }
+    const reply=key==='summary'?scopedReport('orders',range):scopedReport('usage');
     reply.then(data=>{
       if(!active())return;
-      (key==='summary'?renderSummary:renderUsage)(data);
+      if(key==='summary'){
+        remember('orders',range,data);summaryStatus.replaceChildren();summaryStatus.hidden=true;renderSummary(data);
+      }else {lastUsage=data;renderUsage(data);}
       if(collapseSummary) window.HopeReports.closeFilter($('ops-summary-query'));
     }).catch(err=>{
-      if(active()){loaded.delete(key);$('ops-'+key+'-time').textContent=err.message;}
+      if(!active())return;
+      loaded.delete(key);
+      if(key==='summary'){
+        previousSummary(range,'经营汇总查询失败：'+err.message);
+        const retry=node('button','重试');retry.type='button';retry.onclick=retrySummary;summaryStatus.append(' ',retry);
+      }else $('ops-'+key+'-time').textContent='使用情况更新失败。'+(lastUsage?'保留上次成功：'+snapshotStamp(lastUsage)+'。':'')+
+        err.message+'。请点顶部「刷新」重试。';
     });
     if(key==='summary') scopedReport('vendors',range).then(data=>{
-      if(active())populateBooths(data);
+      if(active()){remember('vendors',range,data);populateBooths(data);}
     }).catch(err=>{
-      if(active())$('ops-summary-shops').replaceChildren(node('p',err.message,'op-hint'));
+      if(active())populateBooths(remembered('vendors',range),'摊位数据查询失败：'+err.message,true);
     });
   }
   function navigate() {
@@ -352,7 +426,8 @@
     ++session;
     for(const key of Object.keys(reportTypes)){window.HopeReports.dispose($('ops-report-'+key));$('ops-toolbar-'+key).replaceChildren();}
     for(const id of ['codes-report-export','ops-payments-export','ops-ledger-export']) $(id).replaceChildren();
-    loaded.clear();scalars.clear();drill=null;codeMetrics=null;codeScope={};
+    loaded.clear();scalars.clear();summarySnapshots.orders.clear();summarySnapshots.vendors.clear();
+    summaryStatus.replaceChildren();summaryStatus.hidden=true;drill=null;codeMetrics=null;codeScope={};lastUsage=null;
     for(const id of ['ops-summary-query','work-filter','codes-create']) $(id).reset();
     document.querySelectorAll('#operations .op-filter-fold[open]').forEach(fold=>{fold.open=false;});
     for(const id of ['summary-figures','code-meter','commission','summary-shops','codes-figures','shops-figures',
@@ -411,7 +486,7 @@
     // Refresh both data sources and all parameterized summary snapshots,
     // without invalidating the unrelated usage panel or its controls.
     for(const key of scalars.keys())if(/^(orders|vendors)(?:\?|$)/.test(key))scalars.delete(key);
-    loaded.delete('summary');$('ops-summary-shops').replaceChildren();
+    loaded.delete('summary');
     load('summary',true);
   };
   const positions=new Map();

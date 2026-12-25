@@ -32,12 +32,65 @@
   const dateOnly = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
   const beijingStamp = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   const times = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'});
+  // A drill-through is the scope of the displayed receipt, not the
+  // currently edited form or a fresh server default after midnight.
+  function scopeFilters(data) {
+    const f=data.filters||{},scope={};
+    for(const key of ['batch','batch_id','vendor_id','code','source','seats','payment','payout','search'])
+      if(f[key]!=null&&f[key]!=='')scope[key]=f[key];
+    if(data.range_mode==='ORDER_LIFETIME'){
+      scope.crossday=true;
+    }else if(f.start&&f.end){
+      scope.start=f.start;scope.end=f.end;
+    }else if(data.from&&data.to){
+      scope.from_time=data.from;scope.to_time=data.to;
+    }
+    if(f.undated)scope.undated=true;
+    if(f.event)scope.event=f.event;
+    return scope;
+  }
+  // A missing end date means Beijing 'today'. Store its actual receipt
+  // date with the last successful query, so yesterday's implicit range
+  // cannot masquerade as today's failed refresh.
+  function scopeKey(view,query,data=null){
+    const q=new URLSearchParams(query);q.sort();
+    const implicit=!q.has('end')&&!q.has('from_time')&&q.get('crossday')!=='true';
+    const day=implicit?dateOnly.format(data?.to?new Date(Date.parse(data.to)-1):new Date()):'';
+    return view+'?'+q+'#'+day;
+  }
+  function applyFilters(form,filters,clear=false){
+    if(clear)for(const ctl of form.elements){
+      if(!ctl.name||ctl.name==='view')continue;
+      if(ctl.type==='checkbox')ctl.checked=false;
+      else ctl.value=ctl.name==='sort'?'recent':'';
+    }
+    for(const [key,value] of Object.entries(filters)){
+      const ctl=form.elements[key];
+      if(ctl?.type==='checkbox')ctl.checked=Boolean(value);
+      else if(ctl?.type==='datetime-local'&&typeof value==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)){
+        const instant=new Date(value);
+        if(Number.isFinite(instant.getTime())){
+          const part=Object.fromEntries(beijingStamp.formatToParts(instant).map(p=>[p.type,p.value]));
+          ctl.value=`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}`;
+        }
+      }else if(ctl)ctl.value=value;
+    }
+  }
   function mount(el, vendor, request, options = {}) {
     if (!el) return;
+    const existing=states.get(el);
+    // Workbench drill entry can target an already mounted panel. Reuse its
+    // controller: matching scope retains the snapshot on failure; changed
+    // filters go through the same explicit old-data clearing guard.
+    if(options.filters&&options.view&&existing?.reportView===options.view){
+      existing.requery(options.filters,options.orderMetric);return;
+    }
     dispose(el);
+    options.onClear?.();
     const prefix='/api/hope/'+(vendor?'vendor':'admin')+'/reports/';
-    let generation=0, stopped=false, cursor=null, lastOk=null, snapshot=null, frozenView=null;
-    states.set(el,()=>{stopped=true;generation++;});
+    let generation=0, stopped=false, cursor=null, lastOk=null, lastOkKey=null, snapshot=null, frozenView=null;
+    const stop=()=>{stopped=true;generation++;};
+    states.set(el,stop);
     const details=node(options.view?'div':'details');
     if(!options.view) details.append(node('summary','期间经营与资金流水'));
     const form=node('form');
@@ -165,6 +218,16 @@
       const requestedQuery=page?snapshotQuery:params();
       const p=new URLSearchParams(requestedQuery);
       if(page) p.set('cursor',cursor);
+      const requestedKey=page?lastOkKey:scopeKey(requestedView,requestedQuery);
+      if(lastOk&&requestedKey!==lastOkKey){
+        // Old rows and their export must not be presented as belonging to
+        // a new filter that hasn't successfully queried yet.
+        lastOk=lastOkKey=snapshot=frozenView=cursor=null;
+        next.disabled=exportBtn.disabled=true;
+        dataTable.replaceChildren();summary.replaceChildren();detail.replaceChildren();
+        options.onClear?.();
+      }
+      status.textContent=lastOk?'正在更新，当前显示上次快照 '+lastOk+'（北京时间）':'正在查询…';
       try {
         const response=await request(prefix+requestedView+'?'+p);
         const result=await response.json();
@@ -172,8 +235,18 @@
         if(stopped || generation!==token) return;
         cursor=result.next_cursor;next.disabled=!cursor;
         snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;exportBtn.disabled=!snapshot;
-        lastOk=times.format(new Date(result.as_of));
+        lastOk=times.format(new Date(result.as_of));lastOkKey=scopeKey(requestedView,requestedQuery,result);
         status.textContent=(result.range_mode==='ORDER_LIFETIME'?'该订单全周期（含跨日）；原日期不参与筛选。查询号：'+(result.filters?.search||'')+'。':'')+'快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
+        if(options.orderMetric&&requestedView==='orders'){
+          const label={refund_fen:'成功退款',reference_balance_fen:'参考余额',settled_fen:'已到账佣金'}[options.orderMetric];
+          if(label){
+            const amount=result.summary[options.orderMetric];
+            status.append(node('br'),document.createTextNode('按原支付日归集 · 当前原单报表'+label+' '+(amount==null?'待核实':'¥'+(amount/100).toFixed(2))+
+              '；显示本筛选全部匹配原单（含未退款、待核订单）。逐笔点“跨日流水”核对事件成功日期；金额为本次新快照。'));
+          }
+          if(['settled_fen','vendor_orders'].includes(options.orderMetric))
+            status.append(node('br'),document.createTextNode('按原支付日核对本筛选摊位原单，可能含未计入摊位业绩的待核订单；摊位成交及佣金数字仍按原核验口径。'));
+        }
         summary.replaceChildren();
         if(options.onResult)options.onResult(result);
         if(closeOnSuccess)closeFilter(form);
@@ -296,8 +369,9 @@
           if (actions && requestedView==='vendors' && item.vendor_id) {
             const b=node('button','该摊位逐单对账','op-row-drill'); b.type='button';
             b.onclick=()=>{
-              if(options.drill)options.drill('payments',{vendor_id:item.vendor_id});
-              else {view.value='orders';form.elements.vendor_id.value=item.vendor_id;search.value='';load();}
+              const scope={...scopeFilters(result),vendor_id:item.vendor_id};
+              if(options.drill)options.drill('payments',scope,'vendor_orders');
+              else {view.value='orders';applyFilters(form,scope,true);load();}
             };
             actionsCell.append(b);
           }
@@ -306,7 +380,10 @@
         }
         dataTable.replaceChildren(thead,tbody);
       } catch(err) {
-        if(!stopped && generation===token) status.textContent=(lastOk?'查询失败，保留上次快照 '+lastOk+'：':'查询失败：')+err.message;
+        if(!stopped && generation===token){
+          status.textContent=(lastOk?'查询失败，保留上次快照 '+lastOk+'（北京时间）：':'查询失败：')+err.message+' ';
+          const retry=node('button','重试',controlClass);retry.type='button';retry.onclick=()=>load(page,closeOnSuccess);status.append(retry);
+        }
       }
     }
     if(!options.view) details.ontoggle=()=>{if(details.open && !snapshot) load();};
@@ -335,17 +412,14 @@
       finally {if(epoch===generation) exportBtn.disabled=!snapshot;}
     };
     if(options.view){
-      if(options.filters)for(const [key,value] of Object.entries(options.filters)){
-        const ctl=form.elements[key];
-        if(ctl?.type==='checkbox')ctl.checked=Boolean(value);
-        else if(ctl?.type==='datetime-local' && typeof value==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)){
-          const instant=new Date(value);
-          if(Number.isFinite(instant.getTime())){
-            const part=Object.fromEntries(beijingStamp.formatToParts(instant).map(p=>[p.type,p.value]));
-            ctl.value=`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}`;
-          }
-        }else if(ctl)ctl.value=value;
-      }
+      stop.reportView=options.view;
+      stop.requery=(filters,metric)=>{
+        options.orderMetric=metric;
+        applyFilters(form,filters,true);
+        if(filters.crossday)advanced.open=true;
+        load();
+      };
+      if(options.filters)applyFilters(form,options.filters);
       if(options.filters?.crossday)advanced.open=true;
       load();
     }
@@ -358,5 +432,5 @@
   }
   document.addEventListener('hope:admin-session',e=>adminSession(Boolean(e.detail?.signedIn)));
   if (window.HopeAdmin?.isSignedIn()) adminSession(true);
-  window.HopeReports={mount,dispose,closeFilter,clear:()=>{for(const el of states.keys()) dispose(el);}};
+  window.HopeReports={mount,dispose,closeFilter,scopeFilters,scopeKey,clear:()=>{for(const el of states.keys()) dispose(el);}};
 })();
