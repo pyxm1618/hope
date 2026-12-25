@@ -15,10 +15,15 @@ window.HopeMobile = (() => {
   let priorFocus=null, overlay=null;
   const fallbackRegions='#page-views,#j-navigation,.topbar,#page-feedback';
   const fallbackState=new WeakMap();
+  function syncScrollLock(){
+    // Only modal surfaces own scrolling; the normal long-letter page and
+    // inline checkout overlay still use natural document scrolling.
+    document.documentElement.classList.toggle('hope-dialog-open',!!document.querySelector('dialog[open]'));
+  }
   function openDialog(d){
     priorFocus=document.activeElement;overlay=d;
     if(d.id==='j-group'||d.querySelector('.j-choice-list'))window.HopeJSound?.cue('sheet');
-    if(typeof d.showModal==='function'){if(!d.open)d.showModal();return;}
+    if(typeof d.showModal==='function'){if(!d.open)d.showModal();d.addEventListener('close',syncScrollLock,{once:true});syncScrollLock();return;}
     const regions=[...document.querySelectorAll(fallbackRegions)];
     const containingRegion=regions.find(region=>region.contains(d));
     let home=null;
@@ -30,7 +35,7 @@ window.HopeMobile = (() => {
     }
     fallbackState.set(d,{home,regions:regions.map(region=>[region,region.inert])});
     d.classList.add('fallback-sheet');d.setAttribute('open','');d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');
-    document.body.classList.add('has-fallback-sheet');
+    document.body.classList.add('has-fallback-sheet');syncScrollLock();
     for(const region of regions)region.inert=true;
     (d.querySelector('input,textarea,button')||d).focus();
   }
@@ -45,6 +50,7 @@ window.HopeMobile = (() => {
         state.home?.replaceWith(d);fallbackState.delete(d);
       }
     }
+    syncScrollLock();
     if(overlay===d){overlay=null;if(priorFocus?.isConnected)priorFocus.focus({preventScroll:true});priorFocus=null;}
   }
   document.addEventListener('keydown',e=>{
@@ -125,12 +131,12 @@ window.HopeMobile = (() => {
   }
   function wait(label){$('page-wait').textContent=label;$('page-wait').hidden=!label;}
   // Native modal semantics keep keyboard focus inside and offer cancel via Escape/back.
-  function form(title, fields=[], submit='确认', note='', commit=null) {
+  function form(title, fields=[], submit='确认', note='', commit=null, options={}) {
     closeSheet();
     const dlg=$('input-sheet'), form=$('sheet-form'), box=$('sheet-fields');
     const noteEl=$('sheet-note'), submitEl=$('sheet-submit'), cancelEl=$('sheet-cancel');
     $('sheet-title').textContent=title; noteEl.textContent=note;
-    submitEl.textContent=submit;
+    submitEl.textContent=submit;cancelEl.hidden=!!options.notice;
     if(commit)noteEl.setAttribute('role','status');
     box.replaceChildren();
     dlg.classList.toggle('j-guide-sheet',active()?.name==='studio');
@@ -167,7 +173,7 @@ window.HopeMobile = (() => {
         finished=true;cancelSheet=null;
         form.onsubmit=null;dlg.oncancel=null;
         cancelEl.onclick=null;
-        submitEl.disabled=cancelEl.disabled=false;
+        submitEl.disabled=cancelEl.disabled=false;cancelEl.hidden=false;
         form.removeAttribute('aria-busy');noteEl.removeAttribute('role');
         closeDialog(dlg);dlg.classList.remove('j-guide-sheet');
         box.replaceChildren();$('sheet-note').textContent='';$('sheet-title').textContent='';
@@ -195,7 +201,7 @@ window.HopeMobile = (() => {
         }
       };
       openDialog(dlg);
-      (nodes[0]?.querySelector('input')||nodes[0]||cancelEl).focus();
+      (nodes[0]?.querySelector('input')||nodes[0]||(options.notice?submitEl:cancelEl)).focus();
     });
   }
   $('mobile-back').onclick=back;

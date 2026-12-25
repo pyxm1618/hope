@@ -2,12 +2,13 @@
 (() => {
   const $ = id => document.getElementById(id);
   const adminPrefix = '/api/hope/admin/';
+  const dialog=window.HopeOpsDialog;
   let csrf = '';
   let epoch = 0, parked = false;
   const stale = () => new Error('页面状态已更换，请刷新。');
-  const message = text => { if(!parked)$('admin-message').textContent = text; };
+  const message = text => { if(!parked&&!document.hidden)$('admin-message').textContent = text; };
   async function adminFetch(path, method = 'GET', body) {
-    if (parked) throw stale();
+    if (parked || document.hidden) throw stale();
     if (!path.startsWith(adminPrefix)) throw new Error('无效管理地址');
     const myEpoch = epoch;
     const writes = !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -18,7 +19,7 @@
                  ...(body !== undefined ? {'Content-Type': 'application/json'} : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    if (parked || myEpoch !== epoch) throw stale();
+    if (parked || document.hidden || myEpoch !== epoch) throw stale();
     if ([401,403].includes(resp.status) && csrf && path !== adminPrefix + 'login') {
       clearAdminSession();
     }
@@ -28,7 +29,7 @@
     const myEpoch=epoch;
     const resp = await adminFetch(path, method, body);
     const data = await resp.json().catch(() => ({}));
-    if (parked || myEpoch !== epoch) throw stale();
+    if (parked || document.hidden || myEpoch !== epoch) throw stale();
     if (!resp.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '操作未完成');
     return data;
   }
@@ -176,11 +177,11 @@
     }
   }
   $('capacity-recommend').onclick=()=>{people.value=1000;};
-  $('capacity-form').onsubmit=event=>{
+  $('capacity-form').onsubmit=async event=>{
     event.preventDefault();
     if(!capacity||saveCapacity.disabled)return;
     const count=people.valueAsNumber;
-    if(!confirm('将全站每日容量设为 '+count+' 人（'+count*capacity.attempts_per_person+' 次），立即生效并每天沿用？'))return;
+    if(!await dialog.confirm('将全站每日容量设为 '+count+' 人（'+count*capacity.attempts_per_person+' 次），立即生效并每天沿用？'))return;
     return requestCapacity({people:count,revision:capacity.revision,day:capacity.day});
   };
   async function refresh(closeWorkFilter=false, refreshCodes=false) {
@@ -253,7 +254,7 @@
           }else if(item.reason==='ORDER_CLOSE_REVIEW'){
             cell.append(followup(item.out_trade_no,item.out_trade_no,'ORDER_CLOSE'));a.removeAttribute('href');const retry=button('重新向微信核对原单',async()=>{
               const result=await api('/api/hope/admin/orders/'+encodeURIComponent(item.out_trade_no)+'/recheck-close','POST',{});
-              alert(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+label(result.status));
+              await dialog.notice(result.status==='CLOSE_RETRY'?'微信仍未确认，保留原单，不释放资格。':'原单核对结果：'+label(result.status));
             });cell.append(inspect,retry);
           }else cell.append(inspect,a);row.append(cell);body.append(row);
         }
@@ -268,25 +269,26 @@
       card.append(info);
       if(ap.reason_code==='REQUEST_LATE_FULFILLMENT' && ['SUBMITTED','UNDER_REVIEW'].includes(ap.status))
         card.append(button('核实后补发原单',async()=>{
-          const note=prompt('请记录核实原买家申请、无重复订单的依据。不会延长原期限。');
-          if(!note?.trim())return;
+          const result=await dialog.form('核实后补发原单',[{label:'核实原买家申请、无重复订单的依据',long:true,max:1000}], '确认补发','不会延长原期限。');
+          if(!result)return;const [note]=result;
           await api('/api/hope/admin/appeals/'+encodeURIComponent(ap.appeal_no)+'/review','POST',
             {decision:'FULFILL_ORIGINAL',resolution_note:note});
         }));
       card.append(button('核准退款', async () => {
-        const value = prompt('核准退款金额（元，最多两位小数；以原单可退额度为准）：');
-        if (value === null) return;
-        const amount = enteredFen(value);
-        const note = prompt('审核依据和处理说明：') || '';
-        if (!confirm(`确认核准 ${yuan(amount)} 退款？在途分账未核清时服务端会阻止核准。`)) return;
+        const result=await dialog.form('核准退款',[{label:'核准退款金额（元，最多两位小数）',mode:'decimal'},
+          {label:'审核依据和处理说明',long:true,max:1000,required:false}], '核对金额','以原单可退额度为准。');
+        if(!result)return;
+        const [value,note]=result;
+        const amount=enteredFen(value);
+        if (!await dialog.confirm(`确认核准 ${yuan(amount)} 退款？在途分账未核清时服务端会阻止核准。`,'核准退款')) return;
         await api(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
           decision: 'APPROVE_REFUND', approved_refund_fen: amount, resolution_note: note,
         });
         message(ap.exceeds_365_days ? '已登记线下退款待办，请执行后留存凭证' : '已登记原单退款，等待供应商结果');
       }));
       card.append(button('驳回申诉', async () => {
-        const note = prompt('请填写核实依据与驳回说明：');
-        if (!note || !confirm('确认驳回该申诉？')) return;
+        const result=await dialog.form('驳回申诉',[{label:'核实依据与驳回说明',long:true,max:1000}],'确认驳回');
+        if(!result)return;const [note]=result;
         await api(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
           decision: 'REJECT', resolution_note: note,
         });
@@ -311,7 +313,7 @@
       }
       if (ref.channel === 'WECHAT_API' && ref.status === 'CLOSED' && ref.appeal_status === 'APPROVED_REFUND') {
         card.append(button('核实原退款并转人工续办', async () => {
-          if (!confirm('仅核对原退款并保留原核准金额，不会自动退款或结案。')) return;
+          if (!await dialog.confirm('仅核对原退款并保留原核准金额，不会自动退款或结案。')) return;
           await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/closed-followup`, 'POST', {});
         }));
       }
@@ -326,7 +328,7 @@
         const warning=rejected?'上次已请求，渠道明确拒绝。确认仅恢复同一退款号和原核准金额？不会新建退款。':
           '确认恢复同一笔已经核准、尚未外发的原退款？不会增加金额。';
         card.append(button(action, async () => {
-          if (!confirm(warning)) return;
+          if (!await dialog.confirm(warning)) return;
           const out = await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/resume-original`, 'POST', {});
           message('原退款排队状态：' + label(out.outcome));
         }));
@@ -335,8 +337,8 @@
         message('原退款单查询结果：' + label(out.outcome));
       }));
       if (ref.channel === 'MANUAL_OFFLINE' || (ref.closed_manual_authorized_at && ref.status==='CLOSED')) card.append(button('录入已执行的线下凭证', async () => {
-        const voucher = prompt('线下退款已实际完成后，填写凭证号及处理说明：');
-        if (!voucher || !confirm(`确认已向顾客退还完整 ${yuan(ref.requested_fen)}？`)) return;
+        const result=await dialog.form('录入已执行的线下凭证',[{label:'凭证号及处理说明',long:true,max:500}],'确认录入',`仅在线下退款已经完成后填写。确认已向顾客退还完整 ${yuan(ref.requested_fen)}？`);
+        if(!result)return;const [voucher]=result;
         await api(`/api/hope/admin/refunds/${encodeURIComponent(ref.out_refund_no)}/manual-complete`, 'POST', {
           actual_refund_fen: ref.requested_fen, manual_voucher: voucher,
         });
@@ -436,12 +438,20 @@
   };
   window.addEventListener('pagehide',()=>{parked=true;clearAdminSession();});
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-  const bootstrapEpoch = epoch;
-  api(adminPrefix + 'session').then(data => {
-    if (epoch !== bootstrapEpoch) return;
-    acceptAdminSession(data);
-    return refresh();
-  }).catch(() => {
-    if (epoch === bootstrapEpoch + 1 && csrf) message('管理台数据未加载，请刷新');
+  function bootstrap(){
+    const bootstrapEpoch = epoch;
+    api(adminPrefix + 'session').then(data => {
+      if (epoch !== bootstrapEpoch || parked || document.hidden) return;
+      acceptAdminSession(data);
+      return refresh();
+    }).catch(() => {
+      if (epoch === bootstrapEpoch + 1 && csrf) message('管理台数据未加载，请刷新');
+    });
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(parked)return;
+    if(document.hidden){clearAdminSession();$('admin-login').hidden=true;}
+    else{$('admin-login').hidden=false;bootstrap();}
   });
+  bootstrap();
 })();

@@ -50,8 +50,8 @@ body.hope-j{background:#4a101d}
 
 /* Reserve the first viewport during authenticated loads so legacy controls do not
    flash before the authorized J state. Loading text does not push the page down. */
-.hope-j #page-views{min-height:max(820px,calc(100svh - 60px))}
-.hope-j .view[aria-busy="true"]{min-height:max(820px,calc(100svh - 60px));background:linear-gradient(135deg,#762539,#4a101d)}
+.hope-j #page-views{min-height:max(0px,calc(100svh - 56px))}
+.hope-j .view[aria-busy="true"]{min-height:max(0px,calc(100svh - 56px));background:linear-gradient(135deg,#762539,#4a101d)}
 .hope-j .view[aria-busy="true"] > *{visibility:hidden}
 .hope-j #page-wait{position:fixed;z-index:9;inset:calc(12px + var(--hope-safe-top)) auto auto 50%;transform:translateX(-50%);border-radius:8px;text-align:center;width:max-content;max-width:90vw}
 

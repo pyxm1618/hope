@@ -29,6 +29,8 @@
     paid_count:'付款笔数',settled_fen:'已到账（分）',processing_fen:'处理中（分）',verify_fen:'待核实（分）',
 
   };
+  const dateOnly = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+  const beijingStamp = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   const times = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'});
   function mount(el, vendor, request, options = {}) {
     if (!el) return;
@@ -71,7 +73,7 @@
     const view=field('视图','view','',[['orders','按原支付日'],['funds','按事件成功日'],['codes','推广码与期间活动'],...(!vendor?[['vendors','摊位业绩排行']]:[])]);
     if(options.view){view.value=options.view;view.parentElement.hidden=true;}
     const start=field('开始日','start','date'), end=field('结束日（含）','end','date');
-    const bj = (d) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+    const bj = (d) => dateOnly.format(d);
     const setDates = (from,to) => {
       start.value=bj(from);end.value=bj(to);
       form.elements.from_time.value='';form.elements.to_time.value='';
@@ -339,8 +341,7 @@
         else if(ctl?.type==='datetime-local' && typeof value==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(value)){
           const instant=new Date(value);
           if(Number.isFinite(instant.getTime())){
-            const beijing=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-            const part=Object.fromEntries(beijing.formatToParts(instant).map(p=>[p.type,p.value]));
+            const part=Object.fromEntries(beijingStamp.formatToParts(instant).map(p=>[p.type,p.value]));
             ctl.value=`${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}`;
           }
         }else if(ctl)ctl.value=value;
@@ -352,7 +353,7 @@
   function adminSession(signedIn) {
     const el=document.getElementById('hope-period-reports');
     if(!el) return;
-    if(signedIn) mount(el,false,path=>fetch(path,{cache:'no-store',credentials:'same-origin'}));
+    if(signedIn) mount(el,false,path=>window.HopeAdmin.request(path));
     else dispose(el);
   }
   document.addEventListener('hope:admin-session',e=>adminSession(Boolean(e.detail?.signedIn)));

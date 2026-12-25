@@ -1,18 +1,19 @@
 'use strict';
 (() => {
+  const uiSource=new URL(document.currentScript.src),uiBase=uiSource.pathname.startsWith('/h5/static/')?new URL('.',uiSource):new URL('/h5/static/',location.origin);
   const $ = id => document.getElementById(id);
   const args = new URLSearchParams(location.search), role = args.get('role'), ref = args.get('ref');
   const staff = role === 'admin', vendor = role === 'vendor';
   const j=!staff&&window.HopeJMine, main=document.querySelector('main');
   if (staff) {
-    const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/j-operator.css';document.head.append(style);
+    const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('j-operator.css',uiBase).href;document.head.append(style);
     document.body.classList.add('op-detail');
   } else if(j) {
     const styles=['j/suite.css','j-mine.css'];
     if(role==='buyer'&&ref){
       document.body.setAttribute('data-j-customer','');styles.push('j/motion.css');
     }
-    for(const name of styles){const style=document.createElement('link');style.rel='stylesheet';style.href='/h5/static/'+name;document.head.append(style);}
+    for(const name of styles){const style=document.createElement('link');style.rel='stylesheet';style.href=new URL(name,uiBase).href;document.head.append(style);}
     document.body.classList.add('j-standalone');main.classList.add('j-standalone-main');
   } else document.body.classList.add('mobile-flow');
   if (!staff && ((!vendor && role !== 'buyer') || !ref)) {
@@ -253,9 +254,9 @@
         const o = text('option',statusText[k]); o.value=k; o.selected=k===item.status; status.append(o);
       }
       card.append(status,button('更新工单进度（不改变资金状态）',()=>act({action:'STATUS',status:status.value})),
-        button('分派',()=>{const assignee=prompt('经办人'); if (assignee) act({action:'ASSIGN',assignee});}),
-        button('公开回复',()=>{const message=prompt('此回复申诉人可见。请勿输入支付凭据或个人信息。'); if(message)act({action:'REPLY',message});}),
-        button('内部备注',()=>{const message=prompt('仅运营可见。勿粘贴支付凭据或私密正文。'); if(message)act({action:'NOTE',message});}));
+        button('分派',async()=>{const result=await window.HopeOpsDialog.form('分派工单',[{label:'经办人',max:64}],'确认分派');if(result&&canAct())await act({action:'ASSIGN',assignee:result[0]});}),
+        button('公开回复',async()=>{const result=await window.HopeOpsDialog.form('公开回复',[{label:'回复内容',long:true,max:1000}],'发送回复','此回复申诉人可见。请勿输入支付凭据或个人信息。');if(result&&canAct())await act({action:'REPLY',message:result[0]});}),
+        button('内部备注',async()=>{const result=await window.HopeOpsDialog.form('内部备注',[{label:'备注内容',long:true,max:1000}],'保存备注','仅运营可见。勿粘贴支付凭据或私密正文。');if(result&&canAct())await act({action:'NOTE',message:result[0]});}));
     }
     return card;
   }

@@ -307,7 +307,7 @@ window.HopeJFriends=(()=>{
     const retained=[...dlg.children];
     dlg.classList.add('j-friends-overlay');dlg.append(page);
     const square=document.createElement('a');square.className='j-qr-square'+(meta.id==='11'?' j-qr-invite':'');
-    square.href=meta.qrOriginal||$('share-card-qr').src;square.target='_blank';square.rel='noopener';
+    square.href=meta.qrOriginal||$('share-card-qr').src;square.target='_blank';square.rel='noopener noreferrer';
     square.setAttribute('aria-label','打开完整转发卡，可长按保存');
     const image=$('share-card-qr');
     if(meta.frozen&&!meta.qrOriginal){const qr=new URL(square.href);qr.searchParams.set('compact','1');image.src=qr.href;}
@@ -332,7 +332,7 @@ window.HopeJFriends=(()=>{
     details.className='j-share-details';summary.textContent='查看转发链接';
     summary.insertAdjacentHTML('beforeend',icon('right'));
     const full=document.createElement('a');
-    full.href=square.href;full.target='_blank';full.rel='noopener';full.className='secondary';
+    full.href=square.href;full.target='_blank';full.rel='noopener noreferrer';full.className='secondary';
     full.textContent='打开完整原图';
     details.append(summary,$('share-card-url'));
     if(precise){

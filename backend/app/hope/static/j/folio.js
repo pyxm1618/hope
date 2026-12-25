@@ -14,7 +14,7 @@ window.HopeFolio=(()=>{
  const primed=new Map();
  function warm(name){
    if(!primed.has(name)){
-    const i=new Image();i.src=new URL(name+'.webp',artBase).href;
+    const i=new Image();i.src=(window.HopePublicAsset||((url)=>url))(new URL(name+'.webp',artBase).href);
     const pending=i.decode?i.decode():new Promise((ok,no)=>{i.onload=ok;i.onerror=no;if(i.complete&&i.naturalWidth)ok();});
     const result=pending.then(()=>i,()=>{primed.delete(name);return null;});primed.set(name,result);
    }
@@ -72,7 +72,7 @@ window.HopeFolio=(()=>{
   try{return await promise}finally{head.remove();upper.remove();after.remove();if(seq===generation){delete dlg.dataset.design;dlg.classList.remove('ff-dialog');cancel.textContent='取消';}}
  }
  function lock(date){
-  const url=new URL('../visual-c/gift-closed.webp',artBase).href;
+  const url=(window.HopePublicAsset||((url)=>url))(new URL('../visual-c/gift-closed.webp',artBase).href);
   // The same generic empty-date gift shape as the album, drawn immediately
   // in DOM. The full WebP replaces it only after decoding; CSP remains self-only.
   const draft='<svg class="ff-lock-draft" viewBox="0 0 260 247" aria-hidden="true"><path fill="#dbbd9c" d="M9 112 249 94 254 192 232 238 13 231Z"/><path fill="#efdbc1" d="M10 125 235 143 231 235 14 228Z"/><path fill="#d2b394" d="m235 140 20-35-2 86-22 45Z"/><path fill="#f7e9d6" d="m4 103 36-49 214 10 5 33-25 49L4 133Z"/><path fill="#e7cfaf" d="m4 103 230 10 25-46-3 40-23 42L4 135Z"/><path fill="#8c152a" d="m121 76 29 4-9 157-33-2 1-126Z"/><path fill="#ad2336" d="M3 185c24-41 17-94 112-115l11 8C56 89 66 139 45 198l-16-24Z"/><path fill="#8a0d21" d="M220 151c-15-37-22-56-76-76l-2 4c27 24 37 41 54 74l5-16Z"/><path fill="#9e1a32" d="M125 73C76 76 24 63 38 30 49 3 80-4 96 8s20 24 36 55Zm18-9c23-5 46-38 74-27 16 5 33 35 19 49-22 20-64-3-92-6Z"/><path fill="#660b1b" d="M42 33c22-18 39 21 76 32-37 0-80 7-76-32Zm116 43c24-9 52-20 70-13 20 8-2 38-70 13Z"/><path fill="#b32e40" d="M42 29c21-33 44-28 61-9l22 39C90 29 72 3 42 29Zm117 38c17-14 49-33 66-23l12 23c-20-12-51-2-78 8Z"/><path fill="#4c4b20" d="m140 62 60-59 4 2-61 61Z"/><path fill="none" stroke="#8c813e" stroke-width="3" stroke-linecap="round" d="m148 54 18-40m-8 30 18-35m-4 21 15-26m-10 24 25-12m-41 31 27-12m-17 2 36-15m-53 31 28-12"/><path fill="#a62232" d="M121 51q13-11 25 1l-2 31q-12 6-23 0-7-10 0-32Z"/><circle cx="160" cy="64" r="8" fill="#970d1c"/><circle cx="170" cy="56" r="7" fill="#ae2934"/><path fill="none" stroke="#a36c36" stroke-width="6" d="M109 160v-17c0-22 35-24 35 0v17"/><path fill="none" stroke="#eac38a" stroke-width="3.3" d="M110 157v-14c0-21 32-21 32 0v14"/><rect x="81" y="153" width="87" height="41" rx="14" fill="#af7b45"/><rect x="84" y="155" width="81" height="36" rx="13" fill="#e7b779"/><rect x="87" y="158" width="75" height="30" rx="11" fill="#f4dec1"/></svg>';

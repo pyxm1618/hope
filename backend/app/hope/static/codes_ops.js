@@ -15,7 +15,9 @@
     b.onclick=async()=>{ b.disabled=true; try {await callback();} catch(e){status(e.message);} finally {b.disabled=false;} };
     return b;
   }
+  let closeActive=null;
   function collect(title, fields, action){
+    closeActive?.();
     return new Promise(resolve=>{
       const ask=document.createElement('dialog');ask.className='op-card op-codes-form';
       const form=document.createElement('form'), h=document.createElement('h2');
@@ -28,7 +30,8 @@
       const cancel=document.createElement('button'),submit=document.createElement('button');
       cancel.type='button';cancel.textContent='取消';submit.type='submit';submit.textContent=action;
       form.append(cancel,submit);ask.append(form);document.body.append(ask);
-      const prior=document.activeElement,close=values=>{ask.close?.();ask.remove();prior?.focus();resolve(values);};
+      const prior=document.activeElement,close=values=>{if(closeActive!==abort)return;closeActive=null;ask.close?.();ask.remove();if(window.HopeAdmin.isSignedIn())prior?.focus();resolve(values);};
+      const abort=()=>close(null);closeActive=abort;
       cancel.onclick=()=>close(null);ask.oncancel=e=>{e.preventDefault();close(null);};
       form.onsubmit=e=>{e.preventDefault();close(inputs.map(input=>input.value.trim()));};
       if(typeof ask.showModal==='function')ask.showModal();else ask.open=true;
@@ -223,7 +226,7 @@
     sessionEpoch++;
     if(e.detail.signedIn)refresh();
     else {
-      epoch++; offset=0; selected=null; count=0; requestId=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
+      closeActive?.();epoch++; offset=0; selected=null; count=0; requestId=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
       get('codes-selected').textContent='请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }

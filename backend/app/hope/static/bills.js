@@ -29,16 +29,16 @@ function period() {
 
 async function api(url, options = {}) {
   const epoch=sessionEpoch;
-  if(parked)throw stale();
+  if(parked||document.hidden)throw stale();
   const response = await fetch(url, {credentials:"same-origin", cache:"no-store", ...options,
     headers:{...(options.method === "POST" ? {"X-CSRF-Token":csrf} : {}), ...options.headers}});
-  if(parked||epoch!==sessionEpoch)throw stale();
+  if(parked||document.hidden||epoch!==sessionEpoch)throw stale();
   if([401,403].includes(response.status)){
     clearSession("会话已结束，请返回运营后台登录。");
     throw stale();
   }
   const data = await response.json();
-  if(parked||epoch!==sessionEpoch)throw stale();
+  if(parked||document.hidden||epoch!==sessionEpoch)throw stale();
   if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "操作未完成，复核账单格式或重新登录后再试。");
   return data;
 }
@@ -128,10 +128,11 @@ async function localAlerts(cursor = 0) {
       const review=document.createElement("button");
       review.type="button"; review.textContent="登记核查";
       review.onclick=guarded(review, async()=>{
-        const assigned=prompt("负责人", item.assigned_to || "");
-        if(!assigned)return;
-        const next=prompt("下一步（勿填写姓名、手机号、密钥或原始回执）",item.next_step || "");
-        if(!next)return;
+        const result=await window.HopeOpsDialog.form("登记核查",[
+          {label:"负责人",value:item.assigned_to||"",max:64},
+          {label:"下一步（勿填写姓名、手机号、密钥或原始回执）",value:item.next_step||"",long:true}
+        ],"确认登记");
+        if(!result)return;const [assigned,next]=result;
         await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({assigned_to:assigned,next_step:next})});
         await localAlerts();
@@ -236,4 +237,9 @@ async function bootstrap(){
   }
 }
 get("access-retry").onclick=bootstrap;
+document.addEventListener("visibilitychange",()=>{
+  if(parked)return;
+  if(document.hidden)clearSession("正在确认运营登录…");
+  else bootstrap();
+});
 bootstrap();

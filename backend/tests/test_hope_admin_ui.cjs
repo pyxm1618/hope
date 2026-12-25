@@ -28,7 +28,7 @@ async function fetch(url,opt={}) {
  if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
 }
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{HopeOpsDialog:{form:async(_title,fields)=>fields.map(()=>answers.shift()||''),confirm:async()=>true,notice:async()=>[]},addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,
  prompt:()=>answers.shift(),setTimeout:()=>{},URLSearchParams,URL:{createObjectURL:()=>'blob:mock',revokeObjectURL:()=>{}}});
 const evt={preventDefault(){}};
 (async()=>{

@@ -1,5 +1,6 @@
 """Defensive acceptance for current checkout, private cards and date display."""
 from datetime import datetime, timezone
+import hashlib
 
 from fastapi.testclient import TestClient
 
@@ -35,6 +36,11 @@ def test_share_configuration_and_author_owned_downloads():
             seal = experiences.confirm_seal_wish(pg, cipher, clock, user_id=owner["id"], seat_id=own_seat,
                 expected_draft_version=observed_draft_version(pg, own_seat), confirmed_explicitly=True)
             tokens = {"gift": gift["card_token"], "blessing": seal["blessing_card_token"]}
+            urls = {
+                "gift": f"/api/hope/cards/gift/{gift['gift_id']}/qr.png?revision="+hashlib.sha256(tokens["gift"].encode("ascii")).hexdigest()[:24],
+                "blessing": f"/api/hope/cards/blessing/{seal['sealed_wish_id']}/qr.png",
+            }
+            assert all(tokens[k] not in u for k, u in urls.items())
             share = "/api/hope/jssdk-config"
             permitted = client.post(share, json={"page_url": cfg.public_base_url + "/h5/app?view=home"},
                                     headers=_csrf(owner_session))
@@ -43,22 +49,34 @@ def test_share_configuration_and_author_owned_downloads():
                 blocked = client.post(share, json={"page_url": disallowed}, headers=_csrf(owner_session))
                 assert blocked.status_code == 400 and blocked.json().get("signature") is None
             for kind, token in tokens.items():
-                r = client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token})
+                r = client.get(urls[kind])
                 assert r.status_code == 200 and r.headers["content-type"] == "image/png"
                 assert r.content.startswith(b"\x89PNG") and "no-store" in r.headers["cache-control"]
+                assert client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token}).status_code == 404
 
             _enter(client, "/h5", "fixture-viewer")
             assert client.get("/api/hope/blessings/" + tokens["blessing"]).json()["status"] == "OPEN"
             assert client.get("/api/hope/gifts/card/" + tokens["gift"]).json()["status"] == "APPLICABLE"
             for kind, token in tokens.items():
-                blocked = client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token})
+                blocked = client.get(urls[kind])
                 assert blocked.status_code == 404
+
+            # Reissue cannot silently make an older shared image URL point at a
+            # different gift token, even for the original author.
+            owner_session = _enter(client, "/h5", "fixture-author")
+            reissued = client.post(f"/api/hope/gifts/{gift['gift_id']}/reissue",
+                                   headers=_csrf(owner_session)).json()
+            assert reissued["card_token"] not in reissued["qr_png_url"]
+            assert client.get(urls["gift"]).status_code == 404
+            urls["gift"] = reissued["qr_png_url"]
+            assert client.get(urls["gift"]).status_code == 200
+            assert client.get(urls["gift"].split("?")[0]).status_code == 404
 
             # Issued QR links also stop being re-exportable when the card is no longer in use.
             clock.set(datetime(2027, 12, 24, 1, 0, tzinfo=BJ_TZ))
             _enter(client, "/h5", "fixture-author")
             for kind, token in tokens.items():
-                assert client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token}).status_code == 404
+                assert client.get(urls[kind]).status_code == 404
 
 
 def test_local_booking_year_and_model_redaction():

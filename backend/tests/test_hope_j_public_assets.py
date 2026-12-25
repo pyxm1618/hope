@@ -8,7 +8,7 @@ def test_j_static_cache_isolated_from_business_data():
     with isolated_test_schema() as dsn, TestClient(create_hope_app(make_test_hope_settings(dsn))) as c:
         html = c.get("/h5/app")
         assert html.status_code == 200 and "no-store" in html.headers["cache-control"]
-        prefix = re.search(r'/h5/static/v/[a-f0-9]{24}/', html.text).group(0)
+        prefix = re.search(r'(/h5/static/v/[a-f0-9]{24}/)app.js', html.text).group(1)
         js = c.get(prefix + "app.js", headers={"Accept-Encoding":"gzip"})
         assert js.status_code == 200 and js.headers["content-encoding"] == "gzip"
         assert "immutable" in js.headers["cache-control"]

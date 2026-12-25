@@ -28,7 +28,7 @@ window.HopeGiftFolio=(()=>{
      if(!ready.has(name)){
        const img=new Image(),url=new URL(name+'.webp',root);
        const task=new Promise((resolve,reject)=>{
-         img.onload=()=>resolve();img.onerror=reject;img.src=url.href;
+         img.onload=()=>resolve();img.onerror=reject;img.src=(window.HopePublicAsset||((url)=>url))(url.href);
          if(img.complete&&img.naturalWidth)resolve();
        }).then(()=>img.decode?img.decode():null).then(()=>img).catch(()=>{ready.delete(name);return null});
        ready.set(name,task);
