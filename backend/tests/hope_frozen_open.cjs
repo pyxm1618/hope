@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright'),base=process.env.HOPE_BROWSER_ORIGIN;
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 (async()=>{const b=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--mute-audio']});
-try{const errors=[],outside=[];const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'});p.setDefaultTimeout(5000);p.on('pageerror',e=>errors.push(e.message));
+try{const errors=[],outside=[];const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'});p.setDefaultTimeout(5000);await p.clock.install({time:new Date(process.env.HOPE_BROWSER_NOW)});p.on('pageerror',e=>errors.push(e.message));
 await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.push(r.request().url());return r.abort()}return r.continue()});
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};

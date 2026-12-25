@@ -7,6 +7,13 @@
   for(const id of ['ai-input','draft-text'])window.HopeText.bind($(id),500);
   const bjFormatter=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'});
   const bjTime=value=>value ? bjFormatter.format(new Date(value))+'（北京时间）' : '待确认';
+  const nextYear=date=>window.HopeFolio.nextYear(date);
+  const nextAnniversary=date=>window.HopeFolio.nextAnniversary(date);
+  const readSmsStatus=async expId=>{
+    const data=await api('/api/hope/wishes/mine?experience_id='+expId,'GET',undefined,undefined,'inline');
+    const item=data.items.find(x=>x.experience_id===expId);
+    return item?.sms_reminder_status==='FAILED_FINAL'&&item.sms_reminder_terminal==='FAILED'?'FAILED':item?.sms_reminder_status??null;
+  };
   let newPurchaseApproval=null,cancelBridge=null;
   let session = null, stopped=false, viewEpoch=0, routeKey='', giftReturn=null;
   const stale=()=>Object.assign(new Error(''),{name:'StalePage'});
@@ -175,7 +182,8 @@
     $('unlock-date').value='';
   }
 
-  function clearPrivateStudioDom() {
+  function clearPrivateStudioDom(keepReplyReload=false) {
+    if(!keepReplyReload)pendingReplyReload=null;
     document.querySelector('#joint-unavailable')?.remove();
     window.HopeJJourney?.clear('studio');
     jStudio=null;
@@ -863,7 +871,7 @@
       const [sent]=await friends.form('回应'+name,
         [field('现在就能看到的回应',{long:true,required:true,max:500,value:draft})],
         '把回应交给'+name,
-        (item.additional_history?'当前显示前 '+item.response_limit+' 条回应，其余历史不会删除。':'')+name+'可以先封存，不用等你。'+(alternate?'想明年才让对方看到的话，可以另寄便笺。':'这句回应只给对方看。'),
+        (item.additional_history?'当前显示前 '+item.response_limit+' 条回应，其余历史不会删除。':'')+name+'可以先封存，不用等你。'+(alternate?'想到开封日才让对方看到的话，可以另寄便笺。':'这句回应只给对方看。'),
         friends.responseSpec(item,alternate),async([body])=>{
           if(!valid())throw Error('当前愿望已切换，请返回重新选择。');
           await api('/api/hope/shared/'+item.shared_sentence_id+'/respond','POST',{body});
@@ -1159,13 +1167,12 @@
   }
 
   function reminderSettings(item){
-    const epoch=viewEpoch,ok=()=>viewEpoch===epoch&&!stopped&&!parked;
+    const epoch=viewEpoch,owner=sessionOwner(session),ok=()=>viewEpoch===epoch&&!stopped&&!parked&&owner===sessionOwner(session);
     const path='/api/hope/experiences/'+item.experience_id;
     return window.HopeFolio.reminder(item,{valid:ok,mock:session.mock,
       state:()=>api(path+'/wechat-reminder','GET',undefined,undefined,'inline'),
       wechat:()=>wechatReminder(item),
-      smsStatus:async()=>{const data=await api('/api/hope/wishes/mine?experience_id='+item.experience_id,'GET',undefined,undefined,'inline');
-        return data.items.find(x=>x.experience_id===item.experience_id)?.sms_reminder_status??null; },
+      smsStatus:()=>readSmsStatus(item.experience_id),
       request:phone=>api('/api/hope/sms/verify-code','POST',{phone,experience_id:item.experience_id},undefined,'inline'),
       save:(phone,code)=>api(path+'/sms-reminder','POST',{phone,code},undefined,'inline'),
       cancelSms:()=>api(path+'/sms-reminder','DELETE',undefined,undefined,'inline')});
@@ -1214,9 +1221,10 @@
   async function toggleSmsReminder(expId, currentStatus) {
     try {
       if (['ACTIVE', 'SENDING', 'UNKNOWN_PENDING_QUERY'].includes(currentStatus)) {
-        await api(`/api/hope/experiences/${expId}/sms-reminder`, 'DELETE');
-        toast('已取消开封短信并清理手机号');
-        return loadHome();
+        const receipt=await api(`/api/hope/experiences/${expId}/sms-reminder`, 'DELETE');
+        if(receipt?.cancelled===true){await loadHome();toast('已取消开封短信并清理手机号');}
+        else{await loadHome();toast('本次未取消开封短信，请查看当前提醒状态。');}
+        return;
       }
       if(window.HopeJMine)return loadHome('reminder',expId);
       const [phone]=await mobile.form('开封时发短信提醒我',[field('本人 11 位手机号',{type:'tel',mode:'tel',autocomplete:'tel-national',pattern:'1[0-9]{10}',max:11,required:true})],'获取验证码','只用于本单的一次提醒，不开启也能免费开封。')||[];
@@ -1283,16 +1291,27 @@
   // J is a presentation layer over these same version-checked studio commands.
   // Keep transient editor state in memory; clear it with the existing seat epoch.
   let journey=window.HopeJJourney;
-  let jStudio=null;
+  let jStudio=null,pendingReplyReload=null;
   let guideStep=0, guideAvailable=true, guideBusy=false, starterIndex=0, legacyFeedback=false,legacyPersistedInput='';
   const guideStarters=['明年这个时候，你最希望有什么不一样，或者有什么能一直不变？',
     '过去一年，有没有一个瞬间，你希望以后还能再有一次？','如果能少一件烦心事，你想先放下哪件？'];
+  // Only the two in-studio, explicitly authorized readbacks transfer an
+  // unsaved reply across a studio epoch. Normal navigation/exit never calls
+  // this helper. The server's separate reply version, not the changed wish
+  // version, determines whether the local letter still belongs to this seat.
+  function carryReplyForReload(){
+    const current=jStudio;
+    if(!current?.modern||!current.inviteId||!current.replyEdit||current.replyEdit.version!==current.replyVersion)return null;
+    return {owner:sessionOwner(session),seat:activeSeatId,exp:activeExpId,inviteId:current.inviteId,version:current.replyVersion,
+      edit:{...current.replyEdit},uncertain:current.replyUncertain};
+  }
   function studioHasLocalEdits(){
     if(!studioReady||studioSealed)return false;
     const view=$('view-studio');
     const visible=selector=>Array.from(view.querySelectorAll(selector)).find(el=>el.getClientRects().length);
     const wish=visible('#j-wish')||$('draft-text');
     if(wish.value.trim()!==seenText)return true;
+    if(jStudio?.replyEdit&&(jStudio.replyEdit.body!==(jStudio.reply.body||'')||jStudio.replyEdit.signature!==(jStudio.reply.signature||'')))return true;
     if(!jStudio){const pending=(visible('#ai-input')?.value||'').trim();return Boolean(pending&&pending!==legacyPersistedInput);}
     const editor=visible('#j-idea, #j-feedback, #j-followup');
     const choice=visible('input[name="j-answer"]:checked');
@@ -1443,7 +1462,7 @@
         const text=$('draft-text').value;
         const input=current.input;
         const seat=activeSeatId, exp=activeExpId;
-        await openStudio(seat,exp);
+        await openStudio(seat,exp,null,carryReplyForReload());
         if(activeSeatId===seat&&studioReady&&!studioSealed&&jStudio){
           if(text.trim()&&text.trim()!==seenText){
             $('draft-text').value=text;jStudio.unsavedOriginal=true;jStudio.stage='ready';
@@ -1459,8 +1478,8 @@
       seal:!needsGuide&&!guideBusy?root=>{capture(root);return $('btn-confirm-seal').onclick();}:null,
     };
     const root=journey[stage]({
-      modern:current.modern,consented:current.consented,revisingPrevious:current.revisingPrevious,gifts:current.gifts,needsGuide,needsReply:!!current.inviteId,date:seenDate,when:current.when,starter:current.starter===0
-        ? (current.when==='明年'?'明年这个时候':'到开封那天')+'，你最希望有什么不一样，或者有什么能一直不变？'
+      modern:current.modern,consented:current.consented,revisingPrevious:current.revisingPrevious,gifts:current.gifts,needsGuide,needsReply:!!current.inviteId,date:seenDate,when:nextYear(seenDate)?'明年':'到开封那天',starter:current.starter===0
+        ? (nextAnniversary(seenDate)?'明年这个时候':'到开封那天')+'，你最希望有什么不一样，或者有什么能一直不变？'
         : guideStarters[current.starter],input:current.input,previous:current.previous,echoLabel:current.echoLabel,
       unsaved:$('draft-text').value.trim()!==seenText,
       question:current.question,options:current.options,selectedAnswer:current.selectedAnswer,wish:$('draft-text').value,
@@ -1545,13 +1564,14 @@
         if(item.product_version===2){
           const F=window.HopeFolio,valid=()=>myEpoch===studioEpoch&&studioSealed&&!$('view-studio').hidden;
           const count=item.is_buyer&&item.write_window_active?item.available_count:0;
+          const future=nextYear(item.unlock_date)?'明年':'开封日',self=celebrate&&!res.idempotent?'今天的我。':'当时的我。';
           const settings=()=>reminderSettings(item),invite=()=>loadSentSeats(expId);
-          const newPage=F.surface('15',F.bar('')+'<h2>明年见，<br>今天的我。</h2>'+F.lock(item.unlock_date)+
-            '<h3 class="ff-opening-date">'+F.e(F.longDate(item.unlock_date))+'</h3><p>这份礼物就能拆开了。</p>',[]);
+          const newPage=F.surface('15',F.bar('')+'<h2>'+(item.is_unlocked?'又见面了，<br>当时的我。':(future+'见，<br>'+self))+'</h2>'+F.lock(item.unlock_date)+
+            '<h3 class="ff-opening-date">'+F.e(F.longDate(item.unlock_date))+'</h3><p>'+(item.is_unlocked?'这份礼物已经可以拆开。':'这份礼物就能拆开了。')+'</p>',[]);
           const bar=newPage.querySelector('.ff-bar span');bar.append(F.action('历史记录',loadHome));
           const foot=newPage.querySelector('footer');
           if(item.can_save_return_card){const b=F.action('保存纪念卡',save);b.classList.add('ff-save-ticket');foot.before(b);}
-          if(!item.is_unlocked&&item.has_unlockable_content){const caption=document.createElement('p');caption.className='ff-remind-caption';caption.textContent='怕明年忘了？我们可以提醒你。';foot.append(caption,F.action('设置提醒',settings,true));}
+          if(!item.is_unlocked&&item.has_unlockable_content){const caption=document.createElement('p');caption.className='ff-remind-caption';caption.textContent='怕'+future+'忘了？我们可以提醒你。';foot.append(caption,F.action('设置提醒',settings,true));}
           if(count>0)foot.append(F.action('送礼物给朋友　还剩 '+count+' 份',invite));
           newPage.id='j-studio-screen';newPage.dataset.jPage='06';root.replaceWith(newPage);
           if(celebrate&&!res.idempotent&&!item.is_unlocked){
@@ -1559,7 +1579,7 @@
             if(count>0&&valid()){
               const yes=await F.form('17','这份礼物，你想送给谁？',[],'写祝福',
                 '朋友需在 '+bjTime(item.write_deadline_at)+' 前写完愿望并锁上礼盒。',{back:'稍后再送',upper:F.art('family')+
-                '<p class="ff-family-copy">想一个你惦记的人，<br>给明年的他留一句祝福。</p><p class="ff-family-note">都锁好礼盒后，明年也会收到他的祝福。</p><b>还有 '+F.e(count)+' 份礼物可以送</b>'});
+                '<p class="ff-family-copy">想一个你惦记的人，<br>给'+(future==='明年'?'明年':'未来')+'的他留一句祝福。</p><p class="ff-family-note">都锁好礼盒后，'+future+'也会收到他的祝福。</p><b>还有 '+F.e(count)+' 份礼物可以送</b>'});
               if(yes&&valid())return loadSentSeats(expId);
             }
             if(valid()&&item.can_save_return_card&&await decide('请保存回访凭证','开封日 '+item.unlock_date+'，长按保存后可用原微信扫一扫找回。','保存纪念卡')&&valid())save();
@@ -1601,8 +1621,12 @@
 
   let seenVersion, seenText, seenTargets, seenDate;
   let aiIntent=null,toneIntent=null,legacyRetry=null;
-  async function openStudio(seatId, expId, paidOrder=null) {
-    clearPrivateStudioDom();
+  async function openStudio(seatId, expId, paidOrder=null, retainedReply=null) {
+    // A failed readback may be retried in the same studio. Keep the carry
+    // in memory only while this exact route/owner remains current.
+    const candidate=retainedReply||(routeKey===JSON.stringify(['studio',seatId,expId])?pendingReplyReload:null);
+    pendingReplyReload=candidate&&candidate.owner===sessionOwner(session)&&candidate.seat===seatId&&candidate.exp===expId?candidate:null;
+    clearPrivateStudioDom(true);
     activeSeatId = seatId;
     activeExpId = expId;
     studioSealed = false;
@@ -1611,6 +1635,7 @@
     if(window.HopeJAssets)await activateScreen('studio');
     const d = await api(`/api/hope/seats/${seatId}/draft`);
     if (myEpoch !== studioEpoch) return;
+    retainedReply=pendingReplyReload;pendingReplyReload=null;
     if (d.status === 'SEALED') {
       lockStudioAsSealed(d);
       return;
@@ -1645,7 +1670,7 @@
     guideAvailable=d.guide_available!==false&&d.guide_runtime_available!==false;
     if(journey)jStudio={
       paidOrder,gifts:0,modern:d.product_version===2,guideReceived:d.guide_received,exhausted:d.guide_exhausted,inviteId:d.invite_id,inviter:d.inviter,
-      reply:d.reply||{},replyVersion:d.reply_version,consented:false,
+      reply:d.reply||{},replyVersion:d.reply_version,replyEdit:null,replyUncertain:false,consented:false,
       stage:d.guide_exhausted?'ready':d.product_version===2&&!d.guide_received?'opening':d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
       candidate:d.ai_candidate||'',phrases:[],message:guideAvailable?'':d.guide_available===false
         ?'梳理次数用完了。你的话还在，可以自己改完。':(d.product_version===2&&!d.guide_received?'AI 暂不可用。可先保存草稿，完成梳理后再确认。':'AI 暂不可用，还可以用原话或自己写。'),
@@ -1654,11 +1679,13 @@
       options:d.pending_question?.options||[],echoLabel:d.followup_count>1?'你最初说':'你刚才说',
       analysis:d.analysis_valid?(d.ai_analysis||''):'',revisitValid:d.revisit_valid,deadline:d.write_deadline_at,
       unsavedOriginal:!!d.current_wish&&!d.analysis_valid&&d.current_wish!==d.ai_candidate,
-      when:d.write_deadline_at&&Number(d.unlock_date.slice(0,4))-
-        Number(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric'}).formatToParts(
-          new Date(Date.parse(d.write_deadline_at)-86400000)).find(x=>x.type==='year')?.value)===1?'明年':'到开封那天',
       history:(d.recent_guide_history||[]).map(t=>[t.role==='AI_ASK'?'AI 提问':'你说',t.content]),
     };
+    if(jStudio?.modern&&retainedReply&&retainedReply.owner===sessionOwner(session)&&
+       retainedReply.seat===seatId&&retainedReply.exp===expId&&retainedReply.inviteId===d.invite_id&&
+       retainedReply.version===d.reply_version&&d.status==='EDITING'){
+      jStudio.replyEdit=retainedReply.edit;jStudio.replyUncertain=retainedReply.uncertain;
+    }
     $('draft-text').value = seenText;
     $('draft-text').disabled = false;
     $('ai-input').disabled = false;
@@ -1805,14 +1832,15 @@
   async function restartGuide() {
     if(!studioReady||studioSealed||guideBusy)return;
     const epoch=studioEpoch,seat=activeSeatId,version=seenVersion,step=guideStep;
-    if(!await decide('换件事，重新想','将清空这一席未封存的对话和草稿，原分享和回应会失效，无法恢复。填写截止时间和已用 AI 额度不变。','清空并重新开始'))return;
+    const explanation=jStudio?.modern?'将清空本话题未封存的愿望草稿和问答，无法恢复。已经写好的祝愿和回赠草稿、填写截止时间和已用 AI 额度不变。':'将清空这一席未封存的对话和草稿，原分享和回应会失效，无法恢复。填写截止时间和已用 AI 额度不变。';
+    if(!await decide('换件事，重新想',explanation,'清空并重新开始'))return;
     if(epoch!==studioEpoch||studioSealed||guideBusy||step!==guideStep||version!==seenVersion)return;
     guideBusy=true;setGuideControls();
     try {
       await api('/api/hope/seats/'+seat+'/ai/restart','POST',{
         expected_draft_version:version,expected_step:step,confirmed_explicitly:true,
       });
-      if(epoch===studioEpoch&&!studioSealed)await openStudio(seat,activeExpId);
+      if(epoch===studioEpoch&&!studioSealed)await openStudio(seat,activeExpId,null,carryReplyForReload());
     } catch(e) {
       if(epoch===studioEpoch&&!studioSealed){
         guideStatus(e.message);
@@ -2053,17 +2081,37 @@
           if(!valid()||seenText!==textTrim(wishText))return;
         }
         if(state.inviteId){
+          // A reply edit is scoped to this in-memory studio, exact invitation
+          // and reply version. The writer may revise their own wish without
+          // losing the separate reply. Navigating/identity change clears it.
+          const retainReply=([body,signature])=>{if(valid())state.replyEdit={body,signature,version:state.replyVersion};};
+          if(state.replyUncertain){
+            const fresh=await api('/api/hope/seats/'+mySeat+'/draft');
+            if(!valid())return;
+            if(fresh.status!=='EDITING'||fresh.invite_id!==state.inviteId||fresh.draft_version!==seenVersion||
+               (fresh.reply_version!==state.replyVersion&&!(fresh.reply_version===state.replyVersion+1&&fresh.reply?.body===textTrim(state.replyEdit?.body||'')&&fresh.reply?.signature===textTrim(state.replyEdit?.signature||'')))){
+              state.replyEdit=null;return toast('愿望或回赠已变化，请重新打开原草稿核对。');
+            }
+            state.replyVersion=fresh.reply_version;state.reply=fresh.reply||{};state.replyUncertain=false;
+            if(state.replyEdit)state.replyEdit.version=state.replyVersion;
+          }
           while(valid()){
-          const values=await giftForm('24','明年，你想让对方读到什么？',[
-            field('回赠（仅邀请人明年可读）',{long:true,max:120,required:true,value:state.reply.body}),
-            field('我的落款',{max:12,required:true,value:state.reply.signature})],
-            '核对愿望和祝福','明年，只有对方能读到这句祝福。',{upper:'<p>送给：'+esc(state.inviter)+'</p>',back:'返回愿望'});
+          const edit=state.replyEdit?.version===state.replyVersion?state.replyEdit:state.reply;
+          const future=nextYear(seenDate)?'明年':'开封日';
+          const values=await giftForm('24',future+'，你想让对方读到什么？',[
+            field('回赠（仅邀请人'+future+'可读）',{long:true,max:120,required:true,value:edit.body}),
+            field('我的落款',{max:12,required:true,value:edit.signature})],
+            '核对愿望和祝福',future+'，只有对方能读到这句祝福。',{upper:'<p>送给：'+esc(state.inviter)+'</p>',back:'返回愿望',onBack:retainReply});
           if(!values||!valid())return;
-          state.reply={body:values[0],signature:values[1]};
-          const saved=await api('/api/hope/seats/'+mySeat+'/reply','PUT',{...state.reply,invite_id:state.inviteId,
-            expected_draft_version:seenVersion,expected_reply_version:state.replyVersion});
-          if(!valid())return;
-          state.replyVersion=saved.reply_version;
+          retainReply(values);
+          if(state.reply.body!==values[0]||state.reply.signature!==values[1]){
+            state.replyUncertain=true;
+            const saved=await api('/api/hope/seats/'+mySeat+'/reply','PUT',{body:values[0],signature:values[1],invite_id:state.inviteId,
+              expected_draft_version:seenVersion,expected_reply_version:state.replyVersion});
+            if(!valid())return;
+            state.replyVersion=saved.reply_version;state.reply={body:values[0],signature:values[1]};state.replyUncertain=false;
+          }
+          state.replyEdit=null;
           replySummary='\n写给 '+state.inviter+' 的回赠：'+values[0]+'\n我的署名：'+values[1];
           let backTo='wish';reviewVersion=seenVersion;
           const confirmed=await giftForm('25','两份心意，一起锁好',[],'一起锁上礼盒',
@@ -2229,7 +2277,7 @@
             field('收件人备注',{value:recipientName,max:40}),field('我的署名',{value:author,max:40}),
             field('夹一张密封便笺 · 可选',{value:attached,long:true,max:1000}),field('仅我可见的备注（可选，最多80字）',{value:personal,max:80})],
             '生成私人邀请卡','只私发本人。首位符合条件并确认者使用名额；逾期未领取则失效。'+(s.active_invite_token?'重新生成会作废原邀请及旧便笺。':''),
-            {id:'10',heading:'请你一起许愿',intro:friends.ornament('留一份给你')+friends.title('和我一起写给明年吧。'),
+            {id:'10',heading:'请你一起许愿',future:nextYear(data.unlock_date)?'明年':'未来',intro:friends.ornament('留一份给你')+friends.title(nextYear(data.unlock_date)?'和我一起写给明年吧。':'和我一起写给未来吧。'),
               afterFields:friends.hint('便笺到开封日才能读。','key'),
               switchMode:async draft=>{
                 if(epoch!==viewEpoch||$('view-sent').hidden||activeExpId!==expId)return;
@@ -2282,14 +2330,14 @@
                 edit.uncertain=false;
               }catch(e){if(live())toast(e.message);return;}
             }
-            const f=window.HopeFolio,E=f.e;
+            const f=window.HopeFolio,E=f.e,future=nextYear(data.unlock_date)?'明年':'开封日';
             let step=18;
             while(step<=20){
               if(!live())return;
               if(step===18){
-                const fields=await giftForm('18','明年的今天，想让对方读到什么？',
+                const fields=await giftForm('18',(nextAnniversary(data.unlock_date)?'明年的今天':'开封那天')+'，想让对方读到什么？',
                   [field('写给朋友的祝福',{max:120,long:true,required:true,value:edit.message})],'写上称呼和落款',
-                  '这句祝福，对方明年才能读到。',{side:'我的邀请',lead:f.art('pen'),
+                  '这句祝福，对方'+future+'才能读到。',{side:'我的邀请',lead:f.art('pen'),
                     onBack:values=>{if(live())edit.message=values[0];}});
                 if(!fields||!live())return;edit.message=fields[0];step=19;
               }else if(step===19){
@@ -2304,7 +2352,7 @@
                 const fields=await giftForm('20','做成邀请卡前，再看一眼',[],'锁上祝福，生成邀请卡',
                   '制卡会用掉一份礼物。之后不能再看或改这句祝福，还得你亲自发给对方。',{back:'返回修改',side:'我的邀请',
                     upper:f.block('现在，对方会看到',copy+'<p class="fb-intro-line">各自许个愿，再给对方留一句祝福。</p>'+window.HopeGiftFolio.dates(data.write_deadline_at,data.unlock_date))+
-                    f.block('明年，对方才能读到','<p>'+E(edit.message)+'</p><small>对方写好愿望和祝福、锁上礼盒后，这句祝福才会生效。</small>')});
+                    f.block(future+'，对方才能读到','<p>'+E(edit.message)+'</p><small>对方写好愿望和祝福、锁上礼盒后，这句祝福才会生效。</small>')});
                 if(!live())return;
                 if(!fields){step=19;continue;}step=21;
               }
@@ -2657,7 +2705,7 @@
       [['ACHIEVED', '已实现'], ['PARTIAL', '部分实现'], ['IN_PROGRESS', '仍在努力'], ['LET_GO', '不再想实现']].forEach(([st, lb]) => {
         const b = document.createElement('button'); b.className = 'btn small'; b.textContent = lb;
         b.onclick = async () => {
-          const values=await mobile.form('记录结局：'+lb,[field('我的感想（可选）',{long:true,max:300})],'保存记录','仅本人可见，不沿用去年的分享对象。');if(!values)return;const [refl]=values;
+          const values=await mobile.form('记录结局：'+lb,[field('我的感想（可选）',{long:true,max:300})],'保存记录','仅本人可见，不沿用当时的分享对象。');if(!values)return;const [refl]=values;
           await api(`/api/hope/wishes/${sealedWishId}/outcome`, 'POST', { outcome_status: st, reflection: refl });
           toast('已记录结局（仅本人可见）');
         };

@@ -149,7 +149,7 @@ window.HopeJMine = (() => {
         }else if(err?.reason==='SMS_UNAVAILABLE'){
           status('暂时无法获取验证码。不开启也能按时开封。');
         }else{
-          currentPhone=number;code.value='';code.hidden=false;
+          currentPhone=number;code.value='';code.hidden=false;cooldown(60);
           status('未确认验证码是否发出。如已收到，请手动输入最新一条短信的验证码；不会自动重发。');
         }
       }finally{requesting=false;if(get.isConnected)sync();}

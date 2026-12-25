@@ -7,6 +7,17 @@ window.HopeFolio=(()=>{
  const bar=(right='',warm=false)=>'<header class="ff-bar'+(warm?' warm':'')+'"><strong><i class="folio-mark" aria-hidden="true"></i>时光存折</strong><span>'+e(right)+'</span></header>';
  const shortDate=d=>(d||'').slice(0,10).replace(/-/g,'.');
  const longDate=d=>{const m=String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?m[1]+' 年 '+Number(m[2])+' 月 '+Number(m[3])+' 日':'';};
+ // Dates in receipts are Beijing calendar dates, not the viewer's local
+ // timezone. Relative copy is only used when the actual calendar relation
+ // holds; the signed opening date itself is never recomputed.
+ const chinaDateFormatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+ const chinaDate=value=>{const d=new Date(value);return value!=null&&Number.isFinite(+d)?chinaDateFormatter.format(d):'';};
+ const today=()=>chinaDate(Date.now());
+ const nextYear=date=>/^\d{4}-\d{2}-\d{2}$/.test(date||'')&&Number(date.slice(0,4))===Number(today().slice(0,4))+1;
+ const anniversary=(earlier,later)=>/^\d{4}-\d{2}-\d{2}$/.test(earlier||'')&&/^\d{4}-\d{2}-\d{2}$/.test(later||'')&&
+   Number(later.slice(0,4))-Number(earlier.slice(0,4))===1&&earlier.slice(4)===later.slice(4);
+ const nextAnniversary=date=>anniversary(today(),date);
+ const previousYear=date=>!!date&&Number(today().slice(0,4))-Number(date.slice(0,4))===1;
  const dates=(due,open)=>'<p class="ff-dates"><time>'+e(due)+'</time> 前领取并锁上礼盒<br><time>'+e(shortDate(open))+'</time> 拆礼物</p>';
  const block=(t,html)=>'<section class="ff-block"><h3>'+e(t)+'</h3>'+html+'</section>';
  // Decode only generic illustrations. No identity, private URL or personalized art is ever prefetched.
@@ -93,39 +104,93 @@ window.HopeFolio=(()=>{
   if(!controls.valid())return;
   const d=document.createElement('dialog');d.className='ff-remind';d.dataset.design='16';d.setAttribute('aria-labelledby','ff-remind-title');document.body.append(d);
   const valid=()=>controls.valid()&&d.isConnected;
-  const stop=()=>{window.HopeMobile.closeDialog(d);d.remove();};
+  const stop=()=>{observer.disconnect();clearInterval(ticker);phone=code=askedFor='';window.HopeMobile.closeDialog(d);d.replaceChildren();d.remove();};
   const guard=()=>{if(!valid()){stop();return false}return true};
   const observer=new MutationObserver(()=>{if(!controls.valid())stop();if(!d.isConnected)observer.disconnect()});
   observer.observe(document.getElementById('page-views'),{subtree:true,attributes:true,attributeFilter:['hidden']});
-  let sms=null,phone='',code='',askedFor='',expanded=false,busy=false,wx=null,info='';
+  let sms=null,phone='',code='',askedFor='',expanded=false,busy=false,wx=null,info='',until=0,ticker=0,smsClosed=false;
+  const activeSms=['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY'],knownSms=[...activeSms,'NOT_SUBSCRIBED','CANCELLED','FAILED','FAILED_FINAL','SENT'];
+  const smsLabel={ACTIVE:'已开启',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待确认',SENT:'已发送',FAILED:'发送失败',FAILED_FINAL:'发送结果未确认',CANCELLED:'已取消',NOT_SUBSCRIBED:''};
+  const left=()=>Math.max(0,Math.ceil((until-Date.now())/1000));
+  const cooldown=seconds=>{until=Date.now()+1000*Math.max(0,Math.min(60,seconds));};
+  const syncGet=()=>{const get=d.querySelector('.ff-code-get');if(!get)return;const remaining=left();
+    get.disabled=busy||remaining>0;get.textContent=remaining?remaining+' 秒后重发':askedFor===phone&&phone?'重新获取验证码':'获取验证码';};
+  const resetFields=()=>{phone=code=askedFor='';expanded=false;};
+  // If the mutation reply is ambiguous, only the authenticated, order-bound
+  // status read can resolve it. A failed read leaves a recheck action, not a
+  // fabricated success or another automatic mutation.
+  async function checkSms(){sms=null;try{const status=await controls.smsStatus();if(valid())sms=status;}catch(err){if(err?.name==='StalePage')throw err;}return knownSms.includes(sms);}
+  async function cancelSms(){
+   try{const receipt=await controls.cancelSms();if(!valid())return;
+     if(receipt?.cancelled===true){sms='CANCELLED';info='已取消短信提醒。';return;}
+     info='本次未取消短信提醒。';
+   }catch(err){if(err?.name==='StalePage')throw err;info='取消结果尚未确认。';}
+   if(await checkSms())info+=' 当前状态：'+(smsLabel[sms]||'未开启')+'。';
+   else info+=' 请重新核对短信状态。';
+  }
+  async function requestCode(){
+   if(left()>0)return;
+   const number=phone,previous=askedFor;askedFor='';code='';
+   try{
+     const receipt=await controls.request(number);if(!valid())return;
+     askedFor=number;cooldown(60);
+     info=receipt?.delivery_status==='UNKNOWN'?'渠道尚未确认发送。如已收到，请输入最新验证码；不会自动重发。':
+       controls.mock?'模拟环境，不发送真实短信。':receipt?.delivery_status==='SENT'?'验证码已发送，请查看短信。':'发送结果尚未确认。如已收到，请输入最新验证码。';
+   }catch(err){
+     if(!valid()||err?.name==='StalePage')throw err;
+     if(err?.reason==='SMS_COOLDOWN'){askedFor=previous===number?number:'';cooldown(err.retryAfter||60);info='请等待倒计时结束后重发；没有确认本次发送成功。';}
+     else if(err?.reason==='SMS_OPEN_NOW'){resetFields();smsClosed=true;info='已到开封日，可直接打开礼物，不用开启短信提醒。';}
+     else if(err?.reason==='SMS_UNAVAILABLE'||(err?.status&&err.status<500)){askedFor=previous===number?number:'';info=err.message;}
+     else{askedFor=number;cooldown(60);info='未确认验证码是否发出。如已收到，请手动输入最新一条短信的验证码；不会自动重发。';}
+   }
+  }
+  async function saveSms(){
+   try{
+     const receipt=await controls.save(phone,code);if(!valid())return;
+     if(receipt?.status==='ACTIVE'){sms='ACTIVE';resetFields();info='已开启短信提醒。';return;}
+     info='订阅结果尚未确认。';
+   }catch(err){
+     if(!valid()||err?.name==='StalePage')throw err;
+     if(err?.reason==='SMS_CODE_LOCKED'){askedFor=code='';info='验证码未通过，原码已不能使用。请手动获取新码。';return;}
+     if(err?.status===400&&err?.reason!=='SMS_OPEN_NOW'){info='验证码未通过。请核对最新短信；如果已经过期，请重新获取验证码。';return;}
+     if(err?.reason==='SMS_OPEN_NOW')smsClosed=true;
+     info=err?.reason==='SMS_OPEN_NOW'?'已到开封日，可直接打开礼物。':'短信提醒设置结果未确认。';
+   }
+   // An accepted OTP or concurrently sent reminder may already have
+   // committed. Never re-submit or re-send it merely because the reply was lost.
+   resetFields();
+   if(await checkSms())info+=' 当前状态：'+(smsLabel[sms]||'未开启')+'。';
+   else info+=' 请重新核对短信状态。';
+  }
   const sync=async task=>{if(busy||!guard())return;busy=true;draw();try{await task()}catch(err){if(valid())info=err.message||'状态尚未确认，请稍后核对。'}finally{busy=false;if(guard())draw();}};
   d.oncancel=event=>{event.preventDefault();if(!busy)stop()};
   function draw(){
-   d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY'].includes(sms);
-   d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">明年，提醒我拆礼物</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
+   d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=activeSms.includes(sms);
+   d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">'+(nextYear(item.unlock_date)?'明年，提醒我拆礼物':'开封日，提醒我拆礼物')+'</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
      '<section><h3>微信提醒 <small>'+e(enabled?'已开启':'')+'</small></h3><p>'+e(enabled?'拆礼物当天提醒一次。':wx?.mode==='one_time'?'无需关注，确认一次即可。':wx?.available?'服务号通知，须关注并单独同意。':'微信提醒未核实或暂未开放。')+'</p></section>'+
-     '<section><h3>短信提醒 <small>'+e(({ACTIVE:'已开启',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待确认',SENT:'已发送',FAILED:'发送失败',CANCELLED:'已取消',NOT_SUBSCRIBED:''})[sms]??'暂未核实')+'</small></h3><p>仅在拆礼物当天发一次。</p></section>';
+     '<section><h3>短信提醒 <small>'+e(smsLabel[sms]??'暂未核实')+'</small></h3><p>仅在拆礼物当天发一次。</p></section>';
    const [wechat,sm]=d.querySelectorAll('section');wechat.className='ff-remind-wx';sm.className='ff-remind-sms';
    if(expanded&&enabled){wechat.classList.add('ff-compact');}else if(wx&&(enabled||wx.available))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{await controls.wechat();if(valid())wx=await controls.state()}),!enabled));
-   if(smsOn)sm.append(action('取消短信提醒',()=>sync(async()=>{await controls.cancelSms();sms='CANCELLED';info='已取消短信提醒。'})));
-   else if(!sms||!['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY','NOT_SUBSCRIBED','CANCELLED','FAILED','SENT'].includes(sms))sm.append(action('重新核对短信状态',()=>sync(async()=>{sms=await controls.smsStatus();})));
-   else if(sms==='SENT'||sms==='FAILED'){/* Terminal delivery status is not an invitation to re-send. */}
+   if(smsOn)sm.append(action('取消短信提醒',()=>sync(cancelSms)));
+   else if(!knownSms.includes(sms))sm.append(action('重新核对短信状态',()=>sync(async()=>{sms=await controls.smsStatus();})));
+   else if(['SENT','FAILED','FAILED_FINAL'].includes(sms)){/* Terminal delivery status is not an invitation to re-send. */}
+   else if(smsClosed){/* Already open: no more verification or subscription. */}
    else if(!expanded){const open=action('开启短信提醒',()=>{expanded=true;draw();d.querySelector('[type=tel]')?.focus()});open.classList.add('ff-outline');sm.append(open);}
    else{
-     const fields=document.createElement('form');fields.className='ff-remind-sms-form';fields.innerHTML='<label>手机号<input type="tel" inputmode="tel" required pattern="1[0-9]{10}" maxlength="11" autocomplete="tel-national"></label><div class="ff-code-row"><label>验证码<input type="text" inputmode="numeric" required pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label></div>';
-     const [pn,cd]=fields.querySelectorAll('input');pn.value=phone;cd.value=code;pn.oninput=()=>{phone=pn.value;askedFor="";code="";cd.value=""};cd.oninput=()=>{code=cd.value};
-     const get=action('获取验证码',()=>{if(pn.reportValidity())sync(async()=>{await controls.request(phone);askedFor=phone;info=controls.mock?'模拟环境，不发送真实短信。':'验证码已发送，请查看短信。';});});get.classList.add('ff-code-get');fields.querySelector('.ff-code-row').append(get);
-     const confirm=action('开启短信提醒',()=>{if(!fields.reportValidity())return;if(askedFor!==phone){info='请先为这个号码获取验证码。';draw();return;}sync(async()=>{const receipt=await controls.save(phone,code);phone=code='';sms=receipt.status;expanded=false;info=sms==='ACTIVE'?'已开启短信提醒。':'已收到订阅回执。';});},true);
+     const fields=document.createElement('form');fields.className='ff-remind-sms-form';fields.innerHTML='<label>手机号<input type="tel" inputmode="tel" required pattern="1[3-9][0-9]{9}" maxlength="11" autocomplete="tel-national"></label><div class="ff-code-row"><label>验证码<input type="text" inputmode="numeric" required pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label></div>';
+     const [pn,cd]=fields.querySelectorAll('input');pn.value=phone;cd.value=code;pn.oninput=()=>{phone=pn.value;askedFor="";code="";cd.value="";syncGet();};cd.oninput=()=>{code=cd.value};
+     const get=action('获取验证码',()=>{if(pn.reportValidity()&&left()===0)sync(requestCode);});get.classList.add('ff-code-get');fields.querySelector('.ff-code-row').append(get);
+     const confirm=action('开启短信提醒',()=>{if(!fields.reportValidity())return;if(askedFor!==phone){info='请先为这个号码获取验证码。';draw();return;}sync(saveSms);},true);
      fields.onsubmit=evt=>{evt.preventDefault();confirm.click()};fields.append(confirm);sm.append(fields);
    }
    if(info){const status=document.createElement('p');status.setAttribute('role','status');status.textContent=info;d.append(status);}
    d.append(action(expanded?'暂不开启短信':enabled||smsOn?'完成':'暂不设置',()=>{if(expanded){expanded=false;phone=code=askedFor='';info='';draw()}else stop()}));
-   if(busy)for(const b of d.querySelectorAll('button,input'))b.disabled=true;
+   syncGet();if(busy)for(const b of d.querySelectorAll('button,input'))b.disabled=true;
   }
   const [w,sub]=await Promise.allSettled([controls.state(),controls.smsStatus()]);
   if(w.status==='fulfilled')wx=w.value;else info='暂时未能核实微信提醒。';
   if(sub.status==='fulfilled')sms=sub.value;
-  if(!guard())return;draw();window.HopeMobile.openDialog(d);
+  if(!guard())return;draw();window.HopeMobile.openDialog(d);ticker=setInterval(()=>{if(!guard()){clearInterval(ticker);return;}syncGet();},250);
  }
- return {e,bar,art,shortDate,longDate,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
+ return {e,bar,art,shortDate,longDate,chinaDate,today,nextYear,anniversary,nextAnniversary,previousYear,dates,block,form,lock,action,surface,reminder,prime,prepareArt};
 })();

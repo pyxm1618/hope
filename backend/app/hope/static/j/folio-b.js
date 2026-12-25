@@ -52,7 +52,7 @@ window.HopeGiftFolio=(()=>{
    const task=window.HopeFolio.form(id,title,fields,submit,note,opt);
    const f=by('sheet-form'),lead=f.querySelector('.ff-lead'),cancel=by('sheet-cancel'),row=cancel.parentElement;
    const upper=f.querySelector('.ff-upper'),after=f.querySelector('.ff-after'),details=by('sheet-fields').querySelector('details');
-   const titleParts={'18':['明年的今天，','想让对方读到什么？'],'19':['礼物上，','写谁的名字？']};
+   const split=title.indexOf('，');const titleParts={'18':split>=0?[title.slice(0,split+1),title.slice(split+1)]:null,'19':['礼物上，','写谁的名字？']};
    if(titleParts[id])by('sheet-title').replaceChildren(document.createTextNode(titleParts[id][0]),document.createElement('br'),document.createTextNode(titleParts[id][1]));
    const extra=[],moved=[];const move=(node,into)=>{if(!node||!into)return;const marker=document.createComment('folio-return');node.before(marker);into.append(node);moved.push([marker,node])};
    const add=(parent,tag,cl,txt)=>{const n=document.createElement(tag);n.className=cl;n.textContent=txt;parent.append(n);extra.push(n);return n};
