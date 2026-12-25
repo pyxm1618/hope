@@ -9,7 +9,13 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    p.setDefaultTimeout(10000);p.on('request',r=>{if(new URL(r.url()).origin!==base)outside.push(r.url())});
    let requests=0, release;const held=new Promise(ok=>{release=ok});
    await p.route(/\/assets\/folio\/recovery-paper\.webp$/,async r=>{requests++;await held;return fail?r.abort():r.continue()});
-   await p.goto(base+'/h5?mock_openid=folio-recovery-loading-'+fail);await p.locator('#view-home').waitFor();
+   // Finish the first document's genuine ordinary history request before
+   // injecting a session failure for the next document. A visible view alone
+   // is not ready: loadHome may still be waiting on its assets or /mine.
+   const history=p.waitForResponse(r=>r.ok()&&r.request().method()==='GET'&&
+     new URL(r.url()).pathname==='/api/hope/wishes/mine');
+   await p.goto(base+'/h5?mock_openid=folio-recovery-loading-'+fail);await history;
+   await p.locator('#view-home:not([aria-busy])').waitFor();
    assert.equal(requests,0,'the generic recovery artwork is not fetched during ordinary history');
    await p.route('**/api/hope/wishes/mine*',r=>r.fulfill({status:401,json:{detail:'mock session ended'}}));
    await p.goto(base+'/h5/app?view=home',{waitUntil:'domcontentloaded'});
