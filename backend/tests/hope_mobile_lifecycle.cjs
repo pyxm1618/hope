@@ -188,7 +188,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
         await touch.detach();
       }finally{releaseFilm();}
       await j(scan,'01').locator('#j-confirm:enabled').tap();
-      await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
+      await j(scan,'02').locator('#j-show-terms').tap();await j(scan,'02').locator('#agree-terms').check();await j(scan,'02').locator('#btn-pay').tap();
       await scan.locator('.folio-gift-link').waitFor();
       const seller=await enter('seller','/vendor');
       const dash=j(seller,'34');await dash.getByRole('heading',{name:'测试花摊',exact:true}).waitFor();
@@ -275,7 +275,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       }
       await j(buyer,'01').locator('#j-confirm').tap();await buyer.locator('[data-scene=parents]').tap();
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥15.00');
-      await buyer.locator('#j-show-terms').tap();
+      await buyer.locator('#j-show-terms').tap();await buyer.locator('#j-service').tap();
       const beforePay=await buyer.locator('#j-terms').innerText();
       for(const must of ['72 小时','误扣','订单页发起申诉','次年同月同日','不会在当天清空','删除自己的私密内容','停止服务','售后'])assert(beforePay.includes(must),must);
       await buyer.locator('#j-terms .j-close').tap();

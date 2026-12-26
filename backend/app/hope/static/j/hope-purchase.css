@@ -1,0 +1,143 @@
+/* 02, 03 and original-order feedback share one customer purchase surface. */
+#view-checkout{
+  --ox:#850d1b;--cocoa:#512511;--book:XiSong,"Hope Folio Serif",STSong,serif;
+  --curve:cubic-bezier(.22,.67,.2,1);
+  --u:min(.25641cqi,.1455svh);
+}
+#view-checkout #j-front,#view-checkout #j-order{
+  font:400 max(14px,4.1cqi)/1.5 var(--book);color:var(--cocoa);letter-spacing:0;
+  min-height:100svh;min-height:100dvh;overflow:hidden;
+}
+#view-checkout #j-front{
+  padding:max(16px,var(--hope-safe-top)) 0 max(8cqi,var(--hope-safe-bottom));
+  justify-content:flex-start;background:linear-gradient(126deg,#fff4eb,#ffefe3 55%,#fbebe0);
+}
+#view-checkout #j-front:after,#view-checkout #j-order .folio-sheet:before{
+  content:"";display:block;position:absolute;inset:0;pointer-events:none;
+  background:url(assets/velvet/grain.png) center/240px;mix-blend-mode:multiply;opacity:.16;z-index:-1;
+}
+#view-checkout #j-front .folio-bar{
+  margin:-12px 4.6cqi 0;align-items:center;padding:0;min-height:44px;
+  font:600 max(13px,3.6cqi)/1.5 var(--book);letter-spacing:.12em;color:var(--ox);
+}
+#view-checkout #j-front .folio-bar span{font-weight:600}
+#view-checkout #j-front .folio-bar button{position:static;padding:0;color:var(--cocoa);font:inherit;letter-spacing:inherit}
+#view-checkout #j-front .folio-front-head{padding:calc(20 * var(--u)) 0 0 6.64cqi}
+#view-checkout #j-headline{font:600 calc(35 * var(--u))/1.23 var(--book);letter-spacing:.06em;color:var(--ox)}
+#view-checkout #j-front .folio-front-head p{font:600 max(13px,calc(15 * var(--u)))/1.5 var(--book);margin-top:4px;letter-spacing:.13em}
+#view-checkout #j-front .folio-pair{width:min(100%,calc(390 * var(--u)));margin:auto;mask-image:linear-gradient(transparent,#000 7%,#000 91%,transparent)}
+#view-checkout #j-front .folio-pair img{mix-blend-mode:multiply}
+#view-checkout #j-front .folio-front-letter{margin:0;padding:0}
+#view-checkout #j-front .folio-front-letter h3{font:400 5.79cqi/1.35 XiHand,"Hope Folio Hand",KaiTi,var(--book);letter-spacing:-.012em;padding-left:.25em}
+#view-checkout #j-front .folio-front-letter p{font:600 max(13px,3.6cqi)/1.75 var(--book);letter-spacing:.13em;margin:4.3cqi 0 0}
+#view-checkout #j-front .folio-action{margin:auto 7.2cqi 0;padding-top:2.5cqi}
+#view-checkout :is(#j-front,#j-order) .folio-primary,
+#view-checkout #pay-result .j-purchase-actions button,
+#view-checkout #j-order[data-payment-state="WAITING"] .j-payment-message{
+  display:flex;align-items:center;justify-content:center;width:100%;gap:0;
+  border-radius:100px;border:0;letter-spacing:.09em;min-height:max(44px,12.56cqi);
+  font:600 6.1cqi/1.3 var(--book);padding:5px 8px;
+  background:linear-gradient(169deg,#8c0e20,#810a1a 85%);color:#fff1d9;
+  box-shadow:inset 0 1px #b1273396,0 3px 10px #7a0e1410;
+}
+#view-checkout #j-front #j-confirm{min-height:max(44px,13.33cqi)}
+#view-checkout.folio-choosing #j-front{padding-top:max(9px,var(--hope-safe-top));height:100dvh}
+#view-checkout.folio-choosing #j-front .folio-front-head{padding:0 0 0 8cqi}
+#view-checkout.folio-choosing #j-headline{font-size:calc(31 * var(--u));line-height:1.23}
+#view-checkout.folio-choosing #j-front .folio-pair{margin-top:0}
+#view-checkout #j-order{height:100dvh;min-height:100svh;background:#27130d73;padding:0}
+#view-checkout #j-order .folio-sheet{
+  --air:clamp(0px,(100svh - 178cqi)*.28,12.8cqi);
+  isolation:isolate;border-radius:6.4cqi 6.4cqi 0 0;padding:0 0 max(1.3cqi,var(--hope-safe-bottom));
+  max-height:100%;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
+  background:linear-gradient(136deg,#fff8f1,#fff6ed 53%,#fff5ea);
+  box-shadow:0 -5px 21px #3a1a1111,inset 0 1px #fff;
+}
+#view-checkout #j-order .folio-grip{height:max(32px,9cqi);width:38%;margin:auto}
+#view-checkout #j-order .folio-sheet h2{font:600 7.55cqi/1.34 var(--book);letter-spacing:.075em;padding-left:.45em;margin:calc(var(--air)*.18) 0 0;color:var(--ox)}
+#view-checkout #j-order #tier-list{margin:calc(2.55cqi + var(--air)*.35) 0 0;gap:0;align-items:start;padding-inline:2.55cqi}
+#view-checkout #tier-list button{width:33.333%;align-items:center;gap:2px;font:600 max(15px,4.74cqi)/1.55 var(--book);letter-spacing:.055em;color:var(--cocoa)}
+#view-checkout #tier-list button span{position:relative;display:grid;place-items:center;max-width:none;width:30.77cqi;height:30.77cqi;border:none;scale:.94}
+#view-checkout #j-order #tier-list button span img{inset:auto;width:100%;height:100%;mask-image:radial-gradient(circle,#000 55%,transparent 71%);filter:saturate(1.08) contrast(1.04)}
+#view-checkout #j-order #tier-list [data-scene=friend] span img{width:88%}
+#view-checkout #j-order #tier-list [data-scene=choose] span img{width:107%}
+#view-checkout #tier-list svg{position:absolute;inset:0;width:100%;height:100%;z-index:1;stroke:var(--ox);stroke-width:1.45;stroke-linecap:round;fill:none;rotate:89deg;opacity:0;stroke-dasharray:100;stroke-dashoffset:100}
+#view-checkout #tier-list strong{position:relative;border:none;font-weight:600}
+#view-checkout #tier-list strong:after{content:"";position:absolute;left:0;right:0;bottom:-.77cqi;height:.82cqi;border-radius:6px;background:var(--ox);transform:scaleX(0)}
+#view-checkout #tier-list [aria-pressed=true] span{scale:1}
+#view-checkout #tier-list [aria-pressed=true] svg{opacity:1;stroke-dashoffset:0}
+#view-checkout #tier-list [aria-pressed=true] strong{transform:translateY(1px) scale(1.095);color:var(--ox)}
+#view-checkout #tier-list [aria-pressed=true] strong:after{transform:scaleX(1)}
+#view-checkout #j-order .folio-allocation{margin:calc(5.12cqi + var(--air)*.24) 0 calc(2.56cqi + var(--air)*.23)}
+#view-checkout #j-order #j-scene-summary{font:600 6.66cqi/1.5 var(--book);letter-spacing:.037em;padding-left:.48em}
+#view-checkout #j-order #j-scene-desc{font:400 max(13px,4.1cqi)/1.58 var(--book);letter-spacing:.105em;padding-left:.46em}
+#view-checkout .j-purchase-foot{width:88.65%;margin:auto}
+#view-checkout #j-included,#view-checkout .folio-legal{font:400 max(13px,3.45cqi)/1.5 var(--book);letter-spacing:.04em;color:#65412f}
+#view-checkout #j-included{padding-top:2.2cqi}
+#view-checkout .folio-stepper,#view-checkout .j-payment-total{display:flex;align-items:center;justify-content:center;gap:0;color:var(--ox);font:600 5.65cqi/1.5 var(--book);height:max(48px,15.1cqi);letter-spacing:.055em;margin:0}
+#view-checkout #j-qty{font:inherit;width:42.8cqi}
+#view-checkout .folio-stepper button{position:relative;width:48px;font:400 6.3cqi/1 Arial;letter-spacing:0}
+#view-checkout .folio-stepper button:before{content:none}
+#view-checkout .folio-stepper button:after{content:"";position:absolute;inset:0;margin:auto;width:8.2cqi;height:8.2cqi;border-radius:50%;border:2px solid currentColor}
+#view-checkout #j-order #btn-pay:disabled{background:#ead8c7;color:#765345;opacity:1;box-shadow:none}
+#view-checkout .j-legal-line{display:flex;align-items:center;justify-content:center;gap:8px;min-height:max(42px,11.25cqi)}
+#view-checkout #j-checkout-source{color:#82533d;font:13px/1.5 var(--body)}
+#view-checkout #j-checkout-source:empty{display:none}
+#view-checkout .folio-legal{min-height:40px}
+/* The same sheet expands only while the customer reviews and agrees. */
+#view-checkout #j-order.j-reviewing #tier-list{margin-top:1cqi}
+#view-checkout #j-order.j-reviewing #tier-list span{width:21.2cqi;height:21.2cqi}
+#view-checkout #j-order.j-reviewing .folio-allocation{margin:3.33cqi auto .25cqi}
+#view-checkout #j-order.j-reviewing :is(#j-scene-desc,#j-included){display:none}
+#view-checkout #j-order.j-reviewing #j-scene-summary{font-size:5.4cqi}
+#view-checkout .j-reviewing .folio-stepper{height:max(44px,11.8cqi);font-size:4.9cqi}
+#view-checkout #j-review{font:400 max(14px,3.72cqi)/1.6 "PingFang SC","Microsoft YaHei",sans-serif;text-align:left}
+#view-checkout #j-review .j-opening{text-align:center;font:600 max(14px,4.22cqi)/1.5 var(--book);color:var(--ox);margin-bottom:6px;padding:6px 0;border-block:1px solid #e3c9af95}
+#view-checkout .j-agreement{display:flex;align-items:center;justify-content:space-between}
+#view-checkout #j-review label{display:flex;align-items:center;justify-content:start;min-height:44px;gap:7px;flex-wrap:nowrap;cursor:pointer;font:inherit}
+#view-checkout #j-review input{flex:none;width:18px;height:18px;accent-color:var(--ox)}
+#view-checkout #j-review .folio-legal{font:inherit}
+#view-checkout #j-order[data-payment-state] :is(#tier-list button,#j-edit-order){opacity:1}
+#view-checkout #pay-result{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-height:36cqi}
+#view-checkout #pay-result .j-payment-total{height:11cqi;font-size:5.4cqi}
+#view-checkout #pay-result .j-payment-total i{width:1px;height:4.35cqi;background:#c59e84;margin-inline:4.8cqi}
+#view-checkout #pay-result .j-payment-message{font-size:max(14px,3.85cqi);letter-spacing:.055em;line-height:1.46;text-wrap:balance;outline:none}
+#view-checkout #j-order[data-payment-state="WAITING"] .j-payment-message{font-size:max(16px,5.12cqi);margin-top:auto}
+#view-checkout #j-order[data-payment-state="WAITING"] .j-payment-message:before{
+  content:"";width:4.6cqi;height:4.6cqi;border-radius:50%;border:2px solid #ffefce45;
+  border-top-color:#ffebbb;border-right-color:#ffebbb;margin-right:2.8cqi;
+}
+#view-checkout .j-purchase-actions{width:100%;display:flex;gap:10px;flex-wrap:wrap;margin-top:2.3cqi}
+#view-checkout .j-purchase-actions:empty{display:none}
+#view-checkout #pay-result .j-purchase-actions button{font-size:max(16px,4.72cqi);letter-spacing:.055em;flex:1 1 42%;min-height:max(44px,12.55cqi)}
+#view-checkout #pay-result .j-purchase-actions button:first-child:not(:only-child),
+#view-checkout #pay-result .j-purchase-actions button:nth-child(n+3){color:var(--ox);background:transparent;box-shadow:inset 0 0 0 1px #9d464a}
+#view-checkout #pay-result .j-pending-reference{width:100%;color:#6d4231;margin:0;font:400 13px/1.48 var(--book)}
+#view-checkout #pay-result .j-pending-reference summary{min-height:44px}
+#view-checkout #pay-result.has-reference{min-height:calc(44px + 13.3cqi + max(40.9px,11.24cqi) + max(44px,12.56cqi))}
+#view-checkout #pay-result .j-payment-message span{display:block}
+#view-checkout #pay-result .j-pending-reference:not([open]){text-align:left;padding-left:9%}
+#view-checkout #pay-result.has-reference:not(:has([open]))+.j-legal-line{
+  min-height:44px;margin:-44px 0 0 auto;width:45%;position:relative;
+}
+#view-checkout #j-order[data-payment-state="WAITING"] .j-payment-total{flex:1}
+#view-checkout #j-order[data-payment-state="WAITING"] .j-payment-message{margin-bottom:0}
+#view-checkout #j-order[data-payment-state="WAITING"] .folio-legal{opacity:1}
+#view-checkout #j-order .folio-grip{background:none}
+#view-checkout #j-order .folio-grip span{height:5px;width:40px;background:#d9c1af}
+#view-checkout #j-order #j-edit-order:focus:not(:focus-visible){outline:none}
+#view-checkout #j-order button{-webkit-tap-highlight-color:transparent}
+#view-checkout #j-order[data-payment-state] #j-checkout-source{display:none}
+@media(prefers-reduced-motion:no-preference){
+  #view-checkout #j-order .folio-sheet{animation:purchase-rise .26s var(--curve)}
+  #view-checkout #tier-list button span{transition:scale .34s var(--curve)}
+  #view-checkout #tier-list button:active:not(:disabled) span{scale:.9;transition-duration:90ms}
+  #view-checkout #tier-list svg{transition:stroke-dashoffset .21s var(--curve),opacity .16s}
+  #view-checkout #tier-list [aria-pressed=true] svg{transition:stroke-dashoffset .54s var(--curve),opacity .1s}
+  #view-checkout #tier-list strong{transition:transform .27s var(--curve)}
+  #view-checkout #tier-list strong:after{transition:transform .15s}
+  #view-checkout #tier-list [aria-pressed=true] strong:after{transition:transform .21s .27s var(--curve)}
+  #view-checkout #j-order[data-payment-state="WAITING"] .j-payment-message:before{animation:purchase-spin 1.24s linear infinite}
+}
+@keyframes purchase-rise{from{transform:translateY(20%);opacity:.25}}
+@keyframes purchase-spin{to{rotate:360deg}}

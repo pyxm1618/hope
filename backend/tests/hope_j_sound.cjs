@@ -58,7 +58,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await shutMenu();await page.locator('#j-confirm').tap();await page.locator('[data-scene=parents]').tap();await page.locator('[data-scene=choose]').tap();
     const picks=await offsets();
     assert.equal(picks.at(-1),57551);
-    await page.locator('#agree-terms').check();
+    await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();
     assert.deepEqual(await offsets(),picks);
     assert.equal(payments.length,0);
     await page.locator('#j-edit-order').tap();

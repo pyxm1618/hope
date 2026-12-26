@@ -111,7 +111,7 @@ def _require_original_prepay(order, cfg, gateway):
         or stored != _prepay_contract(order, cfg.base)
         or stored != _prepay_contract(order, gateway.settings)
     ):
-        raise HTTPException(409, "无法确认原单的完整下单参数，请先核对原单，勿重复付款")
+        raise HTTPException(409, "无法确认原单的完整下单参数，请先核对原单")
 
 
 def _reject_contradicting_echo(data, order):
@@ -456,20 +456,20 @@ def create_order(
         try:
             synced = sync_order_with_wechat(pg, pay_gw, cfg, clock, out_trade_no=need_close_prior["out_trade_no"])
         except WeChatPayError:
-            raise HTTPException(502, "原订单结果未明，请稍后查询，勿重复付款") from None
+            raise HTTPException(502, "原订单结果未明，请稍后查询") from None
         if synced["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
-            raise HTTPException(409, f"原订单 {synced['out_trade_no']} 已付款，无需重复支付")
+            raise HTTPException(409, f"原订单 {synced['out_trade_no']} 已付款")
         if synced["pay_status"] == "UNPAID":
             # Fix B01: ONLY close local order & release entitlement when WeChat confirms close!
             try:
                 _require_frozen_channel(cfg,need_close_prior,pay_gw)
                 close_res = pay_gw.close_order(out_trade_no=synced["out_trade_no"])
             except WeChatPayError:
-                raise HTTPException(502, "关闭原未付订单失败，原单结果未明，请勿重复支付") from None
+                raise HTTPException(502, "关闭原未付订单失败，原单结果未明") from None
             if not _is_wx_close_confirmed(close_res,need_close_prior):
                 raise HTTPException(
                     502,
-                    "微信关单未确认，原单保留待确认，请勿重复付款",
+                    "微信关单未确认，原单保留待确认",
                 )
             now_close = clock.now_utc()
             with pg.transaction("api") as conn:
@@ -484,7 +484,7 @@ def create_order(
                     )
                     _release_entitlement_if_valid(conn, row["promo_entitlement_id"], int(row["id"]), now_close)
                 elif row and row["pay_status"] != "CLOSED":
-                    raise HTTPException(409,"原单状态已变化，请先核对结果，勿重复付款")
+                    raise HTTPException(409,"原单状态已变化，请先核对结果")
         if same_params:
             raise HTTPException(409, "原订单支付时间已过，请查看原订单状态后重新结账")
         raise HTTPException(409, "原订单选择已变化，请先查看原订单状态后重新结账")
@@ -826,7 +826,7 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
     try:
         res = pay_gw.query_order(out_trade_no=out)
     except WeChatPayError:
-        raise HTTPException(502, "原单结果未明，请稍后查看原单，勿重复付款") from None
+        raise HTTPException(502, "原单结果未明，请稍后查看原单") from None
     data = res.data if isinstance(res.data, dict) else {}
     if res.http_status == 404:
         _reject_contradicting_echo(data,original)
@@ -842,7 +842,7 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
             pg, cfg, clock, resource=data, source="ACTIVE_QUERY", pool_name="api"
         )
     elif not (state=="NOTPAY" or (res.http_status==404 and data.get("code")=="ORDER_NOT_EXIST")):
-        raise HTTPException(502, "原单支付结果待核实，请暂勿重复付款")
+        raise HTTPException(502, "原单支付结果待核实")
     with pg.transaction("api") as conn:
         row = conn.execute(
             "SELECT * FROM orders WHERE id=%s FOR UPDATE", (original["id"],)
@@ -851,7 +851,7 @@ def _resume_missing_prepay(pg, pay_gw, cfg, clock, original):
             return _serialize_order_checkout(row, cfg)
         now, blocked = _original_prepay_gate(conn,row,clock,cfg)
         if blocked == "REVIEW_ONLY":
-            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款")
         if blocked or row["pay_params_json"]:
             return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
         _require_original_prepay(row,cfg,pay_gw)
@@ -878,7 +878,7 @@ def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_i
             return _serialize_order_checkout(row,cfg)
         now, blocked = _original_prepay_gate(conn,row,clock,cfg)
         if blocked == "REVIEW_ONLY":
-            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款")
         if blocked or row["pay_params_json"]:
             return _serialize_order_checkout(row,cfg,blocked_stage=blocked)
         if row["prepay_error"] in ("", "PREPAY_RETRYING") and now<row["updated_at"]+timedelta(seconds=30):
@@ -897,7 +897,7 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
             return _serialize_order_checkout(order,cfg)
         _, blocked = _original_prepay_gate(conn,order,clock,cfg)
         if blocked == "REVIEW_ONLY":
-            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款；如已扣款请只查原单")
+            raise HTTPException(409,"原订单推广或收款资格待核查，暂停继续付款")
         if blocked or order["pay_params_json"]:
             return _serialize_order_checkout(order,cfg,blocked_stage=blocked)
         _require_original_prepay(order,cfg,pay_gw)
@@ -913,7 +913,7 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
                 (safe_code, clock.now_utc(), out_trade_no),
             )
         raise HTTPException(
-            502, "暂未能发起微信支付，请先查看我的订单，勿重复支付"
+            502, "暂未能发起微信支付，请先查看我的订单"
         ) from None
 
     now_save = clock.now_utc()
@@ -1375,6 +1375,7 @@ def sync_order_with_wechat(
 
     _require_frozen_channel(cfg,order,pay_gw)
     res = pay_gw.query_order(out_trade_no=out_trade_no)
+    confirmed_unpaid = False
     if res.http_status == 404:
         _reject_contradicting_echo(res.data,order)
     if res.http_status in (200, 201):
@@ -1382,6 +1383,9 @@ def sync_order_with_wechat(
             raise OrderChannelScopeError()
         state = str(res.data.get("trade_state", "")).upper()
         _assert_query_identity(res.data,order)
+        # A locally unfulfilled purchase can still be in the cashier. Only
+        # a matched provider response can establish a resumable non-payment.
+        confirmed_unpaid = res.http_status == 200 and state == "NOTPAY"
         if state in ("SUCCESS", "CLOSED", "REVOKED") and res.data.get("out_trade_no") == out_trade_no:
             confirm_payment_from_wx_payload(
                 pg, cfg, clock, resource=res.data, source="ACTIVE_QUERY", pool_name=pool_name
@@ -1393,7 +1397,9 @@ def sync_order_with_wechat(
         if pool_name != "api":
             # Background reconciliation never launches a cashier or reads AI budgets.
             return _serialize_order_checkout(refreshed, cfg, blocked_stage="REVIEW_ONLY")
-        return _checkout_with_capacity(conn, refreshed, cfg, clock)
+        receipt = _checkout_with_capacity(conn, refreshed, cfg, clock)
+        receipt["unpaid_confirmed"] = confirmed_unpaid and refreshed["pay_status"] == "UNPAID"
+        return receipt
 
 
 def expire_and_close_order_job(

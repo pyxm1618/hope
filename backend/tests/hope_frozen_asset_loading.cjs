@@ -62,7 +62,7 @@ try{
  if(process.env.HOPE_ASSET_MEASURE_ONLY!=='1'){
   assert.deepEqual(outside,[]);assert.deepEqual(bad,[]);
   for(const run of [cold,warm])for(const path of run.requests)assert.match(path,/^\/h5\/static\/v\/[a-f0-9]{24}\/j\/assets\//);
-  for(const run of [cold,warm])for(const sel of Object.keys(run.font))assert(run.font[sel].length&&run.font[sel].every(f=>f.isCustomFont&&f.familyName.startsWith('Hope Folio')&&f.glyphCount>0),sel+' has unexpected system font glyphs '+JSON.stringify(run.font[sel]));
+  for(const run of [cold,warm])for(const sel of Object.keys(run.font))assert(run.font[sel].length&&run.font[sel].every(f=>f.isCustomFont&&(sel==='.folio-front-letter h3'?f.familyName==='Ma Shan Zheng':f.familyName==='Hope Folio Serif')&&f.glyphCount>0),sel+' has unexpected system font glyphs '+JSON.stringify(run.font[sel]));
   assert(cold.perf.some(a=>a.file.endsWith('/pair.webp')&&a.transfer>0));
   for(const name of ['pair','friend','parents','custom']){
     const rows=warm.perf.filter(a=>a.file.endsWith('/'+name+'.webp'));assert(rows.length>0,name+' absent');

@@ -1288,6 +1288,7 @@ def get_or_init_draft(
             if seat["role"] == "COMPANION":
                 inv = _claimed_invite(conn, seat_id, user_id)
                 reply = {"invite_id": inv["id"], "inviter": inv["sender_display_name"],
+                         "claim_signature": seat["holder_display_name"],
                          "reply_version": draft["reply_version"], "reply": cipher.decrypt_json(
                              draft["reply_encrypted"], default={}, aad=_draft_aad(seat_id, "reply"))}
         # A nickname is not an identity. Keep the same unambiguous labels
@@ -2334,10 +2335,19 @@ def read_letter(pg, cipher, clock, *, experience_id, user_id, note_id):
             raise HTTPException(403, "本封信尚不可读")
         row = conn.execute("""UPDATE sealed_notes SET first_read_at=COALESCE(first_read_at,%s)
             WHERE id=%s AND recipient_user_id=%s AND experience_id=%s AND status='BOUND'
-            RETURNING sender_user_id,body_encrypted,first_read_at""", (now,note_id,user_id,experience_id)).fetchone()
+            RETURNING sender_user_id,body_encrypted,first_read_at,attached_invite_id""", (now,note_id,user_id,experience_id)).fetchone()
         if not row:
             raise HTTPException(404, "没有这封来信")
+        # Both directions share the original invitation. Only the actual
+        # reader of this particular letter receives their own salutation.
+        address = conn.execute("""
+            SELECT CASE WHEN sender_user_id = %s THEN sender_display_name
+                        WHEN claimed_by_user_id = %s THEN recipient_label END AS recipient
+              FROM seat_invites
+             WHERE id = %s AND experience_id = %s AND status = 'CLAIMED'
+        """, (user_id, user_id, row["attached_invite_id"], experience_id)).fetchone()
         return {"note_id": note_id, "first_read_at": row["first_read_at"].isoformat(),
+                "recipient_label": address["recipient"] if address else None,
                 "body": cipher.decrypt_text(row["body_encrypted"],
                     aad=f"sealed_notes:{experience_id}:{row['sender_user_id']}:{user_id}:body")}
 

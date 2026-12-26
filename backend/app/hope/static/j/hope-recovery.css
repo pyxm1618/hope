@@ -1,0 +1,120 @@
+/* 44. The generic stationery is loaded only after an interrupted session.
+   Until it decodes the original inline SVG remains the visible backing. */
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]:not([hidden]){
+  --unit:min(.25641cqi,.1443svh);
+  --f-serif:XiSong,"Hope Folio Serif",STSong,serif;
+  display:grid;grid-template-columns:100%;place-items:center;justify-content:center;min-height:100svh;min-height:100dvh;
+  margin:0;padding:0;border-radius:0;background:#67071c;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar{
+  position:absolute;inset:var(--hope-safe-top) 4.8cqi auto 4.35cqi;
+  height:12.8cqi;min-height:0;align-items:center;padding:0;margin:0;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar strong{
+  color:#ffe0a9;font:600 max(13px,3.97cqi)/1.36 var(--f-serif);letter-spacing:.092em;gap:1.28cqi;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.ff-bar .folio-mark{
+  width:8.7cqi;height:6.92cqi;background-color:currentColor;margin:0;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.fa-paper{
+  min-height:0;gap:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
+  width:82.56%;padding:0;margin:calc(47 * var(--unit)) 0 0;color:#512719;letter-spacing:0;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper h2{
+  font:600 calc(41 * var(--unit))/1.36 var(--f-serif);margin:0;letter-spacing:.062em;color:#790d20;
+}
+.hope-j #session-stop .recovery-sep{display:none}
+.hope-j #session-stop[data-recovery-kind="consumer"] .recovery-sep{
+  display:flex;width:83%;height:4.62cqi;align-items:center;justify-content:center;
+  gap:7.69cqi;margin:calc(18 * var(--unit)) 0 calc(25 * var(--unit));
+  background:url(assets/folio-b/floret.webp) center/3.59cqi no-repeat;
+}
+.hope-j #session-stop[data-recovery-kind="consumer"] .recovery-sep:before,
+.hope-j #session-stop[data-recovery-kind="consumer"] .recovery-sep:after{
+  content:"";width:46%;height:1px;background:linear-gradient(90deg,transparent,#b8823f);
+}
+.hope-j #session-stop[data-recovery-kind="consumer"] .recovery-sep:after{transform:rotate(180deg)}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper #session-message{
+  white-space:pre-line;font:600 max(16px,calc(21 * var(--unit)))/1.77 var(--f-serif);letter-spacing:.06em;
+  color:#512719;margin:0 0 calc(52 * var(--unit));text-wrap:initial;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper :is(#session-reenter,#copy-public-home){
+  display:flex;align-items:center;justify-content:center;
+  min-height:max(45px,calc(51 * var(--unit)));width:84.47%;padding:6px;margin:0;
+  color:#fff1d4;background:linear-gradient(171deg,#a5152d,#7f0518 64%,#6d0117);
+  box-shadow:0 4px 11px #7508182c,inset 0 1px #ffde9c70;
+  border-radius:4.1cqi;font:600 max(16px,calc(21 * var(--unit)))/1.36 var(--f-serif);letter-spacing:.105em;
+}
+.hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] #copy-public-home::before{display:none}
+.hope-j #session-stop #public-home-status{color:#512719;font:400 max(14px,3.85cqi)/1.65 var(--f-serif);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.hope-j #session-stop #public-home-status:not(:empty){margin-top:14px}
+@media(max-aspect-ratio:3/5) and (min-height:720px){
+  .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]>.fa-paper{margin-top:5.38cqi}
+  .hope-j #session-stop[data-recovery-kind="consumer"] .recovery-sep{margin:6.15cqi 0 10.51cqi}
+  .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper #session-message{margin-bottom:17.95cqi}
+  .hope-j #ff-recovery-material[data-art-status="ready"] .folio-decoded-art{display:none}
+  .hope-j #ff-recovery-material[data-art-status="ready"]::after{
+    content:"";position:absolute;inset:0;
+    border-image:url(assets/folio/recovery-paper.webp) 539 0 392 0 fill / 57.18cqi 0 41.64cqi 0 stretch;
+  }
+}
+@media(prefers-reduced-motion:no-preference){
+  .hope-j #session-stop[data-recovery-kind="consumer"]>.fa-paper{animation:recovery-enter .365s cubic-bezier(.22,.78,.21,1)}
+}
+@keyframes recovery-enter{from{opacity:.3;transform:translateY(9px)}}
+
+/* 16. One optional reminder sheet; reserve space for either independent choice. */
+.hope-j dialog.ff-remind[data-design="16"]{
+  --f-serif:XiSong,"Hope Folio Serif",STSong,serif;
+  --scale:min(.25641vw,1.12px);
+  color:#502815;letter-spacing:.045em;gap:0;
+  width:min(100vw,438px);max-width:100vw;min-height:min(69svh,536px);
+  padding:11px min(6.1vw,27px) max(14px,var(--hope-safe-bottom));
+  border-radius:26px 26px 0 0;background:linear-gradient(130deg,#fff5ed,#fff7ef 56%,#fdf1e7);
+  box-shadow:0 -8px 30px #46201616;overscroll-behavior:contain;
+  font:500 max(14px,calc(16 * var(--scale)))/1.5 var(--f-serif);
+}
+.hope-j dialog.ff-remind[data-design="16"] .ff-handle{height:5px;width:48px;margin:0 auto 18px;background:#d7baa8}
+.hope-j dialog.ff-remind[data-design="16"] h2{
+  font:600 calc(29 * var(--scale))/1.36 var(--f-serif);letter-spacing:.045em;color:#850d1b;
+}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-date{font:600 max(15px,calc(18 * var(--scale)))/1.48 var(--f-serif);letter-spacing:.08em;margin:0}
+.hope-j dialog.ff-remind[data-design="16"] h3{font-size:max(17px,calc(21 * var(--scale)));letter-spacing:.07em;color:#502815}
+.hope-j dialog.ff-remind[data-design="16"] h3 small{font-size:max(14px,calc(16 * var(--scale)));color:#850d1b}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx{padding:20px 0;border-color:#dfc6b7}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms{padding:14px 0 6px;border:0}
+.hope-j dialog.ff-remind[data-design="16"] :is(.ff-main,.ff-outline){
+  font:600 max(17px,calc(19 * var(--scale)))/1.4 var(--f-serif);
+  letter-spacing:.08em;min-height:max(44px,calc(45 * var(--scale)));margin:13px 0 4px;
+}
+.hope-j dialog.ff-remind[data-design="16"] .ff-main{background:linear-gradient(175deg,#961a2b,#820c1d);color:#fff3e4}
+.hope-j dialog.ff-remind[data-design="16"] .ff-outline{color:#8b1021;border-color:#a71c30}
+.hope-j dialog.ff-remind[data-design="16"]>.ff-link,
+.hope-j dialog.ff-remind[data-design="16"] section>.ff-link:not(.ff-outline){
+  min-height:44px;font:500 max(15px,calc(17 * var(--scale)))/1.4 var(--f-serif);letter-spacing:.08em;
+}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label{border-bottom:1px solid #a99587}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label:focus-within{border-color:#8b1021}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form input{border:none;box-shadow:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-code-get{min-height:40px;min-width:108px;color:#8b1021;font-size:14px}
+.hope-j dialog.ff-remind[data-design="16"] [role="status"]{font:400 14px/1.5 var(--body);color:#723326}
+@media(max-height:610px){
+  .hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx{padding:12px 0}
+  .hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms{padding:10px 0 3px}
+  .hope-j dialog.ff-remind[data-design="16"] .ff-handle{margin-bottom:12px}
+}
+.hope-j dialog.ff-remind[data-design="16"] button{-webkit-tap-highlight-color:transparent}
+.hope-j dialog.ff-remind[data-design="16"] .ff-link{text-decoration:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form input:focus-visible{border:none;box-shadow:none}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx>.ff-link{margin-top:13px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form .ff-main{margin-top:21px}
+.hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms:has(form){padding-top:14px}
+@media(min-height:660px){
+  .hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx:not(.ff-compact){padding:24px 0 25px}
+  .hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms{padding-top:17px}
+}
+@media(min-height:760px){
+  .hope-j dialog.ff-remind[data-design="16"]{min-height:clamp(470px,63svh,528px)}
+  .hope-j dialog.ff-remind[data-design="16"] .ff-remind-wx{margin:10px 0}
+  .hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label{min-height:48px}
+}

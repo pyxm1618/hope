@@ -35,7 +35,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    }
    return order;
  }
- const pay=async p=>{if(!await p.locator('#j-order').isVisible()&&await p.locator('#j-front').isVisible())await p.locator('#j-confirm:enabled').tap();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
+ const pay=async p=>{if(!await p.locator('#j-order').isVisible()&&await p.locator('#j-front').isVisible())await p.locator('#j-confirm:enabled').tap();if(!await p.locator('#j-review').isVisible())await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();};
  const action=(p,name)=>p.getByRole('button',{name,exact:true});
  const finished=p=>p.waitForFunction(()=>!document.querySelector('#checkout-controls').disabled);
  try{
@@ -53,7 +53,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
        await p.locator('#pay-result').getByText(prior?/许愿服务暂时满额，已暂停付款/:/许愿服务暂时满额，已暂停新订单/).waitFor();
        if(prior){
          const refreshed=p.waitForResponse(url);
-         await action(p,'只查询原单').tap();
+         await action(p,'刷新').tap();
          for(const r of [result,await refreshed]){
            assert.equal(r.status(),200);
            const order=await r.json();
@@ -145,7 +145,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(created,beforeRisk);assert.equal(await heldBuyer.evaluate(()=>window.bridgeCalls),0);
    assert.equal(await action(heldBuyer,'继续这笔原单支付').count(),0);
    assert.equal(await action(heldBuyer,'重新准备这笔原单').count(),0);
-   assert.equal(await action(heldBuyer,'只查询原单').count(),1);
+   assert.equal(await action(heldBuyer,'刷新').count(),1);
    // Terminal states with leftover synthetic pay params must never call the bridge, even in the presence of one.
    for(const state of ['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW','EXPIRED_UNPAID','INCOMPLETE_UNPAID']){
      const probe=await enter('test-terminal-'+state,true,-365*day);
@@ -171,7 +171,28 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    });
    await pay(positive);await finished(positive);
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
-   await positive.locator('#pay-result').getByText(/正在确认付款|正在确认这笔付款|支付结果正在确认/).first().waitFor();
+   await positive.locator('#pay-result').getByText(/付款结果还在确认中/).first().waitFor();
+   assert.equal(await action(positive,'继续这笔原单支付').count(),0);
+   assert(await positive.locator('#btn-pay').isHidden());
+   // Unknown upstream state cannot reopen a cashier, even with cached parameters.
+   await positive.route(/\/api\/hope\/orders\/HP[A-Za-z0-9]+$/,async r=>{
+     await r.fulfill({json:{...await checkedOrder(r),mock:false,unpaid_confirmed:false}});
+   },{times:1});
+   const unknown=positive.waitForResponse(r=>/\/api\/hope\/orders\/HP/.test(r.url()));
+   await action(positive,'刷新').tap();await unknown;
+   await positive.locator('#j-order[data-payment-state="UNPAID"]').waitFor();
+   assert.equal(await action(positive,'继续这笔原单支付').count(),0);
+   assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
+   // Explicit cancellation AND a fresh NOTPAY restore the original selection.
+   await positive.evaluate(()=>{window.WeixinJSBridge.invoke=(name,args,cb)=>{window.bridgeCalls++;cb({err_msg:'get_brand_wcpay_request:cancel'});};});
+   const beforeResume=created;
+   await action(positive,'刷新').tap();
+   await action(positive,'继续这笔原单支付').tap();await positive.locator('#sheet-submit').tap();
+   await positive.locator('#j-order #btn-pay:enabled').waitFor();
+   assert.equal(await positive.evaluate(()=>window.bridgeCalls),2);
+   assert.equal(await positive.locator('#agree-terms').isChecked(),false);
+   assert.equal(await positive.locator('[data-scene=friend]').getAttribute('aria-pressed'),'true');
+   assert.equal(created,beforeResume);
    // Slow response exhausts the server budget even though the handset is a year behind.
    const spent=await enter('test-spent-budget',true,-365*day);
    await spent.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};});

@@ -5,7 +5,7 @@ const {chromium}=require('playwright');const origin=process.env.HOPE_BROWSER_ORI
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
 (async()=>{
  const b=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--mute-audio']});
- try{for(const [w,h] of [[390,693],[390,632],[390,844],[320,568]]){
+ try{for(const [w,h] of [[390,693],[390,632],[390,844],[320,568],[375,812]]){
   const ctx=await b.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:true,hasTouch:true,reducedMotion:'reduce'}),p=await ctx.newPage(),errors=[],outside=[],orders=[];
   await ctx.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.push(r.request().url());return r.abort();}return r.continue();});
   p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')orders.push(r.postDataJSON());});
@@ -23,6 +23,10 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(orders.length,0);await p.locator('[data-scene=parents]').tap();
   assert.match(await p.locator('#j-scene-summary').innerText(),/爸妈各一份/);
   assert.match(await p.locator('#btn-pay').innerText(),/15/);await shot('03-parents');
+  await p.locator('#btn-pay').tap();assert.equal(orders.length,0);
+  await p.locator('#j-review').waitFor();await shot('03-review');
+  assert.equal(await p.locator('#agree-terms').isChecked(),false);
+  assert(await p.locator('#btn-pay').isDisabled());
   await p.locator('#agree-terms').check();await p.locator('#j-minus').tap();
   assert.equal(await p.locator('#agree-terms').isChecked(),false);
   assert.match(await p.locator('#j-scene-desc').innerText(),/爸爸或妈妈/);await shot('03-parents-one');
@@ -30,14 +34,23 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   assert(await p.locator('#j-plus').isDisabled());assert.match(await p.locator('#j-qty').innerText(),/5/);
   assert.equal(orders.length,0);await p.locator('#j-edit-order').tap();await p.locator('#j-confirm').tap();
   assert.match(await p.locator('#j-qty').innerText(),/5/);
-  if(w===320)await p.route('**/api/hope/mock/pay-success/*',r=>r.fulfill({json:{}}));
-  await p.locator('[data-scene=friend]').tap();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();
-  if(w===320){const pending=p.locator('#pay-result [data-design="43"]');await pending.waitFor();await shot('43');
-   await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&/\/orders\/HP/.test(r.url())),pending.getByRole('button',{name:'只查询原单'}) .click()]);await pending.waitFor();}
+  const withhold=w===320||w===375||w===390&&h===693;
+  if(withhold){
+    await p.route('**/api/hope/mock/pay-success/*',r=>r.fulfill({json:{}}));
+    await p.route(/\/api\/hope\/orders\/HP[A-Za-z0-9]+$/,async r=>{
+      await p.locator('#j-order[data-payment-state="WAITING"]').waitFor();
+      await shot('03-waiting');await r.continue();
+    },{times:1});
+  }
+  await p.locator('[data-scene=friend]').tap();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();
+  if(withhold){const pending=p.locator('#j-order[data-payment-state="UNPAID"] #pay-result');await pending.waitFor();await shot('03-delayed');
+   assert.equal(await p.locator('[data-design="43"]').count(),0);
+   assert(await p.locator('#btn-pay').isHidden());
+   await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&/\/orders\/HP/.test(r.url())),pending.getByRole('button',{name:'刷新'}) .click()]);await pending.waitFor();}
   else await p.locator('#j-idea').waitFor();assert.equal(orders.length,1);assert.equal(orders[0].seat_count,2);
   assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await ctx.close();
  }
- // Same 390×693 frozen 43 geometry with real five-seat quote and original
+ // Inline confirmation in the same purchase sheet with a real five-seat quote and original
  // order. Withholding only the synthetic payment acknowledgment keeps it
  // undecided; the query must not create a second order.
  const c=await b.newContext({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'}),p=await c.newPage(),orders=[];
@@ -47,11 +60,11 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
  await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=choose]').click();
  for(let i=0;i<3;i++)await p.locator('#j-plus').click();
  assert.match(await p.locator('#btn-pay').innerText(),/25/);await p.route('**/api/hope/mock/pay-success/*',r=>r.fulfill({json:{}}));
- await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
- const pending=p.locator('#pay-result [data-design="43"]');await pending.waitFor();
- await pending.getByText('正在确认付款',{exact:true}).waitFor();await pending.getByText('共 5 份',{exact:true}).waitFor();
- await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/43-390x693.png'});
- const query=pending.getByRole('button',{name:'只查询原单'});const box=await query.boundingBox();assert(box&&box.y+box.height<=693);
+ await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
+ const pending=p.locator('#j-order[data-payment-state="UNPAID"] #pay-result');await pending.waitFor();
+ await pending.getByText('付款结果还在确认中，可稍后在『我的订单』查看。',{exact:true}).waitFor();await pending.getByText(/送出 4 份.*¥25/).waitFor();
+ await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/03-original-390x693.png'});
+ const query=pending.getByRole('button',{name:'刷新'});const box=await query.boundingBox();assert(box&&box.y+box.height<=693);
  await pending.locator('.j-pending-reference summary').click();const ref=await pending.getByRole('textbox',{name:'完整原单编号'}).inputValue();assert(ref.length>4);
  await pending.locator('.j-pending-reference summary').click();
  await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&r.url().endsWith('/orders/'+ref)),query.click()]);assert.equal(orders.length,1);await c.close();
