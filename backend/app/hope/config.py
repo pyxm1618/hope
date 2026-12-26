@@ -216,7 +216,7 @@ def load_hope_settings(base: Settings | None = None, *, validate: bool = True) -
         deepseek_base_url=os.getenv("DEEPSEEK_BASE_URL", DEEPSEEK_BASE).rstrip("/"),
         deepseek_model=os.getenv("DEEPSEEK_MODEL", DEEPSEEK_MODEL).strip(),
         deepseek_timeout_seconds=float(os.getenv("DEEPSEEK_TIMEOUT_SECONDS", "75.0")),
-        ai_max_concurrency=max(1, int(os.getenv("AI_MAX_CONCURRENCY", "8"))),
+        ai_max_concurrency=max(1, int(os.getenv("AI_MAX_CONCURRENCY", "48"))),
         buyer_open_order_limit=int(os.getenv("BUYER_OPEN_ORDER_LIMIT", "5")),
         buyer_ten_minute_order_limit=int(os.getenv("BUYER_TEN_MINUTE_ORDER_LIMIT", "12")),
         ai_day_attempt_budget=int(os.getenv("AI_DAY_ATTEMPT_BUDGET", str(8 * ATTEMPTS_PER_PERSON) if s.mock_mode else "0")),
