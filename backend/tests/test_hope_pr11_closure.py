@@ -66,8 +66,9 @@ def test_active_legacy_gift_rekey_keeps_the_same_code():
         ex.confirm_gift_claim(pg,clock,buyer_user_id=a["id"],claim_request_id=proof["claim_request_id"],verify_code=proof["verify_code"])
 
 def test_mixed_empty_seat_counts_protect_the_legacy_complement():
+    from app.hope.config import ATTEMPTS_PER_PERSON
     with _setup(START) as (pg,gw,cfg,_,clock):
-        cfg=replace(cfg,ai_day_attempt_budget=1000)
+        cfg=replace(cfg,ai_day_attempt_budget=12 * 2 * ATTEMPTS_PER_PERSON)
         pg.settings=cfg
         for i in range(12):
             a=users(pg,cfg,clock,f'earlier-{i}')[0]

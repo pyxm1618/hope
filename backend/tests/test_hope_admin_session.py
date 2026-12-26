@@ -123,7 +123,7 @@ def test_capacity_admin_only_csrf_stale_changes_and_limits():
                 assert client.post(path, headers=auth, json={**req, "people": value}).status_code == 422
             assert client.post(path, headers=auth, json={**req, "day": "2000-01-01"}).status_code == 409
             result = client.post(path, headers=auth, json=req).json()
-            assert result["day_limit"] == result["available"] == 22000
+            assert result["day_limit"] == result["available"] == 52000
             assert result["available_seats"] == 1000
             assert client.post(path, headers=auth, json=req).status_code == 409
             req.update(people=0, revision=result["revision"])

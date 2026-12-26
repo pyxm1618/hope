@@ -103,8 +103,8 @@ def make_test_hope_settings(database_url: str, **overrides) -> HopeSettings:
         api_pool_max=12, notify_pool_max=4, worker_pool_max=6, encryption_keys_raw="",
         fixed_commission_fen=300, merchant_max_split_bps=3000, estimated_fee_bps=90,
         split_delay_seconds=base.split_delay_seconds, order_expire_minutes=base.order_expire_minutes,
-        kimi_api_key="", kimi_base_url="https://example.invalid", kimi_model="test-model",
-        kimi_timeout_seconds=15.0, ai_max_concurrency=8, ai_day_attempt_budget=8 * ATTEMPTS_PER_PERSON, sms_provider="mock",
+        deepseek_api_key="", deepseek_base_url="https://example.invalid", deepseek_model="test-model",
+        deepseek_timeout_seconds=15.0, ai_max_concurrency=8, ai_day_attempt_budget=8 * ATTEMPTS_PER_PERSON, sms_provider="mock",
         sms_secret_id="", sms_secret_key="", sms_app_id="", sms_sign_name="",
         sms_template_id_verify="", sms_template_id_unlock="", sms_verify_day_budget=100,
     )

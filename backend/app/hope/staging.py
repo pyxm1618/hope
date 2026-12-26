@@ -44,7 +44,7 @@ BLOCKED_ENV = {
     "PGPASSWORD", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS",
     "WX_APPID", "WX_APPSECRET", "WXPAY_MCHID", "WXPAY_APIV3_KEY", "WXPAY_CERT_SERIAL_NO",
     "WXPAY_PRIVATE_KEY_PATH", "WXPAY_PUBLIC_KEY_ID", "WXPAY_PUBLIC_KEY_PATH",
-    "KIMI_API_KEY", "SMS_SECRET_ID", "SMS_SECRET_KEY", "SMS_APP_ID",
+    "KIMI_API_KEY", "DEEPSEEK_API_KEY", "SMS_SECRET_ID", "SMS_SECRET_KEY", "SMS_APP_ID",
     "ADMIN_PASSWORD", "APP_SECRET", "HOPE_ENCRYPTION_KEYS",
 }
 LOG = logging.getLogger("hope.staging")
@@ -105,7 +105,7 @@ def stage_settings() -> HopeSettings:
                   encryption_keys_raw=field_keys, split_delay_seconds=65,
                   ai_day_attempt_budget=(2 + 6) * ATTEMPTS_PER_PERSON,  # API and browser orders in staging-smoke
                   api_pool_min=1, api_pool_max=6, notify_pool_max=2, worker_pool_max=3,
-                  kimi_api_key="", kimi_base_url="https://unused.invalid",
+                  deepseek_api_key="", deepseek_base_url="https://unused.invalid",
                   sms_provider="mock", sms_secret_id="", sms_secret_key="", sms_app_id="")
     validate_hope_settings(cfg)
     try:

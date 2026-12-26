@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="
 
 def test_frozen_purchase_paths():
     # Four comparisons plus a real five-seat pending receipt require more than the default eight-seat synthetic budget.
-    with local_browser_server(ai_day_attempt_budget=22*20) as (clock, run):
+    with local_browser_server(ai_day_attempt_budget=52*20) as (clock, run):
         clock.set(datetime(2026, 12, 31, 21, 30, tzinfo=BJ_TZ))
         from tests.test_hope_m2_commerce import _seed_bound_vendor
         state=run.app.state

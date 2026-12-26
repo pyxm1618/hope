@@ -25,7 +25,7 @@ window.HopeFolioStudio=(({escape:e})=>{
  function opening(section,p,h){
   return f('08','03',bar(true)+'<div class="folio-writing"><h3>到了明年，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p>'+
    textarea('j-idea','我的想法',p.input,'一句话，几个词，都可以',5)+'</div><footer class="actions">'+
-   (!p.consented?'<label class="folio-ai-consent"><input type="checkbox" required id="folio-consent">同意由 Kimi 处理本人的愿望和问答。请别写姓名、住址或联系方式；祝愿与回赠不会发送。</label>':'')+
+   (!p.consented?'<label class="folio-ai-consent"><input type="checkbox" required id="folio-consent">同意由 DeepSeek 处理本人的愿望和问答。请别写姓名、住址或联系方式；祝愿与回赠不会发送。</label>':'')+
    stat(p)+act('ask','帮我理一理','folio-primary')+invite(p)+cutoff(p.deadline)+'</footer>',section,p,h);
  }
  function questioning(section,p,h,feedback=false){

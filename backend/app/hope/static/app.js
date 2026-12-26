@@ -1333,7 +1333,7 @@
       window.scrollTo(0,0);
       const [choice]=await window.HopeFolio.form('36','想换一种语气吗？',[field('你想怎么说？',{required:true,choices:[
         {label:'温柔',value:'gentle'},{label:'坚定',value:'firm'},
-      ]})],'请 AI 换语气','点击后，只把已保存的这段愿望交给 Kimi。每份愿望只可成功换一次语气，不采纳也不返还次数。',{back:'取消，保留原稿'})||[];
+      ]})],'请 AI 换语气','点击后，只把已保存的这段愿望交给 DeepSeek。每份愿望只可成功换一次语气，不采纳也不返还次数。',{back:'取消，保留原稿'})||[];
       if(!isCurrent()||!choice||guideBusy)return;
       const id=({'gentle':'btn-tone-gentle','firm':'btn-tone-firm'})[choice];
       if(!id)return toast('请选择温柔或坚定');
@@ -1808,7 +1808,7 @@
     const requestVersion=original?.requestVersion??displayVersion,requestStep=original?.requestStep??displayStep;
     const current=jStudio,wishAtRequest=$('draft-text').value;
     if(current?.modern&&!current.consented){
-      if(!await decide('让 Kimi 帮我梳理','只发送本人这份愿望的相关输入和问答。请不要写姓名、住址或联系方式。祝愿与回赠不会发送。','同意并发送'))return;
+      if(!await decide('让 DeepSeek 帮我梳理','只发送本人这份愿望的相关输入和问答。请不要写姓名、住址或联系方式。祝愿与回赠不会发送。','同意并发送'))return;
       if(myEpoch!==studioEpoch||current!==jStudio)return;
       current.consented=true;
     }
@@ -1833,7 +1833,7 @@
     renderJStudio();
     try{
       const res=await api('/api/hope/seats/'+mySeat+'/ai/turn','POST',{
-        processing_consent:!!current?.consented,request_id:aiIntent.id,expected_draft_version:requestVersion,expected_step:requestStep,
+        processing_provider:"deepseek",processing_consent:!!current?.consented,request_id:aiIntent.id,expected_draft_version:requestVersion,expected_step:requestStep,
         user_input:text,finish_now:finishNow,editor_feedback:editorFeedback,...(editorText?{editor_text:editorText}:{}),
       },undefined,current?.modern?'inline':'page');
       if(!valid())return;
@@ -1966,7 +1966,7 @@
       const k=JSON.stringify([mySeat,seenVersion,tone]);
       if(toneIntent && toneIntent.key!==k)return toast('上一次换语气结果尚未确认，请重新打开草稿后核对。');
       toneIntent=toneIntent||{key:k,id:randId('tn_')};
-      const r = await api(`/api/hope/seats/${mySeat}/ai/tone`, 'POST', { request_id: toneIntent.id, expected_draft_version: seenVersion, target_tone: tone });
+      const r = await api(`/api/hope/seats/${mySeat}/ai/tone`, 'POST', { processing_provider:"deepseek", request_id: toneIntent.id, expected_draft_version: seenVersion, target_tone: tone });
       if (myEpoch !== studioEpoch || mySeat !== activeSeatId || studioSealed) return;
       guideStep=r.guide_step ?? guideStep;
       toneIntent=null;$('btn-tone-gentle').disabled=true;$('btn-tone-firm').disabled=true;

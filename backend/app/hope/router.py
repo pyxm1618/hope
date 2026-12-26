@@ -198,6 +198,7 @@ class RestartTopicReq(BaseModel):
 
 
 class AITurnReq(BaseModel):
+    processing_provider: Literal["deepseek"]
     processing_consent: bool = Field(default=False, strict=True)
     expected_step: int | None = Field(default=None, ge=0)
     expected_draft_version: int = Field(ge=1)
@@ -209,6 +210,7 @@ class AITurnReq(BaseModel):
 
 
 class AIToneReq(BaseModel):
+    processing_provider: Literal["deepseek"]
     expected_draft_version: int = Field(ge=1)
     request_id: str = Field(min_length=2, max_length=64)
     target_tone: str
@@ -1301,7 +1303,7 @@ def create_hope_app(
                 if conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
                     JOIN orders o ON o.id=e.order_id WHERE s.id=%s AND s.holder_user_id=%s
                     AND o.product_version=2""",(seat_id,int(user["uid"]))).fetchone():
-                    raise HTTPException(400, "请先确认 Kimi 处理范围")
+                    raise HTTPException(400, "请先确认 DeepSeek 处理范围")
         return _json_no_store(
             ai_svc.submit_turn(
                 user_id=int(user["uid"]),
