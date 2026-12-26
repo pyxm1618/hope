@@ -168,7 +168,7 @@ def test_examined_daily_state_persists_waiting_retries_and_never_overwrites(monk
         app = create_hope_app(cfg, clock=clock)
         pg = app.state.hope_pg
         with TestClient(app, base_url=cfg.public_base_url):
-            raw = _txfile(cfg.wxpay_mchid, cfg.wx_appid)
+            raw = _txfile(cfg.wxpay_mchid, cfg.wx_appid, fee="0.06000")
             requests, _ = _transport(monkeypatch, [
                 Response(400, b'{"code":"STATEMENT_CREATING"}'), _metadata(raw), Response(200, raw)
             ])

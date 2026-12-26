@@ -302,7 +302,8 @@ def build_current_seed(app, cfg):
         draft = body(buyer.get(path + "/draft"))
         guided = body(buyer.post(path + "/ai/turn", headers=headers, json={
             "expected_draft_version":draft["draft_version"], "request_id":"current-guidance",
-            "processing_consent":True, "user_input":"合成愿望：每周骑一次车", "finish_now":True,
+            "processing_consent":True, "processing_provider":"deepseek",
+            "user_input":"合成愿望：每周骑一次车", "finish_now":True,
         }))
         require(guided["type"] == "draft", "Missing current guidance")
         sealed = body(buyer.post(path + "/seal", headers=headers, json={
