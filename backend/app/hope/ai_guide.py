@@ -704,8 +704,9 @@ class AIGuideService:
         editor_feedback: bool = False,
         observed_step: int | None = None,
         observed_draft_version: int | None = None,
+        allow_model_call: bool = True,
     ) -> dict[str, Any]:
-        acquired=self._sem.acquire(timeout=2)
+        acquired = allow_model_call and self._sem.acquire(timeout=2)
         try:
             return self._submit_turn(user_id=user_id,seat_id=seat_id,request_id=request_id,user_input=user_input,
                 finish_now=finish_now,editor_text=editor_text,editor_feedback=editor_feedback,observed_step=observed_step,
@@ -1219,6 +1220,7 @@ class AIGuideService:
         target_tone: str,
         request_id: str,
         observed_draft_version: int | None = None,
+        allow_model_call: bool = True,
     ) -> dict[str, Any]:
         """
         Fixes B08 & I07:
@@ -1264,7 +1266,7 @@ class AIGuideService:
             expected_draft_version = int(draft["draft_version"])
             expected_step = conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"]
 
-        if not self._sem.acquire(timeout=2.0):
+        if not allow_model_call or not self._sem.acquire(timeout=2.0):
             self._ensure_tone_failure_is_editable(seat_id,user_id,exp_id,draft_id,expected_draft_version)
             raise HTTPException(503, "AI 服务繁忙，已保留原愿望，你可直接手改", headers={"X-Hope-Error":"TONE_NOT_STARTED"})
         token = secrets.token_hex(16)

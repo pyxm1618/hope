@@ -35,6 +35,7 @@ from .admin import (
 )
 from .ai_capacity import CapacityChange, capacity_report
 from .admin_session import ADMIN_API, AdminSessions
+from .ai_dispatch import AIDispatch
 from .ai_guide import AIGuideProvider, AIGuideService
 from .wechat_reminder import WechatReminders
 from . import wechat_once
@@ -379,6 +380,7 @@ def create_hope_app(
     pg = PgDatabase(cfg,clock=app_clock,run_migrations=run_migrations,role="both" if cfg.mock_mode else "api")
     cipher = cfg.build_cipher()
     pay_gw = pay_gateway or WeChatPayGateway(cfg.base)
+    ai_dispatch = AIDispatch(cfg.ai_max_concurrency)
     ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
     sms_svc = SmsReminderService(pg, cipher, cfg, app_clock, provider=sms_provider)
     ticket_cache = JsapiTicketCache(cfg)
@@ -1297,7 +1299,10 @@ def create_hope_app(
         ))
 
     @app.post("/api/hope/seats/{seat_id}/ai/turn")
-    def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    async def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return await ai_dispatch.run(lambda allowed: _ai_turn(seat_id, req, user, allowed))
+
+    def _ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any], allow_model_call: bool) -> JSONResponse:
         if not req.processing_consent:
             with pg.transaction("api") as conn:
                 if conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
@@ -1306,6 +1311,7 @@ def create_hope_app(
                     raise HTTPException(400, "请先确认 DeepSeek 处理范围")
         return _json_no_store(
             ai_svc.submit_turn(
+                allow_model_call=allow_model_call,
                 user_id=int(user["uid"]),
                 seat_id=seat_id,
                 request_id=req.request_id,
@@ -1319,7 +1325,10 @@ def create_hope_app(
         )
 
     @app.post("/api/hope/seats/{seat_id}/ai/tone")
-    def api_ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    async def api_ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return await ai_dispatch.run(lambda allowed: _ai_tone(seat_id, req, user, allowed))
+
+    def _ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any], allow_model_call: bool) -> JSONResponse:
         with pg.transaction("api") as conn:
             held = conn.execute("""SELECT o.product_version,EXISTS(
                     SELECT 1 FROM ai_turns t WHERE t.seat_id=s.id AND t.role IN ('AI_ASK','AI_DRAFT')
@@ -1333,6 +1342,7 @@ def create_hope_app(
                     raise HTTPException(409, "请先完成当前愿望的 AI 梳理")
         return _json_no_store(
             ai_svc.switch_tone_once(
+                allow_model_call=allow_model_call,
                 user_id=int(user["uid"]),
                 seat_id=seat_id,
                 target_tone=req.target_tone,
