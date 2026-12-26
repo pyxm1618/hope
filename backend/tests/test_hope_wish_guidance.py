@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.hope.ai_guide import (
-    AIGuideService, AIProviderResult, KimiAIGuideProvider, MAX_GUIDE_ATTEMPTS, MockAIGuideProvider,
+    AIGuideService, AIProviderResult, DeepSeekAIGuideProvider, MAX_GUIDE_ATTEMPTS, MockAIGuideProvider,
 )
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
@@ -174,16 +174,16 @@ def test_late_model_cannot_restore_an_abandoned_topic(writer):
     assert get_or_init_draft(pg, cipher, clock, **who)["my_phrases"] == []
 
 
-def test_kimi_soft_guidance_and_explicit_request_use_distinct_instructions(monkeypatch):
-    provider = KimiAIGuideProvider(None)
+def test_deepseek_soft_guidance_and_explicit_request_use_distinct_instructions(monkeypatch):
+    provider = DeepSeekAIGuideProvider(None)
     calls = []
 
-    def capture(messages):
+    def capture(messages, *, schema):
         calls.append(messages)
         return AIProviderResult(
             payload={"type": "draft", "candidate_wish": "我们一家人一起吃饭", "analysis": None,
-                     "revisit": "R1"},
-            provider="mock", model_name="mock-kimi", prompt_tokens=1, completion_tokens=1, latency_ms=1,
+                     "revisit": "R1", "direct_answer": True},
+            provider="mock", model_name="mock-deepseek", prompt_tokens=1, completion_tokens=1, latency_ms=1,
         )
 
     monkeypatch.setattr(provider, "_call_chat", capture)
@@ -204,7 +204,7 @@ def test_kimi_soft_guidance_and_explicit_request_use_distinct_instructions(monke
         assert all("【回答 " not in item["content"] for item in messages[:-1])
     assert "本次可选回答标签：R1。" in requested[0]["content"]
     assert "本次可选回答标签：R1。" in normal[0]["content"]
-    assert "可继续问" in normal[0]["content"] and "只返回 draft" not in normal[0]["content"]
+    assert "不按轮数" in normal[0]["content"] and "只返回 draft" not in normal[0]["content"]
     assert "只返回 draft" in requested[0]["content"]
 
 
@@ -384,16 +384,16 @@ def test_default_mock_understands_editor_feedback_without_citing_it(writer):
     assert updated["revisit_question_turn_id"] is not None
 
 
-def test_kimi_only_maps_current_answer_labels_and_preserves_options(monkeypatch):
+def test_deepseek_only_maps_current_answer_labels_and_preserves_options(monkeypatch):
     from app.hope.ai_guide import AIProviderError, validate_guide_payload
 
-    provider = KimiAIGuideProvider(None)
+    provider = DeepSeekAIGuideProvider(None)
     turns = [{"id": 8001 + i, "step_no": i, "role": role, "content": text}
              for i, (role, text) in enumerate([
                  ("USER_INITIAL", "想旅行"), ("AI_ASK", "去哪？"), ("USER_ANSWER", "海边"),
                  ("AI_ASK", "什么时候？"), ("USER_ANSWER", "春天"), ("USER_FEEDBACK", "写得短些")])]
     def run(payload):
-        def capture(messages):
+        def capture(messages, *, schema):
             assert "本次可选回答标签：R1、R2。" in messages[0]["content"]
             assert all(str(turn["id"]) not in str(messages) for turn in turns)
             assert messages[3]["content"] == "【回答 R1】海边"
@@ -405,7 +405,7 @@ def test_kimi_only_maps_current_answer_labels_and_preserves_options(monkeypatch)
         return validate_guide_payload(result.payload, {8003, 8005})
     ask = {"type":"ask", "question":"想和谁去？", "options":["自己", "家人"]}
     assert run(ask) == ask
-    draft = {"type":"draft", "candidate_wish":"春天去海边", "revisit":"R2"}
+    draft = {"type":"draft", "candidate_wish":"春天去海边", "revisit":"R2","direct_answer":True}
     mapped = run(draft)
     assert mapped["cited_turn_ids"] == [8005] and mapped["revisit_question_turn_id"] == 8005
     for invalid in ["R3", 8005, "8005", ["R1", "R2"]]:
@@ -414,12 +414,12 @@ def test_kimi_only_maps_current_answer_labels_and_preserves_options(monkeypatch)
 
 
 @pytest.mark.parametrize("mode", ["bad_json", "timeout", "always_ask", ""])
-def test_twentieth_attempt_unlocks_only_manual_completion(writer, mode):
+def test_fiftieth_attempt_unlocks_only_manual_completion(writer, mode):
     pg, cipher, cfg, clock, who = writer
     provider = MockAIGuideProvider(fail_mode="bad_json")
     svc = AIGuideService(pg, cipher, cfg, clock, provider=provider)
-    assert MAX_GUIDE_ATTEMPTS == 20
-    for i in range(19):
+    assert MAX_GUIDE_ATTEMPTS == 50
+    for i in range(49):
         result = svc.submit_turn(**who, request_id=f"failure-{i}", user_input=f"第{i+1}句")
         assert not result["guide_exhausted"] and not result["can_handwrite"]
     with pytest.raises(HTTPException, match="梳理"):
@@ -433,7 +433,10 @@ def test_twentieth_attempt_unlocks_only_manual_completion(writer, mode):
     assert draft["my_phrases"][-1] == "早起看日出"
     assert draft["guide_received"] == (mode in ("", "always_ask"))
     assert draft["current_wish"] == ("第1句" if mode else last["candidate_wish"])
-    assert provider.call_count == 20
+    assert provider.call_count == 50
+    more = svc.submit_turn(**who, request_id="over-limit", user_input="这条不会发给模型")
+    assert more["guide_exhausted"] and not more["guide_available"]
+    assert provider.call_count == 50
     with pytest.raises(HTTPException, match="保留原稿"):
         restart_wish_topic(pg, clock, **who, expected_draft_version=draft["draft_version"],
                            expected_step=draft["guide_step"], confirmed_explicitly=True)
@@ -445,4 +448,69 @@ def test_twentieth_attempt_unlocks_only_manual_completion(writer, mode):
     confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
                       expected_draft_version=saved["draft_version"])
     assert get_or_init_draft(pg, cipher, clock, **who)["status"] == "SEALED"
-    assert provider.call_count == 20
+    assert provider.call_count == 50
+
+
+def test_flash_max_fifty_valid_turns_and_separate_tone(writer, monkeypatch):
+    """Exercise the real serializer, response validation, budgets and recovery offline."""
+    import json
+    from dataclasses import replace
+    import httpx
+    from app.hope.config import DEEPSEEK_BASE, DEEPSEEK_MODEL
+
+    pg, cipher, cfg, clock, who = writer
+    config = replace(cfg, base=replace(cfg.base, mock_mode=False), deepseek_base_url=DEEPSEEK_BASE,
+                     deepseek_model=DEEPSEEK_MODEL, deepseek_api_key="offline-fixture")
+    sent = []
+
+    def respond(request):
+        assert str(request.url) == "https://api.deepseek.com/chat/completions"
+        body = json.loads(request.content)
+        assert body["model"] == "deepseek-flash" and body["reasoning_effort"] == "max"
+        assert body["thinking"] == {"type":"enabled"} and body["max_tokens"] == 8192
+        assert body["response_format"] == {"type":"json_object"}
+        sent.append(body)
+        messages = body["messages"]
+        assert len(messages) == 2 and "13712345678" not in str(body)
+        if len(sent) <= 50:
+            doc = json.loads(messages[1]["content"])
+            assert len(doc["history"]) <= 7 and doc["current"]["role"] == "user"
+            assert f"第{len(sent)}条" in doc["current"]["text"]
+            result = {"type":"draft","candidate_wish":f"第{len(sent)}条愿望",
+                      "question":None, "options":[], "analysis":None, "revisit":None,
+                      "direct_answer":False, "same_meaning":False, "slots":None}
+            if len(sent) == 1:
+                result["opening_state"] = "clear"
+        else:
+            assert "第50条愿望" in messages[1]["content"]
+            assert "第49条" not in str(messages)
+            result = {"candidate_wish":"我想把这句话留给未来的自己。"}
+        return httpx.Response(200, json={"model":body["model"],
+            "usage":{"prompt_tokens":1500, "completion_tokens":3000},
+            "choices":[{"finish_reason":"stop","message":{"content":json.dumps(result)}}]})
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
+    for i in range(1,51):
+        if i in (1,21,50):
+            svc = AIGuideService(pg, cipher, config, clock)
+        request = dict(**who, request_id=f"turn-{i}", user_input=f"第{i}条 13712345678")
+        res = svc.submit_turn(**request)
+        assert res["type"] == "draft" and res["guide_exhausted"] == (i == 50)
+        assert svc.submit_turn(**request)["idempotent"] and len(sent) == i
+    snapshot = get_or_init_draft(pg, cipher, clock, **who)
+    assert snapshot["guide_exhausted"] and not snapshot["guide_available"]
+    assert snapshot["current_wish"] == "第50条愿望"
+    svc.submit_turn(**who, request_id="turn-51", user_input="不应发出")
+    assert len(sent) == 50
+    svc.switch_tone_once(**who, request_id="tone-01", target_tone="gentle",
+                         observed_draft_version=snapshot["draft_version"])
+    assert len(sent) == 51
+    with pg.transaction() as conn:
+        logs = conn.execute("SELECT provider,model_name,success FROM ai_usage_ledger WHERE seat_id=%s",
+                            (who["seat_id"],)).fetchall()
+        assert len(logs)==51 and all(r["provider"]=="deepseek" and r["model_name"]=="deepseek-flash"
+                                     and r["success"] for r in logs)
+        budget = conn.execute("SELECT guide_attempts,tone_attempts FROM ai_seat_budgets WHERE seat_id=%s",
+                              (who["seat_id"],)).fetchone()
+        assert budget == {"guide_attempts":50,"tone_attempts":1}

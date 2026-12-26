@@ -32,11 +32,11 @@ def test_offline_settings_mint_only_the_dedicated_mock_realm(offline_stage):
     cfg = stage_settings()
     url = urlsplit(cfg.database_url)
     assert cfg.mock_mode and cfg.app_env == "test"
-    assert cfg.ai_day_attempt_budget == (2 + 6) * 22
+    assert cfg.ai_day_attempt_budget == (2 + 6) * 52
     assert cfg.wx_appid == STAGE_APPID and cfg.wxpay_mchid == STAGE_MCHID
     assert (url.hostname, url.port, url.path, url.username) == ("127.0.0.1", 55432, "/hope_stage_test", "hope_stage")
     assert cfg.public_base_url == "http://127.0.0.1:8765"
-    assert cfg.sms_provider == "mock" and not cfg.kimi_api_key and not cfg.base.wxpay_apiv3_key
+    assert cfg.sms_provider == "mock" and not cfg.deepseek_api_key and not cfg.base.wxpay_apiv3_key
     assert cfg.build_cipher().primary_key_id == "stage"
 
 

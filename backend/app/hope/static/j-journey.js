@@ -107,7 +107,7 @@ window.HopeJJourney = (() => {
       '<p>不必想好怎么说，先写下一点念头。</p>'+
       lines('j-idea','我的想法','一句话，几个词，都可以',p.input,3)+
       button('inspire','还没想好，给我一点灵感','help','star')+seam()+
-      '<p class="privacy">'+icon('key')+(p.modern?'封存前须和 AI 梳理自己的愿望。首次发送前请确认 Kimi 处理相关输入和问答。别写姓名、住址或联系方式。':'选择 AI 帮忙时，Kimi 会收到相关问答。别写真实姓名、住址或联系方式；自己写不会发送给模型。')+'</p>'+
+      '<p class="privacy">'+icon('key')+(p.modern?'封存前须和 AI 梳理自己的愿望。首次发送前请确认 DeepSeek 处理相关输入和问答。别写姓名、住址或联系方式。':'选择 AI 帮忙时，DeepSeek 会收到相关问答。别写真实姓名、住址或联系方式；自己写不会发送给模型。')+'</p>'+
       status(p)+phrases(p)+deadline(p))+
       actions(primary('ask','陪我想一想'),primary('hand','自己写'),secondary('finish','先试写一句'),secondary('keep','就用这句话')),h);
     if(p.busy)busy(screen);
@@ -153,7 +153,7 @@ window.HopeJJourney = (() => {
       (p.wish?'<div class="previous"><small>这次正文</small><p class="j-private-text">'+e(p.wish)+'</p></div>':'')+
       '<h3>哪里不像你想说的？</h3>'+
       lines('j-feedback','告诉我哪里不对','可以改意思，也可以只改几个字',p.input,3)+
-      '<p class="privacy">'+icon('key')+'请 AI 继续时，Kimi 会收到当前正文和相关问答。你也可以直接改正文，不发送给模型。</p>'+
+      '<p class="privacy">'+icon('key')+'请 AI 继续时，DeepSeek 会收到当前正文和相关问答。你也可以直接改正文，不发送给模型。</p>'+
       status(p)+phrases(p)+deadline(p))+
       actions(primary('ask','继续想一想'),secondary('finish','再试写一句'),secondary('hand','直接改正文'),secondary('restart','换件事，重新想')),h);
     return p.busy?busy(screen):screen;

@@ -404,14 +404,14 @@ def test_ai_malformed_payload_preserves_draft_without_turn_or_fabricated_wish():
             assert conn.execute("SELECT NOT ai_finished AS editing FROM wish_drafts").fetchone()["editing"]
 
 
-def test_kimi_wire_limits_output_without_real_provider_contact(monkeypatch):
+def test_deepseek_wire_limits_output_without_real_provider_contact(monkeypatch):
     import httpx
     from dataclasses import replace
-    from app.hope.ai_guide import KimiAIGuideProvider, MAX_COMPLETION_TOKENS, MAX_HISTORY_TURN_CHARS
-    from app.hope.config import KIMI_CN_BASE
+    from app.hope.ai_guide import DeepSeekAIGuideProvider, MAX_COMPLETION_TOKENS, MAX_HISTORY_TURN_CHARS
+    from app.hope.config import DEEPSEEK_BASE
 
     cfg = make_test_hope_settings("postgresql://example.invalid/hope_test")
-    cfg = replace(cfg, base=replace(cfg.base, mock_mode=False), kimi_api_key="fixture-key", kimi_base_url=KIMI_CN_BASE, kimi_model="kimi-k3.1-pro")
+    cfg = replace(cfg, base=replace(cfg.base, mock_mode=False), deepseek_api_key="fixture-key", deepseek_base_url=DEEPSEEK_BASE, deepseek_model="deepseek-flash")
     requests = []
 
     class FakeClient:
@@ -427,18 +427,26 @@ def test_kimi_wire_limits_output_without_real_provider_contact(monkeypatch):
         def post(self, url, *, headers, json):
             requests.append(json)
             return httpx.Response(200, json={
+                "model": "deepseek-flash",
                 "usage": {"prompt_tokens": 35, "completion_tokens": 12},
-                "choices": [{"finish_reason": "stop", "message": {"content": '{"type":"ask"}'}}],
+                "choices": [{"finish_reason": "stop", "message": {"content":
+                    '{"opening_state":"explore","type":"ask","question":"想起什么？","options":[],'
+                    '"candidate_wish":null,"analysis":null,"revisit":null,"direct_answer":false,'
+                    '"same_meaning":false,"slots":null}'}}],
             })
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
-    KimiAIGuideProvider(cfg).next_step(
+    DeepSeekAIGuideProvider(cfg).next_step(
         turns=[{"id": 1, "role": "USER_INITIAL", "content": "愿" * 1000 + "只在原稿"}],
         slots={}, followup_count=0, force_draft=False,
     )
     [request] = requests
-    assert request["max_completion_tokens"] == MAX_COMPLETION_TOKENS
-    assert request["messages"][1]["content"] == "【最初的想法】" + "愿" * MAX_HISTORY_TURN_CHARS
+    import json
+    assert request["model"] == "deepseek-flash"
+    assert request["max_tokens"] == MAX_COMPLETION_TOKENS == 8192
+    assert request["reasoning_effort"] == "max" and request["thinking"] == {"type":"enabled"}
+    assert request["response_format"] == {"type":"json_object"}
+    assert json.loads(request["messages"][1]["content"])["current"]["text"] == "【最初的想法】" + "愿" * MAX_HISTORY_TURN_CHARS
     assert "temperature" not in request
 
 
@@ -483,10 +491,10 @@ def test_sms_recovers_unsubmitted_claim_and_honors_revoked_consent_before_io():
     {"cited_turn_ids": [71]}, {"cited_turn_ids": [72]}, {"cited_turn_ids": [71, 72]},
     {"revisit_question_turn_id": 71}, {"cited_turn_ids": [True]},
 ])
-def test_kimi_first_idea_does_not_create_a_revisit(monkeypatch, extra):
-    from app.hope.ai_guide import AIProviderError, AIProviderResult, KimiAIGuideProvider, validate_guide_payload
-    provider = KimiAIGuideProvider(make_test_hope_settings("postgresql://example.invalid/hope_test"))
-    def reply(messages):
+def test_deepseek_first_idea_does_not_create_a_revisit(monkeypatch, extra):
+    from app.hope.ai_guide import AIProviderError, AIProviderResult, DeepSeekAIGuideProvider, validate_guide_payload
+    provider = DeepSeekAIGuideProvider(make_test_hope_settings("postgresql://example.invalid/hope_test"))
+    def reply(messages, *, schema):
         assert "没有可重答的真实问答" in messages[0]["content"]
         assert "turn_id" not in str(messages)
         return AIProviderResult({"type":"draft","candidate_wish":"明年春天去海边看一次日出", **extra},
@@ -530,8 +538,8 @@ def test_optional_model_blanks_preserve_required_validation(invalid):
 
 
 @pytest.mark.parametrize("operation", ["guide", "tone"])
-def test_failed_usage_tracks_injected_kimi_in_isolated_mode(monkeypatch, operation):
-    from app.hope.ai_guide import AIProviderError, KimiAIGuideProvider
+def test_failed_usage_tracks_injected_deepseek_in_isolated_mode(monkeypatch, operation):
+    from app.hope.ai_guide import AIProviderError, DeepSeekAIGuideProvider
 
     with _setup(datetime(2026,12,24,20,tzinfo=BJ_TZ)) as (pg,gw,cfg,cipher,clock):
         assert cfg.mock_mode
@@ -541,8 +549,9 @@ def test_failed_usage_tracks_injected_kimi_in_isolated_mode(monkeypatch, operati
         seat=list_my_wishes(pg,clock,user_id=buyer["id"])["items"][0]["my_seat_id"]
         if operation=="tone":
             guide_test_wish(pg,cfg,clock,buyer["id"],seat)
-        provider = KimiAIGuideProvider(cfg)
-        def fail(messages):
+        provider = DeepSeekAIGuideProvider(cfg)
+        def fail(messages, *, schema=None):
+            assert (schema is not None) == (operation == 'guide')
             raise AIProviderError("MODEL_BAD_OUTPUT", "fixture", retryable=False,
                                   prompt_tokens=601, completion_tokens=252)
         monkeypatch.setattr(provider, "_call_chat", fail)
@@ -558,5 +567,5 @@ def test_failed_usage_tracks_injected_kimi_in_isolated_mode(monkeypatch, operati
         with pg.transaction() as conn:
             ledger=conn.execute("SELECT * FROM ai_usage_ledger WHERE seat_id=%s AND request_id='fixture'",(seat,)).fetchall()
         [row]=ledger
-        assert row["provider"]=="kimi" and row["success"] is False
+        assert row["provider"]=="deepseek" and row["success"] is False
         assert (row["prompt_tokens"],row["completion_tokens"])==(601,252)

@@ -6,11 +6,11 @@
 
 1. 构建评审过的代码与依赖：`docker build -t hope-reviewed:local backend`（只需访问公开软件仓库）。记录镜像摘要与提交，发布时不能用另一个未核对版本。镜像由固定 UID/GID `10001:10001` 运行。
 2. 断网容器检查冷启动：`docker run --rm --network none hope-reviewed:local`。缺配置应只输出固定配置名和状态并返回 2；不读取 PEM、不向外发请求。Compose 模板可用空的私有测试 env 文件与临时材料目录运行 `docker compose -f deploy/compose.live.yaml --profile '*' config --quiet`，不要展开或转发带实际环境的配置。
-3. 先用 [合成 Compose 冒烟](offline-staging.md) 和 [本地备份恢复](local-recovery-rehearsal.md) 复核迁移、健康与代理入口。日志应不含请求原链接、query、cookie、签名和请求体；Kimi、微信支付和腾讯云短信都不应被联系。不得把本机回环通过当成公网或真实商户签收。
+3. 先用 [合成 Compose 冒烟](offline-staging.md) 和 [本地备份恢复](local-recovery-rehearsal.md) 复核迁移、健康与代理入口。日志应不含请求原链接、query、cookie、签名和请求体；DeepSeek、微信支付和腾讯云短信都不应被联系。不得把本机回环通过当成公网或真实商户签收。
 
 ## 确认预发基础设施后才注入
 
-- 选定独立预发主机、域名、到期告警与 TLS 证书；要求该主机为预发独占、没有不受信任的同机进程，并且只有受控 TLS 反代访问应用的 `127.0.0.1:8000`，不将其直接公开，也不要为了公网访问改成绑定 `0.0.0.0`。Compose 使用 Linux host 网络只是为了共享同机回环，并不等于有 egress 防火墙：部署者须另外限制访问，只向必要微信、腾讯、Kimi、内部 DB 开放；反代覆盖可信的 `X-Forwarded-Proto` 值，不转发客户端伪造的头，确认 OAuth/cookies、Webhook 原始请求与安全日志。运营入口另用 VPN 或访问控制保护。不从起源机上直接开放应用端口。
+- 选定独立预发主机、域名、到期告警与 TLS 证书；要求该主机为预发独占、没有不受信任的同机进程，并且只有受控 TLS 反代访问应用的 `127.0.0.1:8000`，不将其直接公开，也不要为了公网访问改成绑定 `0.0.0.0`。Compose 使用 Linux host 网络只是为了共享同机回环，并不等于有 egress 防火墙：部署者须另外限制访问，只向必要微信、腾讯、DeepSeek、内部 DB 开放；反代覆盖可信的 `X-Forwarded-Proto` 值，不转发客户端伪造的头，确认 OAuth/cookies、Webhook 原始请求与安全日志。运营入口另用 VPN 或访问控制保护。不从起源机上直接开放应用端口。
 - 创建独立 PostgreSQL 18 主库、TLS `verify-full`、可恢复备份。三份环境分别注入 DSN：迁移账号允许管理专库的 `public` 对象；API 与 worker 分别用专用非 DDL 账号。三份环境设相同的非秘密 `HOPE_LIVE_DB_ROLE_PREFIX`（如 `hope_stage`）；三条 DSN 分别使用它加 `_migrate`、`_api`、`_worker` 之后的角色名。发布入口核对数据库实际角色，串用 DSN 直接禁止。三者都不能是超级用户（也不能有 CREATEROLE / CREATEDB）。在真实迁移前给应用/worker 准备 `public` 的 USAGE；迁移账号给所创建的业务表与序列赋必要 DML/USAGE，同时对现有表和未来表配置。运行账号只需读迁移记录和身份域，不授予修改权；不要把数据库 owner 或迁移账号交给长期进程。按实际账号与权限验证，不只是把三个文件起不同名字。
 - Compose 的五个路径变量指向仓库外：`HOPE_RELEASE_MATERIAL_DIR`（挂载 `/run/hope`，只读放 API 私钥／公钥和数据库 CA）；`HOPE_RELEASE_CERT_CACHE_DIR`（挂载 `/run/hope-platform`，仅平台证书模式须可由运行身份写入）；`HOPE_RUNTIME_API_ENV_FILE`、`HOPE_RUNTIME_WORKER_ENV_FILE`、`HOPE_RUNTIME_MIGRATION_ENV_FILE` 为**三份**权限受控的 env 文件；另用 `HOPE_RELEASE_IMAGE` 选已核对镜像。源文件只允许受管运维账号读取；Docker 管理者可读容器配置，权限必须等同密钥管理员。保密 env 文件不可写进 Git、Actions、浏览器构建参数、公开挂载或截图；不要在终端直接粘贴值。DSN 特殊字符需合规编码。服务之间值不要抄错；业务 realm 必须相同，独立测试与正式库不串值。
 

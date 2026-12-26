@@ -205,10 +205,16 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             lin_seat_id = lin_mine["my_seat_id"]
             initial_ai_draft_url = f"/api/hope/seats/{lin_seat_id}/draft"
             other_tab_version = xiaolin_c.get(initial_ai_draft_url).json()["draft_version"]
+            # A stale tab still names the previous service. Require an updated disclosure.
+            for route, arguments in [("turn", {"processing_consent":True, "user_input":"旧页"}),
+                                     ("tone", {"target_tone":"gentle"})]:
+                stale = xiaolin_c.post(f"/api/hope/seats/{lin_seat_id}/ai/{route}",
+                    headers=_csrf(lin_sess), json={"request_id":"stale", "expected_draft_version":other_tab_version, **arguments})
+                assert stale.status_code == 422
             t1 = xiaolin_c.post(
                 f"/api/hope/seats/{lin_seat_id}/ai/turn",
                 headers=_csrf(lin_sess),
-                json={"request_id": "t1", "expected_draft_version": other_tab_version, "user_input": "想换工作，也想有时间陪家人"},
+                json={"processing_provider":"deepseek", "request_id": "t1", "expected_draft_version": other_tab_version, "user_input": "想换工作，也想有时间陪家人"},
             ).json()
             assert t1["type"] == "ask"
             assert t1["draft_version"] == other_tab_version + 1
@@ -220,7 +226,7 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             t2 = xiaolin_c.post(
                 f"/api/hope/seats/{lin_seat_id}/ai/turn",
                 headers=_csrf(lin_sess),
-                json={"request_id": "t2", "expected_draft_version": t1["draft_version"], "user_input": "能保住周末就不换了，答应带妈妈去看海", "finish_now": True},
+                json={"processing_provider":"deepseek", "request_id": "t2", "expected_draft_version": t1["draft_version"], "user_input": "能保住周末就不换了，答应带妈妈去看海", "finish_now": True},
             ).json()
             assert t2["type"] == "draft"
             lin_seal = xiaolin_c.post(
@@ -271,9 +277,9 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
                 json={"confirmed_explicitly": True, "expected_draft_version": current["draft_version"],
                       "expected_target_ids": [lin_sess["user_id"]]}).status_code == 409
             assert aning_c.post(f"/api/hope/seats/{claim['seat_id']}/ai/turn", headers=_csrf(ning_sess),
-                json={"request_id": "stale-tab-ai", "user_input": "旧稿", "expected_draft_version": old}).status_code == 409
+                json={"processing_provider":"deepseek", "request_id": "stale-tab-ai", "user_input": "旧稿", "expected_draft_version": old}).status_code == 409
             assert aning_c.post(f"/api/hope/seats/{claim['seat_id']}/ai/tone", headers=_csrf(ning_sess),
-                json={"request_id": "stale-tab-tone", "target_tone": "gentle", "expected_draft_version": old}).status_code == 409
+                json={"processing_provider":"deepseek", "request_id": "stale-tab-tone", "target_tone": "gentle", "expected_draft_version": old}).status_code == 409
             assert aning_c.get(draft_url).json()["draft_version"] == current["draft_version"]
             ning_seal = aning_c.post(
                 f"/api/hope/seats/{claim['seat_id']}/seal",

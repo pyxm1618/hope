@@ -18,11 +18,11 @@ REQUIRED = """
 APP_ENV MOCK_MODE WX_CHANNEL PUBLIC_BASE_URL WX_APPID WX_APPSECRET WXPAY_MCHID
 WXPAY_APIV3_KEY WXPAY_CERT_SERIAL_NO WXPAY_PRIVATE_KEY_PATH
 DATABASE_URL APP_SECRET ADMIN_PASSWORD HOPE_ENCRYPTION_KEYS
-KIMI_API_KEY KIMI_BASE_URL KIMI_MODEL SMS_PROVIDER SMS_SECRET_ID SMS_SECRET_KEY
+DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL SMS_PROVIDER SMS_SECRET_ID SMS_SECRET_KEY
 SMS_APP_ID SMS_SIGN_NAME SMS_TEMPLATE_ID_VERIFY SMS_TEMPLATE_ID_UNLOCK
 """.split()
 SECRET_NAMES = ("APP_SECRET", "ADMIN_PASSWORD", "WXPAY_APIV3_KEY", "WX_APPSECRET",
-                "KIMI_API_KEY", "SMS_SECRET_KEY")
+                "DEEPSEEK_API_KEY", "SMS_SECRET_KEY")
 MARKER = re.compile(r"placeholder|change[-_ ]?me|your[-_]|mock|synthetic|example|dummy|replace[-_ ]?me|<|>", re.I)
 
 
@@ -117,7 +117,8 @@ def inspect() -> dict[str, str]:
         field(k, bool)
     for k, allowed in {
         "APP_ENV": {"staging", "production"}, "MOCK_MODE": {"false", "0"}, "WX_CHANNEL": {"h5"},
-        "SMS_PROVIDER": {"tencent"}, "KIMI_BASE_URL": {"https://api.moonshot.cn/v1"},
+        "SMS_PROVIDER": {"tencent"}, "DEEPSEEK_BASE_URL": {"https://api.deepseek.com"},
+        "DEEPSEEK_MODEL": {"deepseek-flash"},
     }.items():
         field(k, lambda s: s in allowed)
     check("PORT", env.get("PORT", "8000").isdigit() and 1024 <= int(env.get("PORT", "8000")) <= 65535)
@@ -131,7 +132,7 @@ def inspect() -> dict[str, str]:
     field("WXPAY_APIV3_KEY", lambda s: s.isascii() and s.isalnum() and len(s) == 32 and len(set(s)) >= 6)
     for k in ("SMS_APP_ID", "SMS_TEMPLATE_ID_VERIFY", "SMS_TEMPLATE_ID_UNLOCK"):
         field(k, lambda s: re.fullmatch(r"[1-9][0-9]*", s))
-    for k in ("APP_SECRET", "ADMIN_PASSWORD", "KIMI_API_KEY", "SMS_SECRET_ID", "SMS_SECRET_KEY"):
+    for k in ("APP_SECRET", "ADMIN_PASSWORD", "DEEPSEEK_API_KEY", "SMS_SECRET_ID", "SMS_SECRET_KEY"):
         field(k, lambda s: len(s) >= 16 and len(set(s)) >= 8 and all(ord(c) >= 33 for c in s))
     check("DISTINCT_TEMPLATES", env.get("SMS_TEMPLATE_ID_VERIFY") != env.get("SMS_TEMPLATE_ID_UNLOCK"))
     # Only consider the DSN password after the DSN is syntactically accepted.

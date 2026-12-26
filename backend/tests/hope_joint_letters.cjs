@@ -73,7 +73,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  await f.locator('#j-idea').fill(first);await act(f,'ask');assert.equal(turns,0);
  await f.locator('#folio-consent').check();await act(f,'ask');
  if(process.env.HOPE_PHASE==='exhausted'){
-   for(let n=1;n<10;n++){
+   for(let n=1;n<25;n++){
      await f.locator('[data-j-act="retry"]:visible:enabled').click();
    }
    await f.locator('[data-design="13"] #j-wish').waitFor();
@@ -90,7 +90,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  await f.locator('#input-sheet').waitFor();
  const confirm=await f.locator('#input-sheet').innerText();assert(confirm.includes('阿宁')&&confirm.includes('小林')&&confirm.includes('周末'));
  await sheet(f);
- assert.equal(turns,process.env.HOPE_PHASE==="exhausted"?10:1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
+ assert.equal(turns,process.env.HOPE_PHASE==="exhausted"?25:1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
  if(process.env.HOPE_PHASE==="exhausted")return;
  await f.locator("#input-sheet").waitFor();
  const guidance=await f.locator("#input-sheet").innerText();

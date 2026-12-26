@@ -1,4 +1,4 @@
-"""Daily Kimi reservations shared by all API replicas on one database."""
+"""Daily DeepSeek reservations shared by all API replicas on one database."""
 from datetime import date
 
 from fastapi import HTTPException
