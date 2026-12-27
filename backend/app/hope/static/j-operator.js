@@ -114,7 +114,7 @@
     }
     if(key==='usage')return;
     const f=data.filters||{};
-    const whenText=data.range_mode==='ORDER_LIFETIME'?'原单全周期 · 跨日':
+    const whenText=f.undated?'待核日期 · 不限日期':data.range_mode==='ORDER_LIFETIME'?'原单全周期 · 跨日':
       f.start && f.end ? dotted(f.start)+' — '+dotted(f.end).slice(5) :
       f.from_time||f.to_time ? '按所选时刻' :
       day(data.from) && day(data.to) ? dotted(data.from)+' — '+dotted(data.to).slice(5)+'（止日不含）':'全站';
@@ -195,7 +195,17 @@
     const headingLink=$('ops-report-shops').closest('.op-card').querySelector('h3 a');
     if(headingLink)headingLink.onclick=ev=>{ev.preventDefault();openReport('payments',promoScope(scope),'vendor_orders');};
     $('ops-shops-figures').querySelectorAll('a').forEach((a,i)=>{
-      if(i>=2)a.onclick=ev=>{
+      if(i<2){
+        a.onclick=ev=>{
+          ev.preventDefault();
+          const report=$('ops-report-shops');
+          report.tabIndex=-1;
+          report.focus({preventScroll:true});
+          report.scrollIntoView({block:'nearest'});
+        };
+        return;
+      }
+      a.onclick=ev=>{
         ev.preventDefault();
         openReport('payments',promoScope(scope),vendorMetric(i===3?'vendor_settled':'vendor_gross',i===3?total('settled_fen'):s.gross_fen,data));
       };
