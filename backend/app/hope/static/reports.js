@@ -257,10 +257,19 @@
       if(view.value!=='funds'){p.delete('event');p.delete('undated');p.delete('crossday');}
       return p;
     }
+    let exporting=false, exportSubset=false;
+    function updateSnapshotActions(){
+      const edited=Boolean(snapshot)&&(frozenView!==view.value||String(params())!==String(snapshotQuery));
+      next.disabled=!cursor||edited;
+      exportBtn.disabled=!snapshot||exportSubset||edited||exporting;
+      exportBtn.title=edited?'筛选已改变，请先查询':exportSubset?'现接口仅导出原单母集，不能把母集 CSV 当成此指标明细':'';
+    }
+    form.addEventListener('input',updateSnapshotActions);
+    form.addEventListener('change',updateSnapshotActions);
     async function load(page=false,closeOnSuccess=false) {
       if (!el.isConnected) {dispose(el);return;}
       if (stopped || (page && !cursor)) return;
-      const token=++generation;clearChecks();dataTable.inert=true;
+      const token=++generation;exporting=false;clearChecks();dataTable.inert=true;
       const requestedView=page?frozenView:view.value;
       const requestedQuery=page?snapshotQuery:params();
       const p=new URLSearchParams(requestedQuery);
@@ -292,10 +301,10 @@
         const result=await response.json();
         if(!response.ok) throw new Error(typeof result.detail==='string'?result.detail:'暂时无法查询');
         if(stopped || generation!==token) return;
-        cursor=result.next_cursor;next.disabled=!cursor;
+        cursor=result.next_cursor;
         const items=subset?result.items.filter(contributor[metric.kind]||(row=>row.order_no===metric.ref)):result.items;
-        snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;exportBtn.disabled=!snapshot||subset;
-        exportBtn.title=subset?'现接口仅导出原单母集，不能把母集 CSV 当成此指标明细':'';
+        snapshot=result.snapshot;frozenView=requestedView;snapshotQuery=requestedQuery;
+        exportSubset=subset;updateSnapshotActions();
         lastOk=times.format(new Date(result.as_of));lastOkKey=scopeKey(metricScope,requestedQuery,result);
         status.textContent=(result.range_mode==='ORDER_LIFETIME'?'该订单全周期（含跨日）；原日期不参与筛选。查询号：'+(result.filters?.search||'')+'。':'')+'快照时间：'+lastOk+'；有效至 '+times.format(new Date(result.expires_at))+'（北京时间）'+(result.items.length?'':'，无匹配数据');
         if(metric.kind&&requestedView==='orders'){
@@ -479,20 +488,21 @@
       }
       load(false,Boolean(e.submitter));
     };
-    next.onclick=()=>load(true);
+    next.onclick=()=>{updateSnapshotActions();if(!next.disabled)load(true);};
     exportBtn.onclick=async()=>{
-      if(!snapshot || !frozenView || contributor[orderMetricInfo(options.orderMetric).kind]||orderMetricInfo(options.orderMetric).kind==='exact_order') return;
+      updateSnapshotActions();
+      if(exportBtn.disabled)return;
       const dataQuery=new URLSearchParams(snapshotQuery);dataQuery.set('snapshot',snapshot);
-      const epoch=generation;exportBtn.disabled=true;
+      const epoch=generation;exporting=true;updateSnapshotActions();
       try {
         const response=await request(prefix+frozenView+'/export?'+dataQuery);
         if(!response.ok) throw new Error((await response.json()).detail||'导出失败');
         const blob=await response.blob();
-        if(stopped || epoch!==generation || !el.isConnected) return;
+        if(stopped || epoch!==generation || !el.isConnected || frozenView!==view.value || String(params())!==String(snapshotQuery)) return;
         const url=URL.createObjectURL(blob), a=node('a');a.href=url;a.download='hope_report.csv';
         document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
       } catch(err) {if(!stopped&&epoch===generation) status.textContent=err.message;}
-      finally {if(epoch===generation) exportBtn.disabled=!snapshot||Boolean(contributor[orderMetricInfo(options.orderMetric).kind]||orderMetricInfo(options.orderMetric).kind==='exact_order');}
+      finally {if(epoch===generation){exporting=false;updateSnapshotActions();}}
     };
     if(options.view){
       stop.reportView=options.view;
