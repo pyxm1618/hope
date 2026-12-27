@@ -154,7 +154,7 @@ body.team #operations {
   color: #634840;
 }
 .op-line b {
-  font-weight: 500;
+  font-weight: 600;
 }
 .op-split {
   justify-content: flex-start;
@@ -176,7 +176,7 @@ body.team #operations {
 }
 .meter strong {
   text-align: right;
-  font-weight: 500;
+  font-weight: 600;
 }
 .meter i,
 .track {
@@ -228,7 +228,7 @@ body.team #operations {
 .op-table th {
   color: #755d50;
   background: #f7f2e9;
-  font-weight: 500;
+  font-weight: 600;
 }
 .op-table tbody tr:hover {
   background: #faf6ef;
@@ -618,7 +618,7 @@ body.op-detail {
   border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);
 }
 #operations .op-filter-fold[open] > summary::after {transform:rotate(225deg);margin-bottom:0;}
-#operations .op-filter-fold > summary .op-filter-description {margin-inline-start:.55em;}
+#operations .op-filter-fold > summary .op-filter-description {margin-inline-start:.55em;line-height:1.25;}
 #operations .op-controlbar > time {color:#886f62;font-size:12px;margin-inline-start:auto;}
 #operations .op-filter-fold form.op-filters {margin-top:8px;}
 @media(max-width:730px) {

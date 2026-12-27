@@ -10,6 +10,8 @@
     body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif; background:var(--bg); color:var(--text); }
     .container { max-width:1240px; margin:0 auto; padding:24px 16px 60px; }
     .topbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:20px; }
+    h1, h2, h3, b, strong { font-weight:600; }
+    button, input, select, textarea { font-family:inherit; }
     .topbar h1 { font-size:20px; margin:0; }
     .badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
     .badge-green { background:#dcfce7; color:#15803d; }
@@ -38,7 +40,7 @@
     .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:12px; margin-bottom:16px; }
     .kpi { background:#f9fafb; border:1px solid var(--border); border-radius:10px; padding:14px 16px; }
     .kpi-label { font-size:12px; color:var(--muted); }
-    .kpi-val { font-size:24px; font-weight:800; margin-top:6px; }
+    .kpi-val { font-size:24px; font-weight:600; margin-top:6px; }
     .pager { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:14px; font-size:13px; color:var(--muted); }
     .qr-modal { position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; z-index:50; }
     .qr-modal-card { background:#fff; padding:24px; border-radius:16px; text-align:center; max-width:360px; width:90%; }
@@ -568,7 +570,7 @@
           <td class="mono">${escapeHtml(r.promo_code || '-')}</td>
           <td>${escapeHtml(r.order_count)}</td>
           <td><b>${fenToYuan(r.gmv_fen)}</b></td>
-          <td style="color:#07c160;font-weight:700;">${fenToYuan(r.settled_commission_fen)}</td>
+          <td style="color:#07c160;font-weight:600;">${fenToYuan(r.settled_commission_fen)}</td>
         </tr>
       `).join('') || '<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:24px;">暂无成交数据</td></tr>';
     }
@@ -756,7 +758,7 @@
           <td><span class="badge ${d.receiver_added ? 'badge-green' : 'badge-red'}">${d.receiver_added ? '已加微信分账名单' : '未添加'}</span></td>
           <td>${escapeHtml(d.paid_orders)}</td>
           <td>${fenToYuan(d.gmv_fen)}</td>
-          <td style="color:#07c160;font-weight:700;">${fenToYuan(d.settled_commission_fen)}</td>
+          <td style="color:#07c160;font-weight:600;">${fenToYuan(d.settled_commission_fen)}</td>
         </tr>
       `).join('') || '<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:24px;">暂无摊主绑定</td></tr>';
     }

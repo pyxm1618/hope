@@ -36,10 +36,10 @@
   --sienna: #775346;
   --foil: #b58043;
   --gift: url('../velvet-gift.webp');
-  --body: 'Helvetica Neue', Arial, JText, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --display: JSong, 'Songti SC', 'Noto Serif CJK SC', serif;
-  --digits: JDate, Georgia, serif;
-  --hand: JInk, KaiTi, 'Kaiti SC', var(--display);
+  --body: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  --display: var(--body);
+  --digits: var(--body);
+  --hand: var(--body);
   --grain: url(assets/grain.svg);
 }
 *,
@@ -50,6 +50,7 @@
 [hidden] {
   display: none !important;
 }
+h1, h2, h3, h4, b, strong { font-weight: 600; }
 body,
 h1,
 h2,
@@ -202,7 +203,7 @@ i[data-icon='floret'] {
   margin-bottom: 18px;
 }
 .bar h2 {
-  font: 500 17px/1.5 var(--body);
+  font: 600 17px/1.5 var(--body);
   letter-spacing: 1.1px;
 }
 .bar > *:first-child {
@@ -355,7 +356,7 @@ i[data-icon='floret'] {
   min-height: 56px;
   gap: 12px;
   border-radius: 10px;
-  font: 500 17px/1.5 var(--body);
+  font: 600 17px/1.5 var(--body);
   letter-spacing: 1.2px;
   color: #631527;
   background: linear-gradient(105deg, #fff9e8, #f5dfbb);
@@ -609,7 +610,7 @@ strong sup {
   color: #9e6940;
 }
 .timeline b {
-  font-weight: 500;
+  font-weight: 600;
 }
 .timeline span,
 .closing b,
@@ -857,7 +858,7 @@ i[data-icon='music'] svg {
   background: #f9eae4;
   border-color: #912f3d;
   color: #751626;
-  font-weight: 500;
+  font-weight: 600;
 }
 .answers button {
   min-height: 43px;
@@ -1149,7 +1150,7 @@ i[data-icon='music'] svg {
   margin: 17px 0;
 }
 .memory h4 {
-  font: 500 16.6px/1.65 var(--body);
+  font: 600 16.6px/1.65 var(--body);
   letter-spacing: 0.22px;
 }
 .then-now {

@@ -18,7 +18,7 @@
 
 .hero-amount {
   font-size: 68rpx;
-  font-weight: 800;
+  font-weight: 600;
   margin: 12rpx 0 28rpx;
 }
 
@@ -36,7 +36,7 @@
 
 .stat-num {
   font-size: 30rpx;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .stat-label {
@@ -47,7 +47,7 @@
 
 .section-title {
   font-size: 30rpx;
-  font-weight: 700;
+  font-weight: 600;
   margin-bottom: 18rpx;
 }
 
@@ -69,7 +69,7 @@
 
 .code-text {
   font-size: 36rpx;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 2rpx;
 }
 
@@ -142,7 +142,7 @@
 
 .commission {
   font-size: 32rpx;
-  font-weight: 700;
+  font-weight: 600;
   color: #07c160;
 }
 
@@ -193,7 +193,7 @@
 
 .qr-title {
   font-size: 34rpx;
-  font-weight: 700;
+  font-weight: 600;
   margin-bottom: 8rpx;
 }
 

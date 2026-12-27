@@ -4,7 +4,7 @@
       <text class="tag tag-amber">全新未绑定推广码</text>
       <view class="code-big">{{label || code}}</view>
       <view class="muted">
-        绑定后，此二维码将<text style="color:#111827;font-weight:700;">永久锁定</text>归属于您当前微信账号（每个微信号仅绑定 1 个码，绑定后不可解绑）。他人扫码下单付款后，系统自动将 <text style="color:#07c160;font-weight:700;">{{commissionRate}}%</text> 佣金划入您的微信零钱。
+        绑定后，此二维码将<text style="color:#111827;font-weight:600;">永久锁定</text>归属于您当前微信账号（每个微信号仅绑定 1 个码，绑定后不可解绑）。他人扫码下单付款后，系统自动将 <text style="color:#07c160;font-weight:600;">{{commissionRate}}%</text> 佣金划入您的微信零钱。
       </view>
     </view>
 
@@ -44,7 +44,7 @@
         <text wx:if="{{agreedTerms}}">✓</text>
       </view>
       <view class="auth-text">
-        我已阅读并同意<text style="font-weight:700;color:#111827;">《分销合作与微信自动收款授权说明》</text>：授权平台将我的微信账号添加为微信支付分账接收方，用于自动接收每笔 {{commissionRate}}% 的推广佣金（付款后{{splitDelayLabel}}安排发起；实际到账以微信处理结果为准）。
+        我已阅读并同意<text style="font-weight:600;color:#111827;">《分销合作与微信自动收款授权说明》</text>：授权平台将我的微信账号添加为微信支付分账接收方，用于自动接收每笔 {{commissionRate}}% 的推广佣金（付款后{{splitDelayLabel}}安排发起；实际到账以微信处理结果为准）。
       </view>
     </view>
 

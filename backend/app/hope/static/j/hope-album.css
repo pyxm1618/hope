@@ -130,7 +130,7 @@
 .hope-j #page-views .fa-letter>span{width:42%;transform:rotate(-4deg);align-self:center;flex:none}
 .hope-j #page-views .fa-letter small{display:block;transform:rotate(4deg);margin-top:1.8cqi;line-height:1.5}
 .hope-j #page-views .fa-letter strong{font-size:13.2cqi}
-.hope-j #page-views .fa-letter[data-long-name] strong{font-size:max(19px,5.85cqi)}
+.hope-j #page-views .fa-letter[data-long-name] strong{font-size:max(17px,5.45cqi)}
 .hope-j #page-views .single .fa-letter{flex-direction:column;gap:3cqi}
 .hope-j #page-views .single .fa-letter .fc-gift{width:62cqi}
 .hope-j #page-views .single .fa-letter>span{width:77%}

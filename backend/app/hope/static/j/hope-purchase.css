@@ -1,6 +1,6 @@
 /* 02, 03 and original-order feedback share one customer purchase surface. */
 #view-checkout{
-  --ox:#850d1b;--cocoa:#512511;--book:XiSong,"Hope Folio Serif",STSong,serif;
+  --ox:#850d1b;--cocoa:#512511;--book:XiSong,STSong,serif;
   --curve:cubic-bezier(.22,.67,.2,1);
   --u:min(.25641cqi,.1455svh);
 }
@@ -76,7 +76,7 @@
 #view-checkout #j-included{padding-top:2.2cqi}
 #view-checkout .folio-stepper,#view-checkout .j-payment-total{display:flex;align-items:center;justify-content:center;gap:0;color:var(--ox);font:600 5.65cqi/1.5 var(--book);height:max(48px,15.1cqi);letter-spacing:.055em;margin:0}
 #view-checkout #j-qty{font:inherit;width:42.8cqi}
-#view-checkout .folio-stepper button{position:relative;width:48px;font:400 6.3cqi/1 Arial;letter-spacing:0}
+#view-checkout .folio-stepper button{position:relative;width:48px;font:400 6.3cqi/1 var(--book);letter-spacing:0}
 #view-checkout .folio-stepper button:before{content:none}
 #view-checkout .folio-stepper button:after{content:"";position:absolute;inset:0;margin:auto;width:8.2cqi;height:8.2cqi;border-radius:50%;border:2px solid currentColor}
 #view-checkout #j-order #btn-pay:disabled{background:#ead8c7;color:#765345;opacity:1;box-shadow:none}
@@ -91,7 +91,7 @@
 #view-checkout #j-order.j-reviewing :is(#j-scene-desc,#j-included){display:none}
 #view-checkout #j-order.j-reviewing #j-scene-summary{font-size:5.4cqi}
 #view-checkout .j-reviewing .folio-stepper{height:max(44px,11.8cqi);font-size:4.9cqi}
-#view-checkout #j-review{font:400 max(14px,3.72cqi)/1.6 "PingFang SC","Microsoft YaHei",sans-serif;text-align:left}
+#view-checkout #j-review{font:400 max(14px,3.72cqi)/1.6 var(--body);text-align:left}
 #view-checkout #j-review .j-opening{text-align:center;font:600 max(14px,4.22cqi)/1.5 var(--book);color:var(--ox);margin-bottom:6px;padding:6px 0;border-block:1px solid #e3c9af95}
 #view-checkout .j-agreement{display:flex;align-items:center;justify-content:space-between}
 #view-checkout #j-review label{display:flex;align-items:center;justify-content:start;min-height:44px;gap:7px;flex-wrap:nowrap;cursor:pointer;font:inherit}
