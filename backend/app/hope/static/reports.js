@@ -164,7 +164,7 @@
     };
     for(const [label,lag,span] of [['今天',0,0],['昨天',1,0],['近 7 天',0,6]]) {
       const b=node('button',label,controlClass); b.type='button';
-      b.onclick=()=>{const to=Date.now()-lag*86400000; setDates(new Date(to-span*86400000),new Date(to));load(false,true);};
+      b.onclick=()=>{const to=Date.now()-lag*86400000; setDates(new Date(to-span*86400000),new Date(to));form.requestSubmit(refresh);};
       (advancedFields||form).append(b);
     }
     if (!vendor) field('摊位排序','sort','',[['recent','最近'],['paid_count','成交笔数'],['gross','成交额'],['verify','待核金额']]);
