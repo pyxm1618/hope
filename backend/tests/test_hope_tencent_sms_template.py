@@ -120,3 +120,82 @@ def test_tencent_query_requires_a_trustworthy_matching_serial(tencent_wire, monk
     provider, _ = tencent_wire
     monkeypatch.setattr(provider, "_tc3_request", lambda *_: (200, reply))
     assert provider.query_delivery_status(provider_msg_id="tracked", phone="00000000000") == expected
+
+
+@pytest.mark.parametrize("report,crash", [
+    ("SUCCESS", False), ("FAIL", False), ("FAIL", True), (None, False), ("EXPIRED", False),
+])
+def test_unlock_submission_waits_for_matched_delivery(tencent_wire, monkeypatch, report, crash):
+    from datetime import datetime
+    from app.hope.auth import resolve_or_create_user
+    from app.hope.clock import BJ_TZ
+    from app.hope.sms import SmsReminderService
+    from tests.pg_test_helper import seal_test_buyer
+    from tests.test_hope_m4_ai_sms_ops import _setup, _buy_paid
+
+    adapter, calls = tencent_wire
+
+    def wire(action, payload):
+        calls.append(action)
+        if action == "SendSms":
+            entry = {"Code": "Ok"}
+            if report:
+                entry["SerialNo"] = "tracked"
+            return 200, {"Response": {"SendStatusSet": [entry]}}
+        assert action == "PullSmsSendStatusByPhoneNumber"
+        entries = [{"SerialNo": "different", "ReportStatus": "SUCCESS"}]
+        if len(calls) == 3:
+            entries.append({"SerialNo": "tracked", "ReportStatus": report})
+        return 200, {"Response": {"PullSmsSendStatusSet": entries}}
+
+    monkeypatch.setattr(adapter, "_tc3_request", wire)
+
+    with _setup(datetime(2026, 12, 24, 20, tzinfo=BJ_TZ)) as (pg, gateway, cfg, cipher, clock):
+        with pg.transaction("api") as conn:
+            buyer = resolve_or_create_user(conn, cfg, openid="synthetic-receipt", now=clock.now_utc())
+        eid = _buy_paid(pg, gateway, cfg, clock, buyer)["experience_id"]
+        seal_test_buyer(pg, cfg, clock, buyer["id"], eid)
+        mock = MockSmsProvider()
+        setup = SmsReminderService(pg, cipher, cfg, clock, provider=mock)
+        params = dict(phone="13800000001", user_id=buyer["id"], experience_id=eid)
+        setup.request_verification_code(**params)
+        setup.subscribe_unlock_reminder(**params, code=mock.sent_codes[params["phone"]])
+        service = SmsReminderService(pg, cipher, adapter.cfg, clock, provider=adapter)
+        clock.set(datetime(2027, 12, 24, 10, tzinfo=BJ_TZ))
+
+        def cycle(seconds):
+            clock.advance(seconds=seconds)
+            return service.dispatch_due_reminders(limit=1)[0]["status"]
+
+        if crash:
+            # Simulate process loss after logging SendSms but before updating the subscription.
+            with monkeypatch.context() as patch:
+                patch.setattr(service, "_guarded_update", lambda *args, **kwargs: False)
+                assert cycle(0) == "ABORTED_CONSENT_OR_LEASE_CHANGED"
+            assert cycle(91) == "UNKNOWN_PENDING_QUERY"
+        else:
+            assert cycle(0) == "UNKNOWN_PENDING_QUERY"
+            if report == "EXPIRED":
+                assert cycle(86400) == "FAILED_FINAL"
+                assert calls == ["SendSms"]
+                with pg.transaction("worker") as conn:
+                    row = conn.execute("SELECT phone_encrypted, sent_at FROM sms_subscriptions WHERE experience_id=%s", (eid,)).fetchone()
+                assert not row["phone_encrypted"] and row["sent_at"] is None
+                return
+            if report:
+                assert cycle(31) == "UNKNOWN_PENDING_QUERY"
+        if not report:
+            assert cycle(301) == "UNKNOWN_PENDING_QUERY"
+            assert calls == ["SendSms"]
+            return
+        delivered = report == "SUCCESS"
+        assert cycle(61) == ("SENT_CONFIRMED_BY_QUERY" if delivered else "FAILED_FINAL")
+        assert service.dispatch_due_reminders(limit=1) == []
+        assert calls == ["SendSms", "PullSmsSendStatusByPhoneNumber", "PullSmsSendStatusByPhoneNumber"]
+        with pg.transaction("worker") as conn:
+            row = conn.execute("""SELECT status, sent_at, phone_encrypted, last_error, query_attempts
+                                  FROM sms_subscriptions WHERE experience_id=%s""", (eid,)).fetchone()
+        assert row["query_attempts"] == 2
+        assert row["status"] == ("SENT" if delivered else "FAILED_FINAL")
+        assert bool(row["sent_at"]) is delivered and not row["phone_encrypted"]
+        assert row["last_error"] == ("" if delivered else "PROVIDER_REPORTED_FAIL")
