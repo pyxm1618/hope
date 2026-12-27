@@ -95,7 +95,7 @@
     const active=()=>e===epoch && window.HopeAdmin.isSignedIn();
     const selectedScope=inventoryFilters, applied=metricScope(selectedScope);
     const totalsQuery=new URLSearchParams(applied);totalsQuery.sort();const metricKey=totalsQuery.toString();
-    const query=new URLSearchParams({limit:30,offset,...applied});
+    const query=new URLSearchParams({limit:31,offset,...applied});
     if(selectedScope.state)query.set('state',selectedScope.state);
     query.sort();const key=query.toString(),old=lastInventory?.key===key?lastInventory:null;
     const scopeLabel=Object.entries(applied).map(([key,value])=>filterLabels[key]+' '+value),requestedLabel=[scopes[selectedScope.state]||'全部推广码',...scopeLabel].join(' · ');
@@ -119,8 +119,8 @@
       return;
     }
     if(!active())return;
-    const {items}=data;
-    count=items.length;
+    const items=data.items.slice(0,30);
+    count=data.items.length;
     markStale(false);
     get('codes-scope').textContent=requestedLabel;
     lastInventory={key,time:received()};lastMetricKey=metricKey;
@@ -255,7 +255,7 @@
         '原选择 '+selected+' 不在当前筛选结果中。' : '请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }
-    get('codes-prev').disabled=offset===0;get('codes-next').disabled=count!==30;
+    get('codes-prev').disabled=offset===0;get('codes-next').disabled=count<=30;
   }
   const refresh=()=>load().catch(e=>status(e.message));
   document.addEventListener('hope:code-scope',e=>{
@@ -268,7 +268,7 @@
   get('codes-hide-secret').onclick=clear;
   get('codes-refresh').onclick=refresh;
   get('codes-prev').onclick=()=>{offset=Math.max(0,offset-30);selected=null;clear();refresh();};
-  get('codes-next').onclick=()=>{if(count===30){offset+=30;selected=null;clear();refresh();}};
+  get('codes-next').onclick=()=>{if(count>30){offset+=30;selected=null;clear();refresh();}};
   // A request identifier is an immutable intent, not a form-wide retry key.
   // The existing API replays the original batch on the same identifier.
   async function generateBatch(intent){
