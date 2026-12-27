@@ -194,9 +194,18 @@
 .compact-input .hope-j #page-views .ff-surface[data-design="29"] .fc-question {padding-block:6px;margin-block:2px}
 .compact-input .hope-j #page-views .fc-question h2 {font-size:16px;margin:0;max-height:48px;overflow:auto;flex:none}
 .compact-input .hope-j #page-views .fc-question>p,
-.compact-input .hope-j #page-views .journal-page :is(h1,.legend,#answers,#pen),
+.compact-input .hope-j #page-views .journal-page :is(h1,.legend,#pen),
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view:is(.hg-18,.hg-19,.hg-24) .hg-mast {display:none}
-.compact-input .hope-j #page-views #j-unlock-screen.journal-page .leaf {padding-block:16px 24px}
+/* Keep both the required choices and the writing field reachable, including at the 500px breakpoint. */
+.hope-j #page-views #j-unlock-screen.journal-page .leaf {overflow-y:auto}
+.hope-j #page-views #j-unlock-screen.journal-page #writing {min-height:60px}
+.compact-input .hope-j #page-views #j-unlock-screen.journal-page .leaf {
+  padding-block:16px max(24px,var(--inset));
+}
+.compact-input .hope-j #page-views #j-unlock-screen.journal-page #writing {
+  margin-top:6px;
+}
+.compact-input .hope-j #page-views #j-unlock-screen.journal-page footer {margin-top:24px}
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view:is(.hg-18,.hg-19,.hg-24) #sheet-cancel {top:0}
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view.hg-19 #sheet-title {margin-top:42px}
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view.hg-19 .hg-banner {height:76px}
