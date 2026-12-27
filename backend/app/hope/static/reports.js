@@ -167,17 +167,18 @@
       b.onclick=()=>{const to=Date.now()-lag*86400000; setDates(new Date(to-span*86400000),new Date(to));form.requestSubmit(refresh);};
       (advancedFields||form).append(b);
     }
-    if (!vendor) field('摊位排序','sort','',[['recent','最近'],['paid_count','成交笔数'],['gross','成交额'],['verify','待核金额']]);
+    if (!vendor && (!options.view || ['codes','vendors'].includes(options.view))) field(options.view==='codes'?'推广码排序':'摊位排序','sort','',[['recent','最近'],['paid_count','成交笔数'],['gross','成交额'],['verify','待核金额']]);
     field('开始时刻（可替代日期）','from_time','datetime-local');field('结束时刻（不含）','to_time','datetime-local');
     field('批次','batch');field('批次编号','batch_id','number');field('推广码','code');if(!vendor) field('摊主编号','vendor_id','number');
     field('来源','source','',[['','不限'],['DIRECT_SCAN','推广扫码'],['ORGANIC','自然'],['SHARE','分享'],['RENEWAL','续购']]);
     field('套餐人数','seats','number');
     field('支付状态','payment','',[['','不限'],...Object.entries({PAID:'已支付',REFUNDED:'已退款',UNPAID:'待支付',CLOSED:'已关闭',ANOMALY_REVIEW:'付款待核实'})]);
     field('分账状态','payout','',[['','不限'],...Object.entries({PROCESSING:'处理中',VERIFY:'待核实',SETTLED:'已到账',CANCELLED:'佣金已取消',NONE:'不计佣'})]);
-    field('事件类型','event','',[['','不限'],['PAYMENT','支付'],['SPLIT','分账'],['REFUND','退款']]);
-    field('仅待核日期（流水）','undated','checkbox').value='true';
+    const fundsFilters=!options.view||options.view==='funds';
+    if(fundsFilters)field('事件类型','event','',[['','不限'],['PAYMENT','支付'],['SPLIT','分账'],['REFUND','退款']]);
+    if(fundsFilters)field('仅待核日期（流水）','undated','checkbox').value='true';
     const search = field(vendor?'工单关联编号':'原单、摊主查询编号或外部编号','search');
-    const crossday = vendor?null:field('按准确查询编号展开所有日期','crossday','checkbox');
+    const crossday = vendor||!fundsFilters?null:field('按准确查询编号展开所有日期','crossday','checkbox');
     if (crossday) crossday.value='true';
     if(advanced)form.append(advanced);
     const refresh=node('button','查询',controlClass);refresh.type='submit';form.append(refresh);
