@@ -25,9 +25,10 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    };
    await shot('01');await p.locator('#j-confirm').tap();await p.locator('[data-scene=choose]').tap();for(let i=0;i<2;i++)await p.locator('#j-plus').tap();
    assert.match(await p.locator('#btn-pay').innerText(),/20/);assert.equal(calls.length,0);await shot('02');
-   await p.locator('#agree-terms').check();await p.locator('#j-edit-order').tap();
+   await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#j-edit-order').tap();
    assert(await p.locator('#unlock-date').evaluate(input=>input.readOnly));await p.locator('#j-confirm').tap();
    await p.locator('[data-scene=friend]').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
+   await p.locator('#j-show-terms').click();
    assert.match(await p.locator('#j-order time[data-date]').innerText(),/2027\.12\.31/);
    if(w!==430){
     // A stale or unknowable payment is still the original order. Withhold the local
@@ -35,21 +36,24 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     await p.route('**/api/hope/mock/pay-success/*',route=>route.fulfill({json:{}}));
    }
    await p.locator('#agree-terms').check();await p.locator('#btn-pay').tap();
-   await p.locator(w===430?'#j-idea':'#pay-result article').waitFor();assert.equal(calls.length,1);assert.equal(calls[0].seat_count,2);
+   await p.locator(w===430?'#j-idea':'#j-order[data-payment-state="UNPAID"] #pay-result').waitFor();assert.equal(calls.length,1);assert.equal(calls[0].seat_count,2);
    if(w!==430){
-    await shot('29');
-    const pending=p.locator('[data-j-page="29"]:visible');
-    // Frozen confirmation uses one precise, visible safety notice (no
-    // duplicate legacy banner). Keep the original no-repeat and lookup checks.
-    await pending.getByText('如果微信已经扣款，请不要再付一次。查询原单不会扣款。',{exact:true}).waitFor();
-    assert.equal(await pending.getByRole('button',{name:'继续这笔原单支付'}).isVisible(),true);
-    const primary=await pending.getByRole('button',{name:'只查询原单'}).boundingBox();assert(primary.height>=44&&primary.y+primary.height<=(w===320?693:844));
+    const pending=p.locator('#j-order #pay-result');
+    await pending.getByText('付款结果还在确认中，可稍后在『我的订单』查看。',{exact:true}).waitFor();
+    assert.equal(await p.locator('[data-design="43"]').count(),0);
+    assert(await p.locator('#btn-pay').isHidden());
+    assert.equal(await pending.getByRole('button',{name:'继续这笔原单支付'}).count(),0);
+    assert.equal(await pending.getByRole('button',{name:'我的订单'}).count(),1);
+    const primary=await pending.getByRole('button',{name:'刷新'}).boundingBox();assert(primary.height>=44&&primary.y+primary.height<=(w===320?693:844));
     const openRef=pending.locator('.j-pending-reference > summary');await openRef.press('Enter');
     await pending.getByText('2 人 · ¥10 · 开封日 2027-12-31',{exact:true}).waitFor();
-    await pending.getByText('只查原单不会扣款；若想继续原笔支付，请先核对。',{exact:true}).waitFor();
+    assert.doesNotMatch(await pending.innerText(),/重复支付|不要再付|不会扣款/);
     const ref=await pending.getByRole('textbox',{name:'完整原单编号'}).inputValue();
     const checked=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/orders/'+encodeURIComponent(ref));
-    await p.getByRole('button',{name:'只查询原单'}).tap();await checked;assert.equal(calls.length,1);
+    await pending.getByRole('button',{name:'刷新'}).tap();
+    const response=await (await checked).json();
+    assert.equal(response.unpaid_confirmed,true);
+    await pending.getByRole('button',{name:'继续这笔原单支付'}).waitFor();assert.equal(calls.length,1);
    }
    else{assert(await p.locator('#j-studio-screen #j-idea').isVisible());}
    console.log(JSON.stringify({w,errs,external,assets}));

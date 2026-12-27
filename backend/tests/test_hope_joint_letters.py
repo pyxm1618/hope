@@ -203,11 +203,15 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
             ),
         )
         one = ex.read_letter(pg, enc, clock, **reader)
+        assert one["recipient_label"] == "买家"
         assert one["body"] in ("给买家的祝愿1", "给买家的祝愿2")
         clock.advance(seconds=90)
         assert ex.read_letter(pg, enc, clock, **reader) == one
         assert mine(owner)["unread_letters"] == 1
         letter = read(1)["received_notes"][0]["note_id"]
+        assert ex.read_letter(
+            pg, enc, clock, experience_id=xid, user_id=people[1]["id"], note_id=letter
+        )["recipient_label"] == "同名的朋友"
         assert (
             ex.read_letter(
                 pg,

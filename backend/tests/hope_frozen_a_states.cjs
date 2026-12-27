@@ -22,8 +22,8 @@ const shot=async(id)=>{
  const dim=await p.evaluate(()=>({w:innerWidth,h:innerHeight,doc:document.documentElement.scrollWidth})); assert.equal(dim.w,390,JSON.stringify(dim)); assert(dim.doc<=390,JSON.stringify(dim));
 };
 await p.goto(origin+'/h5?mock_openid=fixture-owner');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
-await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=parents]').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();await stage('08').waitFor();
-assert.match(await p.locator('.folio-gift-link').innerText(),/2\s*份/);await shot('08-empty');await p.locator('#j-idea').fill('我想换工作。');await shot('08-filled-unconsented');await p.locator('#folio-consent').check();await shot('08-filled-consented');
+await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=parents]').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();await stage('08').waitFor();
+assert.match(await p.locator('.folio-gift-link').innerText(),/2\s*份/);await shot('08-empty');await p.locator('#j-idea').fill('我想换工作。');await shot('08-filled-unconsented');await p.locator('[data-j-act=ask]:visible').click();await p.locator('#folio-consent').check();await shot('08-filled-consented');
 await p.route('**/api/hope/seats/*/ai/turn',r=>r.fulfill({status:503,contentType:'application/json',body:'{"detail":"模拟暂时不可用"}'}),{times:1});await act('ask');await stage('38').waitFor();await shot('38-retry');await act('retry');
 await p.getByRole('heading',{name:'最近哪一刻，你特别想辞职？',exact:true}).waitFor();await shot('11-1-options');
 await p.locator('[name=j-answer]').first().check();await act('ask');await p.getByRole('heading',{name:'如果周末不用加班，你还想换工作吗？',exact:true}).waitFor();await shot('11-2-options');

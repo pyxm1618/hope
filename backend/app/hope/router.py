@@ -665,6 +665,30 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
+            "hope-type.css",
+            "hope-recovery.css",
+            "hope-parcel.css",
+            "hope-studio.css",
+            "hope-gifts.css",
+            "hope-purchase.css",
+            "hope-album.css",
+            "hope-parcel.js",
+            "hope-studio.js",
+            "hope-gifts.js",
+            "hope-outcome.js",
+            "assets/giving/paper-slip.webp",
+            "assets/giving/silk.webp",
+            "assets/giving/slip.webp",
+            *(f"assets/giving/tie{frame:02d}.webp" for frame in range(1, 22)),
+            *(f"assets/studio/ribbon-{frame:02d}.webp" for frame in range(1, 25)),
+            "assets/velvet/back.webp",
+            *(f"assets/velvet/box-{frame:02d}.webp" for frame in range(0, 40)),
+            "assets/velvet/brush.woff2",
+            "assets/velvet/front.webp",
+            "assets/velvet/grain.png",
+            "assets/velvet/loop.webp",
+            "assets/velvet/paper.webp",
+            "assets/velvet/pen.webp",
             "folio.css",
             "folio-album.js",
             "assets/visual-c/gift-closed.webp", "assets/visual-c/gift-closed-right.webp",
@@ -742,7 +766,7 @@ def create_hope_app(
     static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js"}
     all_ui = static_public | {"j/" + k for k in j_public}
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
-                   "js": "application/javascript", "webp": "image/webp", "txt": "text/plain"}
+                   "js": "application/javascript", "webp": "image/webp", "png": "image/png", "txt": "text/plain"}
     digest = hashlib.sha256()
     # Snapshot immutable assets at startup. A file changed on disk cannot be
     # served under the old digest. Compression is limited to public UI bytes.
@@ -1053,8 +1077,15 @@ def create_hope_app(
                 pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no, check_quarantined_payment=True,
             )
         except WeChatPayError:
-            raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
-        return _json_no_store(_with_cashier_window(data,user))
+            raise HTTPException(502, "付款结果还在确认中，请稍后查询") from None
+        receipt = _with_cashier_window(data, user)
+        # Re-project ownership and time windows before checking the channel
+        # verdict. A notification may have settled the order while we waited.
+        if receipt["pay_status"] == "UNPAID":
+            receipt["unpaid_confirmed"] = data.get("unpaid_confirmed") is True
+            if not receipt["unpaid_confirmed"]:
+                receipt.update(pay_params=None, cashier_eligible=False, cashier_ttl_ms=0)
+        return _json_no_store(receipt)
 
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:
@@ -1314,7 +1345,7 @@ def create_hope_app(
                 if conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
                     JOIN orders o ON o.id=e.order_id WHERE s.id=%s AND s.holder_user_id=%s
                     AND o.product_version=2""",(seat_id,int(user["uid"]))).fetchone():
-                    raise HTTPException(400, "请先确认 DeepSeek 处理范围")
+                    raise HTTPException(400, "请先确认 AI 处理范围")
         return _json_no_store(
             ai_svc.submit_turn(
                 allow_model_call=allow_model_call,

@@ -1,0 +1,342 @@
+/* Local presentation only. Keep the native form, keyboard scrolling and cancel actions. */
+.hope-j :is(#input-sheet,#share-card-modal).hg-dialog[open]{
+  position:fixed;inset:0;width:min(100%,440px);height:100%;max-height:100%;max-width:100%;
+  margin:auto;overflow:auto;overscroll-behavior:contain;padding:0;display:block;border:0;border-radius:0;
+  color:#502519;background:#f9ecdc;box-shadow:0 15px 75px #15000540;animation:none
+}
+.hope-j #input-sheet.hg-dialog:is([data-design="17"],[data-design="23"])[open]{
+  top:auto;height:auto;margin-bottom:0;border-radius:48% 48% 0 0 / 23px 23px 0 0
+}
+.hope-j #input-sheet.hg-dialog[data-design="17"][open]{border-radius:24px 24px 0 0}
+.hope-j #input-sheet.hg-dialog::backdrop{background:#1b000879;backdrop-filter:blur(.65px)}
+.hope-j #input-sheet.hg-dialog #sheet-form{display:block;margin:0;padding:0;background:transparent;border:0;border-radius:0;min-height:0}
+.hope-j #input-sheet.hg-dialog #sheet-form>.row,.hope-j #input-sheet.hg-dialog #sheet-form>#sheet-fields,
+.hope-j #share-card-modal.hg-dialog[open]>:not(.hg-view),.hope-j #share-card-modal.hg-dialog[open]>#share-card-qr{display:none}
+.hope-j :is(#invite-detail,#view-sent,#input-sheet,#share-card-modal) .hg-view{
+  --g:min(.25641vw,1.1282px);--ox:#790820;--brown:#4d2418;--sand:#ffeacf;
+  --sf:XiSong,"Songti SC",STSong,serif;--hand:XiHand,"Kaiti SC",STKaiti,var(--sf);
+  --velour:url(assets/folio-b/velvet.webp);--stock:url(assets/folio-b/paper.webp);--grain:url(assets/velvet/grain.png);
+  --paper:linear-gradient(135deg,#fffaf188 12%,#ffe2bd19 65%,#ffeedf66),var(--stock) center/calc(100*var(--g)),#fff1e2;
+  --cloth:radial-gradient(ellipse at 40% 36%,#a20d224d,transparent 74%),linear-gradient(125deg,#4500104d,#69041b26 47%,#30000c66),var(--velour) center/calc(140*var(--g)),#590315;
+  --top:env(safe-area-inset-top,0px);--safe:env(safe-area-inset-bottom,0px);
+  position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:center;gap:0;
+  margin:0 auto;padding:var(--top) 0 max(calc(27*var(--g)),var(--safe));box-sizing:border-box;
+  width:min(100%,440px);height:100vh;height:100svh;min-height:calc(660*var(--g));
+  font:400 calc(16*var(--g))/1.5 var(--sf);letter-spacing:0;text-align:center;color:var(--brown);
+  background:var(--paper);border:none;border-radius:0;overflow:clip;box-shadow:none
+}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(div,section,button,header,input,textarea,footer,label,h2,h3,p,details,summary,a,canvas,img){box-sizing:border-box;margin:0;padding:0;border:0;color:inherit;font:inherit;letter-spacing:inherit;max-width:none;min-width:0;box-shadow:none}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(input,textarea,button,summary,a){appearance:none;-webkit-appearance:none;background:none;text-decoration:none;min-height:0;outline-offset:2px}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(button,summary,a){cursor:pointer;touch-action:manipulation;width:auto}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(button,summary,a):active{filter:brightness(.89)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(input,textarea){caret-color:#9c0c22;resize:none;outline:0;scrollbar-width:thin;border-radius:0}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(input,textarea):focus-visible{box-shadow:inset 0 -1px #a3734773}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view img{display:block;pointer-events:none}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(h2,h3){font-weight:600;line-height:1.38;color:var(--ox);letter-spacing:.042em}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view h2{font-size:calc(28*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view h3{font-size:calc(21*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast{position:absolute;top:var(--top);left:0;z-index:3;width:100%;display:flex;align-items:center;justify-content:space-between;
+  min-height:calc(48*var(--g));height:auto;padding:calc(3*var(--g)) calc(20*var(--g)) 0;color:#fcdcb5;font:600 max(13px,calc(14*var(--g)))/1.5 var(--sf);background:transparent}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast strong{display:flex;align-items:center;gap:calc(5*var(--g));letter-spacing:.105em;font-size:calc(16*var(--g));font-weight:600}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast i{display:block;mask:url(assets/folio/mark.webp) center/contain no-repeat;background:currentColor;width:calc(36*var(--g));height:calc(28*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast button{min-height:40px;color:inherit}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-submit,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-main,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-share,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-sharing-help summary,.hope-j #input-sheet .hg-view.hg-40 #sheet-cancel{display:flex;align-items:center;justify-content:center;
+  flex-shrink:0;z-index:2;width:calc(338*var(--g));min-height:max(42px,calc(51*var(--g)));border-radius:calc(80*var(--g));letter-spacing:.08em;
+  font:600 calc(21*var(--g))/1.25 var(--sf);background:linear-gradient(172deg,#9b142b,#780419 59%,#6d0016);color:#fff2d9;
+  box-shadow:0 calc(3*var(--g)) calc(8*var(--g)) #62051426,inset 0 1px #ffcd9a70,inset 0 -1px #3b050b4d;text-shadow:0 1px 2px #72121080}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-cancel,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-link,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-back,.hope-j #input-sheet .hg-view.hg-40 #sheet-submit{display:flex;align-items:center;justify-content:center;min-height:max(39px,calc(43*var(--g)));
+  font:600 max(15px,calc(16*var(--g)))/1.45 var(--sf);letter-spacing:.1em;color:inherit;background:none;width:auto;border-radius:0;text-shadow:none;box-shadow:none}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(#sheet-submit,#sheet-cancel):disabled{opacity:.72}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-sep{display:flex;align-items:center;justify-content:center;gap:calc(7*var(--g));width:80%;height:calc(17*var(--g));margin:calc(6*var(--g)) auto;flex-shrink:0;background:url(assets/folio-b/floret.webp) center/calc(14*var(--g)) no-repeat}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-sep:before,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-sep:after{content:"";width:calc(50% - calc(15*var(--g)));height:1px;background:linear-gradient(90deg,transparent,#b67a3c9e);margin-right:calc(8*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-sep:after{transform:rotate(180deg);margin:0 0 0 calc(8*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-dates{font-size:max(13px,calc(15*var(--g)));font-weight:600;line-height:1.55;letter-spacing:.04em}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(#sheet-note,#sheet-fields){display:block;margin:0;padding:0;width:auto;min-height:0;border:none;background:none}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-17,.hg-23){height:auto;min-height:0;padding:0 0 max(calc(7*var(--g)),var(--safe))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-grip{width:calc(37*var(--g));height:calc(4*var(--g));border-radius:calc(10*var(--g));background:#744a3652;margin:calc(13*var(--g)) auto}
+.hope-j #input-sheet .hg-view.hg-17 #sheet-title{font-size:calc(27*var(--g))}
+.hope-j #input-sheet .hg-view.hg-17 .hg-family{width:calc(349*var(--g));margin:0 0 calc(-9*var(--g));mask-image:linear-gradient(black 85%,transparent)}
+.hope-j #input-sheet .hg-view.hg-17 .hg-personal{font:400 calc(25*var(--g))/1.28 var(--hand);letter-spacing:.025em}
+.hope-j #input-sheet .hg-view.hg-17 .hg-together{margin:calc(4*var(--g)) 0 calc(11*var(--g));font-size:max(13px,calc(15*var(--g)));letter-spacing:.05em}
+.hope-j #input-sheet .hg-view.hg-17 h3{margin-bottom:calc(4*var(--g))}
+.hope-j #input-sheet .hg-view.hg-17 #sheet-note{font-size:max(12px,calc(13*var(--g)));margin-bottom:calc(16*var(--g));color:var(--brown)}
+.hope-j #input-sheet .hg-view.hg-17 #sheet-submit{min-height:max(40px,calc(47*var(--g)))}
+/* Handwritten slips and the two names on the same ribbon. */
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-19,.hg-20,.hg-24) #sheet-cancel,.hope-j #input-sheet .hg-view.hg-25 .hg-back{
+  position:absolute;z-index:3;left:calc(19*var(--g));top:calc(var(--top) + calc(44*var(--g)));min-height:calc(39*var(--g));
+  font:400 max(13px,calc(14*var(--g)))/1.3 var(--sf);letter-spacing:0;color:var(--sand)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-19,.hg-20,.hg-24) #sheet-cancel:before,.hope-j #input-sheet .hg-view.hg-25 .hg-back:before,.hope-j #share-card-modal .hg-view.hg-21 #btn-close-card:before{
+  content:"";width:calc(8*var(--g));height:calc(8*var(--g));border:1.4px solid;border-width:0 0 1.4px 1.4px;transform:rotate(45deg);margin-right:calc(3*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24,.hg-21,.hg-42,.hg-40){background:var(--cloth);color:var(--sand)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24){padding-top:calc(var(--top) + calc(87*var(--g)))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24):before{content:"";position:absolute;inset:54% -55% -42%;background:radial-gradient(ellipse at 48% 40%,#ffe7cf52,transparent 70%),var(--stock) left/calc(106*var(--g));
+  transform:rotate(-12deg);border-top:calc(4*var(--g)) solid #b44d46;box-shadow:0 calc(-11*var(--g)) calc(14*var(--g)) #35010c7a,inset 0 calc(8*var(--g)) calc(7*var(--g)) #712a1936;z-index:-1}
+.hope-j #input-sheet .hg-view.hg-24:before{inset:62% -45% -26%;transform:rotate(11deg)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-quill{position:absolute;z-index:-1;top:0;right:0;width:calc(193*var(--g));filter:drop-shadow(calc(1*var(--g)) calc(8*var(--g)) calc(7*var(--g)) #20000896)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-trail{position:absolute;z-index:-1;top:0;right:0;width:calc(156*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-title{color:#fff1db;text-align:left;align-self:start;margin:calc(1*var(--g)) 0 calc(26*var(--g)) calc(23*var(--g));font:600 calc(28*var(--g))/1.38 var(--sf);letter-spacing:.035em}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-fields{width:calc(356*var(--g));position:relative;flex:1;min-height:calc(180*var(--g));display:flex;flex-direction:column;align-items:center;isolation:isolate;
+  padding:calc(48*var(--g)) calc(26*var(--g)) calc(24*var(--g));border-radius:calc(12*var(--g));color:var(--brown);background:linear-gradient(130deg,#fff9eb9c,transparent 60%,#ffd8b458),var(--stock) center/calc(123*var(--g)),#fff2e0;
+  box-shadow:0 1px 1px #ffe1c4,0 calc(3*var(--g)) #d9b591,0 calc(4*var(--g)) #ffeacd,0 calc(6*var(--g)) #dcb593,0 calc(10*var(--g)) calc(12*var(--g)) #35061041,0 calc(22*var(--g)) calc(40*var(--g)) #4a06141a}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-fields:before{content:"";inset:0;position:absolute;pointer-events:none;border-image:url(assets/folio-b/write-frame.webp) 82 / calc(43*var(--g)) / 0 stretch;z-index:1}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-fields:after,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-letter:after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:multiply;opacity:.14;background:var(--grain) center/calc(179*var(--g));border-radius:inherit}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-fields .hg-sprig{width:calc(108*var(--g));position:absolute;top:calc(20*var(--g));opacity:.64}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-fields textarea{width:100%;display:block;flex:1;min-height:0;font:400 max(18px,calc(21.5*var(--g)))/calc(34*var(--g)) var(--hand);color:#502315;
+  overflow:auto;scrollbar-width:thin;background:repeating-linear-gradient(transparent 0 calc(calc(34*var(--g)) - 1px),#95623c4d calc(calc(34*var(--g)) - 1px) calc(34*var(--g))) local;padding:0 calc(3*var(--g));overflow-wrap:anywhere}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-fields textarea::placeholder{font:400 max(15px,calc(17*var(--g)))/calc(34*var(--g)) var(--sf);color:#976e56}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-count{font-size:max(12px,calc(12.5*var(--g)));color:#88624b;align-self:end;margin-top:calc(12*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-note{margin:calc(24*var(--g)) 0 calc(14*var(--g));color:#512218;font-size:max(14px,calc(15.5*var(--g)));letter-spacing:.04em;font-weight:600}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-curl{width:100%;height:100%;position:absolute;inset:0;pointer-events:none;z-index:5}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-banner{position:absolute;top:0;left:0;width:100%;height:calc(calc(151*var(--g)) + var(--top));z-index:-1;background:url(assets/folio-b/ribbon-edge.webp) center/100% 100% no-repeat, var(--cloth);clip-path:polygon(0 0,100% 0,100% 89%,86% 84%,78% 83%,67% 84%,57% 87%,38% 93%,26% 95%,17% 94%,7% 90%,0 82%)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-19,.hg-20) #sheet-title{color:#fff2df;align-self:start;font-size:calc(26*var(--g));margin:calc(83*var(--g)) 0 0 calc(22*var(--g))}
+.hope-j #input-sheet .hg-view.hg-19{background:linear-gradient(126deg,#fff6ea26 32%,#c2814130 63%,#fff0dd70),var(--stock) 0 0/calc(122*var(--g));height:auto;min-height:max(100svh,calc(693*var(--g)))}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-note{margin-top:calc(36*var(--g));font-size:max(14px,calc(15*var(--g)));letter-spacing:.055em}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields{display:flex;flex-direction:column;flex:1;align-items:center;width:100%;gap:0}
+.hope-j #input-sheet .hg-view.hg-19 .hg-parcel{width:calc(390*var(--g));height:calc(392*var(--g));position:relative;flex:none;margin:auto 0;isolation:isolate}
+.hope-j #input-sheet .hg-view.hg-19 .hg-silk{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(calc(2*var(--g)) calc(5*var(--g)) calc(3*var(--g)) #4f160c3d) drop-shadow(calc(1*var(--g)) calc(15*var(--g)) calc(13*var(--g)) #491a0d42)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-plate{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:text;--pen:#a56a2f;font-size:max(12px,calc(13.5*var(--g)));font-weight:600;letter-spacing:.14em}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-plate span{position:absolute;top:0;pointer-events:none;white-space:nowrap}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-fields .hg-plate input{position:absolute;top:calc(17*var(--g));left:0;height:calc(100% - calc(16*var(--g)));width:100%;text-align:center;padding:0 calc(2*var(--g)) calc(1*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-fields :is(.hg-plate,.hg-signature) input{font:400 calc(var(--ink-size)*var(--g))/1.2 var(--hand);color:var(--ox);letter-spacing:0;user-select:text}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-plate input::placeholder{font-size:calc(21*var(--g));color:#99482f}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-plate svg,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-signature svg{width:calc(17*var(--g));height:calc(17*var(--g));color:var(--pen);position:absolute;right:calc(-17*var(--g));bottom:calc(12*var(--g));transition:transform .36s;transform-origin:bottom left;pointer-events:none}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-plate:focus-within svg,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-signature:focus-within svg{transform:rotate(-21deg)}
+.hope-j #input-sheet .hg-view.hg-19 .hg-who{left:calc(78*var(--g));top:calc(128*var(--g));width:calc(220*var(--g));height:calc(62*var(--g));transform:rotate(-7deg);color:#ffe4ac;--pen:#ffdf99}
+.hope-j #input-sheet .hg-view.hg-19 .hg-who span{font-size:calc(14*var(--g));letter-spacing:.28em;text-indent:.28em}
+.hope-j #input-sheet .hg-view.hg-19 .hg-who span:before,.hope-j #input-sheet .hg-view.hg-19 .hg-who span:after{content:"";position:absolute;width:calc(32*var(--g));top:55%;left:calc(-42*var(--g));height:1px;background:linear-gradient(90deg,transparent,#ffe297)}
+.hope-j #input-sheet .hg-view.hg-19 .hg-who span:after{left:auto;right:calc(-42*var(--g));transform:rotate(180deg)}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-who input{color:#ffe9b3;caret-color:#ffdfa1;text-shadow:0 calc(1*var(--g)) calc(1*var(--g)) #370005,0 0 9px #ffdc9d40}
+.hope-j #input-sheet .hg-view.hg-19 .hg-who input::placeholder{color:#ffdfac}
+.hope-j #input-sheet .hg-view.hg-19 .hg-from{left:calc(176*var(--g));top:calc(252*var(--g));width:calc(145*var(--g));height:calc(61*var(--g));transform:rotate(7deg)}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-from textarea{position:absolute;display:block;top:calc(17*var(--g));left:0;width:100%;height:calc(44*var(--g));line-height:calc(42*var(--g));font:400 calc(var(--ink-size)*var(--g))/calc(42*var(--g)) var(--hand);padding:0 calc(2*var(--g));letter-spacing:0;text-align:center;color:var(--ox);overflow:hidden}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-from.hg-long span{top:calc(-4*var(--g))}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-from.hg-long textarea{top:calc(20*var(--g));line-height:calc(20*var(--g));font-size:calc(19*var(--g));word-break:break-all;overflow-wrap:anywhere;white-space:pre-wrap}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-from textarea::placeholder{color:#99482f;font:400 calc(21*var(--g))/calc(42*var(--g)) var(--hand)}
+.hope-j #input-sheet .hg-view.hg-19 .hg-from span,.hope-j #input-sheet .hg-view.hg-23 .hg-sign span{color:#78411f}
+.hope-j #input-sheet .hg-view.hg-19 .hg-from svg{right:calc(-10*var(--g));bottom:calc(10*var(--g));width:calc(14*var(--g))}
+.hope-j #input-sheet .hg-view.hg-19 details{position:relative;margin:calc(-14*var(--g)) 0 calc(12*var(--g));width:calc(325*var(--g))}
+.hope-j #input-sheet .hg-view.hg-19 summary{display:inline-flex;align-items:center;min-height:calc(40*var(--g));font-size:max(14px,calc(15.5*var(--g)));letter-spacing:.05em;text-decoration:underline;text-decoration-color:#99593288;text-underline-offset:calc(5*var(--g));font-weight:600}
+.hope-j #input-sheet .hg-view.hg-19 details input{width:100%;height:calc(40*var(--g));display:block;border-bottom:1px solid #a9734177;font-size:max(16px,calc(16*var(--g)));color:var(--brown);text-align:center}
+/* Review, receipt and the last editable view before a joint seal. */
+.hope-j #input-sheet .hg-view.hg-20{height:auto;min-height:max(100svh,calc(692*var(--g)));padding-bottom:max(calc(20*var(--g)),var(--safe))}
+.hope-j #input-sheet .hg-view.hg-20 #sheet-title{font-size:calc(25*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .ff-upper{display:flex;align-items:center;text-align:left;gap:calc(16*var(--g));width:calc(350*var(--g));margin:auto 0 0;padding-top:calc(32*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-proof{width:calc(146*var(--g));flex:none;height:auto;border-radius:calc(7*var(--g));transform:rotate(-4deg);filter:drop-shadow(0 calc(4*var(--g)) calc(5*var(--g)) #5e280c40);position:relative}
+.hope-j #input-sheet .hg-view.hg-20 .hg-proof:after{content:'＋';width:calc(23*var(--g));height:calc(23*var(--g));position:absolute;right:calc(-3*var(--g));bottom:calc(-5*var(--g));line-height:calc(22*var(--g));border:1px solid #ebc18e;border-radius:100%;background:#861027;color:#fff1ce;text-align:center}
+.hope-j #input-sheet .hg-view.hg-20 .hg-proof.hg-large{position:absolute;width:91%;inset:10% auto auto 4.5%;z-index:4;transform:none}
+.hope-j #input-sheet .hg-view.hg-20 .hg-proof.hg-large:after{content:'－'}
+.hope-j #input-sheet .hg-view.hg-20 canvas{display:block;width:100%;height:auto}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts{width:calc(188*var(--g));font-size:max(12px,calc(13.4*var(--g)));line-height:1.53}
+.hope-j #input-sheet .hg-view.hg-20 h3{font-size:calc(19*var(--g));letter-spacing:.01em}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts h3{margin-bottom:calc(6*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts b{font-size:calc(15.5*var(--g));color:var(--ox);overflow-wrap:anywhere}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts>div:first-of-type{font:400 calc(21*var(--g))/1.24 var(--hand);text-align:right;overflow-wrap:anywhere}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts .hg-sep{height:calc(12*var(--g));background-size:calc(11*var(--g));margin:calc(3*var(--g)) auto;width:100%}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts .ff-dates{font-size:max(11.5px,calc(12.5*var(--g)));letter-spacing:0;line-height:1.5;color:#79331e;margin-top:calc(4*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-facts.hg-long>div:first-of-type{font-size:calc(13*var(--g));white-space:nowrap}
+.hope-j #input-sheet .hg-view.hg-20 .hg-later{display:flex;align-items:center;gap:calc(8*var(--g));text-align:left;width:calc(343*var(--g));margin:calc(5*var(--g)) 0 calc(7*var(--g));padding-top:calc(9*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-lock{width:calc(16*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-later:after{content:"";height:1px;flex:1;background:linear-gradient(90deg,#b57535bb,transparent)}
+.hope-j #input-sheet .hg-view.hg-20 .hg-envelope{position:relative;width:calc(346*var(--g));flex:1;max-height:calc(166*var(--g));min-height:calc(105*var(--g));perspective:calc(760*var(--g));filter:drop-shadow(0 calc(5*var(--g)) calc(6*var(--g)) #61210f30);margin-bottom:auto;isolation:isolate}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(.hg-inside,.hg-pocket,.hg-lid,.hg-sheath){position:absolute;left:0;bottom:0;width:100%;height:72%;border-radius:calc(4*var(--g));background:linear-gradient(116deg,#7d0b21dd,#b41b2cbf 63%,#75091fcc),var(--velour) center/calc(142*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-inside{background:linear-gradient(175deg,#53000aaa,#a61022b0),var(--velour) center/calc(152*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-letter{position:absolute;left:4%;top:0;width:92%;height:91%;background:linear-gradient(70deg,#ffddab22,#fffefa77),var(--stock) center/calc(100*var(--g));border:1px solid #d5ae7c9c;
+  outline:1px solid #cb9a5b91;outline-offset:calc(-5*var(--g));box-shadow:0 calc(3*var(--g)) calc(8*var(--g)) #460a0733;transform-origin:bottom;border-radius:calc(4*var(--g));display:flex;align-items:center;padding:calc(10*var(--g)) calc(15*var(--g)) calc(18*var(--g));text-align:left}
+.hope-j #input-sheet .hg-view.hg-20 .hg-letter p{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:100%;font:400 calc(21*var(--g))/1.33 var(--hand);width:100%;scrollbar-width:thin}
+.hope-j #input-sheet .hg-view.hg-20 .hg-pocket{clip-path:polygon(0 0,13% 62%,50% 90%,87% 62%,100% 0,100% 100%,0 100%);pointer-events:none}
+.hope-j #input-sheet .hg-view.hg-20 .hg-pocket:after,.hope-j #share-card-modal .hg-view.hg-21 .hg-sheath:after{content:"";position:absolute;inset:0;background:linear-gradient(15deg,#68051266,transparent 45%),linear-gradient(153deg,#a61828,#7f061b);clip-path:polygon(0 100%,50% 66%,100% 100%)}
+.hope-j #input-sheet .hg-view.hg-20 .hg-more{position:absolute;right:calc(14*var(--g));bottom:0;border-radius:calc(24*var(--g));color:#ffeadb;background:#830c1d;padding:4px 8px;font-size:12px}
+.hope-j #input-sheet .hg-view.hg-20 .hg-expanded{flex:none;max-height:none;min-height:0;padding-bottom:calc(26*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-expanded .hg-letter{position:relative;height:auto;min-height:calc(125*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 .hg-expanded .hg-letter p{max-height:none;overflow:visible}
+.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-lid{opacity:1;transform:none}
+.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-letter{opacity:0}
+.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-seal{opacity:1}
+.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-pocket{clip-path:polygon(0 0,13% 13%,50% 38%,87% 13%,100% 0,100% 100%,0 100%)}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-expanded{max-height:none}
+.hope-j #input-sheet .hg-view.hg-20 .hg-lid{clip-path:polygon(0 0,100% 0,50% 75%);transform:rotateX(182deg);transform-origin:50% top;opacity:0;background:linear-gradient(#8a0a1dd9,#ce293acc),var(--velour) center/calc(124*var(--g));pointer-events:none}
+.hope-j #input-sheet .hg-view.hg-20 .hg-seal{position:absolute;width:calc(50*var(--g));left:calc(50% - calc(25*var(--g)));bottom:calc(27% - calc(25*var(--g)));opacity:0}
+.hope-j #input-sheet .hg-view.hg-20 :is(.hg-terms,#sheet-note){font-size:max(12px,calc(13*var(--g)));width:calc(342*var(--g));line-height:1.55;text-align:left;margin:calc(16*var(--g)) 0 0}
+.hope-j #input-sheet .hg-view.hg-20 #sheet-note{margin:calc(4*var(--g)) 0 calc(19*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20 #sheet-submit{font-size:calc(19*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-envelope{min-height:calc(160*var(--g));max-height:calc(215*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-letter{height:95%;padding-block:calc(8*var(--g)) calc(9*var(--g))}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-letter p{font:400 max(13px,calc(15.2*var(--g)))/1.28 var(--sf)}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-pocket{clip-path:polygon(0 0,8% 89%,50% 96%,92% 89%,100% 0,100% 100%,0 100%)}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts{line-height:1.36}
+.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-terms{margin-top:calc(9*var(--g))}
+.hope-j #input-sheet .hg-view.hg-23{font-size:max(13px,calc(14*var(--g)))}
+.hope-j #input-sheet .hg-view.hg-23 #sheet-title{font-size:calc(25*var(--g));margin-bottom:calc(4*var(--g))}
+.hope-j #input-sheet .hg-view.hg-23 #sheet-fields{width:calc(365*var(--g));height:calc(155*var(--g));position:relative;margin:calc(2*var(--g)) 0 calc(7*var(--g)) calc(-30*var(--g));transform-origin:21% 47%;filter:drop-shadow(0 calc(3*var(--g)) calc(2*var(--g)) #6434103d) drop-shadow(calc(2*var(--g)) calc(7*var(--g)) calc(7*var(--g)) #975e2430)}
+.hope-j #input-sheet .hg-view.hg-23 .hg-slip{width:100%}
+.hope-j #input-sheet .hg-view.hg-23 .hg-sign{left:calc(101*var(--g));top:calc(35*var(--g));width:calc(210*var(--g));height:calc(75*var(--g));transform:rotate(3deg)}
+.hope-j #input-sheet .hg-view.hg-23 .hg-sign span{font-size:calc(15*var(--g))}
+.hope-j #input-sheet .hg-view.hg-23 .hg-sign svg{right:calc(-13*var(--g));bottom:calc(5*var(--g))}
+.hope-j #input-sheet .hg-view.hg-23 #sheet-submit{margin-top:calc(13*var(--g));min-height:calc(47*var(--g));font-size:calc(20*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-pen{position:absolute;z-index:8;left:0;top:0;width:calc(322*var(--g));pointer-events:none;transform-origin:0 center;opacity:0;filter:drop-shadow(calc(4*var(--g)) calc(6*var(--g)) calc(4*var(--g)) #43020a60)}
+.hope-j #input-sheet .hg-view.hg-24 .hg-pen{opacity:1;transform:translate(calc(288*var(--g)),calc(82*var(--g))) rotate(-39deg)}
+.hope-j #input-sheet .hg-view.hg-24 #sheet-title{font-size:calc(26.5*var(--g));margin-bottom:calc(22*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-salute{width:100%;font-size:calc(17*var(--g));font-weight:600;color:var(--ox);display:flex;align-items:baseline;gap:calc(10*var(--g));height:calc(47*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-salute span{font:400 calc(var(--g)*var(--ink-size))/1.24 var(--hand);text-align:left;white-space:nowrap}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature{display:flex;justify-content:space-between;align-items:center;width:100%;margin:calc(12*var(--g)) 0 0;height:calc(63*var(--g));position:relative;padding-bottom:calc(4*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature .hg-count{align-self:center;white-space:nowrap;margin:0}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature label{position:relative;display:flex;align-items:center;justify-content:end;gap:calc(8*var(--g));width:auto;max-width:calc(220*var(--g));cursor:text;color:var(--ox);transform:rotate(-3deg);padding-right:calc(20*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature label:before{content:"";height:1px;width:calc(22*var(--g));background:currentColor}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature input{width:calc(var(--ink-width)*var(--g));height:calc(53*var(--g));text-align:center;max-width:calc(192*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature svg{color:#a16b35;right:0}
+.hope-j #input-sheet .hg-view.hg-24 .hg-signature label:after{content:"";position:absolute;bottom:calc(-2*var(--g));right:0;height:calc(5*var(--g));width:83%;border-radius:50%;border-top:1px solid #a573397b;transform:rotate(-1deg)}
+.hope-j #input-sheet .hg-view.hg-24 .hg-many .hg-count{position:absolute;right:0;top:calc(-3*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-many label{max-width:calc(300*var(--g));margin:auto 0 0 auto;top:calc(7*var(--g))}
+.hope-j #input-sheet .hg-view.hg-24 .hg-many input{max-width:calc(244*var(--g))}
+/* Two read-back sections remain independently editable. */
+.hope-j #input-sheet .hg-view.hg-25 .hg-jump{min-height:44px;color:#fff1db;text-shadow:0 1px 3px #470216}
+.hope-j #input-sheet .hg-view.hg-25 .hg-jump span{margin-left:5px}
+.hope-j #input-sheet .hg-view.hg-25{padding-top:0;padding-bottom:max(calc(22*var(--g)),var(--safe))}
+.hope-j #input-sheet .hg-view.hg-25 .hg-wine{width:100%;height:calc(calc(126*var(--g)) + var(--top));background:var(--cloth);position:relative;flex-shrink:0;overflow:hidden;box-shadow:0 calc(4*var(--g)) calc(10*var(--g)) #4e0c1220}
+.hope-j #input-sheet .hg-view.hg-25 #sheet-title{position:absolute;bottom:calc(16*var(--g));left:calc(23*var(--g));color:#ffe8c8;font-size:calc(25*var(--g));letter-spacing:.03em}
+.hope-j #input-sheet .hg-view.hg-25 .hg-satin{position:absolute;right:calc(-14*var(--g));top:calc(-73*var(--g));transform:rotate(-17deg);width:calc(185*var(--g))}
+.hope-j #input-sheet .hg-view.hg-25 .hg-open{position:absolute;width:calc(136*var(--g));clip-path:polygon(7.6% 44%,26% 13%,44% 15%,46% 11%,56.8% 4.6%,82.5% 62%,69% 91%,55% 71%,49% 98%,8% 87%);bottom:calc(8*var(--g));right:calc(1*var(--g))}
+.hope-j #input-sheet .hg-view.hg-25 .hg-pair{display:flex;flex-direction:column;justify-content:space-evenly;flex:1;min-height:0;width:100%;padding:calc(9*var(--g)) calc(30*var(--g)) calc(7*var(--g));overflow-y:auto;scrollbar-width:thin;scrollbar-color:#90573440 transparent}
+.hope-j #input-sheet .hg-view.hg-25 .hg-pair.hg-lengthy{justify-content:start}
+.hope-j #input-sheet .hg-view.hg-25 .hg-pair .hg-sep{width:100%;margin:calc(12*var(--g)) 0}
+.hope-j #input-sheet .hg-view.hg-25 section{flex-shrink:0;position:relative;min-width:0;text-align:left;overflow-wrap:anywhere}
+.hope-j #input-sheet .hg-view.hg-25 section>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:calc(9*var(--g));padding-bottom:calc(4*var(--g));border-bottom:1px solid #a9713b70}
+.hope-j #input-sheet .hg-view.hg-25 .hg-pair h3{font-size:calc(23*var(--g));letter-spacing:.06em}
+.hope-j #input-sheet .hg-view.hg-25 .hg-pair :is(#sheet-cancel,.hg-edit){font-size:max(15px,calc(16*var(--g)));flex:none;min-height:39px;letter-spacing:0;text-decoration:underline;text-decoration-color:#a9713b70;text-underline-offset:calc(5*var(--g))}
+.hope-j #input-sheet .hg-view.hg-25 .hg-pair p{font:400 max(19px,calc(23*var(--g)))/1.5 var(--hand);margin-top:calc(11*var(--g));letter-spacing:.008em;white-space:pre-wrap}
+.hope-j #input-sheet .hg-view.hg-25 .hg-signed{font:400 calc(28*var(--g))/1.24 LongCang,var(--hand);color:var(--ox);text-align:right;margin:calc(7*var(--g)) calc(12*var(--g)) calc(3*var(--g)) 0}
+.hope-j #input-sheet .hg-view.hg-25 .hg-lengthy p{font-size:max(18px,calc(20*var(--g)))}
+.hope-j #input-sheet .hg-view.hg-25 footer{display:flex;flex-direction:column;align-items:center;width:100%;padding-top:calc(15*var(--g));border-top:1px solid #a9713b70;background:linear-gradient(#fff2df77,transparent)}
+.hope-j #input-sheet .hg-view.hg-25 footer b{font-size:calc(18*var(--g));width:calc(336*var(--g));color:var(--ox)}
+.hope-j #input-sheet .hg-view.hg-25 #sheet-note{font-size:max(12px,calc(13.7*var(--g)));font-weight:600;letter-spacing:.045em;margin:calc(2*var(--g)) auto calc(14*var(--g))}
+/* Sender records */
+.hope-j #view-sent article.hg-view[data-design="26"]{background:var(--paper);display:flex;align-items:center;height:auto;min-height:100svh;padding:calc(var(--top) + calc(48*var(--g))) 0 max(calc(18*var(--g)),var(--safe))}
+.hope-j #view-sent article.hg-view[data-design="26"]>:not(#sent-heading,#sent-seats-list),.hope-j #view-sent article.hg-view[data-design="26"] .ff-record[data-available=true]{display:none}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading{width:100%;display:flex;flex-direction:column;align-items:center;text-align:left;position:static}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-mast,.hope-j #invite-detail .hg-view.hg-41 .hg-mast{color:var(--ox)}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-dispatch{width:100%;height:calc(calc(282*var(--g)) + max(0px,(100svh - calc(693*var(--g)))*.23));max-height:calc(326*var(--g));position:relative;isolation:isolate}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-dispatch img{position:absolute;width:100%;bottom:calc(1*var(--g));right:0;z-index:-1;mask-image:linear-gradient(black 84%,transparent 100%)}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading h2{position:absolute;top:calc(2*var(--g));left:calc(21*var(--g));font:600 calc(38*var(--g))/1.17 var(--sf);letter-spacing:.06em;color:#7e091b;margin:0;text-align:left}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading h2 b{font:600 calc(79*var(--g))/1 var(--sf);vertical-align:calc(-7*var(--g));letter-spacing:.01em;margin:0 calc(7*var(--g))}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading h2:after{content:"";position:absolute;bottom:calc(-11*var(--g));right:calc(4*var(--g));width:calc(125*var(--g));height:calc(10*var(--g));border:calc(2*var(--g)) solid #bd863d;border-width:calc(2*var(--g)) 0 0;border-radius:50%;transform:rotate(-3deg);opacity:.7}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-dispatch p{position:absolute;top:calc(148*var(--g));left:calc(24*var(--g));font:400 calc(21*var(--g))/1.5 var(--hand);color:#795039;letter-spacing:.04em}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading.hg-all-sent .hg-dispatch{height:calc(211*var(--g))}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading.hg-all-sent .hg-dispatch h2{font-size:calc(33*var(--g));top:calc(29*var(--g))}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading.hg-all-sent .hg-dispatch img{width:78%}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading>.ff-main{width:calc(338*var(--g));font:600 calc(21*var(--g))/1.25 var(--sf);min-height:max(42px,calc(51*var(--g)));background:linear-gradient(172deg,#9b142b,#780419 59%,#6d0016)}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-due{font-size:max(12px,calc(13*var(--g)));text-align:center;margin:calc(11*var(--g)) auto 0}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-sep{width:calc(352*var(--g));margin:calc(11*var(--g)) auto}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-heading h3{width:calc(340*var(--g));font:600 calc(21*var(--g))/1.38 var(--sf);margin:0 0 calc(12*var(--g));border:none;padding:0;color:var(--ox)}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list{width:calc(351*var(--g));display:flex;flex-direction:column;gap:calc(13*var(--g))}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .ff-record[data-available=false]{position:relative;display:flex;align-items:center;min-height:calc(73*var(--g));filter:drop-shadow(0 calc(3*var(--g)) calc(4*var(--g)) #6f2c192c);--tone:#7c1321;--lineColor:#b57462;--card:#fff1e4;margin:0;padding:calc(4*var(--g));border:0;box-shadow:none;background:none;color:var(--brown)}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .ff-record[data-claimed=true]{--tone:#716132;--lineColor:#c4aa7f;--card:#f5ebd9}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .ff-record:before,.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .ff-record:after{content:"";display:block;position:absolute;inset:0;z-index:-2;border:none;border-image:none;width:auto;height:auto;opacity:1;transform:none;--cut:calc(11*var(--g));mask:radial-gradient(circle at 0 0,transparent var(--cut),#000 calc(var(--cut) + .75px)) top left,radial-gradient(circle at 100% 0,transparent var(--cut),#000 calc(var(--cut) + .75px)) top right,radial-gradient(circle at 0 100%,transparent var(--cut),#000 calc(var(--cut) + .75px)) bottom left,radial-gradient(circle at 100% 100%,transparent var(--cut),#000 calc(var(--cut) + .75px)) bottom right;mask-size:51% 51%;mask-repeat:no-repeat;background:var(--lineColor)}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .ff-record:after{inset:1px;background:linear-gradient(130deg,#fff5 3%,transparent 60%),var(--card);z-index:-1}
+.hope-j #view-sent article.hg-view[data-design="26"] .hg-who{width:43%;text-align:center;color:#6b1e20;padding:calc(3*var(--g)) calc(8*var(--g));overflow-wrap:anywhere}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .hg-who h4{font:600 calc(24*var(--g))/1.3 "Hope Folio Serif",var(--sf);margin:0;border:0;color:#6b1e20;display:block}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .hg-long h4{font-size:max(15px,calc(16*var(--g)))}
+.hope-j #view-sent article.hg-view[data-design="26"] .hg-who :is(small,summary,p){font-size:13px}
+.hope-j #view-sent article.hg-view[data-design="26"] #sent-seats-list .hg-controls{display:flex;flex-direction:column;align-items:center;width:57%;border-left:1px solid #ac805966}
+.hope-j #view-sent article.hg-view[data-design="26"] .hg-controls strong{font-size:calc(16*var(--g));color:var(--tone);font-weight:600;letter-spacing:.11em;line-height:1.45}
+.hope-j #view-sent article.hg-view[data-design="26"] .hg-controls strong i{border-radius:50%;width:calc(22*var(--g));height:calc(22*var(--g));text-align:center;display:inline-grid;place-items:center;color:#ffefd3;background:var(--tone);margin-right:calc(7*var(--g));font:calc(14*var(--g)) system-ui;vertical-align:calc(2*var(--g))}
+.hope-j #view-sent article.hg-view[data-design="26"] [data-claimed=true] strong{font-size:calc(19*var(--g))}
+.hope-j #view-sent article.hg-view[data-design="26"] .hg-controls .row{display:flex;align-items:center;gap:calc(11*var(--g));line-height:1.2}
+.hope-j #view-sent article.hg-view[data-design="26"] .hg-controls .ff-record-action{font:400 max(12px,calc(13.5*var(--g)))/1.3 var(--sf);min-height:calc(33*var(--g));text-decoration:underline;text-underline-offset:calc(4*var(--g));text-decoration-color:#79443177;padding:0;color:var(--brown)}
+.hope-j #view-sent article.hg-view[data-design="26"] [data-claimed=false] strong{padding:calc(2*var(--g)) calc(14*var(--g));border:1px solid #981b30;border-radius:calc(30*var(--g));margin-top:calc(5*var(--g))}
+/* Personal and public prints */
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-21,.hg-42){padding:calc(calc(24*var(--g)) + var(--top)) 0 max(calc(12*var(--g)),var(--safe));perspective:calc(1100*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21{padding:calc(calc(51*var(--g)) + var(--top)) 0 max(calc(6*var(--g)),var(--safe))}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-mast{justify-content:center;padding-right:calc(32*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-mast strong{font-size:calc(14*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-quill{width:calc(148*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21 h2,.hope-j #share-card-modal .hg-view.hg-21 h2+p{align-self:start;margin-left:calc(36*var(--g));color:#fff1db}
+.hope-j #share-card-modal .hg-view.hg-21 h2{font-size:calc(26*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21 h2+p{font-size:calc(14*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-display{position:relative;display:flex;align-items:center;justify-content:center;flex:1;min-height:0;width:100%;filter:drop-shadow(0 calc(9*var(--g)) calc(11*var(--g)) #21000680)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-print{height:100%;display:block;max-width:90%;position:relative;aspect-ratio:354/520}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-print canvas{display:block;width:100%;height:100%;object-fit:contain}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-display{margin:calc(9*var(--g)) 0 calc(6*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-print{max-width:calc(328*var(--g));aspect-ratio:350/460}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-sheath{width:92%;height:58%;left:4%;border:1px solid #ecb7866b;clip-path:polygon(0 0,50% 38%,100% 0,100% 100%,0 100%);background:linear-gradient(127deg,#c2263ae6,#800a26b8),var(--velour) center/calc(150*var(--g));opacity:0;pointer-events:none}
+.hope-j #share-card-modal .hg-view.hg-21 .ff-private-notice{font-size:max(12px,calc(13*var(--g)));line-height:1.47;text-align:center;margin:calc(3*var(--g)) 0 calc(11*var(--g));color:var(--sand);display:block;width:auto}
+.hope-j #share-card-modal .hg-view.hg-21 .ff-sharing-help summary{background:linear-gradient(#fff4e5,#ffe8cc);color:#690a1b;box-shadow:0 4px 14px #27000899;text-shadow:none;min-height:max(40px,calc(44*var(--g)));font-size:calc(19*var(--g));width:calc(320*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-21 .ff-sharing-help p{font-size:14px;width:calc(320*var(--g));margin:calc(8*var(--g)) auto}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-links{display:flex;align-items:center;justify-content:space-evenly;width:100%;font-size:max(13px,calc(14*var(--g)))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-links :is(#btn-copy-card,.hg-save){min-height:calc(42*var(--g));display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:calc(4*var(--g));text-decoration-color:#e9b37690;background:none;color:var(--sand);font:600 max(14px,calc(15*var(--g)))/1.35 var(--sf)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #btn-close-card{position:absolute;display:flex;align-items:center;justify-content:center;min-height:40px;min-width:48px;top:var(--top);left:calc(16*var(--g));background:none;font:500 14px var(--sf);color:var(--sand);z-index:4}
+.hope-j #share-card-modal .hg-view.hg-42 #btn-close-card{left:auto;right:0;border-radius:0 0 0 calc(22*var(--g));background:#550919;font-size:0}
+.hope-j #share-card-modal .hg-view.hg-42 #btn-close-card:after{content:"";width:9px;height:9px;border:1.5px solid;border-width:0 0 1.5px 1.5px;transform:rotate(-45deg)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #share-card-url{font:13px/1.3 system-ui;flex:none;user-select:text;overflow-wrap:anywhere;max-width:90%;color:var(--sand)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-fallback{max-width:80%;line-height:1.8}
+.hope-j #share-card-modal .hg-view.hg-42 .hg-glint{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(107deg,transparent 18%,#ffebbc00 36%,#fff0ba89 48%,#fffbec4f 54%,transparent 69%);mix-blend-mode:screen;mask-image:linear-gradient(90deg,#000 1.6%,transparent 5% 95%,#000 99%),linear-gradient(#000 3%,transparent 24% 92%,#000 99%)}
+.hope-j #share-card-modal .hg-view.hg-42 .hg-display+p{font-size:max(13px,calc(14*var(--g)));letter-spacing:.03em;color:#ffe0bd;margin:calc(11*var(--g)) 0 calc(13*var(--g))}
+.hope-j #share-card-modal .hg-view.hg-42 .hg-share{width:calc(329*var(--g));border:1px solid #eca974aa;box-shadow:0 calc(6*var(--g)) calc(12*var(--g)) #2d000cb3,inset 0 1px 2px #fff2b66b}
+/* Receive, withdraw and expired invitation. */
+.hope-j #invite-detail .hg-view.hg-22{padding:0 0 max(calc(8*var(--g)),var(--safe))}
+.hope-j #invite-detail .hg-view.hg-22 .hg-given{position:relative;isolation:isolate;width:100%;text-align:left;flex:1;min-height:0;background:radial-gradient(ellipse at 53% 85%,#de462d88,transparent 59%),linear-gradient(155deg,#27000ba6,#70031b70),var(--velour) center/calc(185*var(--g));color:var(--sand)}
+.hope-j #invite-detail .hg-view.hg-22 h2{font:600 calc(31*var(--g))/1.31 var(--sf);margin:calc(calc(57*var(--g)) + var(--top)) 0 calc(9*var(--g)) calc(27*var(--g));color:#fff1db}
+.hope-j #invite-detail .hg-view.hg-22 .hg-names{margin-left:calc(30*var(--g));font-size:calc(17*var(--g));letter-spacing:.07em;text-shadow:0 1px 3px #4c0009;font-weight:600}
+.hope-j #invite-detail .hg-view.hg-22 .hg-names span{padding-left:.67em;font-size:calc(19*var(--g));color:#fff5da;overflow-wrap:anywhere}
+.hope-j #invite-detail .hg-view.hg-22 .hg-arrival{position:absolute;width:100%;bottom:calc(-5*var(--g));z-index:-1;mask-image:linear-gradient(transparent,black 4% 91%,transparent 100%)}
+.hope-j #invite-detail .hg-view.hg-22 .hg-given:before{content:"";position:absolute;bottom:calc(-6*var(--g));left:0;right:0;height:calc(65*var(--g));z-index:-2;background:linear-gradient(transparent,#ffefde 66%),var(--stock) center/calc(106*var(--g))}
+.hope-j #invite-detail .hg-view.hg-22.hg-long .hg-names{font-size:calc(15*var(--g));line-height:1.63}
+.hope-j #invite-detail .hg-view.hg-22.hg-long .hg-names span{font-size:calc(16*var(--g))}
+.hope-j #invite-detail .hg-view.hg-22.hg-long .hg-arrival{bottom:calc(-20*var(--g));mask-image:linear-gradient(transparent,black 5% 84%,transparent)}
+.hope-j #invite-detail .hg-view.hg-22.hg-long h2{margin-top:calc(var(--top) + calc(50*var(--g)));font-size:calc(28*var(--g));margin-bottom:calc(4*var(--g))}
+.hope-j #invite-detail .hg-view.hg-22 h3{margin:0 0 calc(6*var(--g));font-size:calc(22*var(--g));z-index:1}
+.hope-j #invite-detail .hg-view.hg-22>p{font-size:calc(15*var(--g));line-height:1.55;font-weight:600}
+.hope-j #invite-detail .hg-view.hg-22 .hg-sep{margin:calc(12*var(--g)) 0 calc(6*var(--g))}
+.hope-j #invite-detail .hg-view.hg-22 .ff-main{margin:calc(15*var(--g)) 0 calc(1*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-22,.hg-41) footer{display:flex;flex-direction:column;align-items:center}
+.hope-j #input-sheet .hg-view.hg-40{justify-content:center;perspective:calc(1040*var(--g))}
+.hope-j #input-sheet .hg-view.hg-40 .hg-revoke{position:relative;width:calc(362*var(--g));isolation:isolate;filter:drop-shadow(0 calc(8*var(--g)) calc(10*var(--g)) #26000659);transform-origin:35% 5%;margin-top:calc(58*var(--g));display:flex;align-items:center;flex-direction:column;text-align:center;padding:calc(56*var(--g)) calc(22*var(--g)) calc(32*var(--g));background:url(assets/giving/paper-slip.webp) center/100% 100% no-repeat;color:var(--brown);min-height:calc(422*var(--g));justify-content:center}
+.hope-j #input-sheet .hg-view.hg-40 .hg-mail{position:absolute;left:calc(-14*var(--g));top:calc(-83*var(--g));width:calc(247*var(--g));mask-image:linear-gradient(90deg,black 61%,transparent 99%),linear-gradient(black 52%,transparent 92%);mask-composite:intersect}
+.hope-j #input-sheet .hg-view.hg-40 .hg-sprig{width:calc(115*var(--g));opacity:.85}
+.hope-j #input-sheet .hg-view.hg-40 #sheet-title{font-size:calc(28*var(--g));line-height:1.42;letter-spacing:.018em;margin:calc(11*var(--g)) 0 calc(20*var(--g))}
+.hope-j #input-sheet .hg-view.hg-40 #sheet-note{font-size:calc(17*var(--g));line-height:1.68;font-weight:600;letter-spacing:.03em}
+.hope-j #input-sheet .hg-view.hg-40 .hg-sep{width:calc(282*var(--g));margin:calc(12*var(--g)) auto calc(7*var(--g))}
+.hope-j #input-sheet .hg-view.hg-40 .hg-due{font-weight:600;color:#714329;letter-spacing:.025em;font-size:max(13px,calc(15*var(--g)))}
+.hope-j #input-sheet .hg-view.hg-40 #sheet-cancel{width:calc(277*var(--g));min-height:max(42px,calc(46*var(--g)));margin-top:calc(22*var(--g));font-size:calc(20*var(--g))}
+.hope-j #input-sheet .hg-view.hg-40 #sheet-submit{font-size:calc(17*var(--g));margin-top:calc(4*var(--g));text-decoration:underline;text-underline-offset:calc(6*var(--g))}
+.hope-j #input-sheet .hg-view.hg-40.hg-many #sheet-title{font-size:calc(25*var(--g));margin:calc(4*var(--g)) 0 calc(12*var(--g));line-height:1.34}
+.hope-j #input-sheet .hg-view.hg-40.hg-many #sheet-title span{display:block;max-width:calc(282*var(--g));overflow-wrap:anywhere;font-size:calc(21*var(--g));line-height:1.7}
+.hope-j #input-sheet .hg-view.hg-40.hg-many #sheet-title br{display:none}
+.hope-j #invite-detail .hg-view.hg-41{text-align:left}
+.hope-j #invite-detail .hg-view.hg-41 .hg-expired{position:absolute;width:100%;bottom:calc(calc(129*var(--g)) + var(--safe));left:0;z-index:-1;mask-image:linear-gradient(black 94.1%,transparent 100%)}
+.hope-j #invite-detail .hg-view.hg-41 section{position:absolute;left:calc(29*var(--g));top:calc(13.9% + var(--top))}
+.hope-j #invite-detail .hg-view.hg-41 h2{font-weight:600;line-height:1.26;letter-spacing:.042em;color:var(--ox);font-size:calc(41*var(--g));white-space:nowrap}
+.hope-j #invite-detail .hg-view.hg-41 svg{display:block;width:calc(178*var(--g));height:calc(13*var(--g));margin:calc(7*var(--g)) 0 calc(16*var(--g)) calc(23*var(--g))}
+.hope-j #invite-detail .hg-view.hg-41 p{font-size:calc(18.5*var(--g));letter-spacing:.037em;font-weight:500;line-height:1.76}
+.hope-j #invite-detail .hg-view.hg-41 footer{position:absolute;bottom:calc(calc(25*var(--g)) + var(--safe));left:0;width:100%;gap:calc(6*var(--g))}
+.hope-j #invite-detail .hg-view.hg-41 .ff-link{color:#70402b;text-decoration:underline;text-underline-offset:calc(6*var(--g))}
+@media(max-aspect-ratio:3/5) and (min-height:720px){
+  .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-19,.hg-20) #sheet-title{margin-top:calc(103*var(--g))}
+  .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-banner{height:calc(var(--top) + calc(177*var(--g)))}
+  .hope-j #input-sheet .hg-view.hg-19 #sheet-note{margin-top:calc(53*var(--g))}
+  .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24){padding-top:calc(calc(107*var(--g)) + var(--top))}
+  .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-title{margin-bottom:calc(43*var(--g))}
+  .hope-j #invite-detail .hg-view.hg-22 h2{margin-top:calc(calc(77*var(--g)) + var(--top))}
+  .hope-j #invite-detail .hg-view.hg-22 .hg-sep{margin:calc(20*var(--g)) 0 calc(13*var(--g))}
+  .hope-j #invite-detail .hg-view.hg-22 h3{margin:calc(10*var(--g)) 0}
+  .hope-j #invite-detail .hg-view.hg-22 .ff-main{margin:calc(27*var(--g)) 0 calc(4*var(--g))}
+  .hope-j #invite-detail .hg-view.hg-41 section{top:calc(14.7% + var(--top))}
+  .hope-j #invite-detail .hg-view.hg-41 .hg-expired{bottom:calc(calc(166*var(--g)) + var(--safe))}
+  .hope-j #invite-detail .hg-view.hg-41 footer{bottom:calc(calc(52*var(--g)) + var(--safe));gap:calc(11*var(--g))}
+  .hope-j #invite-detail .hg-view.hg-41 svg{margin-block:calc(13*var(--g)) calc(22*var(--g))}
+  .hope-j #share-card-modal .hg-view.hg-42{padding:calc(var(--top) + calc(48*var(--g))) 0 max(var(--safe),calc(39*var(--g)))}
+}
+@media(max-height:610px){
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy{padding-bottom:calc(10*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .ff-upper{padding-top:calc(26*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts{line-height:1.27}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .ff-dates{line-height:1.32}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-proof:not(.hg-large){width:calc(130*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts{width:calc(202*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-later{margin:calc(4*var(--g)) 0;padding-top:calc(2*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-envelope{min-height:calc(135*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy :is(.hg-terms,#sheet-note){font-size:12px;line-height:1.34}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy #sheet-note{margin:calc(1*var(--g)) 0 calc(8*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-terms{margin-top:calc(7*var(--g))}
+ .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts .hg-sep{margin-block:calc(1*var(--g))}
+}
+@media(prefers-reduced-motion:reduce){.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view *{transition:none;animation:none}}

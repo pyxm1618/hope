@@ -691,7 +691,7 @@ try{
   const guest=await page('/h5/c/'+env.OLD,'late');
   const expired=guest.locator('[data-design="41"]:visible');await expired.waitFor();
   assert(await guest.locator('#invite-unbox').isHidden());
-  assert(await expired.getByText('这份邀请已到期',{exact:true}).isVisible());
+  assert(await expired.getByText('这份邀请已过期',{exact:true}).isVisible());
   assert.equal(await expired.getByRole('button',{name:/领(?:取|下)|确认免费/}).count(),0);
   assert.equal(await expired.getByText('朋友不能提前看到的便笺',{exact:true}).count(),0);
   await shot(guest,'31');

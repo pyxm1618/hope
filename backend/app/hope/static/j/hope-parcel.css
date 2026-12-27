@@ -1,0 +1,25 @@
+/* Keep the real transaction separate from this interruptible presentation. */
+body.hope-j dialog.hope-parcel[open] {
+  --size:min(100vw,438px,61svh);
+  position:fixed;inset:0;border:0;margin:auto;display:block;
+  width:var(--size);height:100dvh;max-height:none;max-width:none;
+  padding:0;background:none;box-shadow:none;overflow:hidden;isolation:isolate;
+  container-type:inline-size;color:#791229;
+}
+.hope-parcel::backdrop{background:transparent}
+.hope-parcel .parcel-wrap,.hope-parcel .parcel-shade,.hope-parcel .parcel-inserts{position:absolute;inset:0}
+.hope-parcel .parcel-shade{background:radial-gradient(ellipse at 50% 47%,#fffbdedd,transparent 65%),url(assets/folio-b/paper.webp) center/120px}
+.hope-parcel .parcel-wrap{perspective:980px;isolation:isolate}
+.hope-parcel .parcel-rim,.hope-parcel .parcel-lift{position:absolute;left:2%;top:calc(50% - 59cqw);width:96%;aspect-ratio:7/8;pointer-events:none}
+.hope-parcel .parcel-art{position:absolute;width:100%;height:100%;inset:0;mask-image:linear-gradient(transparent,black 24%);filter:drop-shadow(2px 7px 3px #61250130) drop-shadow(6px 20px 14px #5b1a0b2e)}
+.hope-parcel .parcel-lift:before{content:"";position:absolute;bottom:-5%;inset-inline:7%;height:27%;background:radial-gradient(ellipse,#55160e75,transparent 68%);filter:blur(8px)}
+.hope-parcel .parcel-rim{clip-path:polygon(14% 64%,77% 70%,90% 52%,100% 67%,100% 100%,0 100%,0 60%);z-index:3;opacity:0}
+.hope-parcel.mirrored :is(.parcel-art,.parcel-rim){transform:scaleX(-1)}
+.hope-parcel .parcel-inserts{z-index:2;perspective:900px}
+.hope-parcel .parcel-insert{position:absolute;top:calc(50% - 13cqw);left:30%;width:40%;height:26cqw;background:linear-gradient(125deg,#fff7e5,#fbe9d7),url(assets/folio-b/paper.webp);border:1px solid #ca8d55aa;outline:1px solid #d288406c;outline-offset:-5px;box-shadow:0 2px 2px #873e103b,0 6px 14px #6d301647;display:flex;align-items:center;flex-direction:column;justify-content:center;font:400 5.2cqw/1.3 XiHand,serif;color:#720a21;opacity:0;text-align:center;padding:2cqw 3cqw;overflow-wrap:anywhere;border-radius:5px}
+.parcel-insert:not(.for-letter):before{content:"";width:15cqw;height:3cqw;background:url(assets/folio-b/sprig.webp) center/contain no-repeat;margin-bottom:1cqw}
+.hope-parcel .for-them{background:linear-gradient(#7b031885,#a9183277),url(assets/folio-b/velvet.webp);color:#ffe6c3}
+.hope-parcel .for-letter{background:url(assets/folio/closed-envelope.webp) center/cover;border:0;outline:0}
+.hope-parcel .parcel-glow{position:absolute;z-index:1;left:5%;width:90%;aspect-ratio:1.8;top:35%;opacity:0;background:radial-gradient(ellipse closest-side,#fffdcded,#ffc7638f 56%,#ffa03000 96%);mix-blend-mode:screen}
+.hope-j .hope-parcel>button{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);right:14px;background:#fff5e4dd;color:#761022;min-height:40px;padding:5px 15px;border:1px solid #e7c7909e;border-radius:28px;font:600 14px XiSong,serif}
+@media(min-width:486px){body.hope-j dialog.hope-parcel[open]{--size:min(390px,63svh)}}
