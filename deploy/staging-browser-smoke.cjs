@@ -119,14 +119,14 @@ async function main() {
     await opening.getByRole('button', {name:'同意并发送'}).tap();
     const draft = page.locator('article[data-j-page="05"]:visible');
     await draft.locator('#j-wish').waitFor();
-    await draft.locator('#j-wish').fill('我想保留每周一起吃饭的时间');
+    await draft.locator('#j-wish').fill('每周三晚上我想和家人一起吃饭');
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith('/draft'));
-    await draft.getByRole('button', {name: '保存草稿'}).tap();
+    await draft.locator('#j-wish').blur();
     assert.ok((await saved).ok());
     await page.goto(home.href);
     await enterStudio();
     await draft.locator('#j-wish').waitFor();
-    assert.equal(await draft.locator('#j-wish').inputValue(), '我想保留每周一起吃饭的时间');
+    assert.equal(await draft.locator('#j-wish').inputValue(), '每周三晚上我想和家人一起吃饭');
     assert.equal(await page.locator('article[data-j-page="06"]:visible').count(), 0);
     assert.equal(modelPosts, 1);
     assert.equal(orderPosts, 1);

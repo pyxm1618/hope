@@ -45,6 +45,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await p.locator('#j-show-terms').click();await p.locator('#j-review:visible').waitFor();await p.locator('#j-service').click();await p.locator('#j-terms[open]').waitFor();
   assert(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')));
   await p.locator('#j-terms .j-close').click();
+  assert(await p.locator('#j-review[open]').isVisible());
+  assert(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')));
+  await p.locator('#entry-back').click();
   assert.equal(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')),false);
   // Admin gets real isolated server data; use simulated visibility to exercise
   // the platform event deterministically. Hold restoration and ensure no stale reveal.

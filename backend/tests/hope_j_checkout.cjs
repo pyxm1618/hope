@@ -24,8 +24,8 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     console.log('J'+id,w,await root.evaluate(e=>({y:e.getBoundingClientRect().y,h:e.getBoundingClientRect().height})));
    };
    await shot('01');await p.locator('#j-confirm').tap();await p.locator('[data-scene=choose]').tap();for(let i=0;i<2;i++)await p.locator('#j-plus').tap();
-   assert.match(await p.locator('#btn-pay').innerText(),/20/);assert.equal(calls.length,0);await shot('02');
-   await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#j-edit-order').tap();
+   assert.match(await p.locator('#j-show-terms').innerText(),/20/);assert.equal(calls.length,0);await shot('02');
+   await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#entry-back').tap();await p.locator('#j-edit-order').tap();
    assert(await p.locator('#unlock-date').evaluate(input=>input.readOnly));await p.locator('#j-confirm').tap();
    await p.locator('[data-scene=friend]').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
    await p.locator('#j-show-terms').click();

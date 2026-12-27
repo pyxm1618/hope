@@ -14,7 +14,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await p.locator('[data-design="27"]:visible').getByRole('button',{name:'继续写',exact:true}).click();
    const editor=p.locator('#j-wish:visible'); await editor.waitFor();
    assert.equal(await editor.inputValue(),env.WISH);
-   await editor.fill('只存在于旧编辑器中的测试增量');
+
    const admin=await browser.newContext();
    try{
     const origin={'Origin':base};
@@ -25,7 +25,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
       {data:{impact_reviewed:true},headers:{...origin,'X-CSRF-Token':csrf}})).status(),200);
    }finally{await admin.close();}
    const refused=p.waitForResponse(r=>/\/api\/hope\/seats\/\d+\/draft$/.test(new URL(r.url()).pathname)&&r.request().method()==='PUT');
-   await p.getByRole('button',{name:'保存草稿',exact:true}).click();
+   await editor.fill('只存在于旧编辑器中的测试增量');await editor.blur();
    const returned=await refused;
    assert.equal(returned.status(),409);assert.equal(returned.headers()['x-hope-error'],'PAIR_UNAVAILABLE');
   }else{

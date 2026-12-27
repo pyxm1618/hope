@@ -81,6 +81,8 @@ from .experiences import (
     restart_wish_topic,
     revoke_self_write_invite,
     save_wish_draft,
+    save_unsent_input,
+    edit_invitation_draft,
     save_reply,
     seal_gifted_wish,
     send_sealed_note,
@@ -126,7 +128,8 @@ class CreateOrderReq(BaseModel):
     seat_count: int = Field(ge=2, le=6)
     unlock_date: str
     checkout_intent: str = Field(min_length=4, max_length=64)
-    agreed_after_sales: bool = False
+    return_entry_saved: bool = Field(default=False, strict=True)
+    agreed_after_sales: bool = Field(default=False, strict=True)
     confirm_duplicate_purchase: bool = False
 
 
@@ -156,6 +159,7 @@ class ManualRefundCompleteReq(BaseModel):
 
 
 class CreateInviteReq(BaseModel):
+    draft_revision: int | None = Field(default=None,ge=0)
     expected_seat_version: int | None = None
     confirmed_explicitly: bool = False
     sender_display_name: str = ""
@@ -187,6 +191,22 @@ class ApplyGiftReq(BaseModel):
 
 class ConfirmGiftClaimReq(BaseModel):
     verify_code: str = Field(min_length=4, max_length=12)
+
+
+class UnsentInputReq(BaseModel):
+    stage: Literal["opening", "questioning", "feedback"]
+    text: str = Field(max_length=500)
+    expected_draft_version: int = Field(ge=1)
+    expected_step: int = Field(ge=0)
+    revision: int = Field(ge=0)
+
+
+class InvitationDraftReq(BaseModel):
+    version: int = Field(ge=0)
+    revision: int = Field(ge=0)
+    body: str = Field(max_length=120)
+    recipient: str = Field(max_length=12)
+    sender: str = Field(max_length=12)
 
 
 class SaveDraftReq(BaseModel):
@@ -232,11 +252,12 @@ class RespondSharedReq(BaseModel):
 
 
 class ReplyReq(BaseModel):
+    partial: bool = Field(default=False,strict=True)
     invite_id: int = Field(gt=0)
     expected_draft_version: int = Field(gt=0)
     expected_reply_version: int = Field(ge=0)
-    body: str = Field(min_length=1, max_length=120)
-    signature: str = Field(min_length=1, max_length=12)
+    body: str = Field(max_length=120)
+    signature: str = Field(max_length=12)
 
 
 class ConfirmSealReq(BaseModel):
@@ -811,7 +832,7 @@ def create_hope_app(
             "assets/visual-c/wish-sheet.webp",
             "assets/folio/folio-letter-ribbon.webp", "assets/folio/folio-lifted-page.webp", "assets/folio/anniversary.webp", "assets/folio/history-lock.webp", "assets/folio/intro-art.webp", "assets/folio/family.webp", "assets/folio/lock-top.webp", "assets/folio/lock-bottom.webp", "assets/folio/lock-left.webp", "assets/folio/lock-right.webp", "folio.js", "assets/folio/pen.webp", "assets/folio/gift-corner.webp", "assets/folio/gift-single.webp", "assets/folio/gift-arrival.webp", "assets/folio/envelopes.webp", "assets/folio/closed-envelope.webp", "assets/folio/ribbon.webp", "assets/folio/seal.webp", "assets/folio/small-box.webp", "assets/folio/envelope-tab.webp", "folio-studio.js", "assets/folio/open-box.webp", "assets/folio/mark.webp", "assets/folio/pair.webp", "assets/folio/friend.webp",
             "assets/folio/parents.webp", "assets/folio/custom.webp",
-            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
+            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "autosave.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
             "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
@@ -968,6 +989,8 @@ def create_hope_app(
 
     @app.post("/api/hope/orders")
     def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if not req.return_entry_saved:
+            raise HTTPException(400, "请先保存回访二维码并勾选已保存")
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
         data = create_order(
             pg,
@@ -980,6 +1003,7 @@ def create_hope_app(
             unlock_date_str=req.unlock_date,
             checkout_intent=req.checkout_intent,
             agreed_after_sales=req.agreed_after_sales,
+            return_entry_saved=req.return_entry_saved,
             entry_source=entry_source,
             promo_entitlement_token=str(user.get("promo_entitlement", "")),
             confirm_duplicate_purchase=req.confirm_duplicate_purchase,
@@ -1213,9 +1237,10 @@ def create_hope_app(
 
     @app.get("/api/hope/wishes/mine")
     def api_my_wishes(experience_id:int|None=Query(None,ge=1),offset:int=Query(0,ge=0,le=100000),
+                      purchase:Literal["all","own","gift"]|None=Query(None),
                       user:dict[str,Any]=Depends(_current_user))->JSONResponse:
         return _json_no_store(list_my_wishes(pg,app_clock,user_id=int(user["uid"]),
-                                           experience_id=experience_id,offset=offset))
+                                           experience_id=experience_id,offset=offset,purchase=purchase))
 
     def _gift_qr_url(gift_id: int, token: str) -> str:
         revision = hashlib.sha256(token.encode("ascii")).hexdigest()[:24]
@@ -1244,6 +1269,7 @@ def create_hope_app(
             attached_note_body=req.attached_note_body,
             confirmed_explicitly=req.confirmed_explicitly,
             expected_seat_version=req.expected_seat_version,
+            draft_revision=req.draft_revision,
         )
         res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/c/{res['token']}"
         res["qr_png_url"] = f"/api/hope/cards/invite/{res['invite_id']}/qr.png"
@@ -1343,6 +1369,18 @@ def create_hope_app(
             pg, cipher, app_clock, user_id=int(user["uid"]), seat_id=seat_id,
             guide_day_budget=cfg.ai_day_attempt_budget,
         ))
+
+    @app.put("/api/hope/seats/{seat_id}/unsent")
+    def api_unsent(seat_id: int, req: UnsentInputReq, user: dict[str, Any] = Depends(_current_user)):
+        return _json_no_store(save_unsent_input(pg, cipher, app_clock, seat_id, int(user["uid"]), req))
+
+    @app.get("/api/hope/seats/{seat_id}/invitation-draft")
+    def api_read_invitation(seat_id: int, user: dict[str, Any] = Depends(_current_user)):
+        return _json_no_store(edit_invitation_draft(pg, cipher, app_clock, seat_id, int(user["uid"])))
+
+    @app.put("/api/hope/seats/{seat_id}/invitation-draft")
+    def api_save_invitation(seat_id: int, req: InvitationDraftReq, user: dict[str, Any] = Depends(_current_user)):
+        return _json_no_store(edit_invitation_draft(pg, cipher, app_clock, seat_id, int(user["uid"]), req))
 
     @app.put("/api/hope/seats/{seat_id}/draft")
     def api_save_draft(seat_id: int, req: SaveDraftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1601,6 +1639,9 @@ def create_hope_app(
             raise HTTPException(400, "公开卡片不含私人标识")
         if kind == "product_intro":
             png = render_compact_blessing_qr_png(url=f"{base}/h5/share")
+        elif kind == "return_entry":
+            png = render_share_card_qr_png(url=f"{base}/h5", header="时光存折 · 我的存折",
+                                           subtitle="用原微信扫一扫，从相册选取这张图继续")
         elif kind == "home_reminder":
             png = render_share_card_qr_png(url=f"{base}/h5", header="时光存折 开封提醒卡",
                                           subtitle="微信扫码进入「我的存折」")

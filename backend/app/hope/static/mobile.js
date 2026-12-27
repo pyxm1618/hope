@@ -205,7 +205,7 @@ window.HopeMobile = (() => {
       function finish(result){
         if(finished)return;
         finished=true;cancelSheet=null;
-        form.onsubmit=null;dlg.oncancel=null;
+        form.removeAttribute('data-discard');form.onsubmit=null;dlg.oncancel=null;
         cancelEl.onclick=null;
         submitEl.disabled=cancelEl.disabled=false;cancelEl.hidden=false;
         form.removeAttribute('aria-busy');noteEl.removeAttribute('role');
@@ -214,7 +214,17 @@ window.HopeMobile = (() => {
         resolve(generation===serial?result:null);
       }
       cancelSheet=()=>finish(null);
-      const back=()=>{if(!pending&&!finished){options.onBack?.(values(true));finish(null);}};
+      const back=async()=>{
+        if(pending||finished)return;
+        if(options.beforeBack&&!await options.beforeBack()){
+          if(finished)return;
+          if(!form.hasAttribute('data-discard')){
+            form.setAttribute('data-discard','');
+            noteEl.textContent='未能保存。点下方按钮重试，或再次返回放弃未保存的改动。';return;
+          }
+        }
+        if(!pending&&!finished){options.onBack?.(values(true));finish(null);}
+      };
       cancelEl.onclick=back;
       dlg.oncancel=e=>{e.preventDefault();back();};
       form.onsubmit=async e=>{

@@ -6,7 +6,7 @@ try{const errors=[],outside=[],viewport=process.env.HOPE_GIFT_SMALL==='1'?{width
 await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.push(r.request().url());return r.abort()}return r.continue()});
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
-await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('分享、隐私与记录').click();
+await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('其他服务').click();
 if(viewport.width===320)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
 const intro=p.getByRole('button',{name:'把时光存折介绍给朋友'});
 for(const warm of [false,true]){

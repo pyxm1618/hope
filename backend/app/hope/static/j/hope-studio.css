@@ -310,3 +310,11 @@ position:fixed;inset:0;margin:auto;overflow:hidden;container-type:size;isolation
 
 }
 @media(prefers-reduced-motion:reduce){#view-studio #j-studio-screen.wish-studio *,#input-sheet.ff-dialog[data-design="36"][data-studio-tone] *{animation:none!important;transition:none!important}}
+#view-studio #j-studio-screen.wish-studio .ws-tools{gap:12px;margin-top:8px}
+#view-studio #j-studio-screen.wish-studio .ws-tools button{flex:1;border-radius:24px;border:1px solid #a76f57;background:#fff8ecaf;min-height:46px;color:#771428;font-size:17px;font-weight:600}
+#view-studio #j-studio-screen.wish-studio #j-unsaved{font:13px/1.45 -apple-system,"PingFang SC",sans-serif;color:#734830;letter-spacing:0}
+#view-studio #j-studio-screen.wish-studio .ws-writing #j-unsaved{position:absolute;bottom:1px;right:1px;background:#fff6e9ef;padding:2px 4px;border-radius:5px}
+#view-studio #j-studio-screen.wish-studio #j-unsaved button{color:#8c1020;text-decoration:underline}
+#view-studio #j-studio-screen.wish-studio .ws-ready #j-unsaved{max-width:43%;text-align:right}
+#view-studio #j-studio-screen.wish-studio .ws-brand .ws-mark{margin-right:auto}
+#view-studio #j-studio-screen.wish-studio .ws-brand button+button{margin-left:14px}

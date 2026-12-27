@@ -52,21 +52,23 @@ try{
      await tap(p,next?'下一页':'上一页');
      await records.getByRole('button',{name:next?'上一页':'下一页',exact:true}).waitFor();
    };
-   await selected.waitFor();await verify('own',39);
-   await tap(p,'朋友送的');await verify('gift',1);
-   await turn(true);await verify('gift',E.OLDER==='no-gift'?0:1);
-   if(E.OLDER==='no-gift')await records.getByText('本页没有这类记录。',{exact:true}).waitFor();
-   await turn(false);await verify('gift',1);
-   await tap(p,'我买的');await turn(true);await verify('own',E.OLDER==='no-gift'?2:1);
-   await turn(false);await verify('own',39);
-   await tap(p,'朋友送的');await p.reload();await selected.waitFor();await verify('own',39);
+   await selected.waitFor();assert.equal(await selected.getAttribute('data-filter'),'all');
+   assert.equal(await records.locator('[data-purchase]').count(),40);
+   await tap(p,'朋友送的');await p.locator('.fa-tabs [data-filter=gift][aria-pressed=true]').waitFor();
+   await verify('gift',E.OLDER==='no-gift'?1:2);
+   assert.equal(await records.getByText('下一页',{exact:true}).count(),0);
+   await tap(p,'我买的');await p.locator('.fa-tabs [data-filter=own][aria-pressed=true]').waitFor();
+   await verify('own',40);
+   if(E.OLDER==='no-gift'){await turn(true);await verify('own',1);await turn(false);await verify('own',40);}
+   await tap(p,'朋友送的');await p.locator('.fa-tabs [data-filter=gift][aria-pressed=true]').waitFor();
+   await p.reload();await selected.waitFor();assert.equal(await selected.getAttribute('data-filter'),'all');
  }
  if(E.PHASE==='mixed-privacy'){
    const p=await page('/h5','mixed-browser');
    const archive=p.locator('[data-j-page="21"]'),requests=[];
    p.on('request',r=>{if(r.url().endsWith('/privacy/delete-mine'))requests.push(r.postDataJSON());});
    const verifyNoGlobal=async()=>{
-     await archive.getByText('分享、隐私与记录',{exact:true}).click();
+     await archive.getByText('其他服务',{exact:true}).click();
      assert.equal(await archive.getByRole('button',{name:'删除我的私密愿望内容'}).count(),0);
      assert.equal(await p.locator('#btn-delete-mine').evaluate(el=>el.hidden),true);
    };
@@ -260,7 +262,7 @@ try{
    const cards=archive.locator('.slip,.fa-slip');
    await archive.getByRole('button',{name:'查看纪念票',exact:true}).waitFor();
    assert.equal(await cards.count(),4);
-   assert.deepEqual(await cards.locator('.archive-row > span').allTextContents(),['已封存','待填写','可以拆了','已开封']);
+   assert.deepEqual(await cards.locator('.archive-row > span').allTextContents(),['待填写','可以拆了','已开封','已封存']);
    for(const [caption,action] of [['已封存','查看纪念票'],['待填写','继续写'],['可以拆了','打开'],['已开封','回看']]){
      const card=cards.filter({has:p.getByText(caption,{exact:true})});
      await card.getByRole('button',{name:action,exact:true}).waitFor();
@@ -305,7 +307,7 @@ try{
    await sealed.getByRole('button',{name:'开封时发短信提醒我'}).waitFor();
    await sealed.getByRole('button',{name:'保存我的回访凭证'}).waitFor();
    await more.press('Space');
-   const menus=archive.getByText('分享、隐私与记录',{exact:true});
+   const menus=archive.getByText('其他服务',{exact:true});
    await menus.focus();await p.keyboard.press('Enter');
    await archive.getByRole('button',{name:'删除我的私密愿望内容'}).waitFor();
    assert.equal(await archive.getByRole('button',{name:'我的摊位',exact:true}).count(),0);
@@ -313,7 +315,7 @@ try{
    await archive.locator('footer').getByRole('button',{name:'我送出的愿望',exact:true}).click();
    assert.equal(new URL((await delivery).url()).pathname,'/api/hope/experiences/'+E.SENT_EXP+'/sent');
    const empty=await page('/h5','j-archive-four-empty');
-   await empty.locator('[data-design="27"]').getByText('还没有这类记录。',{exact:true}).waitFor();
+   await empty.locator('[data-design="27"]').getByText('还没有愿望记录。',{exact:true}).waitFor();
    await tap(empty,'许愿选购');
    await empty.locator('[data-j-page="01"]:visible').waitFor();
  }

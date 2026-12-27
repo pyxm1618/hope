@@ -70,8 +70,7 @@ window.HopeGiftArt=(()=>{
  }
  function fieldsMarkup(id,opt){
    if(id==='18')return sprig+slot(0)+count;
-   if(id==='19')return '<div class="hg-parcel">'+pic('giving/silk','hg-silk')+label('送给','hg-who',0)+label('我的落款','hg-from',1)+'</div>'+
-     '<details><summary>加一条只给自己看的备注</summary>'+slot(2)+'</details>';
+   if(id==='19')return '<div class="hg-parcel">'+pic('giving/silk','hg-silk')+label('送给谁','hg-who',0)+label('我的落款','hg-from',1)+'</div><p class="hg-error" role="alert" hidden></p>';
    if(id==='23')return pic('giving/slip','hg-slip')+label('我的落款','hg-sign',0);
    if(id==='24')return sprig+'<div class="hg-salute">送给 <span>'+e(opt.inviter)+'</span></div>'+slot(0)+
       '<div class="hg-signature">'+count+'<label>'+slot(1)+nib+'</label></div>';
@@ -81,19 +80,18 @@ window.HopeGiftArt=(()=>{
    if(!controls.length)return;
    box.innerHTML=fieldsMarkup(id,opt);
    fillSlots(box,controls);
-   if(id==='19')box.querySelector('details').open=!!controls[2].value;
    controls.forEach((el,i)=>{
-     const isLetter=el.tagName==='TEXTAREA'&&id!=='19',memo=id==='19'&&i===2;
+     const isLetter=el.tagName==='TEXTAREA'&&id!=='19';
      const max=fields[i].max||80;
      el.setAttribute('aria-label',fields[i].label+'，最多'+max+'字');
-     el.placeholder=memo?'仅自己可见，最多 32 字':isLetter?(id==='18'?'写下一声祝福…':'留一句祝福吧…'):
-       id==='19'&&!i?'写下称呼':'点此署名';
+     el.placeholder=isLetter?(id==='18'?'写下一声祝福…':'留一句祝福吧…'):
+       id==='19'&&!i?'点这里填称呼':'点此署名';
      const update=()=>{
        if(id==='19'&&i===1)el.value=el.value.replace(/[\r\n]+/g,'');
        const n=Array.from(el.value).length;
        window.HopeText.validate(el);
        if(isLetter)box.querySelector('.hg-count').textContent=n?n+' / '+max:'最多 '+max+' 字';
-       else if(!memo){
+       else {
          const width=id==='19'?(i?139:212):id==='23'?204:232;
          const size=Math.min(id==='19'?(i?32:36):37,width/Math.max(1,n));
          el.style.setProperty('--ink-size',size);
@@ -106,7 +104,8 @@ window.HopeGiftArt=(()=>{
            el.closest('.hg-signature').classList.toggle('hg-many',n>=6);
          }
        }
-       if(id==='19')opt.draft[['recipient','sender','memo'][i]]=el.value;
+       if(id==='18')opt.draft.body=el.value;
+       if(id==='19')opt.draft[['recipient','sender'][i]]=el.value;
        if(id==='24')opt.draft[i===0?'body':'signature']=el.value;
      };
      update();
@@ -120,9 +119,37 @@ window.HopeGiftArt=(()=>{
        if(id==='19'&&!i)controls[1].focus();else el.blur();
      };
      el.onblur=()=>{
-       if(el.value.trim()&&!memo)motion(el,[{textShadow:id==='19'&&!i?'0 0 7px #fff3b9,0 0 14px #ffc86b':'0 0 6px #f7a13f99',filter:'brightness(1.32)'},{textShadow:getComputedStyle(el).textShadow,filter:'none'}],490);
+       if(el.value.trim())motion(el,[{textShadow:id==='19'&&!i?'0 0 7px #fff3b9,0 0 14px #ffc86b':'0 0 6px #f7a13f99',filter:'brightness(1.32)'},{textShadow:getComputedStyle(el).textShadow,filter:'none'}],490);
      };
    });
+ }
+ function guideNames(controls,box){
+   const hint=box.querySelector('.hg-error');
+   function clear(){
+     controls.forEach(el=>{
+       el.closest('label').classList.remove('hg-focus');
+       el.removeAttribute('aria-invalid');el.removeAttribute('aria-describedby');
+     });
+     hint.hidden=true;hint.textContent='';
+   }
+   for(const [i,el] of controls.entries()){
+     el.addEventListener('input',clear);
+     el.addEventListener('invalid',event=>{
+       event.preventDefault();
+       if(controls.find(x=>!x.validity.valid)!==el)return;
+       clear();
+       hint.textContent=window.HopeText.size(el.value)>12?'请缩短到 12 字以内':i?'请写下你的落款':'请填收礼人的称呼';
+       hint.id='hg-name-error';hint.hidden=false;
+       el.setAttribute('aria-describedby',hint.id);el.setAttribute('aria-invalid','true');
+       const label=el.closest('label');
+       label.getAnimations().forEach(anim=>anim.cancel());
+       label.classList.add('hg-focus');
+       el.focus({preventScroll:true});
+       const frame=()=>{if(label.isConnected&&label.classList.contains('hg-focus'))
+         label.scrollIntoView({block:'center',inline:'nearest',behavior:reduce()?'instant':'smooth'});};
+       frame();setTimeout(frame,320);
+     });
+   }
  }
  function signName(root,input,delay){
    if(reduce()||!input.value)return;
@@ -254,7 +281,15 @@ window.HopeGiftArt=(()=>{
  async function form(id,text,fields,button,description,opt){
    const dlg=by('input-sheet'),form=by('sheet-form'),row=by('sheet-cancel').parentNode;
    const root=stage(id);
+   let saver;
    const commit=async()=>{
+     if(saver){
+       controls.forEach(el=>el.readOnly=true);
+       try{
+         if(!await saver.flush())throw Error('草稿暂未保存，请重试或重新打开核对。');
+       }finally{controls.forEach(el=>el.readOnly=false);}
+       if(id!=='18')return;
+     }
      if(id==='18'){
        const sheet=by('sheet-fields'),input=sheet.querySelector('textarea'),canvas=root.querySelector('canvas');
        if(reduce()||!sheet.offsetWidth||!canvas.offsetHeight)return;
@@ -270,7 +305,7 @@ window.HopeGiftArt=(()=>{
        if(id==='40')await motion(root.querySelector('.hg-revoke'),[{transform:'none'},{transform:'translateY(-68%) rotateX(42deg) scale(.9)',opacity:0}],465);
      }
    };
-   const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit?commit:null,{onBack:opt.onBack});
+   const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit||opt.saveDraft?commit:null,{onBack:opt.onBack,beforeBack:()=>saver?saver.flush():true});
    dlg.dataset.design=id;dlg.classList.add('hg-dialog');
    const controls=[...by('sheet-fields').querySelectorAll('input,textarea')];
    by('sheet-cancel').textContent=opt.back;
@@ -278,13 +313,22 @@ window.HopeGiftArt=(()=>{
    form.append(root);
    fillSlots(root,{});
    setupFields(id,by('sheet-fields'),controls,fields,opt);
+   if(id==='19')guideNames(controls,by('sheet-fields'));
+   if(opt.saveDraft){
+     const hint=document.createElement('span');hint.className='hg-sync';hint.setAttribute('role','status');
+     hint.textContent='自动保存';root.querySelector('.hg-mast span').replaceChildren(hint);
+     saver=window.HopeAutosave.create(()=>root.isConnected&&dlg.hasAttribute('open'),opt.saveDraft,
+       msg=>{hint.textContent=msg;});
+     saver.bind(controls,()=>Object.fromEntries((id==='24'?['body','signature']:['body','recipient','sender'])
+       .map(k=>[k,window.HopeText.trim(opt.draft[k])])));
+   }
    dlg.scrollTop=0;
    let cleanup;
    try{
      cleanup=decorateForm(id,root,controls,opt);
      return await task;
    }finally{
-     cleanup?.();
+     saver?.stop();cleanup?.();
      form.append(by('sheet-title'),by('sheet-note'),by('sheet-fields'),row);
      row.append(by('sheet-cancel'),by('sheet-submit'));
      by('sheet-cancel').textContent='取消';
@@ -299,7 +343,7 @@ window.HopeGiftArt=(()=>{
      (left?action('写祝福，送礼物','ff-main'):'')+
      '<p class="hg-due">'+(data.write_window_ended?'填写期已结束':'朋友需在 '+e(F.due(data.write_deadline_at))+' 前领取并锁上礼盒。')+'</p>'+
      sep+'<h3>邀请记录</h3>';
-   head.querySelector('.hg-mast span').append(window.HopeFolio.action('历史记录',home));
+   head.querySelector('.hg-mast span').append(window.HopeFolio.action('我的存折',home));
    const rows=by('sent-seats-list');
    if(left)head.querySelector('.ff-main').onclick=()=>rows.querySelector('[data-available=true] .ff-record-action')?.click();
    if(!data.seats.some(s=>s.invite_id))head.querySelector('h3').hidden=true;
@@ -327,7 +371,7 @@ window.HopeGiftArt=(()=>{
    }
    const foot=document.createElement('footer');
    foot.append(window.HopeFolio.action(expired?'重新购买':canClaim?'立即领取':'继续写这份愿望',expired?()=>checkout():canClaim?claim:studio,true));
-   if(expired||canClaim)foot.append(window.HopeFolio.action(expired?'查看历史记录':'暂不领取',home));
+   if(expired||canClaim)foot.append(window.HopeFolio.action(expired?'查看我的存折':'暂不领取',home));
    page.append(foot);
    target.replaceChildren(page);target.hidden=false;
    if(expired)reveal(page.querySelector('.hg-expired'),-11,0,650);

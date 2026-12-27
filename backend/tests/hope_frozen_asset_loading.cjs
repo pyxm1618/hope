@@ -43,7 +43,7 @@ try{
  await slow.locator('#j-confirm').click();await slow.locator('#j-order h2').waitFor();
  const firstChoices=await slow.locator('#j-order span[data-art-status]').evaluateAll(nodes=>nodes.map(x=>({state:x.dataset.artStatus,w:x.getBoundingClientRect().width,bg:getComputedStyle(x).backgroundImage})));
  assert(firstChoices.length===3&&firstChoices.every(x=>x.state==='loading'&&x.w>65&&x.bg!=='none'),JSON.stringify(firstChoices));
- assert(await slow.locator('#btn-pay').isEnabled());
+ assert(await slow.locator('#j-show-terms').isEnabled());assert(await slow.locator('#btn-pay').isDisabled());
  if(process.env.HOPE_VISUAL_DIR)await slow.screenshot({path:process.env.HOPE_VISUAL_DIR+'/03-cold-first.png'});
  await slow.waitForFunction(()=>document.querySelectorAll('#j-order span[data-art-status=ready] img').length===3);
  await slow.waitForFunction(()=>document.querySelector('.folio-pair[data-art-status=ready] img'));

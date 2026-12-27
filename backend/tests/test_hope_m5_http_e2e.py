@@ -49,7 +49,7 @@ def test_prepay_records_only_allowlisted_provider_code(monkeypatch):
                 result = buyer.post("/api/hope/orders", headers=_csrf(sess), json={
                     "quote_day":"2026-12-24","seat_count":2,"unlock_date":"2027-12-24",
                     "checkout_intent":"ci_provider_fixture","terms_version":AFTER_SALES_TERMS_VERSION,
-                    "agreed_after_sales":True,
+                    "return_entry_saved": True, "agreed_after_sales":True,
                 })
             assert result.status_code == 502
             assert result.json() == {"detail":"暂未能发起微信支付，请先查看我的订单"}
@@ -108,7 +108,7 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             r_bad_ord = xiaolin_c.post(
                 "/api/hope/orders",
                 headers=_csrf(bad_scan),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             )
             assert r_bad_ord.status_code == 400
 
@@ -138,33 +138,33 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             lin_sess = _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")
             assert lin_sess["has_promo_entitlement"] is True
             # Missing CSRF rejected
-            assert xiaolin_c.post("/api/hope/orders", json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True}).status_code == 403
+            assert xiaolin_c.post("/api/hope/orders", json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True}).status_code == 403
 
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
             assert "72 小时" in q["after_sales_notice"] and "提前通知" in q["after_sales_notice"]
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
-                "agreed_after_sales":True,"terms_version":"old"})
+                "return_entry_saved": True, "agreed_after_sales":True,"terms_version":"old"})
             assert prev.status_code == 409
             missing = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_no_terms",
-                "agreed_after_sales":True})
+                "return_entry_saved": True, "agreed_after_sales":True})
             assert missing.status_code == 409
             stale = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess), json={
                 "quote_day":"2026-12-23", "seat_count":3, "unlock_date":"2027-12-24",
-                "checkout_intent":"ci_stale_day", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales":True})
+                "checkout_intent":"ci_stale_day", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales":True})
             assert stale.status_code == 409 and "报价日期" in stale.text
             ord_res = xiaolin_c.post(
                 "/api/hope/orders",
                 headers=_csrf(lin_sess),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
             assert ord_res["amount_fen"] == 1500
             assert ord_res["commission_fen"] == 300
             resumed = xiaolin_c.post("/api/hope/orders",headers=_csrf(lin_sess),json={
                 "quote_day":"2026-12-23","seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_lin_15",
-                "agreed_after_sales":True,"terms_version":"prior"})
+                "return_entry_saved": True, "agreed_after_sales":True,"terms_version":"prior"})
             assert resumed.json()["out_trade_no"] == ord_res["out_trade_no"]
 
 
@@ -605,7 +605,7 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             o1 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_v1),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v1_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v1_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
 
             historical_order(app.state.hope_pg, o1, unlock="2027-06-24")
@@ -613,7 +613,7 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             o2 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_v2),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v2_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v2_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
 
             # Order 1 paid at 2026-12-25 00:00:05 with unlock_date=2027-06-24 (< 6 months from Dec 25!) -> ANOMALY_REVIEW!
@@ -725,7 +725,7 @@ def test_payment_recheck_requires_provider_confirmation_before_retry(monkeypatch
             created = buyer.post("/api/hope/orders", headers=_csrf(session), json={
                 "quote_day": "2026-12-24", "seat_count": 2, "unlock_date": "2027-12-24",
                 "checkout_intent": "pending_no_second_charge", "terms_version": AFTER_SALES_TERMS_VERSION,
-                "agreed_after_sales": True,
+                "return_entry_saved": True, "agreed_after_sales": True,
             })
             assert created.status_code == 200
             number = created.json()["out_trade_no"]

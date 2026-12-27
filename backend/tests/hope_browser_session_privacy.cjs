@@ -181,7 +181,7 @@ const handoff='fixtureInvite001';
         f.releaseQuote();
         await p.waitForFunction(()=>!document.getElementById('j-confirm').disabled);
         assert(await p.locator('#checkout-controls').evaluate(el=>!el.disabled),'verified restored checkout must be usable');
-        assert(await p.locator('#btn-pay').isEnabled());
+        assert(await p.locator('#j-show-terms').isEnabled());
         f.end();
         await navigate(p,'checkout');
         await p.locator('#session-stop').waitFor();

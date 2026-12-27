@@ -25,12 +25,16 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(await p.locator('#j-front').evaluate(e=>e.inert),true);
   assert.equal(orders.length,0);await p.locator('[data-scene=parents]').tap();
   assert.match(await p.locator('#j-scene-summary').innerText(),/爸妈各一份/);
-  assert.match(await p.locator('#btn-pay').innerText(),/15/);await shot('03-parents');
-  await p.locator('#btn-pay').tap();assert.equal(orders.length,0);
+  assert.match(await p.locator('#j-show-terms').innerText(),/15/);await shot('03-parents');
+  await p.locator('#j-show-terms').tap();assert.equal(orders.length,0);
   await p.locator('#j-review').waitFor();await shot('03-review');
   assert.equal(await p.locator('#agree-terms').isChecked(),false);
   assert(await p.locator('#btn-pay').isDisabled());
-  await p.locator('#agree-terms').check();await p.locator('#j-minus').tap();
+  assert.equal(await p.locator('#agree-terms').locator('..').innerText(),'已保存');
+  await p.locator('#agree-terms').check();
+  assert(await p.locator('#entry-qr').evaluate(i=>i.naturalWidth>0));
+  assert.equal(await p.locator('#btn-pay').isEnabled(),true);
+  await p.locator('#entry-back').click();await p.locator('#j-minus').tap();
   assert.equal(await p.locator('#agree-terms').isChecked(),false);
   assert.match(await p.locator('#j-scene-desc').innerText(),/爸爸或妈妈/);await shot('03-parents-one');
   await p.locator('[data-scene=choose]').tap();for(let i=0;i<4;i++)await p.locator('#j-plus').tap();
@@ -50,7 +54,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await p.locator('[data-design="43"]').count(),0);
    assert(await p.locator('#btn-pay').isHidden());
    await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&/\/orders\/HP/.test(r.url())),pending.getByRole('button',{name:'刷新'}) .click()]);await pending.waitFor();}
-  else await p.locator('#j-idea').waitFor();assert.equal(orders.length,1);assert.equal(orders[0].seat_count,2);
+  else await p.locator('#j-idea').waitFor();assert.equal(orders.length,1);assert.equal(orders[0].seat_count,2);assert.equal(orders[0].return_entry_saved,true);
   assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await ctx.close();
  }
  // Inline confirmation in the same purchase sheet with a real five-seat quote and original

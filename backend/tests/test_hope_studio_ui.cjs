@@ -20,7 +20,7 @@ test('wish studio isolates late operations across navigation by seat', async () 
   async function fetch(url, options) {
     requests.push({url,method:options.method,body:options.body && JSON.parse(options.body)});
     if(url.endsWith('/session')) return reply({entry:'ORGANIC'});
-    if(url.endsWith('/wishes/mine')) return reply({items});
+    if(url.split('?')[0].endsWith('/wishes/mine')) return reply({items});
     if(url.endsWith('/shared-live')) return reply({items:[]});
     const matched = url.match(/seats\/(\d+)\/draft$/);
     if (matched && options.method === 'GET') return reply(draft(+matched[1]));

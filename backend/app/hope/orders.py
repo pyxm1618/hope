@@ -79,7 +79,9 @@ def _require_frozen_channel(cfg, order, gateway=None):
 def _prepay_args(order):
     return dict(
         out_trade_no=order["out_trade_no"],
-        description=f"HOPE跨年愿望（{order['seat_count']}人份）",
+        # Historical orders must reproduce their original frozen prepay description.
+        description=("元漫科技·时光存折" if order.get("return_entry_confirmed_at") else "HOPE跨年愿望")
+                    + f"（{order['seat_count']}人份）",
         amount_fen=order["amount_fen"],
         payer_openid=order["buyer_openid"],
         profit_sharing=order["profit_sharing_enabled"],
@@ -376,6 +378,7 @@ def create_order(
     confirm_duplicate_purchase: bool = False,
     quote_day: str | None = None,
     terms_version: str | None = None,
+    return_entry_saved: bool = False,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
         raise HTTPException(400, "请先阅读并确认售后与封存规则")
@@ -660,7 +663,7 @@ def create_order(
                     out_trade_no, buyer_user_id, buyer_openid, checkout_intent,
                     entry_source, promo_entitlement_id, checkout_promo_entitlement_id, promo_code, distributor_id, distributor_openid,
                     receiver_snapshot_json, pricing_version, commission_rule_version,
-                    after_sales_terms_version, after_sales_agreed_at, product_version,
+                    after_sales_terms_version, after_sales_agreed_at, return_entry_confirmed_at, product_version,
                     seat_count, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
                     payment_channel, payment_appid, payment_mchid,
                     unlock_date, quote_valid_until, order_expires_at, pay_status,
@@ -670,7 +673,7 @@ def create_order(
                     %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s,
-                    %s, %s, 2,
+                    %s, %s, %s, 2,
                     %s, 1, %s, 'CNY', %s, %s,
                     'h5', %s, %s,
                     %s, %s, %s, 'UNPAID',
@@ -694,6 +697,7 @@ def create_order(
                     commission_rule,
                     AFTER_SALES_TERMS_VERSION,
                     now,
+                    now if return_entry_saved else None,
                     int(seat_count),
                     amount_fen,
                     commission_fen,

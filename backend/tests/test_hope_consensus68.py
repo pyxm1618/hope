@@ -338,7 +338,7 @@ def test_failed_close_followup_keeps_order_locked_and_records_each_operator_acti
             bh=_csrf(_enter(buyer,"/h5","test-followup"))
             number=buyer.post("/api/hope/orders",headers=bh,json={"quote_day":"2026-12-24","seat_count":2,
                 "unlock_date":"2027-12-24","checkout_intent":"test-followup-original","terms_version":AFTER_SALES_TERMS_VERSION,
-                "agreed_after_sales":True}).json()["out_trade_no"]
+                "return_entry_saved": True, "agreed_after_sales":True}).json()["out_trade_no"]
             url="/api/hope/admin/orders/"+number+"/review-followups"
             data={"kind":"ORDER_CLOSE","state":"TAKEN","original_ref":number,"evidence_ref":"test-record-1",
                 "next_check_at":(clock.now_utc()+timedelta(days=1)).isoformat()}

@@ -100,14 +100,14 @@ def test_real_cancel_receipt_matches_concurrent_delivery(tmp_path, legacy):
 
 
 @pytest.mark.parametrize("mode", ["reply-back", "reply-rejected", "reply-lost", "reply-restart", "reply-reload", "reply-reload-failed"])
-def test_reply_retained_in_same_studio_only(mode):
+def test_reply_autosave_and_verified_reentry(mode):
     with local_browser_server() as (clock, run):
         s = run.app.state
         _, receiver, _, seat, _, _ = pair(s, clock)
         run("hope_frontend_receipts.cjs", HOPE_RECEIPT_MODE=mode)
         with s.hope_pg.transaction("api") as conn:
             row = conn.execute("SELECT reply_version FROM wish_drafts WHERE seat_id=%s", (seat,)).fetchone()
-        assert row["reply_version"] == (1 if mode in {"reply-rejected", "reply-lost"} else 0)
+        assert row["reply_version"] >= (2 if mode in {"reply-rejected", "reply-lost"} else 1)
 
 
 @pytest.mark.parametrize("new_year", [False, True])

@@ -17,6 +17,10 @@ window.HopeFolioStudio=(({escape:e})=>{
      '<div class="ws-light" aria-hidden="true"></div><div class="ws-grain" aria-hidden="true"></div>'+body,h);
    if(!root)return null;
    root.dataset.design=id;
+   if(!p.busy&&!root.querySelector('#j-unsaved')&&root.querySelector('textarea')){
+     const state=document.createElement('div');state.id='j-unsaved';state.setAttribute('role','status');
+     state.textContent='自动保存，仅自己可见';root.querySelector('.ws-writing')?.append(state);
+   }
    if(p.busy){
      root.querySelector('.actions').setAttribute('aria-busy','true');
      root.querySelectorAll('button,input[type=radio]').forEach(b=>b.disabled=true);
@@ -30,7 +34,7 @@ window.HopeFolioStudio=(({escape:e})=>{
    return status(message)+(p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      act('retry',p.retryOriginal?'重试上次发送的内容':'重试','ws-primary')+act('reload','重新核对草稿','ws-primary')+
      act('hand',h.retry?'自己写':'继续写',h.retry||h.reload?'ws-link':'ws-primary')+
-     (h.retry||h.hand||h.reload?act('mine','也可以从<span>历史记录</span>求助。','ws-help'):act('mine','历史记录 · 求助','ws-primary')));
+     (h.retry||h.hand||h.reload?act('mine','也可以从<span>我的存折</span>求助。','ws-help'):act('mine','我的存折 · 求助','ws-primary')));
  }
  function start(section,p,h,paused){
    const consent=!p.consented&&h.ask?'<div class="ws-consent" id="ws-consent" hidden>'+
@@ -38,8 +42,8 @@ window.HopeFolioStudio=(({escape:e})=>{
      '<p>请别写姓名、住址或联系方式。祝愿与回赠不会发送。</p></div>':'';
    const action=p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      consent+'<div class="ws-start-row"><button type="button" class="ws-decline" hidden>返回修改</button>'+
-     act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
-   const body=header(act('orders','查看订单'))+
+     act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','我的存折 · 求助','ws-link'):'');
+   const body=header(act('entry','保存入口')+act('orders','查看订单'))+
      '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p></div>'+
      (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.input||p.wish)+'</p></div>':
        ink('j-idea','我的想法',p.input,'先写一句，几个词也好…'))+
@@ -123,8 +127,8 @@ window.HopeFolioStudio=(({escape:e})=>{
    const when=p.date?'<time datetime="'+e(p.date)+'">'+e(p.date.replace(/^(\d{4})-0?(\d{1,2})-0?(\d{1,2})$/,'$1年$2月$3日'))+'</time>':'开封日';
    const html=header(act('earlier','返回上一问','ws-previous'))+
      '<div class="ws-ready"><h3>'+(p.when==='明年'?'给明年的自己':'给未来的自己')+'</h3>'+ink('j-wish','愿望正文',p.wish,'写下你的愿望…')+
-     '<div class="ws-tools">'+act('save','保存草稿')+act('feedback','还没说准')+act('tone','换个语气')+'</div>'+
-     '<span id="j-unsaved"'+(p.unsaved?'':' hidden')+'>尚未保存</span>'+
+     '<div class="ws-tools">'+act('feedback','再聊聊')+act('tone','换个语气')+'</div>'+
+     '<span id="j-unsaved" role="status">自动保存</span>'+
      '<div class="ws-box" aria-hidden="true"></div>'+
      '<footer class="actions">'+status(p.status)+'<p>锁上后不能修改，'+(window.HopeFolio.nextAnniversary(p.date)?'明年今天，':'')+when+'才能拆开。</p>'+
      act('seal',p.needsReply?'写下回赠':'锁上礼盒','ws-primary')+phraseList(p)+'</footer></div>';

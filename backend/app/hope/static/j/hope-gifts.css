@@ -114,9 +114,6 @@
 .hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-from textarea::placeholder{color:#99482f;font:400 calc(21*var(--g))/calc(42*var(--g)) var(--hand)}
 .hope-j #input-sheet .hg-view.hg-19 .hg-from span,.hope-j #input-sheet .hg-view.hg-23 .hg-sign span{color:#78411f}
 .hope-j #input-sheet .hg-view.hg-19 .hg-from svg{right:calc(-10*var(--g));bottom:calc(10*var(--g));width:calc(14*var(--g))}
-.hope-j #input-sheet .hg-view.hg-19 details{position:relative;margin:calc(-14*var(--g)) 0 calc(12*var(--g));width:calc(325*var(--g))}
-.hope-j #input-sheet .hg-view.hg-19 summary{display:inline-flex;align-items:center;min-height:calc(40*var(--g));font-size:max(14px,calc(15.5*var(--g)));letter-spacing:.05em;text-decoration:underline;text-decoration-color:#99593288;text-underline-offset:calc(5*var(--g));font-weight:600}
-.hope-j #input-sheet .hg-view.hg-19 details input{width:100%;height:calc(40*var(--g));display:block;border-bottom:1px solid #a9734177;font-size:max(16px,calc(16*var(--g)));color:var(--brown);text-align:center}
 /* Review, receipt and the last editable view before a joint seal. */
 .hope-j #input-sheet .hg-view.hg-20{height:auto;min-height:max(100svh,calc(692*var(--g)));padding-bottom:max(calc(20*var(--g)),var(--safe))}
 .hope-j #input-sheet .hg-view.hg-20 #sheet-title{font-size:calc(25*var(--g))}
@@ -340,3 +337,14 @@
  .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts .hg-sep{margin-block:calc(1*var(--g))}
 }
 @media(prefers-reduced-motion:reduce){.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view *{transition:none;animation:none}}
+
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-who input{font-size:calc(min(28,var(--ink-size))*var(--g));background:#fff2cc21;border-radius:7px;border-bottom:1px solid #ffdfa8}
+.hope-j #input-sheet .hg-view.hg-19 .hg-who input::placeholder{font:600 calc(21*var(--g))/1.4 var(--body);color:#fff1cd}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-plate.hg-focus{z-index:4;outline:3px solid #ffda9f;outline-offset:6px;color:white;background:#880e29;border-radius:8px;transform:rotate(0) scale(1.06);box-shadow:0 0 0 10px #761426,0 0 0 100vmax #34041666}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-plate.hg-focus :is(span,textarea),
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-plate.hg-focus textarea::placeholder{color:#fff0c4;caret-color:#fff}
+.hope-j #input-sheet .hg-view.hg-19 #sheet-fields .hg-error{position:sticky;bottom:8px;color:#81132a;background:#fff7df;z-index:6;font:600 16px/1.5 var(--body);padding:6px 14px;border-radius:12px}
+@media(prefers-reduced-motion:no-preference){
+  .hg-plate.hg-focus{animation:focus-name .36s ease-out}
+  @keyframes focus-name{from{outline-offset:25px;transform:scale(.94)}}
+}

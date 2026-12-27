@@ -61,7 +61,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();
     assert.deepEqual(await offsets(),picks);
     assert.equal(payments.length,0);
-    await page.locator('#j-edit-order').tap();
+    await page.locator('#entry-back').tap();await page.locator('#j-edit-order').tap();
     await page.evaluate(async()=>{
       await HopeJAssets('unlock');
       const result=HopeJMine.outcome({w:{},unlockDate:'2027-12-31',back:()=>{},save:()=>{}});

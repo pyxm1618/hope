@@ -24,7 +24,7 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
         # An older completion receipt cannot erase a newer memo, pending gift
         # or re-consent. Keep the restore isolated and the transaction intact.
         predicates = [
-            ("seats s JOIN experiences ex ON ex.id=s.experience_id", "ex.buyer_user_id=%s AND s.experience_id=%s AND s.buyer_private_memo_encrypted<>'' AND s.updated_at>%s"),
+            ("seats s JOIN experiences ex ON ex.id=s.experience_id", "ex.buyer_user_id=%s AND s.experience_id=%s AND (s.buyer_private_memo_encrypted<>'' OR s.invitation_draft_encrypted<>'') AND s.updated_at>%s"),
             ("ai_turns a JOIN wish_drafts d ON d.id=a.draft_id", "d.owner_user_id=%s AND d.experience_id=%s AND a.created_at>%s"),
             ("seat_invites i JOIN sealed_notes n ON n.attached_invite_id=i.id", "i.sender_user_id=%s AND i.experience_id=%s AND n.status='PENDING_CLAIM' AND i.updated_at>%s"),
             ("sealed_notes n", "n.sender_user_id=%s AND n.experience_id=%s AND n.status='PENDING_CLAIM' AND n.updated_at>%s"),
@@ -39,7 +39,7 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
             raise HTTPException(409,"存在确认后写入的本笔内容，保持隔离")
     seats=[x["seat_id"] for x in content]
     c.execute("DELETE FROM ai_turns WHERE seat_id=ANY(%s)",(seats,))
-    c.execute("""UPDATE wish_drafts SET status='EXPIRED_PURGED',reply_encrypted='',original_input_encrypted='',
+    c.execute("""UPDATE wish_drafts SET status='EXPIRED_PURGED',unsent_encrypted='',reply_encrypted='',original_input_encrypted='',
       current_wish_encrypted='',ai_analysis_encrypted='',ai_candidate_encrypted='',slots_encrypted='',
       ai_cited_turn_ids='[]',revisit_question_turn_id=NULL,updated_at=%s WHERE seat_id=ANY(%s)""",(now,seats))
     wishes=c.execute("""UPDATE sealed_wishes SET deleted_by_owner=TRUE,deleted_at=coalesce(deleted_at,%s),original_input_encrypted='',
@@ -48,7 +48,7 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
     ids=[x["id"] for x in wishes]
     c.execute("UPDATE wish_openings SET revisit_new_answer_encrypted='',updated_at=%s WHERE sealed_wish_id=ANY(%s) AND owner_user_id=%s",(now,ids,uid))
     c.execute("DELETE FROM wish_outcomes WHERE sealed_wish_id=ANY(%s) AND owner_user_id=%s",(ids,uid))
-    c.execute("""UPDATE seats s SET buyer_private_memo_encrypted='',updated_at=%s FROM experiences e WHERE s.experience_id=%s AND s.experience_id=e.id AND e.buyer_user_id=%s""",(now,eid,uid))
+    c.execute("""UPDATE seats s SET buyer_private_memo_encrypted='',invitation_draft_encrypted='',invitation_draft_revision=invitation_draft_revision+1,updated_at=%s FROM experiences e WHERE s.experience_id=%s AND s.experience_id=e.id AND e.buyer_user_id=%s""",(now,eid,uid))
     if exp["product_version"]==2:
         # Only unclaimed cards whose own unbound message is being erased.
         # The seat locks above serialize a concurrent claim. A claimed seat

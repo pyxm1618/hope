@@ -35,10 +35,10 @@ if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_
 await boundary('#j-wish',500);
 await p.locator('#j-wish').focus();await p.keyboard.insertText('再');assert.equal(await p.locator('#j-wish').evaluate(e=>e.validity.valid),false);
 let saveRequests=0;p.on('request',r=>{if(r.method()==='PUT'&&r.url().endsWith('/draft'))saveRequests++});
-await act('save');assert.equal(saveRequests,0);
+assert.equal(await p.locator('[data-j-act=save]').count(),0);await p.locator('#j-wish').blur();assert.equal(saveRequests,0);
 const long='我希望明年可以与家人一起享受安静的周末'.repeat(30).slice(0,499)+'𠮷';
 await p.locator('#j-wish').fill(long);assert.equal(await p.locator('#j-wish').inputValue(),long);assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-const [saved]=await Promise.all([p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/draft')),act('save')]);assert(saved.ok());assert.equal(saved.request().postDataJSON().wish_text,long);await act('seal');await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="17"]').waitFor();
+const [saved]=await Promise.all([p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/draft')),p.locator('#j-wish').blur()]);assert(saved.ok());assert.equal(saved.request().postDataJSON().wish_text,long);await act('seal');await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="17"]').waitFor();
 assert.match(await p.locator('#input-sheet').innerText(),/1 份礼物可以送/);await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/17-390x693.png'});
 await p.locator('#sheet-cancel').click();if(await p.locator('#input-sheet').isVisible())await p.locator('#sheet-cancel').click();await p.locator('[data-design="15"]').getByRole('button',{name:/送礼物给朋友/}).waitFor();assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1;});

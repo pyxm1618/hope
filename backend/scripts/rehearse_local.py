@@ -166,7 +166,7 @@ def context(app, cfg, openid, path="/h5"):
 def order(client, headers, intent, seats=2):
     return body(client.post("/api/hope/orders", headers=headers, json={
         "quote_day": "2026-12-24", "seat_count": seats, "unlock_date": "2027-12-24",
-        "checkout_intent": intent, "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
+        "checkout_intent": intent, "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
     }))
 
 

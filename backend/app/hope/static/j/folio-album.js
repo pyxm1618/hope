@@ -52,7 +52,8 @@ window.HopeAlbum=(()=>{
   if(item.is_unlocked&&item.has_unlockable_content&&letters!=='remaining'&&letters!=='read')prewarm('28');
   const card=document.createElement('section');card.className='fa-slip';card.dataset.purchase=item.is_buyer?'own':'gift';
   const isDeadline=item.my_wish_status==='EDITING'||(item.my_wish_status==='EXPIRED'&&!item.has_unlockable_content);
-  card.innerHTML='<div class="fa-record"><span>'+e(state==='已封存'?'礼盒已锁上':state)+'</span>'+art('history-lock')+'<h3>'+e(isDeadline?when.replace(/ 截止$/,''):shortDate(item.unlock_date))+'</h3><small>'+(isDeadline?'填写截止':'开封日')+'</small></div>';
+  const dateLabel=isDeadline?'填写截止　'+when.replace(/ 截止$/,''):'开封日　'+shortDate(item.unlock_date);
+  card.innerHTML='<div class="fa-record"><span>'+e(state)+'</span>'+art('history-lock')+'<h3>'+e(dateLabel)+'</h3></div>';
   if(item.is_unlocked&&item.has_unlockable_content){
     const read=item.wish_opened||(!item.sealed_wish_id&&Number.isInteger(item.unread_letters)
       &&item.unread_letters>=0&&item.unread_letters<item.received_notes_count);
@@ -63,36 +64,91 @@ window.HopeAlbum=(()=>{
     image.src=window.HopeParcel.url(read?39:0);
     if(read&&!item.sealed_wish_id)card.querySelector('.fa-record>span').textContent=item.unread_letters?'还有 '+item.unread_letters+' 封未拆':'已开封';
   }
-  const head=card.firstElementChild,all=rest.slice(),row=document.createElement('div');row.className='fa-row';
-  const keepsake=main&&main.textContent.trim()==='查看纪念票';
-  if(main&&!keepsake)row.append(main);
-  const fav=all.filter(b=>/设置提醒|开启提醒|保存我的回访凭证|设置开封短信/.test(b.textContent)).sort((a,b)=>Number(b.textContent==='设置提醒')-Number(a.textContent==='设置提醒'));
-  for(const b of fav){if(b.textContent==='保存我的回访凭证'){b.setAttribute('aria-label','保存纪念卡（保存我的回访凭证）');b.title='保存我的回访凭证';b.textContent='保存纪念卡';}row.append(b);all.splice(all.indexOf(b),1);}
-  if(row.childElementCount)head.after(row);
-  if(meta){const m=document.createElement('p');m.className='fa-sms-status';m.textContent=meta;card.append(m);}
-  if(info.length&&!info.every(x=>x==='自己购买'||x==='来自好友的邀请')){const p=document.createElement('p');p.textContent=info.join(' · ');all.unshift(p);}
-  const invite=all.find(b=>/我的邀请|历史邀请/.test(b.textContent));if(invite){all.splice(all.indexOf(invite),1);const d=document.createElement('div');d.className='fa-present';
-    if(item.available_count>0){const lab=document.createElement('strong');lab.textContent='还可以送 '+item.available_count+' 份礼物';d.append(lab);invite.textContent='送礼物给朋友';}d.append(invite);card.append(d);
-    if(item.available_count>0&&item.write_window_active&&item.write_deadline_at){
-      const deadline=new Date(item.write_deadline_at);if(Number.isFinite(+deadline)){const parts=Object.fromEntries(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(deadline).map(v=>[v.type,v.value]));
-        const hint=document.createElement('p');hint.className='fc-deadline';hint.textContent='朋友需在 '+parts.month+' 月 '+parts.day+' 日 '+parts.hour+':'+parts.minute+' 前锁上礼盒。';card.append(hint);}}}
-  if(keepsake){main.classList.add('fc-keepsake');card.append(main);}
-  if(all.length){const details=document.createElement('details'),s=document.createElement('summary');s.textContent='更多操作';details.append(s,...all);card.append(details);}
+  const editing=item.my_wish_status==='EDITING';
+  const head=card.firstElementChild;
+  const reference=item.experience_no?(' · 存折尾号 '+String(item.experience_no).slice(-4)):'';
+  const source=document.createElement('small');
+  source.className='book-source';
+  source.textContent=(item.is_buyer?'我买的':'朋友送的')+reference;
+  head.prepend(source);
+  const title=head.querySelector('span');
+  if(editing){
+    card.classList.add('writing');
+    title.textContent='我的愿望还没写完';
+  }else if(state==='已封存')title.textContent='我的愿望已锁好';
+  const addLine=(text,cls)=>{
+    const line=document.createElement('p');line.className=cls;line.textContent=text;card.append(line);
+  };
+  const all=rest.slice();
+  const take=text=>{
+    const index=all.findIndex(node=>node.textContent===text);
+    return index<0?null:all.splice(index,1)[0];
+  };
+  const saved=take('保存我的回访凭证'),remind=take('设置提醒');
+  if(saved)saved.textContent='保存入口';
+  const invite=take('我的邀请')||take('历史邀请');
+  const receipt=main?.textContent.trim()==='查看纪念票'?main:null;
+  if(receipt)main=null;
+  const available=item.available_count||0,pending=item.awaiting_count||0,claimed=item.claimed_count||0;
+  if(invite){
+    const labels=[];
+    if(available)labels.push('还可送 '+available+' 份');
+    if(pending)labels.push(pending+' 份待领取');
+    if(claimed)labels.push(claimed+' 份已领取');
+    if(labels.length)addLine(labels.join('　·　'),'book-gifts');
+    if(available)invite.textContent='送礼物给朋友';
+    if((pending||available)&&item.write_window_active&&item.write_deadline_at){
+      const cutoff=new Date(item.write_deadline_at);
+      const due=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(cutoff);
+      addLine((pending?'请私发邀请卡。':'')+(editing?'朋友和你共用填写期限。':'朋友需在 '+due+' 前领取并写完。'),'book-deadline');
+    }
+  }
+  if(meta)addLine(meta,'fa-sms-status');
+  if(info.length&&!info.every(x=>x==='自己购买'||x==='来自好友的邀请'))addLine(info.join(' · '),'book-letters');
+  const primary=main||((available||pending)?invite:null)||remind||receipt;
+  if(primary){primary.className='book-action';card.append(primary);}
+  const tools=document.createElement('div');tools.className='book-tools';
+  for(const b of [invite,remind,saved]){
+    if(!b||b===primary)continue;
+    if(b===invite&&!available&&!pending){all.unshift(b);continue;}
+    b.className='book-secondary';tools.append(b);
+  }
+  if(receipt&&receipt!==primary)all.unshift(receipt);
+  if(all.length){
+    const details=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent='更多操作';details.append(summary,...all);tools.append(details);
+  }
+  if(tools.childElementCount)card.append(tools);
   return card;
  }
  function archive(cards,h){
-  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'历史记录')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>',[h.extra,h.vendor&&action('我的摊位',h.vendor),h.history&&action('历史邀请',h.history)]);
-  p.querySelector('.ff-bar strong').replaceWith(action(h.backLabel||'返回',h.back));
-  const top=p.querySelector('.ff-bar span');top.append(action('我的订单',h.orders));const container=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
-  const paged=cards.some(c=>c.tagName==='NAV');const initial=h.initialFilter||cards.find(c=>c.dataset.purchase)?.dataset.purchase||'own';
-  function show(type){h.onFilter?.(type);const filtered=cards.filter(c=>!c.dataset.purchase||c.dataset.purchase===type);container.replaceChildren(...filtered);
-    if(!filtered.some(c=>c.tagName!=='NAV')){const label=document.createElement('p');label.textContent=h.scoped?'本笔不属于这类记录。':paged?'本页没有这类记录。':'还没有这类记录。';container.prepend(label);if(!cards.some(x=>x.dataset.purchase)&&h.offer)container.append(h.offer);}
-    tabs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===type)));}
-  [['own','我买的'],['gift','朋友送的']].forEach(([key,label])=>{const b=action(label,()=>show(key));b.dataset.filter=key;tabs.append(b)});show(initial);return artwork(p,'27');
+  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'我的存折')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>');
+  p.classList.add('passbook');
+  p.querySelector('.ff-actions').remove();
+  const brand=p.querySelector('.ff-bar strong');
+  if(h.scoped)brand.replaceWith(action(h.backLabel,h.back));
+  const top=p.querySelector('.ff-bar span');
+  if(!h.scoped)top.append(action('我的订单',h.orders));
+  const list=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
+  if(h.scoped)tabs.remove();
+  else for(const [key,label] of [['all','全部'],['own','我买的'],['gift','朋友送的']]){
+    const b=action(label,()=>{if(key!==h.initialFilter)h.onFilter(key);});
+    b.dataset.filter=key;b.setAttribute('aria-pressed',String(key===h.initialFilter));tabs.append(b);
+  }
+  list.append(...(h.pending||[]),...cards);
+  if(!list.childElementCount){
+    const empty=document.createElement('p');empty.className='book-empty';
+    empty.textContent=h.initialFilter==='gift'?'还没有收到朋友的礼物。':h.initialFilter==='own'?'还没有购买记录。':'还没有愿望记录。';
+    list.append(empty);
+    if(h.offer&&h.initialFilter==='all')list.append(h.offer);
+  }
+  if(h.history)list.append(action('历史邀请',h.history));
+  if(h.extra&&!h.scoped)list.append(h.extra);
+  return artwork(p,'27');
  }
  function arrival(v,h){
   const n=Number.isSafeInteger(v.unread_letters)&&v.unread_letters>0?v.unread_letters:0,p=surface('28',bar('')+'<div class="fc-return-hero"><h2>'+(F.today()===v.unlock_date?'一年了':'好久不见')+'，<br>你回来啦。</h2><p><time datetime="'+e(v.unlock_date)+'">'+e(shortDate(v.unlock_date))+'</time> · 开封日</p><i class="fc-arrival-art" aria-hidden="true"></i></div><div class="fa-arrival-note">'+(v.sealed_wish_id?'曾经写下的愿望，还在这里。':'朋友写给你的礼物，还在这里。')+(n?'<div>还有 <b>'+e(n)+'</b> 份写给你的祝福</div>':'')+'</div>',[action(v.sealed_wish_id?'打开我的愿望':'拆开收到的礼物',unpack,true)]);
-  p.querySelector('.ff-bar span').append(action('历史记录',h.back));
+  p.querySelector('.ff-bar span').append(action('我的存折',h.back));
   const source=p.querySelector('.fc-arrival-art');
   window.HopeParcel.preload();
   const still=new Image();still.alt='';
@@ -119,7 +175,7 @@ window.HopeAlbum=(()=>{
   const run=async(kind)=>{if(kind==='ANSWER'&&!window.HopeText.check(input))return;const ans=window.HopeText.trim(input.value);
     const bs=[...p.querySelectorAll('button')];bs.forEach(b=>b.disabled=true);try{await h.submit(kind,ans)}catch(err){if(p.isConnected)h.fail(err)}finally{bs.forEach(b=>b.disabled=false)}};
   p.querySelector('.fc-page-actions').append(action(F.previousYear(F.chinaDate(w.sealed_at))?'看看去年的答案':'看看当时的答案',()=>run('ANSWER'),true),action('跳过，直接读愿望',()=>run('SKIP')));
-  p.querySelector('.ff-bar strong').replaceWith(action('历史记录',h.back));root.replaceChildren(p);lift(p.querySelector('.fc-question'));prewarm('30');return artwork(p,'29');
+  p.querySelector('.ff-bar strong').replaceWith(action('我的存折',h.back));root.replaceChildren(p);lift(p.querySelector('.fc-question'));prewarm('30');return artwork(p,'29');
  }
  function open(root,w,items,h){
   const letters=items.received_notes.map(x=>({...x}));let current,seq=0,busy=false;
@@ -133,7 +189,7 @@ window.HopeAlbum=(()=>{
     const html=bar('仅自己可见')+'<section class="fa-paper fa-wish"><div class="wish-scroll" tabindex="0"><small>'+e(F.anniversary(F.chinaDate(w.sealed_at),F.today())?'一年前写给自己':F.chinaDate(w.sealed_at)?F.chinaDate(w.sealed_at)+' 写给自己':'当时写给自己')+'</small><h2>'+clauses(w.final_wish)+'</h2>'+
       (cmp?'<div class="fa-compare"><div><b>'+(F.previousYear(F.chinaDate(w.sealed_at))?'去年的回答':'当时的回答')+'</b><p>'+e(w.revisit_old_answer)+'</p></div><div><b>'+(first?'今天的回答':'重答时的回答')+'</b><p>'+e(w.revisit_new_answer||'已跳过')+'</p></div></div>':'')+
       (keep?'<details><summary>展开当时的对话</summary>'+(w.original_input?'<p>原话：'+e(w.original_input)+'</p>':'')+(w.qa_history||[]).map(t=>'<p>'+e(t.role==='AI_ASK'?'当时的提问：':t.role==='USER_FEEDBACK'?'你的补充：':'当时的记录：')+e(t.content)+'</p>').join('')+(w.ai_analysis&&w.analysis_valid!==false?'<p>当时的简析（AI 辅助）：'+e(w.ai_analysis)+'</p>':'')+'</details>':'')+'</div><div class="fc-page-actions"></div></section>';
-    const page=mount('30',html,[action('历史记录',h.back),action('再许一个愿',h.restart)]);
+    const page=mount('30',html,[action('我的存折',h.back),action('再许一个愿',h.restart)]);
     if(w.revisit_old_answer?.length>26||w.revisit_new_answer?.length>34)page.querySelector('.fa-compare')?.classList.add('expanded');
     if(w.final_wish.length>58)page.querySelector('.fa-wish').classList.add('long');
     if(first){
@@ -151,7 +207,7 @@ window.HopeAlbum=(()=>{
     const title=!count?'还没有收到礼物':!unread?'再读朋友的礼物':count===1?letters[0].sender_display_name+'给你留了一份礼物':unread<count?'还有 '+unread+' 份礼物未拆':'先拆谁的礼物？';
     const sub=count===0?'没有来自朋友的来信。':count===1?'当时，有一个人惦记着你。':'当时，有'+(count===2?'两':fmt.format(count))+'份心意留给你。';
     const tint='<svg xmlns="http://www.w3.org/2000/svg" class="fc-color-plate" aria-hidden="true" focusable="false"><defs><symbol id="fc-gift-draft" viewBox="0 0 260 247"><path fill="#dbbd9c" d="M9 112 249 94 254 192 232 238 13 231Z"/><path fill="#efdbc1" d="M10 125 235 143 231 235 14 228Z"/><path fill="#d2b394" d="m235 140 20-35-2 86-22 45Z"/><path fill="#f7e9d6" d="m4 103 36-49 214 10 5 33-25 49L4 133Z"/><path fill="#e7cfaf" d="m4 103 230 10 25-46-3 40-23 42L4 135Z"/><path fill="#8c152a" d="m121 76 29 4-9 157-33-2 1-126Z"/><path fill="#ad2336" d="M3 185c24-41 17-94 112-115l11 8C56 89 66 139 45 198l-16-24Z"/><path fill="#8a0d21" d="M220 151c-15-37-22-56-76-76l-2 4c27 24 37 41 54 74l5-16Z"/><path fill="#9e1a32" d="M125 73C76 76 24 63 38 30 49 3 80-4 96 8s20 24 36 55Zm18-9c23-5 46-38 74-27 16 5 33 35 19 49-22 20-64-3-92-6Z"/><path fill="#660b1b" d="M42 33c22-18 39 21 76 32-37 0-80 7-76-32Zm116 43c24-9 52-20 70-13 20 8-2 38-70 13Z"/><path fill="#b32e40" d="M42 29c21-33 44-28 61-9l22 39C90 29 72 3 42 29Zm117 38c17-14 49-33 66-23l12 23c-20-12-51-2-78 8Z"/><path fill="#4c4b20" d="m140 62 60-59 4 2-61 61Z"/><path fill="none" stroke="#8c813e" stroke-width="3" stroke-linecap="round" d="m148 54 18-40m-8 30 18-35m-4 21 15-26m-10 24 25-12m-41 31 27-12m-17 2 36-15m-53 31 28-12"/><path fill="#a62232" d="M121 51q13-11 25 1l-2 31q-12 6-23 0-7-10 0-32Z"/><circle cx="160" cy="64" r="8" fill="#970d1c"/><circle cx="170" cy="56" r="7" fill="#ae2934"/><path fill="none" stroke="#a36c36" stroke-width="6" d="M109 160v-17c0-22 35-24 35 0v17"/><path fill="none" stroke="#eac38a" stroke-width="3.3" d="M110 157v-14c0-21 32-21 32 0v14"/><rect x="81" y="153" width="87" height="41" rx="14" fill="#af7b45"/><rect x="84" y="155" width="81" height="36" rx="13" fill="#e7b779"/><rect x="87" y="158" width="75" height="30" rx="11" fill="#f4dec1"/></symbol><symbol id="fc-gift-draft-right" viewBox="0 0 260 260"><path fill="#e7cfaf" d="M6 113 252 88 241 191 216 253 9 226Z"/><path fill="#eed8bd" d="M7 126 222 154 216 253 9 226Z"/><path fill="#cbb08f" d="m222 154 30-57-9 92-27 64Z"/><path fill="#f9ead9" d="m3 95 44-22 210 8-5 50-31 42L4 138Z"/><path fill="#efdbc3" d="M3 101 222 126 257 81l-7 42-28 51L4 138Z"/><path fill="#a82934" d="M105 86 141 92 126 242 95 238Z"/><path fill="#b32f3a" d="M6 172q20-75 102-92l8 8Q77 117 42 159l-3-16Z"/><path fill="#bf4249" d="M109 85c40 3 78 25 106 124l-19-9-8 29c-12-40-23-106-78-144Z"/><path fill="#7f111c" d="M113 85C71 92-6 96 20 51c21-47 78-15 103 19Zm15-12C148 30 176 9 198 21s42 32 20 59c-18 23-66 9-90-7Z"/><path fill="#c13b46" d="M18 50c32-48 78 0 103 21C83 55 54 25 18 50Zm110 20c29-74 61-63 83-39l8 22c-25-24-47-2-91 17Z"/><path fill="#f1d5c1" d="M153 62q37-37 49-19-1 26-49 19Z"/><path fill="#76663b" d="m109 66-49-63 3-2 51 67Z"/><path fill="none" stroke="#918351" stroke-width="3" stroke-linecap="round" d="m103 50-6-27m-5 15-7-25m-2 14-6-18m10 31-25-16m33 28L66 41m32 19L68 54"/><path fill="#a72933" d="M111 62q11-9 25 0l-2 28q-13 7-24 0Z"/><circle fill="#b3252b" cx="94" cy="58" r="8"/><circle fill="#ce3d42" cx="103" cy="70" r="7"/><g transform="rotate(6 111 188)"><path fill="none" stroke="#ae733d" stroke-width="6" d="M100 175v-17c0-24 31-24 31 0v17"/><path fill="none" stroke="#f1cb90" stroke-width="3.3" d="M101 173v-15c0-21 29-21 29 0v15"/><rect x="68" y="170" width="86" height="37" rx="13" fill="#a67543"/><rect x="70" y="172" width="82" height="33" rx="11" fill="#edbe8c"/><rect x="74" y="175" width="74" height="27" rx="9" fill="#f3dcc1"/></g></symbol></defs></svg>';
-    const p=mount('31',bar(shortDate(items.unlock_date))+tint+'<h2>'+e(title)+'</h2><p>'+e(sub)+'</p><div class="fa-gift-list"></div>',[action('回到我的存折',w?wish:h.back),action('历史记录',h.back),action('再许一个愿',h.restart)]);
+    const p=mount('31',bar(shortDate(items.unlock_date))+tint+'<h2>'+e(title)+'</h2><p>'+e(sub)+'</p><div class="fa-gift-list"></div>',[action('回到我的存折',w?wish:h.back),action('我的存折',h.back),action('再许一个愿',h.restart)]);
     const giftNames=count>1?['gift-closed','gift-closed-right']:count?['gift-closed']:[];
     artwork(p,'31',giftNames);
     if(count)prewarm('31',giftNames).then(()=>{if(current===p&&p.isConnected&&h.valid())prewarm('32')});
@@ -197,7 +253,7 @@ window.HopeAlbum=(()=>{
         '<i class="letter-pocket" aria-hidden="true"></i><i class="fc-ribbon" aria-hidden="true"></i></div>';
       const p=mount('32',mail,[
         next?action('拆开'+sender(next)+'的礼物',()=>read(next),true):action('全部礼物',list,true),
-        w&&action('记下后来的事',outcome),action('历史记录',h.back),action('再许一个愿',h.restart)
+        w&&action('记下后来的事',outcome),action('我的存折',h.back),action('再许一个愿',h.restart)
       ]);
       p.querySelector('.ff-bar span').append(action('全部礼物',list));
       const report=h.reportLetter(result.note_id);

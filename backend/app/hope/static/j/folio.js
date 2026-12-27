@@ -188,8 +188,8 @@ window.HopeFolio=(()=>{
    const wxOnce=wx?.mode==='one_time',wxAvailable=wx?.available===true;
    const wxReady=wxAvailable&&(wxOnce||wx.following===true);
    const wxLabel=enabled?(wxReady?'已开启':'已记录选择'):'';
-   const wxMessage=enabled?(wxReady?'拆礼物当天提醒一次。':'目前无法确认能否发送。请保存纪念卡，也可选择短信提醒。'):
-     !wx?'微信提醒未核实，请重新打开设置核对。':!wxAvailable?'微信提醒暂未开放。请保存纪念卡，也可选择短信提醒。':
+   const wxMessage=enabled?(wxReady?'拆礼物当天提醒一次。':'目前无法确认能否发送。请保存入口，也可选择短信提醒。'):
+     !wx?'微信提醒未核实，请重新打开设置核对。':!wxAvailable?'微信提醒暂未开放。请保存入口，也可选择短信提醒。':
      wxOnce?'无需关注，确认一次即可。':'服务号通知，须关注并单独同意。';
    d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">'+(nextYear(item.unlock_date)?'明年，提醒我拆礼物':'开封日，提醒我拆礼物')+'</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
      '<section><h3>微信提醒 <small>'+e(wxLabel)+'</small></h3><p>'+e(wxMessage)+'</p></section>'+

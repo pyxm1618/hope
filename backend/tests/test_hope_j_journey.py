@@ -21,7 +21,7 @@ def _fixture(app, clock):
         sale = client.post("/api/hope/orders", headers=headers, json={
             "quote_day": clock.now_bj().date().isoformat(), "seat_count": 2,
             "unlock_date": "2027-12-31", "checkout_intent": "ci_j_journey",
-            "agreed_after_sales": True, "terms_version": AFTER_SALES_TERMS_VERSION,
+            "return_entry_saved": True, "agreed_after_sales": True, "terms_version": AFTER_SALES_TERMS_VERSION,
         })
         assert sale.status_code == 200, sale.text
         from tests.pg_test_helper import historical_order

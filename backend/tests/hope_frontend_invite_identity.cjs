@@ -130,7 +130,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.equal(await archive.locator('h2').first().innerText(),'这份礼物的记录');
     assert.equal(await archive.locator('.fa-slip').count(),1);
     assert.equal(await archive.locator('.fa-slip').getAttribute('data-purchase'),'gift');
-    assert.equal(await btn(archive,'朋友送的').getAttribute('aria-pressed'),'true');
+    assert.equal(await archive.locator('.fa-tabs').count(),0);
     assert.equal(await btn(archive,'全部历史记录').count(),1);
     assert(requests.some(r=>r.path.endsWith('/wishes/mine')&&r.query==='?experience_id='+exp));
     assert(!requests.some(r=>r.path.endsWith('/wishes/mine')&&!r.query));
@@ -151,12 +151,12 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
      await p.goBack();await archive.waitFor();assert.equal(await archive.locator('.fa-slip').count(),1);
      assert.equal(await p.locator('#view-invite:visible').count(),0);
      assert.equal(await p.locator('#mobile-back:visible').count(),0);
-     await btn(archive,'全部历史记录').click();await p.waitForFunction(()=>document.querySelector('.fa-tabs button[aria-pressed=true]')?.textContent==='我买的');
+     await btn(archive,'全部历史记录').click();await p.waitForFunction(()=>document.querySelector('.fa-tabs button[aria-pressed=true]')?.textContent==='全部');
      assert.equal(await p.locator('.fa-slip[data-purchase=own]').count(),1);
     }else if(mode==='waiting'){
-     assert.equal(item.my_wish_status,'SEALED');await text(archive,'礼盒已锁上');
+     assert.equal(item.my_wish_status,'SEALED');await text(archive,'我的愿望已锁好');
      assert.equal(await btn(archive,'继续写').count(),0);assert.equal(await btn(archive,'打开').count(),0);
-     await btn(archive,'查看纪念票').click();await st('15').waitFor();assert.match(await st('15').innerText(),/2027/);
+     await archive.getByText('更多操作',{exact:true}).click();await btn(archive,'查看纪念票').click();await st('15').waitFor();assert.match(await st('15').innerText(),/2027/);
      await p.goBack();await archive.waitFor();
     }else if(mode==='expired'){
      assert.equal(item.my_wish_status,'EXPIRED');assert.equal(item.has_unlockable_content,false);

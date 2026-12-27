@@ -20,9 +20,9 @@ const name=small?'给一起长大的亲爱的好朋友啊'.slice(0,12):'阿宁',
 const reply=small?wish:'和阿姨去看海时，记得请路人给你们拍张合照。', privateWish=small?'愿我有在舞台上唱歌的自由。'.repeat(50).slice(0,500):'明年，我想第一次站上舞台，唱自己的歌。';
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill(wish);await shot(p,'18');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill(name);await p.locator('#sheet-fields .hg-from textarea').fill(sender);await shot(p,'19');
-await p.locator('#sheet-fields details summary').click();
+assert.equal(await p.locator('#sheet-fields details').count(),0);
 const memo='只给自己的私人备注';
-await p.locator('#sheet-fields details input').fill(memo);
+assert.equal(await p.locator('#sheet-fields input').count(),1);
 await p.locator('#sheet-submit').click();await shot(p,'20');
 assert(!(await p.locator('#input-sheet').innerText()).includes(memo));
 assert(await p.locator('.hg-proof canvas').isVisible());
@@ -32,7 +32,7 @@ await p.locator('#sheet-cancel').click();await p.locator('#input-sheet[data-desi
 assert.equal(await p.locator('#sheet-fields textarea').inputValue(),wish);
 await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="19"]').waitFor();
 assert.equal(await p.locator('.hg-from textarea').inputValue(),sender);
-assert.equal(await p.locator('#sheet-fields details input').inputValue(),memo);
+assert.equal(await p.locator('#sheet-fields details input').count(),0);
 await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="20"]').waitFor();
 assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
 if(small){

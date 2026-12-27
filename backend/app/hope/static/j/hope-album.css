@@ -175,3 +175,43 @@
 .hope-j #page-views .journal-page header{min-height:0}
 #view-studio .ff-surface[data-design="15"] .ff-lock time{font-family:XiSong,serif;font-weight:600}
 #view-studio .ff-surface[data-design="15"] .ff-main{font-size:max(18px,5.4cqi);letter-spacing:.08em}
+
+/* The list is the only scroll region. Tools travel with their own record. */
+.hope-j #page-views .passbook .fa-tabs{gap:24px;margin-top:6px}
+.hope-j #page-views .passbook .fa-tabs button{min-height:46px;font-size:16px}
+.hope-j #page-views .passbook[data-design="27"] .fa-records{gap:20px;grid-template-columns:minmax(0,1fr);padding:4px 5px 32px;margin:16px -5px 0;overflow-x:hidden;overflow-y:auto;touch-action:pan-y pinch-zoom}
+.hope-j #page-views .passbook .fa-records .fa-slip,.hope-j #page-views .passbook .book-pending{
+ min-width:0;margin:0;border:1px solid #dfc9ac;border-left:4px solid #8b162c;padding:20px 16px 10px;border-radius:5px 16px 16px 5px;
+ background:linear-gradient(125deg,#fffaf2e8,#fff5e8e8);box-shadow:0 3px #ead8c0,0 5px #fffbef,0 6px #d4b598,0 9px 9px #61301712}
+.hope-j #page-views .passbook .fa-slip:before{content:none}
+.hope-j #page-views .passbook .fa-record{position:relative;min-height:99px;padding:0 23cqi 0 0;display:flex;flex-direction:column;align-items:flex-start}
+.hope-j #page-views .passbook .fa-record [data-art]{position:absolute;width:22cqi;height:23cqi;right:-1cqi;top:3px}
+.hope-j #page-views .passbook .writing .fa-record [data-art]{background:url(assets/visual-c/gift-open.webp) center/contain no-repeat}
+.hope-j #page-views .passbook .fa-record .book-source{font:13px/1.5 var(--c-serif);letter-spacing:.03em;color:#805539}
+.hope-j #page-views .passbook .fa-record>span{color:#80152a;font:650 clamp(19px,5.42cqi,25px)/1.4 var(--c-serif);margin:7px 0}
+.hope-j #page-views .passbook[data-design="27"] .fa-record h3{font:500 max(14px,3.82cqi)/1.5 var(--c-serif);margin:0;letter-spacing:.01em}
+.hope-j #page-views .passbook .fa-slip p{font:14px/1.6 var(--c-serif);color:#775037;margin:6px 0}
+.hope-j #page-views .passbook .fa-slip .book-gifts{border-top:1px dashed #d5bb97;padding-top:12px;color:#61301d;font-size:16px}
+.hope-j #page-views .passbook .fa-slip .book-action,.hope-j #page-views .passbook .book-pending button{
+  display:block;width:100%;border-radius:27px;min-height:48px;background:linear-gradient(115deg,#9f182d,#7e081c);
+  color:#fff4dd;font:600 18px/1.4 var(--c-serif);text-decoration:none;margin:16px 0 3px;border:0}
+.hope-j #page-views .passbook .book-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-around;gap:0 10px}
+.hope-j #page-views .passbook .book-tools :is(button,summary){text-decoration:none;min-height:44px;font:500 15px/1.45 var(--c-serif);padding:10px 1px;letter-spacing:0}
+.hope-j #page-views .passbook .book-tools summary{list-style:none;text-align:center}
+.hope-j #page-views .passbook .book-tools summary:after{content:' ﹀';font-size:11px}
+.hope-j #page-views .passbook .book-tools details[open] summary:after{content:' ︿'}
+.hope-j #page-views .passbook .book-tools details{border:0;min-width:0}
+.hope-j #page-views .passbook .book-tools details[open]{width:100%;text-align:center;border-top:1px solid #ecdcc9}
+.hope-j #page-views .passbook .book-tools details button{max-width:100%;overflow-wrap:anywhere}
+.hope-j #page-views .passbook .book-tools .j-scoped-privacy{border-top:1px solid #e9d7c1}
+.hope-j #page-views .passbook .fa-records>.j-privacy{margin:0;text-align:center;color:#745038;max-height:none;overflow:visible}
+.hope-j #page-views .passbook .j-privacy summary{line-height:44px;list-style:none}
+.hope-j #page-views .passbook .j-archive-menu{display:grid;gap:6px}
+.hope-j #page-views .passbook .j-archive-menu :is(button,a){color:#76132a;font-size:16px;min-height:44px;background:#fffaef;border-radius:18px;display:grid;place-items:center}
+.hope-j #page-views .passbook .book-empty{margin:24px 0;text-align:center}
+.hope-j #page-views .passbook .book-tools details[open] button{display:block;width:100%;text-align:center}
+.hope-j #page-views .passbook .book-action [data-icon]{display:none}
+@media(max-width:350px){
+ .hope-j #page-views .passbook .book-tools{column-gap:4px}
+ .hope-j #page-views .passbook .book-tools :is(button,summary){font-size:14px}
+}

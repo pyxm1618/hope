@@ -41,7 +41,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     if(mode==='once-active-disabled')assert.equal(data.mode,'one_time');
     assert.doesNotMatch(await txt(),/已开启|拆礼物当天提醒一次/);
     assert.match(await txt(),/已记录|已同意/);assert.match(await txt(),/无法确认能否发送/);
-    assert.match(await txt(),/保存纪念卡/);
+    assert.match(await txt(),/保存入口/);
    }else if(mode==='once-unavailable'){
     assert.deepEqual([data.mode,data.status,data.available,data.following],['one_time','OFF',false,null]);assert.match(await txt(),/暂未开放|暂不可用/);
     assert.doesNotMatch(await txt(),/确认一次即可/);assert.equal(await wx.getByRole('button').count(),0);
@@ -115,7 +115,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
      await p.goBack();await stage('31').waitFor();assert.equal(await stage('28').count(),0);
      assert.match(await stage('31').locator('h2').innerText(),/还有 1 份礼物未拆/);
      assert.equal(reads.length,1);await p.goBack();await stage('27').waitFor();
-    }else{await btn(stage('32'),'历史记录').click();await stage('27').waitFor();}
+    }else{await btn(stage('32'),'我的存折').click();await stage('27').waitFor();}
     // Also exercise a fresh page read, not just optimistic in-memory labels.
     await p.reload();await stage('27').waitFor();
    }

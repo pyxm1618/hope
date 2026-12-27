@@ -108,6 +108,9 @@ async function main() {
     const saleData=(await recovered.json()).order;
     await get(buyer,'pay-result').getByRole('button',{name:'继续这笔原单支付',exact:true}).tap();
     await buyer.locator('#sheet-submit').tap();
+    await buyer.locator('#j-review[open]').waitFor();
+    assert(await get(buyer,'btn-pay').isDisabled());
+    await get(buyer,'agree-terms').check();await get(buyer,'btn-pay').tap();
     assert.equal(checkoutCount,1);
     await buyer.unroute(checkoutURL,dropFirstCheckoutResponse);
     assert.equal(saleData.seat_count,6);
