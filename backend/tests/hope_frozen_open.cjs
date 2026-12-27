@@ -5,7 +5,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 try{const errors=[],outside=[];const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'});p.setDefaultTimeout(5000);p.on('pageerror',e=>errors.push(e.message));
 await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.push(r.request().url());return r.abort()}return r.continue()});
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
-const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
+const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);await require('./hope_viewport.cjs')(p,id);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-390x693.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 // Match the mobile calendar to the server-side anniversary fixture.
 await p.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));
 await p.goto(base+'/h5?mock_openid=receiver-gift');await shot('27');
@@ -21,6 +21,17 @@ const readCalls=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('
 await p.getByRole('button',{name:/拆朋友的礼物/}).click();await shot('31');assert.equal(readCalls.length,0);assert(!(await stage('31').innerText()).includes('愿你一直有喜欢的生活'));
 await p.locator('.fa-letter').first().click();await shot('32');assert.equal(readCalls.length,1);assert((await stage('32').innerText()).includes('愿你一直有喜欢的生活'));assert.equal(await stage('32').getByRole('button',{name:/拆开.*的礼物/}).count(),0);
 await p.getByRole('button',{name:'记下后来的事'}).click();await shot('33');const journal=stage('33');
+// A short viewport can be a landscape phone, even with the keyboard closed.
+const originalSize=p.viewportSize();
+for(const [width,height] of [[430,500],[390,499],[568,320],[667,375]]){
+  await p.setViewportSize({width,height});
+  await p.waitForFunction(h=>document.documentElement.classList.contains('compact-input')===(h<500),height);
+  assert.equal(await journal.getByRole('radio').count(),4,'All choices must be available on short screens');
+  for(const choice of await journal.getByRole('radio').all())await choice.click({trial:true});
+  const box=await journal.locator('textarea').boundingBox();
+  assert(box&&box.height>=44,'Reflection field not accessible at '+width+'x'+height+': '+box?.height);
+  await journal.locator('#save').click({trial:true});
+}
 assert.equal(await journal.getByRole('radio',{checked:true}).count(),0);
 assert.equal(await journal.getByRole('radio').count(),4);
 await journal.getByRole('button',{name:'保存',exact:true}).click();
@@ -30,6 +41,7 @@ assert.equal(await journal.getByRole('radio',{name:'部分实现'}).getAttribute
 const reflection=journal.locator('textarea'),reflectionText=('我换了工作，也留了一天给家人。'+'愿'.repeat(300)).slice(0,299)+'𠮷';
 await reflection.focus();await p.keyboard.insertText(reflectionText+'再');assert.equal(await reflection.inputValue(),reflectionText+'再');
 await journal.getByRole('button',{name:'保存',exact:true}).click();assert(await journal.isVisible());await reflection.fill(reflectionText);await p.getByRole('button',{name:'保存',exact:true}).click();await stage('30').waitFor();
+await p.setViewportSize(originalSize);
 // The restored selection must still surround the label after the page turn.
 await p.emulateMedia({reducedMotion:'no-preference'});
 await p.getByRole('button',{name:'查看或修改后来记录'}).click();assert.equal(await journal.getByRole('radio',{name:'部分实现'}).getAttribute('aria-checked'),'true');assert.match(await stage('33').locator('textarea').inputValue(),/换了工作/);

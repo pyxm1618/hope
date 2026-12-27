@@ -81,7 +81,8 @@ window.HopeAlbum=(()=>{
   return card;
  }
  function archive(cards,h){
-  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'历史记录')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>',[h.extra,h.vendor&&action('我的摊位',h.vendor),h.history&&action('历史邀请',h.history),action(h.backLabel||'返回',h.back)]);
+  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'历史记录')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>',[h.extra,h.vendor&&action('我的摊位',h.vendor),h.history&&action('历史邀请',h.history)]);
+  p.querySelector('.ff-bar strong').replaceWith(action(h.backLabel||'返回',h.back));
   const top=p.querySelector('.ff-bar span');top.append(action('我的订单',h.orders));const container=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
   const paged=cards.some(c=>c.tagName==='NAV');const initial=h.initialFilter||cards.find(c=>c.dataset.purchase)?.dataset.purchase||'own';
   function show(type){h.onFilter?.(type);const filtered=cards.filter(c=>!c.dataset.purchase||c.dataset.purchase===type);container.replaceChildren(...filtered);
@@ -118,7 +119,7 @@ window.HopeAlbum=(()=>{
   const run=async(kind)=>{if(kind==='ANSWER'&&!window.HopeText.check(input))return;const ans=window.HopeText.trim(input.value);
     const bs=[...p.querySelectorAll('button')];bs.forEach(b=>b.disabled=true);try{await h.submit(kind,ans)}catch(err){if(p.isConnected)h.fail(err)}finally{bs.forEach(b=>b.disabled=false)}};
   p.querySelector('.fc-page-actions').append(action(F.previousYear(F.chinaDate(w.sealed_at))?'看看去年的答案':'看看当时的答案',()=>run('ANSWER'),true),action('跳过，直接读愿望',()=>run('SKIP')));
-  p.lastElementChild.append(action('历史记录',h.back));root.replaceChildren(p);lift(p.querySelector('.fc-question'));prewarm('30');return artwork(p,'29');
+  p.querySelector('.ff-bar strong').replaceWith(action('历史记录',h.back));root.replaceChildren(p);lift(p.querySelector('.fc-question'));prewarm('30');return artwork(p,'29');
  }
  function open(root,w,items,h){
   const letters=items.received_notes.map(x=>({...x}));let current,seq=0,busy=false;
@@ -129,9 +130,9 @@ window.HopeAlbum=(()=>{
   function wish(){if(!h.valid())return;if(!w)return list();const n=letters.filter(x=>!x.read).length;
     if(letters.length)prewarm('31',letters.length>1?['gift-closed','gift-closed-right']:['gift-closed']);const cmp=w.revisit_question&&w.revisit_old_answer&&w.revisit_valid!==false;
     const keep=w.original_input||w.qa_history?.length||(w.ai_analysis&&w.analysis_valid!==false);
-    const html=bar('仅自己可见')+'<section class="fa-paper fa-wish"><small>'+e(F.anniversary(F.chinaDate(w.sealed_at),F.today())?'一年前写给自己':F.chinaDate(w.sealed_at)?F.chinaDate(w.sealed_at)+' 写给自己':'当时写给自己')+'</small><h2>'+clauses(w.final_wish)+'</h2>'+
+    const html=bar('仅自己可见')+'<section class="fa-paper fa-wish"><div class="wish-scroll" tabindex="0"><small>'+e(F.anniversary(F.chinaDate(w.sealed_at),F.today())?'一年前写给自己':F.chinaDate(w.sealed_at)?F.chinaDate(w.sealed_at)+' 写给自己':'当时写给自己')+'</small><h2>'+clauses(w.final_wish)+'</h2>'+
       (cmp?'<div class="fa-compare"><div><b>'+(F.previousYear(F.chinaDate(w.sealed_at))?'去年的回答':'当时的回答')+'</b><p>'+e(w.revisit_old_answer)+'</p></div><div><b>'+(first?'今天的回答':'重答时的回答')+'</b><p>'+e(w.revisit_new_answer||'已跳过')+'</p></div></div>':'')+
-      (keep?'<details><summary>展开当时的对话</summary>'+(w.original_input?'<p>原话：'+e(w.original_input)+'</p>':'')+(w.qa_history||[]).map(t=>'<p>'+e(t.role==='AI_ASK'?'当时的提问：':t.role==='USER_FEEDBACK'?'你的补充：':'当时的记录：')+e(t.content)+'</p>').join('')+(w.ai_analysis&&w.analysis_valid!==false?'<p>当时的简析（AI 辅助）：'+e(w.ai_analysis)+'</p>':'')+'</details>':'')+'<div class="fc-page-actions"></div></section>';
+      (keep?'<details><summary>展开当时的对话</summary>'+(w.original_input?'<p>原话：'+e(w.original_input)+'</p>':'')+(w.qa_history||[]).map(t=>'<p>'+e(t.role==='AI_ASK'?'当时的提问：':t.role==='USER_FEEDBACK'?'你的补充：':'当时的记录：')+e(t.content)+'</p>').join('')+(w.ai_analysis&&w.analysis_valid!==false?'<p>当时的简析（AI 辅助）：'+e(w.ai_analysis)+'</p>':'')+'</details>':'')+'</div><div class="fc-page-actions"></div></section>';
     const page=mount('30',html,[action('历史记录',h.back),action('再许一个愿',h.restart)]);
     if(w.revisit_old_answer?.length>26||w.revisit_new_answer?.length>34)page.querySelector('.fa-compare')?.classList.add('expanded');
     if(w.final_wish.length>58)page.querySelector('.fa-wish').classList.add('long');

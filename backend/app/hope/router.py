@@ -724,6 +724,7 @@ def create_hope_app(
             "hope-gifts.css",
             "hope-purchase.css",
             "hope-album.css",
+            "viewport.css",
             "hope-parcel.js",
             "hope-studio.js",
             "hope-gifts.js",
