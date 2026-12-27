@@ -13,7 +13,8 @@ from tests.test_hope_h5_browser_smoke import local_browser_server
 pytestmark = pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="requires local Chromium")
 
 
-@pytest.mark.parametrize("scenario", ["inventory", "scope", "privacy", "filters", "dates", "exports", "cases"])
+@pytest.mark.parametrize("scenario", ["inventory", "scope", "privacy", "filters", "dates", "exports", "cases",
+                                      "lost", "scan", "zero", "ratios"])
 def test_admin_acceptance(monkeypatch, scenario):
     @contextmanager
     def seeded(start):

@@ -36,6 +36,29 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await el('#admin-workspace').waitFor();await el('#ops-summary-figures > a').first().waitFor();
   };
   await login();
+  if(mode==='lost'){
+   await p.context().clearCookies();await p.goto(origin+'/h5/cases?role=admin');
+   await el('#case-gate-status').filter({hasText:/失效|结束/}).waitFor();
+   assert.doesNotMatch(await el('#case-gate-status').innerText(),/微信/);
+   await el('#case-gate a').click();await el('#admin-login').waitFor();return;
+  }
+  if(mode==='zero'){
+   await go('shops');await el('#ops-report-shops tbody tr').nth(1).waitFor();
+   const rates=await el('#ops-report-shops tbody tr td:nth-child(4)').allInnerTexts();
+   assert.deepEqual(rates,['—','—']);
+  }
+  if(mode==='scan'){
+   await go('shops');await el('#ops-report-shops tbody tr').nth(1).waitFor();
+   for(const n of [0,1]){
+    await el('#ops-shops-figures a').nth(n).click();
+    assert.equal(await p.evaluate(()=>document.activeElement?.closest('#ops-report-shops')?.id),'ops-report-shops');
+   }
+  }
+  if(mode==='ratios'){
+   await go('payments');await query('payments','orders');
+   await el('#ops-report-payments .op-report-footer summary').click();
+   assert.match(await el('#ops-report-payments .op-report-footer details').innerText(),/扫码成交率：75(?:\.0)?%/);
+  }
   if(mode==='inventory'){
    await go('codes');
    const rows=el('#codes-list tbody tr');
@@ -80,6 +103,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await f.locator('[name=undated]').check();
    const d=await clickFor(btn(f,'查询'),'/reports/funds');
    assert.equal(d.items.length,0);
+   assert.equal(d.from,null);assert.equal(d.to,null);
+   const [file]=await Promise.all([p.waitForEvent('download'),btn(panel('ledger'),'下载本筛选的 CSV').click()]);
+   assert.match(require('node:fs').readFileSync(await file.path(),'utf8'),/,,,待核日期（不按日期筛选）/);
    assert.match(await panel('ledger').locator('.op-filter-description').innerText(),/待核日期/);
    assert.doesNotMatch(await panel('ledger').locator('.op-filter-description').innerText(),/2026/);
   }
