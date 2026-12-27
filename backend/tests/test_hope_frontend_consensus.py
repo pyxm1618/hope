@@ -209,3 +209,58 @@ def test_operator_text_boundaries_real_api(mode):
             with pg.transaction() as conn:
                 row=conn.execute("SELECT name,location FROM code_batches").fetchone()
                 assert row == {"name": "🔎"+"记"*57+"批次", "location":"🔎"+"记"*97+"地点"}
+
+
+def test_activation_consent_is_bound_to_invite_session_and_exact_callback():
+    from app.hope import codes_ops
+
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        app = create_hope_app(cfg)
+        with TestClient(app, base_url=cfg.public_base_url) as c:
+            pg, clock = app.state.hope_pg, app.state.hope_clock
+            batch = codes_ops.make_batch(pg, clock, request_id="consent-before-login", name="隔离验收",
+                                         location="", prefix="LOCAL", count=2, actor="fixture")
+            tokens = []
+            for item in batch["items"]:
+                codes_ops.change_code(pg, clock, code=item["code"], version=1, action="deliver",
+                                      name="不在登录前展示", delivered_at=clock.now_utc(), actor="fixture")
+                invite = codes_ops.change_code(pg, clock, code=item["code"], version=2,
+                                               action="invite", actor="fixture")
+                tokens.append(invite["activation_token"])
+            first, second = tokens
+            origin = {"Origin": cfg.public_base_url}
+            path = "/h5/activate"
+            assert c.post(path, json={"token": first}).status_code == 403
+            brief = c.post(path, headers=origin, json={"token": first})
+            assert brief.status_code == 200 and "no-store" in brief.headers["cache-control"]
+            assert set(brief.json()) == {"label", "expires_at", "server_now"}
+            assert brief.json()["label"] == batch["items"][0]["label"]
+            assert c.post("/api/hope/vendor/activation/apply", json={"token": first,"agreed":True}).status_code == 401
+
+            handoff = c.post(path+"/login", headers=origin, json={"token": first, "agreed":True})
+            callback = handoff.json()["authorization_url"]
+            assert first not in callback
+            landing = c.get(callback, follow_redirects=False)
+            assert landing.status_code == 303 and landing.headers["location"] == path+"#"+first
+            assert not c.cookies.get(h5_oauth_cookie_name(cfg))
+            assert c.get(callback+"x", follow_redirects=False).status_code == 400
+            retry = c.get(callback, follow_redirects=False)
+            assert retry.status_code == 303 and retry.headers["location"] == landing.headers["location"]
+            assert "set-cookie" not in retry.headers
+            with pg.transaction() as db:
+                assert db.execute("SELECT count(*) AS n FROM hope_h5_sessions").fetchone()["n"] == 1
+                assert db.execute("SELECT count(*) AS n FROM code_activation_applications").fetchone()["n"] == 0
+            def preview(token):
+                csrf = c.get("/api/hope/session").json()["csrf"]
+                return c.post("/api/hope/vendor/activation/preview", headers={"X-Hope-CSRF": csrf},
+                              json={"token": token, "agreed": False})
+            assert preview(first).json()["resume"] is True
+            assert preview(second).json()["resume"] is False
+            c.get("/h5?mock_openid=other-synthetic-user")
+            assert c.get(callback, follow_redirects=False).status_code == 400
+            assert preview(first).json()["resume"] is False
+            clock.advance(minutes=16)
+            assert c.post(path, headers=origin, json={"token": first}).status_code == 404
+            assert c.post(path+"/login", headers=origin, json={"token": first,"agreed":True}).status_code == 404
+            assert preview(first).status_code == 404
