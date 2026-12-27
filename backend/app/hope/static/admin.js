@@ -147,7 +147,8 @@
   const publishOverview=(metrics,mine)=>{
     if(!liveOverview(mine))return;
     const f=metrics.funnel,c=f.promo_codes;
-    $('admin-metrics').textContent = `已生成 ${c.generated}，实际已发 ${c.delivered}，历史已绑定 ${c.ever_bound}，当前可推广 ${c.available}，作废 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${f.buyer_sealed}，同伴封存 ${f.companion_sealed}，已开封 ${f.opened_wishes}。`;
+    const disclosed=value=>value==null?'不披露':String(value);
+    $('admin-metrics').textContent = `已生成 ${c.generated}，实际已发 ${c.delivered}，历史已绑定 ${c.ever_bound}，当前可推广 ${c.available}，作废 ${c.disabled}。有效扫码 ${f.promo_scans}，推广成交 ${f.qualified_scan_paid_orders}，转化率 ${f.qualified_conversion_rate===null?'—':(100*f.qualified_conversion_rate).toFixed(1)+'%'}；全部付款 ${f.paid_orders}，买家封存 ${disclosed(f.buyer_sealed)}，同伴封存 ${disclosed(f.companion_sealed)}，已开封 ${disclosed(f.opened_wishes)}。`;
     const stamp=$('ops-code-meter-updated');
     stamp.dateTime=metrics.as_of;
     stamp.textContent='全站推广码统计更新于 '+localTime(metrics.as_of)+'（北京时间）';
