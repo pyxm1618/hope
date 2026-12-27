@@ -37,7 +37,8 @@ from .admin_session import ADMIN_API, AdminSessions
 from .ai_dispatch import AIDispatch
 from .ai_guide import AIGuideProvider, AIGuideService, DeepSeekAIGuideProvider
 from .wechat_reminder import WechatReminders
-from . import wechat_once
+from . import wechat_once, codes_ops
+from .codes_router import activation_return, remember_activation, register_codes
 from .auth import (
     h5_oauth_cookie_name,
     H5_SESSION_COOKIE,
@@ -110,6 +111,7 @@ MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 # ---------------- Pydantic Request Models ----------------
 
 class ActivationHandoffReq(BaseModel):
+    agreed: bool = Field(default=False, strict=True)
     token: str = Field(min_length=8, max_length=96)
 
 
@@ -546,15 +548,29 @@ def create_hope_app(
     def code_activation_login(mock_openid: str = Query(default="")):
         return _oauth_entry("ORGANIC", return_to="/h5/activate?resume=1", mock_openid=mock_openid if cfg.mock_mode else "")
 
-    @app.post("/h5/activate/login")
-    def code_activation_handoff(request: Request, req: ActivationHandoffReq):
+    def check_activation_origin(request: Request, req: ActivationHandoffReq):
         configured = urlsplit(cfg.public_base_url)
         if request.headers.get("origin") != f"{configured.scheme}://{configured.netloc}":
             raise HTTPException(403, "请从私密邀请页面发起微信授权")
         if not SAFE_TOKEN_RE.fullmatch(req.token):
             raise HTTPException(400, "邀请参数无效")
-        redirect, flow_cookie = build_oauth_redirect(
-            cfg, entry="ORGANIC", return_to=f"/h5/activate?token={req.token}")
+
+    @app.post("/h5/activate")
+    def activation_summary(request: Request, req: ActivationHandoffReq):
+        check_activation_origin(request, req)
+        info = codes_ops.preview(pg, app_clock, token=req.token)
+        # An unauthenticated holder may see only the stall number and deadline.
+        return _json_no_store({"label": info["label"], "expires_at": info["expires_at"].isoformat(),
+                               "server_now": info["server_now"].isoformat()})
+
+    @app.post("/h5/activate/login")
+    def code_activation_handoff(request: Request, req: ActivationHandoffReq):
+        check_activation_origin(request, req)
+        target = f"/h5/activate?token={req.token}"
+        if req.agreed:
+            codes_ops.preview(pg, app_clock, token=req.token)
+            target += "&agreed=1"
+        redirect, flow_cookie = build_oauth_redirect(cfg, entry="ORGANIC", return_to=target)
         response = _json_no_store({"authorization_url": redirect})
         set_secure_cookie(response, h5_oauth_cookie_name(cfg), flow_cookie, max_age=300, cfg=cfg)
         return response
@@ -576,6 +592,21 @@ def create_hope_app(
         try:
             flow = verify_token(request.cookies.get(h5_oauth_cookie_name(cfg), ""), cfg.app_secret, "hope_oauth")
         except AuthError as exc:
+            # A WebView may revisit its completed callback. Never exchange the code twice,
+            # reissue a session, or resume another user's invitation.
+            if (not request.cookies.get(h5_oauth_cookie_name(cfg)) and state and code
+                    and state.isascii() and code.isascii() and ":" not in state and ":" not in code):
+                try:
+                    user = await anyio.to_thread.run_sync(_current_user, request)
+                except HTTPException as failure:
+                    if failure.status_code != 401:
+                        raise
+                else:
+                    previous = activation_return(request, cfg, user)
+                    fingerprint = hashlib.sha256((state + ":" + code).encode()).hexdigest()
+                    if hmac.compare_digest(previous.get("callback", ""), fingerprint):
+                        return RedirectResponse("/h5/activate#" + previous["token"], status_code=303,
+                                                headers=SECURITY_HEADERS)
             raise HTTPException(400, "网页授权已过期，请重新扫码或重新打开链接") from exc
         if (
             not code
@@ -673,10 +704,12 @@ def create_hope_app(
         if private_target:
             view, token = private_target.groups()
             target = f"/h5/app#view={view}&token={token}"
-        activation_target = re.fullmatch(r"/h5/activate\?token=([A-Za-z0-9_-]{8,96})", target)
+        activation_target = re.fullmatch(r"/h5/activate\?token=([A-Za-z0-9_-]{8,96})(&agreed=1)?", target)
         if activation_target:
             target = f"/h5/activate#{activation_target.group(1)}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
+        if activation_target and activation_target.group(2):
+            remember_activation(resp, cfg, sid=sid, token=activation_target.group(1), state=state, code=code)
         resp.delete_cookie(h5_oauth_cookie_name(cfg), path="/", secure=not cfg.mock_mode or cfg.public_base_url.startswith("https://"), httponly=True, samesite="lax")
         set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
         return resp
@@ -2029,7 +2062,6 @@ def create_hope_app(
     from .support_cases import register_support_cases
 
     register_support_cases(app, pg, app_clock, _current_user, _require_admin, _json_no_store, STATIC_DIR, SECURITY_HEADERS, public_ui.page)
-    from .codes_router import register_codes
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
                    admin_dep=_require_admin, user_dep=_current_user)
     @app.post("/api/hope/admin/experiences/{eid}/retry-expiry-cleanup")

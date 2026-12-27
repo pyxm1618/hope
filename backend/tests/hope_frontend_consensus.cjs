@@ -9,13 +9,23 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await ctx.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.push(new URL(r.request().url()).origin);return r.abort();}return r.continue();});
   const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(6500);
   await p.goto(origin+'/h5/activate#'+process.env.HOPE_ACTIVATION_FIXTURE);
-  const signin=p.locator('#signin');await signin.waitFor();
-  assert.equal(await p.evaluate(()=>sessionStorage.getItem('hopeActivationInvite')),null);
-  await signin.click();await p.locator('#consent').waitFor();
-  assert.equal(await p.evaluate(()=>sessionStorage.getItem('hopeActivationInvite')),null);
-  assert(!p.url().includes(process.env.HOPE_ACTIVATION_FIXTURE));
+  const logins=[],applications=[];
+  p.on('request',r=>{
+    const path=new URL(r.url()).pathname;
+    if(path==='/h5/activate/login')logins.push(r);
+    if(path.endsWith('/activation/apply'))applications.push(r);
+  });
+  await p.locator('#consent').waitFor();
+  assert.equal(await p.locator('#signin').count(),0);
+  assert.match(await p.locator('#stall-name').innerText(),/FRONT/);
+  assert(!await p.locator('body').innerText().then(t=>t.includes('隔离摊位')));
+  await p.locator('#apply').click();await p.getByText(/请先核对摊位并同意收款登记/).waitFor();
+  assert.equal(logins.length,0);assert.equal(applications.length,0);
   await p.locator('#agree').check();await p.locator('#apply').click();
   await p.locator('#private-code').getByText(/核对码/).waitFor();
+  assert.equal(logins.length,1);assert.equal(applications.length,1);
+  assert.equal(await p.evaluate(()=>sessionStorage.getItem('hopeActivationInvite')),null);
+  assert(!p.url().includes(process.env.HOPE_ACTIVATION_FIXTURE));
   // On a formal session the old activation hash cannot reveal the old PII fields.
   await p.route('**/api/hope/session',async r=>{
     const resp=await r.fetch(),data=await resp.json();data.mock=false;
