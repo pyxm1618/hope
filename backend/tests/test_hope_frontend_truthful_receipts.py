@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import pytest
 
 from app.hope.auth import resolve_or_create_user
+from app.hope.config import ATTEMPTS_PER_PERSON
 from app.hope.orders import create_order, confirm_payment_from_wx_payload
 from app.wechat_pay import PayResult
 from tests import test_hope_ops_acceptance as fixture
@@ -31,7 +32,8 @@ def make_order(state, clock, name, amount, seats=2):
 
 @pytest.mark.parametrize("mode",["amounts","day-ledger","read-race","write-race","legacy-race"])
 def test_operator_receipts_are_exact_and_truthful(monkeypatch,mode):
-    with local_browser_server(ai_day_attempt_budget=3200) as (clock,run):
+    # 51 historic two-seat orders plus the two current orders (2+3 seats).
+    with local_browser_server(ai_day_attempt_budget=(51 * 2 + 2 + 3) * ATTEMPTS_PER_PERSON) as (clock,run):
         state=run.app.state
         assert state.hope_cfg.mock_mode
         if mode=="read-race":
