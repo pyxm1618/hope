@@ -141,6 +141,14 @@ def test_h5_mobile_checkout_consent_and_recovery():
             assert conn.execute("SELECT count(*) AS n FROM orders").fetchone()["n"] == 11
 
 
+def test_h5_mobile_checkout_recovers_original_after_reload_and_session_timeout():
+    with local_browser_server() as (_, run_case):
+        run_case("hope_mobile_checkout.cjs", HOPE_RESTORE_ORDER="1")
+        with run_case.app.state.hope_pg.transaction() as conn:
+            rows = conn.execute("SELECT seat_count, amount_fen, pay_status FROM orders").fetchall()
+            assert rows == [{"seat_count": 5, "amount_fen": 2500, "pay_status": "UNPAID"}]
+
+
 def test_h5_mobile_checkout_capacity_blocks_cashier_but_keeps_original_query():
     with local_browser_server() as (clock, run_case):
         run_case("hope_mobile_checkout.cjs", HOPE_EXPIRY_STAGE="create")

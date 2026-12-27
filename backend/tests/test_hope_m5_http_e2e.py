@@ -52,7 +52,7 @@ def test_prepay_records_only_allowlisted_provider_code(monkeypatch):
                     "agreed_after_sales":True,
                 })
             assert result.status_code == 502
-            assert result.json() == {"detail":"暂未能发起微信支付，请先查看我的订单，勿重复支付"}
+            assert result.json() == {"detail":"暂未能发起微信支付，请先查看我的订单"}
             with app.state.hope_pg.transaction("api") as conn:
                 row = conn.execute("SELECT pay_status,prepay_error FROM orders WHERE checkout_intent=%s",
                                    ("ci_provider_fixture",)).fetchone()
@@ -713,3 +713,39 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
                 assert req_called == []  # Queried original out_order_no, NEVER re-issued a split request!
             finally:
                 pay_gw.request_profitsharing = orig_req  # type: ignore[assignment]
+
+
+def test_payment_recheck_requires_provider_confirmation_before_retry(monkeypatch):
+    clock = Clock(datetime(2026, 12, 24, 19, 30, tzinfo=BJ_TZ))
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        app = create_hope_app(cfg, clock=clock)
+        with TestClient(app, base_url=cfg.public_base_url) as buyer:
+            session = _enter(buyer, "/h5", "receipt_pending_buyer")
+            created = buyer.post("/api/hope/orders", headers=_csrf(session), json={
+                "quote_day": "2026-12-24", "seat_count": 2, "unlock_date": "2027-12-24",
+                "checkout_intent": "pending_no_second_charge", "terms_version": AFTER_SALES_TERMS_VERSION,
+                "agreed_after_sales": True,
+            })
+            assert created.status_code == 200
+            number = created.json()["out_trade_no"]
+            gateway = app.state.hope_pay_gw
+            url = "/api/hope/orders/" + number
+            not_paid = buyer.get(url).json()
+            assert not_paid["unpaid_confirmed"] and not_paid["cashier_eligible"] and not_paid["pay_params"]
+            for status, trade in [(200, "USERPAYING"), (200, "UNKNOWN"), (502, "NOTPAY"), (404, "")]:
+                def reply(*, out_trade_no):
+                    assert out_trade_no == number
+                    return PayResult(status, "", {
+                        "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid,
+                        "out_trade_no": number, "trade_state": trade,
+                    })
+                monkeypatch.setattr(gateway, "query_order", reply)
+                result = buyer.get(url)
+                assert result.status_code == 200
+                receipt = result.json()
+                assert receipt["pay_status"] == "UNPAID" and not receipt["unpaid_confirmed"]
+                assert not receipt["cashier_eligible"] and not receipt["cashier_ttl_ms"]
+                assert receipt["pay_params"] is None
+            with app.state.hope_pg.transaction("api") as conn:
+                assert conn.execute("SELECT COUNT(*) AS n FROM orders").fetchone()["n"] == 1

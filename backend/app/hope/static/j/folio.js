@@ -93,29 +93,42 @@ window.HopeFolio=(()=>{
   if(!controls.valid())return;
   const d=document.createElement('dialog');d.className='ff-remind';d.dataset.design='16';d.setAttribute('aria-labelledby','ff-remind-title');document.body.append(d);
   const valid=()=>controls.valid()&&d.isConnected;
-  const stop=()=>{window.HopeMobile.closeDialog(d);d.remove();};
+  const stop=()=>{observer.disconnect();window.HopeMobile.closeDialog(d);d.remove();};
   const guard=()=>{if(!valid()){stop();return false}return true};
   const observer=new MutationObserver(()=>{if(!controls.valid())stop();if(!d.isConnected)observer.disconnect()});
   observer.observe(document.getElementById('page-views'),{subtree:true,attributes:true,attributeFilter:['hidden']});
   let sms=null,phone='',code='',askedFor='',expanded=false,busy=false,wx=null,info='';
-  const sync=async task=>{if(busy||!guard())return;busy=true;draw();try{await task()}catch(err){if(valid())info=err.message||'状态尚未确认，请稍后核对。'}finally{busy=false;if(guard())draw();}};
+  const sync=async task=>{if(busy||!guard())return;busy=true;info='';draw();try{await task()}catch(err){if(valid())info=err.message||'状态尚未确认，请稍后核对。'}finally{busy=false;if(guard())draw();}};
   d.oncancel=event=>{event.preventDefault();if(!busy)stop()};
   function draw(){
    d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY'].includes(sms);
+   const available=wx?.available===true,once=wx?.mode==='one_time';
+   const verified=enabled&&available&&(once||wx.following===true);
+   const wxCopy=enabled?(verified?'拆礼物当天提醒一次。':'已记录选择，暂时无法确认能否发送。'):
+     !available?'微信提醒未核实或暂未开放。':once?'无需关注，确认一次即可。':'服务号通知，须关注并单独同意。';
    d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">明年，提醒我拆礼物</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
-     '<section><h3>微信提醒 <small>'+e(enabled?'已开启':'')+'</small></h3><p>'+e(enabled?'拆礼物当天提醒一次。':wx?.mode==='one_time'?'无需关注，确认一次即可。':wx?.available?'服务号通知，须关注并单独同意。':'微信提醒未核实或暂未开放。')+'</p></section>'+
-     '<section><h3>短信提醒 <small>'+e(({ACTIVE:'已开启',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待确认',SENT:'已发送',FAILED:'发送失败',CANCELLED:'已取消',NOT_SUBSCRIBED:''})[sms]??'暂未核实')+'</small></h3><p>仅在拆礼物当天发一次。</p></section>';
+     '<section><h3>微信提醒 <small>'+e(verified?'已开启':'')+'</small></h3><p>'+e(wxCopy)+'</p></section>'+
+     '<section><h3>短信提醒 <small>'+e(({ACTIVE:'已开启',SENDING:'发送中',UNKNOWN_PENDING_QUERY:'发送结果待确认',SENT:'已发送',FAILED:'发送失败',CANCELLED:'已取消',NOT_SUBSCRIBED:''})[sms]??'暂未核实')+'</small></h3><p>'+(expanded||smsOn?'仅在拆礼物当天发一条短信。':'也可以多留一份提醒。')+'</p></section>';
    const [wechat,sm]=d.querySelectorAll('section');wechat.className='ff-remind-wx';sm.className='ff-remind-sms';
-   if(expanded&&enabled){wechat.classList.add('ff-compact');}else if(wx&&(enabled||wx.available))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{await controls.wechat();if(valid())wx=await controls.state()}),!enabled));
-   if(smsOn)sm.append(action('取消短信提醒',()=>sync(async()=>{await controls.cancelSms();sms='CANCELLED';info='已取消短信提醒。'})));
+   if(expanded&&verified){wechat.classList.add('ff-compact');}else if(enabled||available)wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{await controls.wechat();wx=null;if(valid())wx=await controls.state()}),!enabled));
+   if(smsOn)sm.append(action('取消短信提醒',()=>sync(async()=>{
+     const receipt=await controls.cancelSms();
+     sms=null;
+     sms=receipt?.cancelled===true?'CANCELLED':await controls.smsStatus();
+     info=sms==='CANCELLED'?'已取消短信提醒。':'未能确认取消，请核对短信状态。';
+   })));
    else if(!sms||!['ACTIVE','SENDING','UNKNOWN_PENDING_QUERY','NOT_SUBSCRIBED','CANCELLED','FAILED','SENT'].includes(sms))sm.append(action('重新核对短信状态',()=>sync(async()=>{sms=await controls.smsStatus();})));
    else if(sms==='SENT'||sms==='FAILED'){/* Terminal delivery status is not an invitation to re-send. */}
    else if(!expanded){const open=action('开启短信提醒',()=>{expanded=true;draw();d.querySelector('[type=tel]')?.focus()});open.classList.add('ff-outline');sm.append(open);}
    else{
      const fields=document.createElement('form');fields.className='ff-remind-sms-form';fields.innerHTML='<label>手机号<input type="tel" inputmode="tel" required pattern="1[0-9]{10}" maxlength="11" autocomplete="tel-national"></label><div class="ff-code-row"><label>验证码<input type="text" inputmode="numeric" required pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label></div>';
      const [pn,cd]=fields.querySelectorAll('input');pn.value=phone;cd.value=code;pn.oninput=()=>{phone=pn.value;askedFor="";code="";cd.value=""};cd.oninput=()=>{code=cd.value};
-     const get=action('获取验证码',()=>{if(pn.reportValidity())sync(async()=>{await controls.request(phone);askedFor=phone;info=controls.mock?'模拟环境，不发送真实短信。':'验证码已发送，请查看短信。';});});get.classList.add('ff-code-get');fields.querySelector('.ff-code-row').append(get);
-     const confirm=action('开启短信提醒',()=>{if(!fields.reportValidity())return;if(askedFor!==phone){info='请先为这个号码获取验证码。';draw();return;}sync(async()=>{const receipt=await controls.save(phone,code);phone=code='';sms=receipt.status;expanded=false;info=sms==='ACTIVE'?'已开启短信提醒。':'已收到订阅回执。';});},true);
+     const get=action('获取验证码',()=>{if(pn.reportValidity())sync(async()=>{const receipt=await controls.request(phone);
+       if(!['SENT','UNKNOWN'].includes(receipt?.delivery_status))throw Error('未能确认验证码发送结果，请稍后重试。');
+       askedFor=phone;
+       info=controls.mock?'模拟环境，不发送真实短信。':receipt.delivery_status==='SENT'?'验证码已发送，请查看短信。':'暂时无法确认发送结果，如收到验证码可继续填写。';});});get.classList.add('ff-code-get');fields.querySelector('.ff-code-row').append(get);
+     const confirm=action('开启短信提醒',()=>{if(!fields.reportValidity())return;if(askedFor!==phone){info='请先为这个号码获取验证码。';draw();return;}sync(async()=>{const receipt=await controls.save(phone,code);phone=code=askedFor='';sms=receipt?.status??null;expanded=false;
+       info=sms==='ACTIVE'?'已开启短信提醒。':'短信提醒尚未核实，请稍后核对。';});},true);
      fields.onsubmit=evt=>{evt.preventDefault();confirm.click()};fields.append(confirm);sm.append(fields);
    }
    if(info){const status=document.createElement('p');status.setAttribute('role','status');status.textContent=info;d.append(status);}

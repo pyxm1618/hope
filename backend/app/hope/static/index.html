@@ -17,11 +17,18 @@
   <link rel="stylesheet" href="/h5/static/j/folio-b.css">
   <meta name="hope-public-base-price-fen" content="{{PUBLIC_BASE_PRICE_FEN}}">
   <link rel="stylesheet" href="/h5/static/j/visual-c.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-type.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-recovery.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-parcel.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-studio.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-gifts.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-purchase.css">
+  <link rel="stylesheet" href="/h5/static/j/hope-album.css">
 </head>
 <body class="mobile-app hope-j">
-  <dialog data-design="01" id="daylight" aria-label="短片《天还亮着》">
+  <dialog data-design="01" id="daylight" aria-label="短片《折年》">
     <i class="film-still" aria-hidden="true"></i><strong class="film-brand">时光存折</strong><h2 class="film-caption">明年的今天，<br>你想在哪里醒来？</h2><div class="film-controls"><button id="daylight-audio" type="button" aria-label="打开影片声音" data-muted="true"><svg viewBox="0 0 40 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 12h7l10-8v24l-10-8H4z"/><path class="film-muted" d="M27 12l9 9m0-9l-9 9"/><path class="film-audible" d="M27 10q7 6 0 12M31 6q12 10 0 20"/></svg></button><progress id="daylight-progress" value="0" max="1" aria-label="影片进度"></progress></div>
-    <video playsinline muted preload="none" aria-label="天还亮着"></video>
+    <video playsinline muted preload="none" aria-label="折年"></video>
     <button type="button" id="daylight-skip">跳过</button>
   </dialog>
   <div class="shell">
@@ -30,7 +37,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
     <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
-    <aside id="session-stop" data-design="44" class="card" hidden><div id="ff-recovery-material" aria-hidden="true"><svg class="ff-recovery-draft" viewBox="0 0 390 693" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fr-silk" x2="1" y2="1"><stop stop-color="#5e0a1a"/><stop offset=".55" stop-color="#852536"/><stop offset="1" stop-color="#480714"/></linearGradient><linearGradient id="fr-paper" x2="1" y2="1"><stop stop-color="#f1d9b8"/><stop offset=".35" stop-color="#fff0d9"/><stop offset="1" stop-color="#ecd1af"/></linearGradient><linearGradient id="fr-ribbon" x2="0" y2="1"><stop stop-color="#84182b"/><stop offset=".4" stop-color="#ac4350"/><stop offset="1" stop-color="#540916"/></linearGradient></defs><rect width="390" height="693" fill="url(#fr-silk)"/><path fill="#ccb08d" d="M24 108 366 76 389 645 42 683Z"/><path fill="#e5c7a4" d="M24 100 362 73 383 642 35 681Z"/><path fill="url(#fr-paper)" d="M6 139 357 96 384 623 10 660Q3 660 5 651Z"/><path fill="none" stroke="#dcbb91" stroke-width="1.5" d="M20 153 345 113 370 610 22 642Z"/><path fill="none" stroke="#f5e5cd" stroke-width="2" d="M22 157 341 116 367 607 24 638Z"/><path fill="url(#fr-ribbon)" d="M174 116Q257 17 312 40T390 126V159Q353 144 324 91 290 35 223 110Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M181 116Q262 25 312 45T387 133"/><path fill="url(#fr-ribbon)" d="M141 693Q215 617 269 606 339 591 390 635V668Q331 631 278 637 228 641 194 693Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M166 689Q255 601 313 609 359 613 388 643"/></svg></div><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回历史记录</h2><p id="session-message"></p><p id="session-recovery-detail"></p><p id="session-recovery-hint">不在微信里？复制链接，发到原微信打开。</p><a id="session-reenter" href="/h5">重新连接微信</a><button id="copy-public-home" type="button">复制首页链接</button><p role="status" id="public-home-status"></p></div></aside>
+    <aside id="session-stop" data-design="44" class="card" hidden><div id="ff-recovery-material" aria-hidden="true"><svg class="ff-recovery-draft" viewBox="0 0 390 693" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fr-silk" x2="1" y2="1"><stop stop-color="#5e0a1a"/><stop offset=".55" stop-color="#852536"/><stop offset="1" stop-color="#480714"/></linearGradient><linearGradient id="fr-paper" x2="1" y2="1"><stop stop-color="#f1d9b8"/><stop offset=".35" stop-color="#fff0d9"/><stop offset="1" stop-color="#ecd1af"/></linearGradient><linearGradient id="fr-ribbon" x2="0" y2="1"><stop stop-color="#84182b"/><stop offset=".4" stop-color="#ac4350"/><stop offset="1" stop-color="#540916"/></linearGradient></defs><rect width="390" height="693" fill="url(#fr-silk)"/><path fill="#ccb08d" d="M24 108 366 76 389 645 42 683Z"/><path fill="#e5c7a4" d="M24 100 362 73 383 642 35 681Z"/><path fill="url(#fr-paper)" d="M6 139 357 96 384 623 10 660Q3 660 5 651Z"/><path fill="none" stroke="#dcbb91" stroke-width="1.5" d="M20 153 345 113 370 610 22 642Z"/><path fill="none" stroke="#f5e5cd" stroke-width="2" d="M22 157 341 116 367 607 24 638Z"/><path fill="url(#fr-ribbon)" d="M174 116Q257 17 312 40T390 126V159Q353 144 324 91 290 35 223 110Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M181 116Q262 25 312 45T387 133"/><path fill="url(#fr-ribbon)" d="M141 693Q215 617 269 606 339 591 390 635V668Q331 631 278 637 228 641 194 693Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M166 689Q255 601 313 609 359 613 388 643"/></svg></div><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回历史记录</h2><i class="recovery-sep" aria-hidden="true"></i><p id="session-message"></p><a id="session-reenter" href="/h5" hidden>重新进入</a><button id="copy-public-home" type="button" hidden>复制链接</button><p role="status" id="public-home-status"></p></div></aside>
     <main id="page-views">
 
     <!-- 1. Landing & Checkout -->
@@ -55,15 +62,29 @@
             <button type="button" data-scene="choose" data-party="group" aria-pressed="false"><span data-art-status="loading" aria-hidden="true"></span><strong>自己选</strong></button>
           </div>
           <div class="folio-allocation" aria-live="polite"><h3 id="j-scene-summary"></h3><p id="j-scene-desc"></p></div>
-          <p class="folio-included" id="j-included"></p>
-          <div class="folio-stepper" aria-label="赠礼份数"><button type="button" id="j-minus" aria-label="少送一份">−</button><output id="j-qty" aria-live="polite"></output><button type="button" id="j-plus" aria-label="多送一份">＋</button></div>
-          <p id="j-quote-notice" class="inline-status" role="status" hidden></p>
-          <p id="j-order-notice" class="inline-status" role="status" aria-live="polite" hidden></p>
-          <label class="folio-consent"><input type="checkbox" id="agree-terms">已核对金额、<span>预计开封日 <time data-date></time></span>及规则</label>
-          <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>
-          <button class="folio-primary" id="btn-pay" type="button" disabled>支付 ¥<span data-price>—</span></button>
-          <button class="folio-legal" type="button" id="j-show-terms">72 小时内锁上礼盒 · 服务与售后</button>
-          <small id="j-checkout-source"></small>
+          <div class="j-purchase-foot">
+            <div id="j-purchase-choice">
+              <p class="folio-included" id="j-included"></p>
+              <div class="folio-stepper" aria-label="赠礼份数"><button type="button" id="j-minus" aria-label="少送一份">−</button><output id="j-qty" aria-live="polite"></output><button type="button" id="j-plus" aria-label="多送一份">＋</button></div>
+              <p id="j-order-notice" class="inline-status" role="status" aria-live="polite" hidden></p>
+              <div id="j-review" hidden>
+                <p class="j-opening">预计 <time data-date></time> 免费开封</p>
+                <p id="j-quote-notice" class="inline-status" role="status" hidden></p>
+                <p>各自和 AI 梳理愿望，送礼时互写祝愿。<br>付款成功起，大家共用 <span id="j-hours"></span> 小时封好礼物。<br>付后不能加人，封好不能改或提前看。<br>逾期未完成的部分失效，不自动退款。</p>
+                <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我已核实近期在此摊位买过，确认本次为新购</label>
+                <div class="j-agreement">
+                  <label class="folio-consent"><input type="checkbox" id="agree-terms">我已核对并同意</label>
+                  <button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog">服务与售后</button>
+                </div>
+              </div>
+              <button class="folio-primary" id="btn-pay" type="button" aria-controls="j-review" disabled>支付 ¥<span data-price>—</span></button>
+            </div>
+            <section id="pay-result" role="status" aria-live="polite" hidden></section>
+            <div class="j-legal-line">
+              <small id="j-checkout-source"></small>
+              <button class="folio-legal" type="button" id="j-show-terms" aria-controls="j-review" aria-expanded="false">封存规则 · 服务与售后</button>
+            </div>
+          </div>
         </div>
       </article>
       <dialog id="j-calendar" class="j-modal" aria-labelledby="j-calendar-title"><h2 id="j-calendar-title">预计共同开封日</h2>
@@ -73,7 +94,6 @@
       <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">保存与售后说明</h2>
         <p id="j-rule"></p><p id="after-sales-notice"></p><button type="button" class="j-close">我知道了</button></dialog>
       <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>
-      <section id="pay-result" role="status" hidden></section>
     </section>
 
     <!-- 2. My Wishes ("我的存折") -->
@@ -128,7 +148,7 @@
             <button id="btn-ai-finish" class="btn">先试写一句</button>
             <button id="btn-ai-own" class="guide-link">就用这句</button>
           </div>
-          <p id="ai-data-notice" class="muted small">发送或请 AI 试写时，DeepSeek 会收到相关问答。别写姓名、住址或联系方式。选「就用这句」可直接编辑，不发给 AI。</p>
+          <p id="ai-data-notice" class="muted small">发送或试写时，AI 会收到相关问答。别写姓名、住址或联系方式。选「就用这句」可直接编辑，不发给 AI。</p>
           <p id="ai-status" class="small" role="status" hidden></p>
           <details id="ai-phrases" hidden>
             <summary>从我说过的话里挑一句</summary>
@@ -144,7 +164,7 @@
             <button class="guide-link" id="btn-ai-revise" hidden>还差一点</button>
             <button class="guide-link" id="btn-ai-restart" hidden>换件事，重新想</button>
           </div>
-          <p class="muted small">手写保存和封存都不会发给 DeepSeek。换语气时才会把这句正文交给它润色。离开前记得保存草稿。</p>
+          <p class="muted small">手写保存和封存都不会发送正文。换语气时才会把这段正文交给 AI 润色。离开前记得保存草稿。</p>
           <div class="row">
             <button id="btn-save-draft" class="btn">保存草稿</button>
             <button id="btn-tone-gentle" class="btn small">换一次语气（温柔）</button>
@@ -319,6 +339,10 @@
     <script defer src="/h5/static/j/icons.js"></script>
     <script defer src="/h5/static/j/load.js"></script>
     <script defer src="/h5/static/j/native-share.js"></script>
+    <script defer src="/h5/static/j/hope-parcel.js"></script>
+    <script defer src="/h5/static/j/hope-studio.js"></script>
+    <script defer src="/h5/static/j/hope-gifts.js"></script>
+    <script defer src="/h5/static/j/hope-outcome.js"></script>
     <script defer src="/h5/static/app.js"></script>
 </body>
 </html>

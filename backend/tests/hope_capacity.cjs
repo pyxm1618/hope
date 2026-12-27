@@ -13,7 +13,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await page.click('#admin-login button');
     const summary=page.locator('#capacity-seats');
     const panel=page.locator('#capacity-panel');
-    const headline=page.getByText('DeepSeek · 每日可服务人数',{exact:true});
+    const headline=page.getByText('AI · 每日可服务人数',{exact:true});
     await summary.getByText(/新购已暂停/).waitFor();
     assert.equal(await panel.evaluate(e=>e.open),false);
     await headline.click();

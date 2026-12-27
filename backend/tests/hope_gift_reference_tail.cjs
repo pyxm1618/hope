@@ -7,22 +7,40 @@ await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.pu
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('分享、隐私与记录').click();
+if(viewport.width===320)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
 const intro=p.getByRole('button',{name:'把时光存折介绍给朋友'});
 for(const warm of [false,true]){
  await intro.scrollIntoViewIfNeeded();
  await intro.click();await stage('42').waitFor();
- const placement=await stage('42').evaluate(d=>{const r=d.getBoundingClientRect(),brand=d.querySelector('.ff-bar').getBoundingClientRect(),title=d.querySelector('#share-card-title').getBoundingClientRect();return {y:r.y,x:r.x,w:r.width,h:r.height,brand:brand.y,title:title.y,viewport:innerHeight,docY:window.scrollY,internal:d.scrollTop};});
+ const placement=await stage('42').evaluate(d=>{const r=d.getBoundingClientRect(),brand=d.querySelector('.hg-print').getBoundingClientRect(),title=d.querySelector('.hg-print canvas').getBoundingClientRect();return {y:r.y,x:r.x,w:r.width,h:r.height,brand:brand.y,title:title.y,viewport:innerHeight,docY:window.scrollY,internal:d.scrollTop};});
  assert(Math.abs(placement.y)<1&&placement.h+1>=placement.viewport&&placement.brand>=0&&placement.title>=0&&placement.internal===0,JSON.stringify(placement));
+ const introText=await stage('42').innerText();
+ assert(!/[¥￥]|起价|邀请卡|私人邀请/.test(introText));
+ assert.equal(await stage('42').getByRole('button',{name:'分享',exact:true}).count(),1);
+ assert.equal(await p.locator('#share-copy-label').innerText(),'复制链接');
+ assert.deepEqual(await stage('42').locator('canvas').evaluate(c=>[c.width,c.height]),[1062,1560]);
+ assert.equal(await stage('42').locator('canvas').evaluate(c=>c.getContext('2d').getImageData(0,0,1,1).data[3]),0);
+ assert.equal(await p.locator('#share-card-qr').isVisible(),false);
  if(!warm)await shot('42');assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');await p.locator('#share-card-qr').evaluate(i=>i.decode());await p.locator('#btn-close-card').click();
  await stage('42').waitFor({state:'hidden'});
 }
+await p.route('**/api/hope/cards/qr.png?kind=product_intro',r=>r.abort(),{times:1});
+await intro.click();await stage('42').locator('.hg-fallback').waitFor();
+assert.equal(await stage('42').locator('canvas').count(),0);
+assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');
+await p.locator('#btn-close-card').click();
 const late=await b.newPage({viewport,hasTouch:true,isMobile:true,reducedMotion:'reduce'});await late.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());const u=new URL(require('node:fs').readFileSync(process.env.HOPE_UNUSED_INVITE,'utf8'));u.searchParams.set('mock_openid','late-recipient');await late.goto(u.href);
-const expired=late.locator('[data-design="41"]');await expired.waitFor();assert.equal(await expired.getByRole('button',{name:/看看怎么领取|确认领取/}).count(),0);assert(!(await expired.innerText()).includes('祝你平安'));
+const expired=late.locator('[data-design="41"]');await expired.waitFor();assert.equal(await expired.getByRole('button',{name:/立即领取|看看怎么领取|确认领取/}).count(),0);assert(!(await expired.innerText()).includes('祝你平安'));
 await require('./hope_frozen_capture.cjs')(late);if(process.env.HOPE_VISUAL_DIR)await late.screenshot({path:process.env.HOPE_VISUAL_DIR+'/41-'+viewport.width+'x'+viewport.height+'.png'});// A real terminal receipt can intentionally expose status only. Never reconstruct identities or dates.
 let safeReads=0;await late.route('**/api/hope/invites/*',r=>{assert.equal(r.request().method(),'GET');safeReads++;return r.fulfill({json:{status:'EXPIRED'}});});
 await late.goto(u.href);await late.locator('[data-design="41"]').waitFor();assert.equal(safeReads,1);
-assert.equal(await late.getByRole('button',{name:/^自己许个愿 · ¥10 起$/}).evaluate(b=>getComputedStyle(b).color),'rgb(76, 41, 30)');
+assert.equal(await late.getByRole('button',{name:'重新购买',exact:true}).evaluate(b=>getComputedStyle(b).color),'rgb(255, 242, 217)');
 assert(!(await late.locator('[data-design="41"]').innerText()).match(/待确认|2027|阿宁|晚到的朋友|undefined|Invalid Date/));
 assert.equal(await late.getByRole('button',{name:/确认领取|免费领取/}).count(),0);
+let purchases=0;
+late.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/api/hope/orders'))purchases++;});
+await late.getByRole('button',{name:'重新购买',exact:true}).click();
+await late.locator('#j-confirm:enabled').waitFor();
+assert.equal(purchases,0);
 await late.close();assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});
