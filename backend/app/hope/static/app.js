@@ -91,9 +91,9 @@
     for(const id of ['sealed-ticket-img','blessing-qr-img'])$(id).removeAttribute('src');
     $('studio-sealed-panel').hidden=true;
   }
-  async function verifyIdentity(){
+  async function verifyIdentity(signal){
     const owner=sessionOwner(session), lifetime=pageLifetime;
-    const resp=await fetch('/api/hope/session',{method:'GET',credentials:'same-origin',cache:'no-store'});
+    const resp=await fetch('/api/hope/session',{method:'GET',credentials:'same-origin',cache:'no-store',signal});
     if(parked||stopped||lifetime!==pageLifetime||owner!==sessionOwner(session))throw stale();
     if(resp.status===401||resp.status===403){stopSession('当前微信会话已失效，请重新进入。');throw stale();}
     if(!resp.ok)throw Error('暂时无法确认微信身份，请检查网络后刷新。');
@@ -223,7 +223,7 @@
     }
     if(stopped||generation!==viewEpoch)throw stale();
     if(resp.status===403 && session){
-      await verifyIdentity();
+      await verifyIdentity(signal);
       if(stopped||generation!==viewEpoch)throw stale();
     }
     if(resp.status===403 && resp.headers.get('X-Hope-Error')==='SESSION_CSRF_CHANGED'){
@@ -249,7 +249,7 @@
     // Mutations carry the original CSRF; bare GETs can otherwise read a newer
     // cookie after another tab changes the signed-in identity or scan entry.
     if(session && method==='GET' && !path.endsWith('/session')){
-      await verifyIdentity();
+      await verifyIdentity(signal);
       if(stopped||generation!==viewEpoch)throw stale();
     }
     return data;
@@ -588,9 +588,14 @@
       return;
     }finally{clearTimeout(timeout);}
     if(['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW'].includes(checked.pay_status))saveCheckoutDraft(null);
-    if(cancelled&&checked.pay_status==='UNPAID'&&checked.unpaid_confirmed===true&&usablePayOrder(checked)){
-      window.HopeJCheckout?.subpage('order');
-      return;
+    if(cancelled&&checked.unpaid_confirmed===true&&usablePayOrder(checked)){
+      // A reload retains only the intent. Restore facts from this owned, freshly checked
+      // order without changing the active quote, its entry source or its opening date.
+      const draft=loadCheckoutDraft();
+      if(draft?.orderNo===checked.out_trade_no){
+        saveCheckoutDraft({...draft,seatCount:checked.seat_count,unlockDate:checked.unlock_date,entry:checked.entry_source});
+      }
+      if(window.HopeJCheckout?.restoreChoice(checked,original))return;
     }
     if(checked.pay_status==='PAID'&&checked.product_version===2){
       try{
@@ -1519,6 +1524,7 @@
 
   // ---- 3. Wish Studio (Fixes C10: complete private DOM clear, disable tabs on seal, epoch guard!) ----
   function lockStudioAsSealed(res, celebrate=false) {
+    if(jStudio?.modern&&$('toast').textContent==='草稿已保存')$('toast').hidden=true;
     const sealedContext = {modern:jStudio?.modern,inviteId:jStudio?.inviteId,inviter:jStudio?.inviter};
     studioSealed = true;
     clearPrivateStudioDom();

@@ -21,7 +21,11 @@ window.HopeParcel = (() => {
           catch{ok=false}
         }
       }
-      loading=Promise.all(Array.from({length:4},load)).then(()=>ok&&!order.length);
+      loading=Promise.all(Array.from({length:4},load)).then(()=>{
+        const complete=ok&&!order.length;
+        if(!complete)loading=null;
+        return complete;
+      });
     }
     return loading;
   }

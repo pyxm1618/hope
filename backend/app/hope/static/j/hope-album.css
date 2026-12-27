@@ -83,6 +83,13 @@
 .hope-j #page-views .ff-surface .ff-bar button{text-decoration:none}
 .hope-j #page-views [data-design="27"] .fa-record h3{font:600 8.65cqi/1.5 var(--c-serif);letter-spacing:-.035em}
 .hope-j #page-views [data-design="27"] .fa-tabs button{text-decoration:none}
+.hope-j #page-views [data-design="27"] .fa-record [data-art].unlocked{background:none;overflow:visible;display:flex;align-items:end;justify-content:center}
+.hope-j #page-views [data-design="27"] .fa-record .unlocked img{width:103%;max-width:none;max-height:none;height:auto;transform:translateY(2%) rotate(-4deg)}
+.hope-j #page-views [data-design="27"] .fa-row{border-top:1px dashed #c7a67b}
+.hope-j #page-views [data-design="27"] .fa-row button{font-weight:600;font-size:max(14px,3.9cqi);color:#512818}
+.hope-j #page-views [data-design="27"] .fa-row button.j-inline-link{color:#8c1126}
+.hope-j #page-views [data-design="27"] .fa-records{margin-top:6.2cqi}
+.hope-j #page-views [data-design="27"] .fa-slip{box-shadow:0 2px 0 -1px #ead2b6,0 4px 0 -1px #cdab84,0 6px 0 -1px #f8e2ca,0 7px 0 -1px #d4b396,1px 12px 12px #70401d44}
 .hope-j #page-views [data-design="27"] .fa-row .ff-main{border-radius:48px;background:linear-gradient(156deg,#9b142b,#780419);color:#fff5dc;width:100%;text-decoration:none;font-weight:600;min-height:44px}
 .hope-j #page-views [data-design="27"] .fa-row .ff-main:after{display:none}
 .hope-j #page-views [data-design="28"]{min-height:100svh;padding-bottom:max(13.6cqi,env(safe-area-inset-bottom))}

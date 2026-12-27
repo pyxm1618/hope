@@ -13,6 +13,7 @@ const shot=async(q,id)=>{await q.locator('[data-design="'+id+'"]:visible').first
 const p=await newP(),arrivals=[];p.on('response',async r=>{if(r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url())&&r.ok())arrivals.push(await r.json())});
 await p.goto(origin+'/h5?mock_openid=author-gift');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
 await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=choose]').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
+if(small)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
 await p.locator('.folio-gift-link').click();await shot(p,'26');assert.match(await p.locator('#sent-heading').innerText(),/4\s*份/);
 const name=small?'给一起长大的亲爱的好朋友啊'.slice(0,12):'阿宁',sender=small?'冬日里认真写信的老朋友啊'.slice(0,12):'小林',wish=small?'愿你一直有喜欢的生活。'.repeat(16).slice(0,120):'等你上台唱自己的歌，我坐第一排。';
 const reply=small?wish:'和阿姨去看海时，记得请路人给你们拍张合照。', privateWish=small?'愿我有在舞台上唱歌的自由。'.repeat(50).slice(0,500):'明年，我想第一次站上舞台，唱自己的歌。';
@@ -23,6 +24,7 @@ const memo='只给自己的私人备注';
 await p.locator('#sheet-fields details input').fill(memo);
 await p.locator('#sheet-submit').click();await shot(p,'20');
 assert(!(await p.locator('#input-sheet').innerText()).includes(memo));
+assert(await p.locator('.hg-proof canvas').isVisible());
 await p.locator('#sheet-cancel').click();await p.locator('#input-sheet[data-design="19"]').waitFor();
 assert.equal(await p.locator('.hg-from textarea').inputValue(),sender);
 await p.locator('#sheet-cancel').click();await p.locator('#input-sheet[data-design="18"]').waitFor();
@@ -48,6 +50,10 @@ const label=await print.getAttribute('aria-label');
 assert(label.includes(name)&&label.includes(sender)&&label.includes('邀请 '+card.invite_id));
 assert(!label.includes(wish)&&!label.includes(memo));
 assert(!(await p.locator('#share-card-modal').innerText()).includes(memo));
+assert.deepEqual(await print.locator('canvas').evaluate(c=>{
+  const ctx=c.getContext('2d');
+  return [ctx.getImageData(0,0,1,1).data[3],ctx.getImageData(50,50,1,1).data[3]];
+}),[0,255]);
 const master=await print.locator('canvas').evaluate(c=>c.toDataURL().split(',')[1]);
 const download=p.waitForEvent('download');
 await p.locator('.hg-save[href]').click();
@@ -99,6 +105,20 @@ await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=a
 assert.equal(await q.locator('#sheet-fields input').inputValue(),'宁宁');
 await q.locator('#sheet-fields textarea').fill(reply);await q.locator('#sheet-fields input').fill(name);await shot(q,'24');await q.locator('#sheet-submit').click();await shot(q,'25');
 assert.equal(await q.locator('.hg-pair h3').nth(1).textContent(),'写给'+sender);
+const jump=q.locator('.hg-jump');
+assert.equal(await jump.isVisible(),small);
+if(small){
+  await jump.tap();
+  assert.equal(await jump.isVisible(),false);
+  assert(await q.locator('.hg-pair').evaluate(pair=>{
+    const heading=pair.querySelector('section:last-child h3');
+    const frame=pair.getBoundingClientRect(),title=heading.getBoundingClientRect();
+    return pair.scrollTop>0&&title.top>=frame.top&&title.bottom<=frame.bottom&&document.activeElement===heading;
+  }));
+  if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/25-reply-320x568.png'});
+  await q.locator('.hg-pair').evaluate(pair=>{pair.scrollTop=0;});
+  await jump.waitFor();await jump.tap();
+}
 await q.getByRole('button',{name:'修改祝福'}).click();
 assert.equal(await q.locator('#sheet-fields input').inputValue(),name);assert.equal(await q.locator('#sheet-fields textarea').inputValue(),reply);await q.locator('#sheet-submit').click();
 await q.locator('[data-design="25"]:visible').waitFor();await q.getByRole('button',{name:'修改愿望'}).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await q.locator('[data-design="24"]:visible').waitFor();assert.equal(await q.locator('#sheet-fields input').inputValue(),name);await q.locator('#sheet-submit').click();await q.locator('[data-design="25"]:visible').waitFor();

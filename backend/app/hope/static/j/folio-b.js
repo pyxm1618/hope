@@ -60,6 +60,21 @@ window.HopeGiftFolio=(()=>{
   return lines.length?'<p class="ff-dates">'+lines.join('<br>')+'</p>':'';
  }
 
+// Older WebViews expose Path2D and arcTo without the roundRect shortcut.
+function roundedFrame(x,y,w,h,r) {
+  const path=new Path2D();
+  if(typeof path.roundRect==='function')path.roundRect(x,y,w,h,r);
+  else {
+    path.moveTo(x+r,y);
+    path.arcTo(x+w,y,x+w,y+h,r);
+    path.arcTo(x+w,y+h,x,y+h,r);
+    path.arcTo(x,y+h,x,y,r);
+    path.arcTo(x,y,x+w,y,r);
+    path.closePath();
+  }
+  return path;
+}
+
 // The invitation preview and the saved PNG share one 3x print master.
 function drawInvite(canvas, {recipient, sender, number, deadline, opening}, giftImage, qr) {
   canvas.width=1050; canvas.height=1380;
@@ -73,11 +88,7 @@ function drawInvite(canvas, {recipient, sender, number, deadline, opening}, gift
   const disc=(x,y,r,color)=>{c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,tau);c.fill()};
   const line=(d,color,width)=>{c.strokeStyle=color;c.lineWidth=width;c.stroke(new Path2D(d))};
   const fill=(d,color)=>{c.fillStyle=color;c.fill(new Path2D(d))};
-  const frame=(p,r)=>{
-    const path=new Path2D();
-    path.roundRect(p,p,350-2*p,460-2*p,r);
-    return path;
-  };
+  const frame=(p,r)=>roundedFrame(p,p,350-2*p,460-2*p,r);
   const foil=['#a36632','#f5d69b','#b77e42','#f8dfa8','#a66631','#eab974','#f9e5b8','#ae753f'];
   const gold=linear(0,0,360,390,...foil);
   const burgundy='#810e1c',ink='#502718';
@@ -221,11 +232,6 @@ function drawIntro(canvas, art, qr) {
     c.strokeStyle=color; c.lineWidth=width;
     c.stroke(typeof path==='string'?new Path2D(path):path);
   };
-  const round=(x,y,w,h,r)=>{
-    const path=new Path2D();
-    path.roundRect(x,y,w,h,r);
-    return path;
-  };
   const type=(str,x,y,sz,track,color,weight=600)=>{
     c.font=weight+' '+sz+'px XiSong, "Songti SC", serif';
     c.textBaseline='middle'; c.textAlign='left';
@@ -236,7 +242,7 @@ function drawIntro(canvas, art, qr) {
     }
   };
   c.save();
-  c.clip(round(0,0,354,520,8.6));
+  c.clip(roundedFrame(0,0,354,520,8.6));
   c.fillStyle=gradient(0,0,354,0,'#efdbca','#fcebdc','#ffefe2','#fdeadd','#f5e1d1','#ecd5c1');
   c.fillRect(0,0,354,520);
   c.fillStyle=gradient(0,0,0,520,'#fff6ee13','#ffebde74','#fff3e700','#ffece180','#fff6e71c');
@@ -278,9 +284,9 @@ function drawIntro(canvas, art, qr) {
   matte.addColorStop(0,'#000');matte.addColorStop(1,'#0000');
   g.globalCompositeOperation='destination-in';g.fillStyle=matte;g.fillRect(0,0,iw,ih);
   c.drawImage(still,0,top,354,bottom-top);
-  stroke(round(.74,.74,352.52,518.52,7.9),gradient(0,0,0,520,'#fff7eb','#f9e6d1','#f5dfc8','#f0cdaa','#ab774f'),1.5);
-  stroke(round(1.75,1.75,350.5,516.5,7.2),'#fff9e9bd',.8);
-  stroke(round(2.55,2.55,348.9,514.9,6.3),gradient(0,0,320,510,'#cf98525c','#e3af5950','#fff8e6a1','#b0773b65'),.5);
+  stroke(roundedFrame(.74,.74,352.52,518.52,7.9),gradient(0,0,0,520,'#fff7eb','#f9e6d1','#f5dfc8','#f0cdaa','#ab774f'),1.5);
+  stroke(roundedFrame(1.75,1.75,350.5,516.5,7.2),'#fff9e9bd',.8);
+  stroke(roundedFrame(2.55,2.55,348.9,514.9,6.3),gradient(0,0,320,510,'#cf98525c','#e3af5950','#fff8e6a1','#b0773b65'),.5);
 
   // Folded velvet and the burnished edge of its silk binding.
   const lip='M 100 -11 C 137 1 151 -8 199 16 C 236 34 276 67 318 65 C 337 64 352 60 355 72';
@@ -309,7 +315,7 @@ function drawIntro(canvas, art, qr) {
 
   const sweep=new Path2D('M 182 513 C 237 484 257 503 292 490 C 312 483 335 475 356 471 C 331 478 310 488 291 491 C 246 503 239 486 182 513 Z');
   c.fillStyle=gradient(180,506,354,475,'#bb742d','#e6a958','#ffe4a8','#b77530','#ebbb76','#bd8035','#f4c98a');c.fill(sweep);
-  const plate=round(51,406,97,97,4.5);
+  const plate=roundedFrame(51,406,97,97,4.5);
   c.save();
   c.shadowColor='#79452838'; c.shadowBlur=11; c.shadowOffsetY=3;
   c.fillStyle='#fff'; c.fill(plate);c.restore();

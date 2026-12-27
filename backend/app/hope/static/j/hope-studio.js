@@ -281,7 +281,12 @@ function toneForm(original,candidate,submit){
  }
  fitOriginal();
  document.fonts.ready.then(()=>{if(pen.isConnected)fitOriginal();});
- stage.prepend(sheet);stage.append(pen);
+ // Clip the oversized pen and rotated paper together. The native dialog
+ // must not be able to scroll sideways when a radio receives focus.
+ const painting=document.createElement('div');
+ painting.className='ws-tone-paint';
+ stage.append(painting);
+ painting.append(sheet,form,pen);
  const unit=()=>stage.clientWidth/390;
  let choice=-1,run=0,lastPosition;
  function park(){
@@ -394,6 +399,8 @@ function makeRing(button){
    animation?.cancel();stopStroke();pen.remove();
    form.querySelector('.ws-turn')?.remove();
    note.style.clipPath=note.style.opacity='';note.removeAttribute('tabindex');
+   if(form.parentNode===painting)painting.before(form);
+   painting.remove();
    delete stage.dataset.studioTone;
  });
 }

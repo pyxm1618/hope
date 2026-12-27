@@ -7,6 +7,7 @@ await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.pu
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('分享、隐私与记录').click();
+if(viewport.width===320)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
 const intro=p.getByRole('button',{name:'把时光存折介绍给朋友'});
 for(const warm of [false,true]){
  await intro.scrollIntoViewIfNeeded();
@@ -18,6 +19,7 @@ for(const warm of [false,true]){
  assert.equal(await stage('42').getByRole('button',{name:'分享',exact:true}).count(),1);
  assert.equal(await p.locator('#share-copy-label').innerText(),'复制链接');
  assert.deepEqual(await stage('42').locator('canvas').evaluate(c=>[c.width,c.height]),[1062,1560]);
+ assert.equal(await stage('42').locator('canvas').evaluate(c=>c.getContext('2d').getImageData(0,0,1,1).data[3]),0);
  assert.equal(await p.locator('#share-card-qr').isVisible(),false);
  if(!warm)await shot('42');assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');await p.locator('#share-card-qr').evaluate(i=>i.decode());await p.locator('#btn-close-card').click();
  await stage('42').waitFor({state:'hidden'});

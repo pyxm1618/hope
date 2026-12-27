@@ -564,6 +564,16 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
 
         provider_paid=already_ready and stop=="risk"
         if already_ready:
+            # A missing channel order is not evidence that the original cashier is safe to resume.
+            unknown=buying.get(f"/api/hope/orders/{no}")
+            assert unknown.status_code==200 and unknown.json()["out_trade_no"]==no
+            assert not unknown.json()["unpaid_confirmed"] and not unknown.json()["cashier_eligible"]
+            assert not unknown.json()["pay_params"]
+            # With an explicit, matching NOTPAY all the existing pause policies still apply.
+            monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(200,"",{
+                "trade_state":"NOTPAY","out_trade_no":kw["out_trade_no"],
+                "appid":cfg.wx_appid,"mchid":cfg.wxpay_mchid,
+            }))
             read=buying.get(f"/api/hope/orders/{no}")
             recover=buying.get("/api/hope/checkout/intents/"+choices["checkout_intent"])
             assert read.status_code==200 and recover.status_code==200

@@ -189,6 +189,8 @@
 .hope-j #input-sheet .hg-view.hg-24 .hg-many label{max-width:calc(300*var(--g));margin:auto 0 0 auto;top:calc(7*var(--g))}
 .hope-j #input-sheet .hg-view.hg-24 .hg-many input{max-width:calc(244*var(--g))}
 /* Two read-back sections remain independently editable. */
+.hope-j #input-sheet .hg-view.hg-25 .hg-jump{min-height:44px;color:#fff1db;text-shadow:0 1px 3px #470216}
+.hope-j #input-sheet .hg-view.hg-25 .hg-jump span{margin-left:5px}
 .hope-j #input-sheet .hg-view.hg-25{padding-top:0;padding-bottom:max(calc(22*var(--g)),var(--safe))}
 .hope-j #input-sheet .hg-view.hg-25 .hg-wine{width:100%;height:calc(calc(126*var(--g)) + var(--top));background:var(--cloth);position:relative;flex-shrink:0;overflow:hidden;box-shadow:0 calc(4*var(--g)) calc(10*var(--g)) #4e0c1220}
 .hope-j #input-sheet .hg-view.hg-25 #sheet-title{position:absolute;bottom:calc(16*var(--g));left:calc(23*var(--g));color:#ffe8c8;font-size:calc(25*var(--g));letter-spacing:.03em}

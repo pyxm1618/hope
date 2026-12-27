@@ -85,6 +85,15 @@ window.HopeJCheckout=(()=>{
     if(isResult())$('btn-pay').disabled=true;
     else redraw();
   }
+  function restoreChoice(checked,original){
+    const match=tiers().find(t=>t.seat_count===checked.seat_count&&t.amount_fen===checked.amount_fen);
+    if(!match)return false;
+    // Never infer a relationship from the number of gifts in a recovered order.
+    if(original||party!==match.seat_count)scene='choose';
+    party=match.seat_count;selectTier(party);
+    subpage('order');
+    return true;
+  }
   function select(mode,n){
     if(!terms||isResult()||$('checkout-controls').disabled||!tiers().some(t=>t.seat_count===n))return;
     if(party===n&&scene===mode)return;
@@ -155,9 +164,12 @@ window.HopeJCheckout=(()=>{
     const field=document.createElement('label'),full=document.createElement('input');
     full.type='text';full.readOnly=true;full.value=ref;full.addEventListener('focus',()=>full.select());
     field.append('完整原单编号',full);
-    const facts=document.createElement('span');
-    facts.textContent=checked.seat_count+' 人 · ¥'+fd(checked.amount_fen)+(checked.unlock_date?' · 开封日 '+checked.unlock_date:'');
-    disclosure.append(toggle,field,facts);
+    disclosure.append(toggle,field);
+    if(Number.isSafeInteger(checked.seat_count)&&Number.isSafeInteger(checked.amount_fen)){
+      const facts=document.createElement('span');
+      facts.textContent=checked.seat_count+' 人 · ¥'+fd(checked.amount_fen)+(checked.unlock_date?' · 开封日 '+checked.unlock_date:'');
+      disclosure.append(facts);
+    }
     return disclosure;
   }
   function payment(checked,{original=false}={}){
@@ -190,5 +202,5 @@ window.HopeJCheckout=(()=>{
     box.classList.toggle('has-reference',!!checked.out_trade_no);
     sheet.scrollTop=0;message.focus({preventScroll:true});
   }
-  return {reset,quote,redraw,payment,dismiss,subpage,orderNotice,review,release,scene:()=>scene};
+  return {reset,quote,redraw,payment,dismiss,subpage,orderNotice,review,release,restoreChoice,scene:()=>scene};
 })();

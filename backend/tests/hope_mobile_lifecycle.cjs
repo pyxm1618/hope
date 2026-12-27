@@ -380,7 +380,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await j(guest,'21').waitFor();await tap(guest,'保存我的回访凭证');assert.equal(new URL(await card(guest)).pathname,'/h5');
       assert.equal(await button(guest,'免费开封').count(),0);
     }else if(phase==='expired'){
-      const guest=await enter('guest');await text(guest,/到截止|未完成|已截止/);
+      const guest=await enter('guest');await j(guest,'21').getByText(/到截止|未完成|已截止/).filter({visible:true}).first().waitFor();
       assert.equal(await button(guest,'继续写').count(),0);
       await tap(guest,'保存我的回访凭证');await card(guest);
       await tap(buyer,'我送出的愿望');await text(buyer,'填写期已结束');

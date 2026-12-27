@@ -52,6 +52,16 @@ window.HopeAlbum=(()=>{
   const card=document.createElement('section');card.className='fa-slip';card.dataset.purchase=item.is_buyer?'own':'gift';
   const isDeadline=item.my_wish_status==='EDITING'||(item.my_wish_status==='EXPIRED'&&!item.has_unlockable_content);
   card.innerHTML='<div class="fa-record"><span>'+e(state==='已封存'?'礼盒已锁上':state)+'</span>'+art('history-lock')+'<h3>'+e(isDeadline?when.replace(/ 截止$/,''):shortDate(item.unlock_date))+'</h3><small>'+(isDeadline?'填写截止':'开封日')+'</small></div>';
+  if(item.is_unlocked&&item.has_unlockable_content){
+    const read=item.wish_opened||(!item.sealed_wish_id&&Number.isInteger(item.unread_letters)
+      &&item.unread_letters>=0&&item.unread_letters<item.received_notes_count);
+    const badge=card.querySelector('[data-art="history-lock"]');
+    const image=new Image();
+    image.alt='';
+    image.onload=()=>{badge.replaceChildren(image);badge.classList.add('unlocked')};
+    image.src=window.HopeParcel.url(read?39:0);
+    if(read&&!item.sealed_wish_id)card.querySelector('.fa-record>span').textContent=item.unread_letters?'还有来信未拆':'已开封';
+  }
   const head=card.firstElementChild,all=rest.slice(),row=document.createElement('div');row.className='fa-row';
   const keepsake=main&&main.textContent.trim()==='查看纪念票';
   if(main&&!keepsake)row.append(main);

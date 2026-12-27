@@ -61,7 +61,8 @@ function choose(i,animate=true){
   });
   if(i<0){rest();busy(false);return}
   const el=options[i],u=unit(),b=el.getBoundingClientRect(),s=stage.getBoundingClientRect();
-  const w=b.width/u,h=b.height/u,cx=w/2,cy=h/2+1,rx=(el.querySelector('span').offsetWidth/u)/2+15,ry=21;
+  // The turning page distorts viewport bounds. Draw in the button's own coordinates.
+  const w=el.offsetWidth/u,h=el.offsetHeight/u,cx=w/2,cy=h/2+1,rx=(el.querySelector('span').offsetWidth/u)/2+15,ry=21;
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 '+w+' '+h);
   svg.setAttribute('aria-hidden','true');
@@ -162,7 +163,10 @@ field.onblur=()=>requestAnimationFrame(()=>{if(!motion)rest()});
   $('#save').onclick=save;$('#later').onclick=exit;
   field.value=w.outcome?.reflection||'';
   count();choose(states.indexOf(w.outcome?.outcome_status),false);
-  if(!reduce()&&leaf.animate)leaf.animate([{transform:'perspective(950px) rotateY(-36deg)',opacity:.4},{transform:'none',opacity:1}],{duration:490,easing:'ease-out'});
+  if(!reduce()&&leaf.animate){
+    const turn=leaf.animate([{transform:'perspective(950px) rotateY(-36deg)',opacity:.4},{transform:'none',opacity:1}],{duration:490,easing:'ease-out'});
+    turn.onfinish=()=>{if(valid()&&!motion&&!locked)rest()};
+  }
   const observer=new ResizeObserver(()=>{if(valid()&&!locked)choose(index,false)});
   observer.observe(stage);
   const cleanup=new MutationObserver(()=>{if(!stage.isConnected){observer.disconnect();cleanup.disconnect();resetMotion();clearTimeout(returnTimer)}});

@@ -49,7 +49,7 @@ window.HopeGiftArt=(()=>{
      case '23':return '<div class="hg-grip"></div>'+title+note+inputs+'<p>先许自己的愿，再给赠礼的人写一句祝福。</p>'+sep+
        F.dates(opt.deadline,opt.opening)+submit+cancel+pen;
      case '24':return mast()+cancel+pic('arrival-silk','hg-trail')+title+inputs+note+submit+pen;
-     case '25':return mast()+'<div class="hg-wine">'+pic('folio/small-box','hg-open')+pic('arrival-silk','hg-satin')+
+     case '25':return mast(action('查看回赠<span aria-hidden="true">↓</span>','hg-jump'))+'<div class="hg-wine">'+pic('folio/small-box','hg-open')+pic('arrival-silk','hg-satin')+
        action('返回','hg-back')+title+'</div><div class="hg-pair" tabindex="0">'+
        '<section><div><h3>只给自己</h3>'+cancel+'</div><p>'+e(opt.wish)+'</p></section>'+sep+
        '<section><div><h3>写给'+e(opt.inviter)+'</h3>'+action('修改祝福','hg-edit')+'</div><p>'+e(opt.reply.body)+'</p>'+
@@ -224,9 +224,23 @@ window.HopeGiftArt=(()=>{
      const edit=()=>{opt.editReply();by('sheet-cancel').click();};
      find('.hg-edit').onclick=edit;
      find('.hg-back').onclick=edit;
-     const pair=find('.hg-pair');
+     const pair=find('.hg-pair'),jump=find('.hg-jump'),heading=find('.hg-pair section:last-child h3');
+     heading.tabIndex=-1;
+     const sync=()=>{
+       jump.hidden=heading.getBoundingClientRect().top<pair.getBoundingClientRect().bottom;
+     };
+     jump.onclick=()=>{
+       pair.scrollTop+=heading.getBoundingClientRect().top-pair.getBoundingClientRect().top-6;
+       heading.focus({preventScroll:true});
+       sync();
+     };
      if(pair.scrollHeight>pair.clientHeight+1)pair.classList.add('hg-lengthy');
+     sync();
+     pair.addEventListener('scroll',sync,{passive:true});
+     window.addEventListener('resize',sync);
+     document.fonts?.ready.then(()=>{if(root.isConnected)sync();});
      reveal(pair);
+     return ()=>window.removeEventListener('resize',sync);
    }
    if(id==='40'){
      const name=document.createElement('span');
@@ -265,10 +279,12 @@ window.HopeGiftArt=(()=>{
    fillSlots(root,{});
    setupFields(id,by('sheet-fields'),controls,fields,opt);
    dlg.scrollTop=0;
+   let cleanup;
    try{
-     decorateForm(id,root,controls,opt);
+     cleanup=decorateForm(id,root,controls,opt);
      return await task;
    }finally{
+     cleanup?.();
      form.append(by('sheet-title'),by('sheet-note'),by('sheet-fields'),row);
      row.append(by('sheet-cancel'),by('sheet-submit'));
      by('sheet-cancel').textContent='取消';

@@ -28,7 +28,7 @@
 #view-checkout #j-front .folio-pair{width:min(100%,calc(390 * var(--u)));margin:auto;mask-image:linear-gradient(transparent,#000 7%,#000 91%,transparent)}
 #view-checkout #j-front .folio-pair img{mix-blend-mode:multiply}
 #view-checkout #j-front .folio-front-letter{margin:0;padding:0}
-#view-checkout #j-front .folio-front-letter h3{font:400 5.79cqi/1.35 XiHand,"Hope Folio Hand",KaiTi,var(--book);letter-spacing:-.012em;padding-left:.25em}
+#view-checkout #j-front .folio-front-letter h3{font:400 5.79cqi/1.35 "Hope Folio Hand",KaiTi,var(--book);letter-spacing:-.012em;padding-left:.25em}
 #view-checkout #j-front .folio-front-letter p{font:600 max(13px,3.6cqi)/1.75 var(--book);letter-spacing:.13em;margin:4.3cqi 0 0}
 #view-checkout #j-front .folio-action{margin:auto 7.2cqi 0;padding-top:2.5cqi}
 #view-checkout :is(#j-front,#j-order) .folio-primary,
