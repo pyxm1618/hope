@@ -226,7 +226,9 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
     const reasonField=dialog.getByLabel('暂停原因');await reasonField.focus();await page.keyboard.insertText(reason);assert.equal(await reasonField.inputValue(),reason);
     const committed=page.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname.endsWith('/pause'));
     await dialog.getByRole('button',{name:'确认暂停'}).click();assert.equal((await committed).request().postDataJSON().reason,reason);
-    await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='true');
+    // The list is already stale while the refresh is in flight. Wait for its failure notice.
+    await done.filter({hasText:'名单和统计未更新'}).waitFor();
+    assert.equal(await list.getAttribute('data-stale'),'true');
     assert.match(await done.innerText(),/已记录操作。名单和统计未更新/);
     assert.equal(await tile('已暂停').locator('strong').innerText(),'0 张');
     assert.equal(await page.locator('#codes-scope').innerText(),'曾实际交付');
