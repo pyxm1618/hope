@@ -242,9 +242,34 @@ class MockAIGuideProvider:
         )
 
 
+def _omit_model_cookies(request: httpx.Request) -> None:
+    request.headers.pop("cookie", None)
+
+
 class DeepSeekAIGuideProvider:
     def __init__(self, cfg: HopeSettings) -> None:
         self.cfg = cfg
+        self._client: httpx.Client | None = None
+        self._client_lock = threading.Lock()
+
+    def _connection_pool(self) -> httpx.Client:
+        # Share only the transport between calls. Authentication and dialogue
+        # are supplied per request, and no response cookie may reach another turn.
+        with self._client_lock:
+            if self._client is None:
+                self._client = httpx.Client(
+                    timeout=self.cfg.deepseek_timeout_seconds, follow_redirects=False, trust_env=False,
+                    limits=httpx.Limits(max_connections=self.cfg.ai_max_concurrency,
+                                        max_keepalive_connections=self.cfg.ai_max_concurrency),
+                    event_hooks={"request": [_omit_model_cookies]},
+                )
+            return self._client
+
+    def close(self) -> None:
+        with self._client_lock:
+            if self._client is not None:
+                self._client.close()
+                self._client = None
 
     def _call_chat(self, messages: list[dict[str, str]], *, schema: dict | None = None) -> AIProviderResult:
         if self.cfg.mock_mode or self.cfg.deepseek_base_url != DEEPSEEK_BASE or self.cfg.deepseek_model != DEEPSEEK_MODEL:
@@ -253,12 +278,11 @@ class DeepSeekAIGuideProvider:
             raise AIProviderError("DEEPSEEK_NOT_CONFIGURED", "未配置 DEEPSEEK_API_KEY", retryable=False)
         t0 = time.monotonic()
         try:
-            with httpx.Client(timeout=self.cfg.deepseek_timeout_seconds, follow_redirects=False, trust_env=False) as client:
-                resp = client.post(
-                    f"{self.cfg.deepseek_base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {self.cfg.deepseek_api_key}"},
-                    json=build_request(messages, schema, MAX_COMPLETION_TOKENS),
-                )
+            resp = self._connection_pool().post(
+                f"{self.cfg.deepseek_base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self.cfg.deepseek_api_key}"},
+                json=build_request(messages, schema, MAX_COMPLETION_TOKENS),
+            )
         except httpx.TimeoutException as exc:
             raise AIProviderError("MODEL_TIMEOUT", "AI 服务响应超时", retryable=True, latency_ms=int((time.monotonic() - t0) * 1000)) from exc
         except httpx.HTTPError as exc:

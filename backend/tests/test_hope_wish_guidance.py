@@ -549,3 +549,38 @@ def test_guide_retry_waits_before_reserving_and_validates_again(writer, failure)
                               (who["seat_id"],)).fetchone()
     assert [r["success"] for r in rows] == ([False] if failure == "long_pause" else [False, True])
     assert budget["guide_attempts"] == len(calls) and not budget["lease_token"]
+
+
+def test_provider_reuses_connections_without_forwarding_cookies(monkeypatch):
+    from dataclasses import replace
+    import httpx
+    from app.hope.config import DEEPSEEK_BASE, DEEPSEEK_MODEL
+    from tests.pg_test_helper import make_test_hope_settings
+
+    cfg = make_test_hope_settings("postgresql://localhost/hope_test")
+    provider = DeepSeekAIGuideProvider(replace(
+        cfg, base=replace(cfg.base, mock_mode=False), deepseek_api_key="offline-fixture",
+        deepseek_base_url=DEEPSEEK_BASE, deepseek_model=DEEPSEEK_MODEL))
+    clients = []
+    requests = []
+    client_type = httpx.Client
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, headers={"Set-Cookie": "sample=fixture; Path=/"}, json={
+            "model": DEEPSEEK_MODEL, "usage": {"prompt_tokens": 5, "completion_tokens": 6},
+            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]})
+
+    def build(**kwargs):
+        assert not kwargs["follow_redirects"] and not kwargs["trust_env"]
+        client = client_type(transport=httpx.MockTransport(respond), **kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(httpx, "Client", build)
+    provider._call_chat([])
+    provider._call_chat([])
+    assert len(clients) == 1 and not clients[0].is_closed
+    assert len(requests) == 2 and all("cookie" not in req.headers for req in requests)
+    provider.close()
+    assert clients[0].is_closed
