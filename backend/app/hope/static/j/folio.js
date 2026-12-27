@@ -179,7 +179,7 @@ window.HopeFolio=(()=>{
    if(await checkSms())info+=' 当前状态：'+(smsLabel[sms]||'未开启')+'。';
    else info+=' 请重新核对短信状态。';
   }
-  const sync=async task=>{if(busy||!guard())return;busy=true;draw();try{await task()}catch(err){if(valid())info=err.message||'状态尚未确认，请稍后核对。'}finally{busy=false;if(guard())draw();}};
+  const sync=async task=>{if(busy||!guard())return;busy=true;info='';draw();try{await task()}catch(err){if(valid())info=err.message||'状态尚未确认，请稍后核对。'}finally{busy=false;if(guard())draw();}};
   d.oncancel=event=>{event.preventDefault();if(!busy)stop()};
   function draw(){
    d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=activeSms.includes(sms);

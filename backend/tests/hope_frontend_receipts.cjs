@@ -95,30 +95,30 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    const text=reply.locator('#sheet-fields textarea'),signature=reply.locator('#sheet-fields input[type=text]');
    const body='把你最喜欢的花送到新家。',sign='旧同学';
    await text.fill(body);await signature.fill(sign);
-   await btn(reply,'返回').first().click();await p.locator('#j-wish').waitFor();
+   await btn(reply,'返回愿望').first().click();await p.locator('#j-wish').waitFor();
    await p.locator('#j-wish').fill('修改自己写给未来的愿望。');
    await seal.click();await reply.waitFor();
    assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);assert.equal(replyWrites,0);
    if(mode==='reply-back'){
-    await btn(reply,'返回').first().click();await p.locator('#j-navigation summary').click();
+    await btn(reply,'返回愿望').first().click();await p.locator('#j-navigation summary').click();
     await p.locator('#j-navigation [data-nav=home]').click();
     await p.locator('#input-sheet[open] #sheet-submit').click();
     await stage('27').waitFor();await btn(p,'继续写').first().click();await seal.click();await reply.waitFor();
     assert.equal(await text.inputValue(),'');assert.notEqual(await signature.inputValue(),sign);
     assert.equal(replyWrites,0);
    }else if(mode==='reply-restart'||mode.startsWith('reply-reload')){
-    await btn(reply,'返回').first().click();
+    await btn(reply,'返回愿望').first().click();
     await p.locator('#j-studio-screen [data-j-act=feedback]').click();await p.locator('#j-feedback').waitFor();
     if(mode==='reply-restart'){
-     await p.locator('.folio-more-tools summary').click();
+     await p.locator('.ws-more summary').click();
      await p.locator('[data-j-act=restart]:visible').click();await p.locator('#input-sheet[open] #sheet-submit').click();
      await p.locator('#j-idea').waitFor();await p.locator('#j-idea').fill('我已经想清楚，想每天坚持早睡。');
-     await p.locator('#folio-consent').check();await p.locator('[data-j-act=ask]:visible').click();
+     await p.locator('[data-j-act=ask]:visible').click();await p.locator('#folio-consent').check();await p.locator('[data-j-act=ask]:visible').click();
      await p.locator('#j-wish').waitFor();
     }else{
      await p.locator('#j-feedback').fill('请再核对这次修改');
      await p.locator('[data-j-act=ask]:visible').click();await btn(p.locator('#input-sheet[open]'),'同意并发送').click();await stage('38').waitFor();
-     await p.locator('.folio-more-tools summary').click();await p.locator('[data-j-act=reload]:visible').click();
+     await p.locator('[data-j-act=reload]:visible').click();
      if(mode==='reply-reload-failed'){
       await p.locator('#page-feedback:not([hidden]) #page-retry').click();assert(failedRead);
      }
@@ -139,8 +139,9 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);
    }
   }else if(mode==='date'){
-   await visit('receipt-date');await btn(p,'继续写').first().click();const rule=await p.locator('.folio-lock-rule').innerText(),exact=process.env.HOPE_DATE_EXACT==='1';
-   if(exact)assert.match(rule,/明年今天/);else{assert(rule.includes(process.env.HOPE_OPEN_DATE));assert(!rule.includes('明年今天'));}
+   await visit('receipt-date');await btn(p,'继续写').first().click();const when=stage('13').locator('.actions time'),rule=await when.locator('..').innerText(),exact=process.env.HOPE_DATE_EXACT==='1';
+   assert.equal(await when.getAttribute('datetime'),process.env.HOPE_OPEN_DATE);
+   if(exact)assert.match(rule,/明年今天/);else assert(!rule.includes('明年今天'));
    if(process.env.HOPE_BROWSER_NOW.startsWith('2027-01-01'))assert(!await stage('13').getByText('给明年的自己',{exact:true}).count());
    await p.locator('#j-studio-screen [data-j-act=seal]:visible').click();
    assert.match(await p.locator('#input-sheet[open]').innerText(),new RegExp(process.env.HOPE_OPEN_DATE));

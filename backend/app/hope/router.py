@@ -34,7 +34,8 @@ from .admin import (
 )
 from .ai_capacity import CapacityChange, capacity_report
 from .admin_session import ADMIN_API, AdminSessions
-from .ai_guide import AIGuideProvider, AIGuideService
+from .ai_dispatch import AIDispatch
+from .ai_guide import AIGuideProvider, AIGuideService, DeepSeekAIGuideProvider
 from .wechat_reminder import WechatReminders
 from . import wechat_once
 from .auth import (
@@ -201,6 +202,7 @@ class RestartTopicReq(BaseModel):
 
 
 class AITurnReq(BaseModel):
+    processing_provider: Literal["deepseek"]
     processing_consent: bool = Field(default=False, strict=True)
     expected_step: int | None = Field(default=None, ge=0)
     expected_draft_version: int = Field(ge=1)
@@ -212,6 +214,7 @@ class AITurnReq(BaseModel):
 
 
 class AIToneReq(BaseModel):
+    processing_provider: Literal["deepseek"]
     expected_draft_version: int = Field(ge=1)
     request_id: str = Field(min_length=2, max_length=64)
     target_tone: str
@@ -381,14 +384,21 @@ def create_hope_app(
     cipher = cfg.build_cipher()
     pay_gw = pay_gateway or WeChatPayGateway(cfg.base)
     ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
+    ai_dispatch = AIDispatch(cfg.ai_max_concurrency, ai_svc.pacer)
     sms_svc = SmsReminderService(pg, cipher, cfg, app_clock, provider=sms_provider)
     ticket_cache = JsapiTicketCache(cfg)
     admin_sessions = AdminSessions(pg, cfg, app_clock)
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        pg.close()
+        try:
+            yield
+        finally:
+            try:
+                if isinstance(ai_svc.provider, DeepSeekAIGuideProvider):
+                    ai_svc.provider.close()
+            finally:
+                pg.close()
 
     app = FastAPI(title="HOPE 跨年愿望 V1", docs_url="/docs" if cfg.mock_mode else None,
                   redoc_url="/redoc" if cfg.mock_mode else None,
@@ -674,6 +684,30 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
+            "hope-type.css",
+            "hope-recovery.css",
+            "hope-parcel.css",
+            "hope-studio.css",
+            "hope-gifts.css",
+            "hope-purchase.css",
+            "hope-album.css",
+            "hope-parcel.js",
+            "hope-studio.js",
+            "hope-gifts.js",
+            "hope-outcome.js",
+            "assets/giving/paper-slip.webp",
+            "assets/giving/silk.webp",
+            "assets/giving/slip.webp",
+            *(f"assets/giving/tie{frame:02d}.webp" for frame in range(1, 22)),
+            *(f"assets/studio/ribbon-{frame:02d}.webp" for frame in range(1, 25)),
+            "assets/velvet/back.webp",
+            *(f"assets/velvet/box-{frame:02d}.webp" for frame in range(0, 40)),
+            "assets/velvet/brush.woff2",
+            "assets/velvet/front.webp",
+            "assets/velvet/grain.png",
+            "assets/velvet/loop.webp",
+            "assets/velvet/paper.webp",
+            "assets/velvet/pen.webp",
             "folio.css",
             "folio-album.js",
             "assets/visual-c/gift-closed.webp", "assets/visual-c/gift-closed-right.webp",
@@ -753,7 +787,7 @@ def create_hope_app(
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js"
     }
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
-                   "js": "application/javascript", "webp": "image/webp", "txt": "text/plain",
+                   "js": "application/javascript", "webp": "image/webp", "png": "image/png", "txt": "text/plain",
                    "mp4": "video/mp4", "jpg": "image/jpeg"}
     from .public_ui import PublicUi
     from .config import price_fen_for_seats
@@ -1041,8 +1075,15 @@ def create_hope_app(
                 pg, pay_gw, cfg, app_clock, out_trade_no=out_trade_no, check_quarantined_payment=True,
             )
         except WeChatPayError:
-            raise HTTPException(502, "暂未能核对微信支付，请稍后查询，勿重复付款") from None
-        return _json_no_store(_with_cashier_window(data,user))
+            raise HTTPException(502, "付款结果还在确认中，请稍后查询") from None
+        receipt = _with_cashier_window(data, user)
+        # Re-project ownership and time windows before checking the channel
+        # verdict. A notification may have settled the order while we waited.
+        if receipt["pay_status"] == "UNPAID":
+            receipt["unpaid_confirmed"] = data.get("unpaid_confirmed") is True
+            if not receipt["unpaid_confirmed"]:
+                receipt.update(pay_params=None, cashier_eligible=False, cashier_ttl_ms=0)
+        return _json_no_store(receipt)
 
     @app.post("/api/pay/notify")
     async def api_pay_notify(request: Request) -> JSONResponse:
@@ -1300,15 +1341,19 @@ def create_hope_app(
         ))
 
     @app.post("/api/hope/seats/{seat_id}/ai/turn")
-    def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    async def api_ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return await ai_dispatch.run(lambda allowed: _ai_turn(seat_id, req, user, allowed))
+
+    def _ai_turn(seat_id: int, req: AITurnReq, user: dict[str, Any], allow_model_call: bool) -> JSONResponse:
         if not req.processing_consent:
             with pg.transaction("api") as conn:
                 if conn.execute("""SELECT 1 FROM seats s JOIN experiences e ON e.id=s.experience_id
                     JOIN orders o ON o.id=e.order_id WHERE s.id=%s AND s.holder_user_id=%s
                     AND o.product_version=2""",(seat_id,int(user["uid"]))).fetchone():
-                    raise HTTPException(400, "请先确认 Kimi 处理范围")
+                    raise HTTPException(400, "请先确认 AI 处理范围")
         return _json_no_store(
             ai_svc.submit_turn(
+                allow_model_call=allow_model_call,
                 user_id=int(user["uid"]),
                 seat_id=seat_id,
                 request_id=req.request_id,
@@ -1322,7 +1367,10 @@ def create_hope_app(
         )
 
     @app.post("/api/hope/seats/{seat_id}/ai/tone")
-    def api_ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    async def api_ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return await ai_dispatch.run(lambda allowed: _ai_tone(seat_id, req, user, allowed))
+
+    def _ai_tone(seat_id: int, req: AIToneReq, user: dict[str, Any], allow_model_call: bool) -> JSONResponse:
         with pg.transaction("api") as conn:
             held = conn.execute("""SELECT o.product_version,EXISTS(
                     SELECT 1 FROM ai_turns t WHERE t.seat_id=s.id AND t.role IN ('AI_ASK','AI_DRAFT')
@@ -1336,6 +1384,7 @@ def create_hope_app(
                     raise HTTPException(409, "请先完成当前愿望的 AI 梳理")
         return _json_no_store(
             ai_svc.switch_tone_once(
+                allow_model_call=allow_model_call,
                 user_id=int(user["uid"]),
                 seat_id=seat_id,
                 target_tone=req.target_tone,

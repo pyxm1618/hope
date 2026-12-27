@@ -14,6 +14,7 @@ try{
  const capture=async(phase)=>{
    await p.locator('#j-confirm:enabled').waitFor();await p.locator('.folio-pair[data-art-status=ready] img').waitFor();
    await require('./hope_frozen_capture.cjs')(p);
+   assert.equal(await p.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.endsWith('/velvet/brush.woff2'))),false);
    const font={};const boxes=await p.evaluate(()=>Object.fromEntries(['#j-front','.folio-bar','.folio-front-head','#j-headline','.folio-pair','.folio-front-letter','.folio-action','#j-confirm'].map(s=>{const el=document.querySelector(s),r=el.getBoundingClientRect(),c=getComputedStyle(el);return [s,{x:r.x,y:r.y,w:r.width,h:r.height,padding:c.padding,margin:c.margin,justify:c.justifyContent,font:c.fontFamily,weight:c.fontWeight}]})));
    async function getFont(sel){const {root}=await cd.send('DOM.getDocument');const {nodeId}=await cd.send('DOM.querySelector',{nodeId:root.nodeId,selector:sel});const out=await cd.send('CSS.getPlatformFontsForNode',{nodeId});return out.fonts;}
    for(const sel of ['#j-headline','.folio-front-letter h3'])font[sel]=await getFont(sel);
@@ -56,13 +57,20 @@ try{
  const noParent=slow.locator('[data-scene=parents] span[data-art-status=unavailable]');await noParent.waitFor();
  assert(await slow.locator('[data-scene=parents]').isEnabled());await slow.locator('[data-scene=parents]').click();assert.match(await slow.locator('#btn-pay').innerText(),/15/);
  if(process.env.HOPE_VISUAL_DIR)await slow.screenshot({path:process.env.HOPE_VISUAL_DIR+'/03-art-unavailable.png'});
+ // A transient failure must not disable all later animations during this visit.
+ await slow.emulateMedia({reducedMotion:'no-preference'});
+ let missing=0;
+ await slow.route('**/velvet/box-09.webp',route=>++missing===1?route.abort():route.continue());
+ assert.equal(await slow.evaluate(()=>window.HopeParcel.preload()),false);
+ assert.equal(await slow.evaluate(()=>window.HopeParcel.preload()),true);
+ assert.equal(missing,2);
  await slow.close();
  const evidence={cold,warm,outside,bad,slow:{first,firstChoices,settled,requests:slowRequests}};
  if(process.env.HOPE_VISUAL_DIR)require('node:fs').writeFileSync(process.env.HOPE_VISUAL_DIR+'/folio-asset-loading.json',JSON.stringify(evidence,null,2));
  if(process.env.HOPE_ASSET_MEASURE_ONLY!=='1'){
   assert.deepEqual(outside,[]);assert.deepEqual(bad,[]);
   for(const run of [cold,warm])for(const path of run.requests)assert.match(path,/^\/h5\/static\/v\/[a-f0-9]{24}\/j\/assets\//);
-  for(const run of [cold,warm])for(const sel of Object.keys(run.font))assert(run.font[sel].length&&run.font[sel].every(f=>f.isCustomFont&&f.familyName.startsWith('Hope Folio')&&f.glyphCount>0),sel+' has unexpected system font glyphs '+JSON.stringify(run.font[sel]));
+  for(const run of [cold,warm])for(const sel of Object.keys(run.font))assert(run.font[sel].length&&run.font[sel].every(f=>f.isCustomFont&&(sel==='.folio-front-letter h3'?f.familyName==='Hope Folio Hand':f.familyName==='Hope Folio Serif')&&f.glyphCount>0),sel+' has unexpected system font glyphs '+JSON.stringify(run.font[sel]));
   assert(cold.perf.some(a=>a.file.endsWith('/pair.webp')&&a.transfer>0));
   for(const name of ['pair','friend','parents','custom']){
     const rows=warm.perf.filter(a=>a.file.endsWith('/'+name+'.webp'));assert(rows.length>0,name+' absent');

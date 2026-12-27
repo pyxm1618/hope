@@ -79,6 +79,45 @@ def test_share_configuration_and_author_owned_downloads():
                 assert client.get(urls[kind]).status_code == 404
 
 
+def test_invite_image_exports_are_bound_to_the_sender_and_active_original():
+    from tests.test_hope_frontend_receipts import user, buy
+
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
+        app = create_hope_app(cfg, clock=clock)
+        with TestClient(app, base_url=cfg.public_base_url) as c:
+            author = _enter(c, "/h5", "qr-fixture-author")
+            owner = user(app.state, clock, "qr-fixture-author")
+            exp = buy(app.state, clock, owner)
+            def seat():
+                return experiences.list_sent_seats(app.state.hope_pg, clock, buyer_user_id=owner["id"], experience_id=exp)["seats"][0]
+            row = seat()
+            created = c.post(f"/api/hope/seats/{row['seat_id']}/invite", headers=_csrf(author),
+                json={"sender_display_name":"合成赠礼人", "recipient_label":"合成收礼人",
+                      "attached_note_body":"本地合成祝愿", "expected_seat_version":row["seat_version"],
+                      "confirmed_explicitly":True})
+            assert created.status_code == 200
+            card = created.json()
+            image = card["qr_png_url"]
+            assert image == f"/api/hope/cards/invite/{card['invite_id']}/qr.png" and card["token"] not in image
+            for suffix in ("", "?compact=1"):
+                result = c.get(image+suffix)
+                assert result.status_code == 200 and result.content.startswith(b"\x89PNG") and "no-store" in result.headers["cache-control"]
+            old = c.get("/api/hope/cards/qr.png", params={"kind":"invite", "token":card["token"]})
+            assert old.status_code == 404 and "no-store" in old.headers["cache-control"]
+            _enter(c, "/h5", "qr-fixture-not-owner")
+            for suffix in ("", "?compact=1"):
+                result = c.get(image+suffix)
+                assert result.status_code == 404 and "no-store" in result.headers["cache-control"]
+            public = c.get("/api/hope/cards/qr.png", params={"kind":"product_intro"})
+            assert public.status_code == 200 and public.content.startswith(b"\x89PNG")
+            author = _enter(c, "/h5", "qr-fixture-author")
+            assert c.post(f"/api/hope/seats/{row['seat_id']}/invite/revoke", headers=_csrf(author),
+                          params={"expected_seat_version":seat()["seat_version"]}, json={}).status_code == 200
+            assert c.get(image).status_code == 404 and c.get(image+"?compact=1").status_code == 404
+
+
 def test_local_booking_year_and_model_redaction():
     local_new_year = datetime(2027, 1, 1, 0, 1, tzinfo=BJ_TZ)
     assert experiences._gen_ticket_no(local_new_year.astimezone(timezone.utc)).startswith("HOPE-2027-")

@@ -9,7 +9,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
   page.on('response',r=>{const path=new URL(r.url()).pathname;if(path==='/api/hope/orders' && r.request().method()==='POST')posts.push([r.status(),r.request().postDataJSON().checkout_intent]);if(path.startsWith('/api/hope/checkout/intents/'))checks.push(path);if(path.includes('/mock/pay-success/'))pay.push(path);});
   await page.goto(origin+'/h5?mock_openid=clock-quote-test');await page.locator('#view-home').waitFor();
   await page.goto(origin+'/h5/app?view=checkout');await page.locator('#j-confirm:enabled').click();
-  await page.locator('#agree-terms').check();
+  await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();
   fs.writeFileSync(signal+'.ready','1');
   for(let i=0;i<250&&!fs.existsSync(signal+'.advanced');i++)await new Promise(r=>setTimeout(r,20));
   assert(fs.existsSync(signal+'.advanced'));
@@ -21,7 +21,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
   assert.equal(pay.length,0);
   await page.locator('#j-confirm').click();
   assert.equal(await page.locator('#agree-terms').isChecked(),false);
-  await page.locator('#agree-terms').check();
+  await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();
   await page.locator('#btn-pay').click();
   await page.waitForFunction(()=>document.querySelector('#j-idea')?.offsetParent || document.querySelector('#pay-result')?.textContent.includes('送给朋友'));
   assert.equal(posts.length,2);assert.equal(posts[1][0],200);assert.equal(posts[0][1],posts[1][1]);

@@ -134,9 +134,10 @@ def test_activation_uses_server_deadline_not_device_clock_and_preserves_binding(
 
 @pytest.mark.parametrize("older", ["modern-gift", "no-gift", "legacy-gift"])
 def test_archive_paging_keeps_the_readers_selected_record_type(older):
+    from app.hope.config import ATTEMPTS_PER_PERSON
     from tests.test_hope_m4_ai_sms_ops import _buy_paid
 
-    with local_browser_server(ai_day_attempt_budget=3000) as (clock, run):
+    with local_browser_server(ai_day_attempt_budget=42 * 2 * ATTEMPTS_PER_PERSON) as (clock, run):
         app = run.app.state
         pg, gw, cfg = app.hope_pg, app.hope_pay_gw, app.hope_cfg
         clock.set(datetime(2026, 12, 24, 7, tzinfo=BJ_TZ))

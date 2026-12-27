@@ -142,7 +142,7 @@ def app_for(dsn, key, clock, *, migrations, fixture_budget):
     sms = MockSmsProvider()
     cfg = make_test_hope_settings(
         dsn, encryption_keys_raw=f"rehearsal={key}", sms_provider="mock",
-        kimi_api_key="", ai_day_attempt_budget=fixture_budget, api_pool_max=16, api_pool_min=2,
+        deepseek_api_key="", ai_day_attempt_budget=fixture_budget, api_pool_max=16, api_pool_min=2,
     )
     app = create_hope_app(cfg, clock=clock, sms_provider=sms, ai_provider=MockAIGuideProvider(), run_migrations=migrations)
     return app, cfg, sms
@@ -302,7 +302,8 @@ def build_current_seed(app, cfg):
         draft = body(buyer.get(path + "/draft"))
         guided = body(buyer.post(path + "/ai/turn", headers=headers, json={
             "expected_draft_version":draft["draft_version"], "request_id":"current-guidance",
-            "processing_consent":True, "user_input":"合成愿望：每周骑一次车", "finish_now":True,
+            "processing_consent":True, "processing_provider":"deepseek",
+            "user_input":"合成愿望：每周骑一次车", "finish_now":True,
         }))
         require(guided["type"] == "draft", "Missing current guidance")
         sealed = body(buyer.post(path + "/seal", headers=headers, json={

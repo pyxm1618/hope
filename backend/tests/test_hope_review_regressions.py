@@ -335,7 +335,7 @@ def test_b10_b11_b12_i03_i05_i08_sms_tc3_tz_lease_sanitization_and_guards():
     with pytest.raises(ValueError):
         validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", split_delay_seconds=-1))
     with pytest.raises(ValueError):
-        validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", kimi_timeout_seconds=float("nan")))
+        validate_hope_settings(make_test_hope_settings("postgresql://localhost/hope_test", deepseek_timeout_seconds=float("nan")))
 
     # I08: URI ?dbname=hope_live bypass MUST be blocked!
     with pytest.raises(RuntimeError, match="non-test database"):

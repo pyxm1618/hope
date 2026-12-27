@@ -39,8 +39,8 @@ def shape():
             "DATABASE_URL": f"postgresql://isolated:{token()}@10.0.0.15/isolated?sslmode=verify-full",
             "APP_SECRET": token(), "ADMIN_PASSWORD": token(),
             "HOPE_ENCRYPTION_KEYS": "first=" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-            "KIMI_API_KEY": token(), "KIMI_BASE_URL": "https://api.moonshot.cn/v1",
-            "KIMI_MODEL": "isolated-model", "SMS_PROVIDER": "tencent", "SMS_SECRET_ID": token(),
+            "DEEPSEEK_API_KEY": token(), "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
+            "DEEPSEEK_MODEL": "deepseek-flash", "SMS_PROVIDER": "tencent", "SMS_SECRET_ID": token(),
             "SMS_SECRET_KEY": token(), "SMS_APP_ID": digits(10), "SMS_SIGN_NAME": "内部专用",
             "SMS_TEMPLATE_ID_VERIFY": digits(9), "SMS_TEMPLATE_ID_UNLOCK": digits(10),
         }
@@ -83,8 +83,9 @@ def test_certificate_directory_shape(shape):
 
 @pytest.mark.parametrize("field,value,blocked", [
     ("WX_APPSECRET", "", "WX_APPSECRET: MISSING"),
-    ("KIMI_API_KEY", "your-api-key-from-dashboard", "KIMI_API_KEY: BLOCKED"),
-    ("KIMI_BASE_URL", "https://thirdparty.invalid/v1", "KIMI_BASE_URL: BLOCKED"),
+    ("DEEPSEEK_MODEL", "some-other-model", "DEEPSEEK_MODEL: BLOCKED"),
+    ("DEEPSEEK_API_KEY", "your-api-key-from-dashboard", "DEEPSEEK_API_KEY: BLOCKED"),
+    ("DEEPSEEK_BASE_URL", "https://thirdparty.invalid/v1", "DEEPSEEK_BASE_URL: BLOCKED"),
     ("PUBLIC_BASE_URL", "https://example.com", "PUBLIC_BASE_URL: BLOCKED"),
     ("PUBLIC_BASE_URL", "https://payments.iana.org/extra", "PUBLIC_BASE_URL: BLOCKED"),
     ("APP_ENV", "test", "APP_ENV: BLOCKED"), ("MOCK_MODE", "true", "MOCK_MODE: BLOCKED"),
@@ -116,7 +117,7 @@ def test_denies(shape, field, value, blocked):
 def test_duplicate_files_secrets_and_unrestricted_private_permissions(shape):
     env, _ = shape
     env["WXPAY_PUBLIC_KEY_PATH"] = env["WXPAY_PRIVATE_KEY_PATH"]
-    env["KIMI_API_KEY"] = env["APP_SECRET"]
+    env["DEEPSEEK_API_KEY"] = env["APP_SECRET"]
     p = run(env)
     assert p.returncode == 2 and "DISTINCT_KEY_FILES: BLOCKED" in p.stdout and "DISTINCT_SECRETS: BLOCKED" in p.stdout
     Path(env["WXPAY_PRIVATE_KEY_PATH"]).chmod(0o644)
@@ -201,11 +202,19 @@ request_finished('/healthz', 200, time.monotonic())
     assert "WARNING dependency.event" in p.stderr and "surface=customer status=200" in p.stderr
     assert "surface=health status=200" in p.stderr
 
-def test_runtime_kimi_destination_and_redirect_are_confined(shape, monkeypatch):
+def test_previous_key_does_not_authorize_new_provider(shape):
+    env, _ = shape
+    env["KIMI_API_KEY"] = env.pop("DEEPSEEK_API_KEY")
+    result = run(env)
+    assert result.returncode == 2 and 'DEEPSEEK_API_KEY: MISSING' in result.stdout
+    assert env["KIMI_API_KEY"] not in result.stdout
+
+
+def test_runtime_deepseek_destination_and_redirect_are_confined(shape, monkeypatch):
     from dataclasses import replace
     import httpx
-    from app.hope.ai_guide import KimiAIGuideProvider, AIProviderError
-    from app.hope.config import KIMI_CN_BASE, load_hope_settings, validate_hope_settings
+    from app.hope.ai_guide import DeepSeekAIGuideProvider, AIProviderError
+    from app.hope.config import DEEPSEEK_BASE, load_hope_settings, validate_hope_settings
     env, _ = shape
     monkeypatch.setattr(os, "environ", env.copy())
     cfg = load_hope_settings()
@@ -218,19 +227,19 @@ def test_runtime_kimi_destination_and_redirect_are_confined(shape, monkeypatch):
         assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
         return client_type(**kwargs, transport=httpx.MockTransport(local_only))
     monkeypatch.setattr(httpx, "Client", isolated_client)
-    for url in ("https://alternate.invalid/v1", KIMI_CN_BASE + "/other"):
-        alt = replace(cfg, kimi_base_url=url)
+    for url in ("https://alternate.invalid/v1", DEEPSEEK_BASE + "/other"):
+        alt = replace(cfg, deepseek_base_url=url)
         with pytest.raises(ValueError):
             validate_hope_settings(alt)
         with pytest.raises(AIProviderError):
-            KimiAIGuideProvider(alt)._call_chat([])
+            DeepSeekAIGuideProvider(alt)._call_chat([])
     assert not seen
     with pytest.raises(AIProviderError):
-        KimiAIGuideProvider(replace(cfg, base=replace(cfg.base, mock_mode=True)))._call_chat([])
+        DeepSeekAIGuideProvider(replace(cfg, base=replace(cfg.base, mock_mode=True)))._call_chat([])
     assert not seen
     with pytest.raises(AIProviderError):
-        KimiAIGuideProvider(cfg)._call_chat([])
-    assert seen == [KIMI_CN_BASE + "/chat/completions"]
+        DeepSeekAIGuideProvider(cfg)._call_chat([])
+    assert seen == [DEEPSEEK_BASE + "/chat/completions"]
 
 
 def test_release_and_staging_import_without_legacy_sqlite_image_modules(tmp_path):

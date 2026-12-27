@@ -63,6 +63,7 @@ async function main() {
     phase = 'confirm quote and pay';
     const confirmation = page.locator('#j-order');
     await confirmation.waitFor();
+    await confirmation.locator('#j-show-terms').tap();
     const consent = confirmation.locator('#agree-terms');
     assert.equal(await consent.isChecked(), false);
     assert.equal(orderPosts, 0, 'Reviewing the quote must not create an order');
@@ -112,7 +113,10 @@ async function main() {
     await enterStudio();
     const opening = page.locator('article[data-j-page="03"]:visible');
     await opening.locator('#j-idea').fill('我想保留每周一起吃饭的时间，就这么写');
-    await opening.locator('#folio-consent').check();await opening.getByRole('button', {name:'帮我理一理'}).tap();
+    await opening.getByRole('button', {name:'帮我理一理'}).tap();
+    assert.equal(modelPosts, 0);
+    await opening.locator('#folio-consent').check();
+    await opening.getByRole('button', {name:'同意并发送'}).tap();
     const draft = page.locator('article[data-j-page="05"]:visible');
     await draft.locator('#j-wish').waitFor();
     await draft.locator('#j-wish').fill('我想保留每周一起吃饭的时间');

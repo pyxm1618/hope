@@ -50,12 +50,13 @@ def _tx(mch, app, *, order="order-test", tx="tx-test", amount=1000, refund=0):
     return [values[k] for k in TX_HEADER]
 
 
-def _txfile(mch, app, *, order="order-test", tx="tx-test", amount=1000, refund=0):
+def _txfile(mch, app, *, order="order-test", tx="tx-test", amount=1000, refund=0, fee="0.00"):
     rows = [_tx(mch, app, order=order, tx=tx, amount=amount)]
+    rows[0][TX_HEADER.index("手续费")] = fee
     if refund:
         rows.append(_tx(mch, app, order=order, tx=tx, refund=refund))
     return _csv(TX_HEADER, rows, TX_SUMMARY,
-                [len(rows), _money(amount - 100), _money(refund), "0.00", "0.00", _money(amount), _money(refund)])
+                [len(rows), _money(amount - 100), _money(refund), "0.00", fee, _money(amount), _money(refund)])
 
 
 def test_transaction_all_integer_amounts_and_refund_is_only_requested():
@@ -69,6 +70,36 @@ def test_transaction_all_integer_amounts_and_refund_is_only_requested():
     assert reordered.file_digest != bill.file_digest
     assert reordered.content_digest == bill.content_digest
     assert parse_bill(raw, "TRANSACTION", DAY, MCH, "other-app").ignored_app_rows == 2
+
+
+@pytest.mark.parametrize(("fee", "returned", "total"), [
+    ("0.06000", "0.00", "0.06000"),
+    ("0.06001", "-0.00001", "0.06"),
+    ("0.06", "-0.02001", "0.03999"),
+])
+def test_transaction_fee_retains_five_places(fee, returned, total):
+    rows = [_tx(MCH, APP), _tx(MCH, APP, refund=400)]
+    rows[0][TX_HEADER.index("手续费")] = fee
+    rows[1][TX_HEADER.index("手续费")] = returned
+    raw = _csv(TX_HEADER, rows, TX_SUMMARY, [2, "9.00", "4.00", "0.00", total, "10.00", "4.00"])
+    parsed = parse_bill(raw, "TRANSACTION", DAY, MCH, APP)
+    assert parsed.totals_fen == {"payment": 1000, "refund_requested": 400}
+
+
+@pytest.mark.parametrize(("fee", "total", "amount"), [
+    ("0.06001", "0.06000", "10.00"),
+    ("0.060", "0.060", "10.00"),
+    ("0.060000", "0.060000", "10.00"),
+    ("6e-2", "6e-2", "10.00"),
+    ("0.06000", "0.06000", "10.00000"),
+])
+def test_transaction_rejects_fee_mismatch_or_invalid_precision(fee, total, amount):
+    row = _tx(MCH, APP)
+    row[TX_HEADER.index("手续费")] = fee
+    row[TX_HEADER.index("订单金额")] = amount
+    raw = _csv(TX_HEADER, [row], TX_SUMMARY, [1, "9.00", "0.00", "0.00", total, amount, "0.00"])
+    with pytest.raises(BillError):
+        parse_bill(raw, "TRANSACTION", DAY, MCH, APP)
 
 
 @pytest.mark.parametrize("change", [

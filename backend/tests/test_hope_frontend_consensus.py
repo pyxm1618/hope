@@ -1,5 +1,6 @@
 """Narrow regression proofs for the agreed front-end corrections; no live provider calls."""
 import re
+import hashlib
 
 import pytest
 
@@ -31,6 +32,18 @@ def test_public_asset_versions_and_no_store_html():
             assert response.status_code == 206 and len(response.content) == 32
             assert response.headers["content-range"].startswith("bytes 0-31/")
             assert response.headers["accept-ranges"] == "bytes" and "immutable" in response.headers["cache-control"]
+            assert response.headers["content-type"] == "video/mp4"
+            assert b"ftyp" in response.content
+            assert hashlib.sha256(c.get(film).content).hexdigest()[:24] == film.split("/")[4]
+            still = re.search(r"/h5/static/v/[a-f0-9]{24}/j/assets/daylight.jpg", html).group(0)
+            jpg = c.get(still)
+            assert jpg.status_code == 200 and jpg.headers["content-type"] == "image/jpeg" and jpg.content.startswith(b"\xff\xd8")
+            assert hashlib.sha256(jpg.content).hexdigest()[:24] == still.split("/")[4]
+            poster = re.search(r"/h5/static/v/[a-f0-9]{24}/[^&\" ]+?\.png", html).group(0)
+            icon = c.get(poster)
+            assert icon.status_code == 200 and icon.headers["content-type"] == "image/png"
+            assert icon.content.startswith(b"\x89PNG") and hashlib.sha256(icon.content).hexdigest()[:24] == poster.split("/")[4]
+            assert c.get(film.replace(film.split("/")[4], "0"*24)).status_code == 404
             assert c.get(film, headers={"Range":"bytes=999999999-"}).status_code == 416
             assert c.get("/h5/media/daylight.mp4", headers={"Range":"bytes=0-31"}).content == response.content
             base = c.get(bundle+"j/legacy.css")

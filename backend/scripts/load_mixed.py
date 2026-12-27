@@ -153,6 +153,7 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         friend_turn = call(friend, "POST", seat_path + "/ai/turn", headers=f, json={
             "request_id":f"friend-{prefix}-{sample}", "expected_draft_version":draft["draft_version"],
             "user_input":"合成愿望：明年登台唱歌", "finish_now":True, "processing_consent":True,
+            "processing_provider":"deepseek",
         }).json()
         require(friend_turn["type"] == "draft", "Friend guidance did not complete")
         version = friend_turn["draft_version"]
@@ -171,6 +172,7 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         turn = call(buyer, "POST", f"/api/hope/seats/{buyer_seat}/ai/turn", headers=h, json={
             "request_id":f"ai-{prefix}-{sample}", "expected_draft_version":b_draft["draft_version"],
             "user_input":"合成测试文字，不发送给任何外部系统", "finish_now":True, "processing_consent":True,
+            "processing_provider":"deepseek",
         }).json()
         ai = monotonic() - tick
         require(turn["type"] == "draft", "Mock AI failed to supply synthetic draft")

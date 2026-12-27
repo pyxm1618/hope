@@ -91,7 +91,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.match(await row().innerText(),i===0?/可以拆了/:own||i===2?/已开封/:/还有 1 封未拆/);
     await btn(stage('27'),label).click();
     if(i===0){
-     await stage('28').waitFor();assert.match(await stage('28').locator('.fa-arrival-note').innerText(),/还有 2 份礼物可以拆/);
+     await stage('28').waitFor();assert.match(await stage('28').locator('.fa-arrival-note').innerText(),/还有\s*2\s*份写给你的祝福/);
      await btn(stage('28'),own?'打开我的愿望':'拆开收到的礼物').click();
     }
     if(own){await stage('30').waitFor();await stage('30').getByRole('button',{name:i===2?'再读朋友的礼物':/份未拆/}).click();}

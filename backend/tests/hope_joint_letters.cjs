@@ -28,7 +28,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    await p.locator('#j-confirm:enabled').waitFor();
    const after=await (await p.request.get(origin+'/api/hope/session')).json();
    assert.equal(after.user_id,before.user_id);assert.equal(after.entry,'RENEWAL');
-   await p.locator('#j-confirm').click();await p.locator('#agree-terms').check();
+   await p.locator('#j-confirm').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();
    const ordered=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/hope/orders'));
    await p.locator('#btn-pay').click();
    const renewal=await (await ordered).json();
@@ -43,7 +43,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    const summary=await p.locator('#j-qty').innerText(),price=(await p.locator('#btn-pay').textContent()).match(/(?:¥|￥)\s*([\d.]+)/)[1];
    assert.equal(Number(price),5+5*n);assert(summary.includes(String(n)));
  }
- if(await p.locator('#agree-terms').isVisible())await p.locator('#agree-terms').check();
+ await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();
  await p.locator('#btn-pay').tap();await p.locator('#j-idea').waitFor();
  assert.equal(orders.length,1);assert.deepEqual(orders[0],[2,"2027-12-24"]);assert.deepEqual(errs,[]);
  const sheet=async (q,values=[],ok=true)=>{
@@ -66,14 +66,14 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  f.on('response',r=>{if(r.status()>=400)errs.push([r.status(),r.request().method(),new URL(r.url()).pathname.split('/').slice(0,4).join('/')])});
  const visit=new URL(card.share_url);visit.searchParams.set('mock_openid','review-guest');await f.goto(visit.href);
  assert(!((await f.locator('body').innerText()).includes('愿你唱出自己的歌')));
- await f.getByRole('button',{name:'看看怎么领取'}).click();await sheet(f,['阿宁']);
+ await f.getByRole('button',{name:'立即领取'}).click();await sheet(f,['阿宁']);
  await f.locator('#j-idea').waitFor();
  let turns=0;f.on('request',r=>{if(r.url().includes('/ai/turn'))turns++});
  const first=process.env.HOPE_PHASE==='exhausted'?'我想在舞台上唱一首自己的歌':'我想在舞台上唱一首自己的歌，就这么写';
  await f.locator('#j-idea').fill(first);await act(f,'ask');assert.equal(turns,0);
  await f.locator('#folio-consent').check();await act(f,'ask');
  if(process.env.HOPE_PHASE==='exhausted'){
-   for(let n=1;n<10;n++){
+   for(let n=1;n<25;n++){
      await f.locator('[data-j-act="retry"]:visible:enabled').click();
    }
    await f.locator('[data-design="13"] #j-wish').waitFor();
@@ -90,7 +90,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  await f.locator('#input-sheet').waitFor();
  const confirm=await f.locator('#input-sheet').innerText();assert(confirm.includes('阿宁')&&confirm.includes('小林')&&confirm.includes('周末'));
  await sheet(f);
- assert.equal(turns,process.env.HOPE_PHASE==="exhausted"?10:1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
+ assert.equal(turns,process.env.HOPE_PHASE==="exhausted"?25:1);assert.deepEqual(errs,[]);await f.locator('[data-j-page="06"]:visible, [data-j-act="reminder"]:visible').first().waitFor();
  if(process.env.HOPE_PHASE==="exhausted")return;
  await f.locator("#input-sheet").waitFor();
  const guidance=await f.locator("#input-sheet").innerText();
@@ -120,10 +120,16 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  await second.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const w=await second.newPage();w.setDefaultTimeout(3400);
  await w.goto(origin+'/h5?mock_openid=review-solo'); await w.locator('#view-home').waitFor();await w.goto(origin+'/h5/app?view=checkout');await w.locator('#j-confirm:enabled').click();
- await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭，就这么写');await w.locator('#folio-consent').check();await act(w,'ask');
- await act(w,'seal');await sheet(w);await w.locator('[data-design="17"]:visible').waitFor();await sheet(w,[],false);await w.locator('#input-sheet').waitFor();
- assert.match(await w.locator('#input-sheet').innerText(),/保存回访凭证/);
+ await w.locator('#j-show-terms').click();await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭，就这么写');await w.locator('[data-j-act=ask]:visible').click();await w.locator('#folio-consent').check();await act(w,'ask');
+ await act(w,'seal');await sheet(w);await w.locator('[data-design="17"]:visible').waitFor();
+ assert.match(await w.locator('#input-sheet').innerText(),/还有 1 份礼物可以送/);
+ if(process.env.HOPE_VISUAL_DIR){
+   await require('./hope_frozen_capture.cjs')(w);
+   await w.screenshot({path:process.env.HOPE_VISUAL_DIR+'/17-390x844.png'});
+ }
  await sheet(w,[],false);
+ await w.locator('#input-sheet').waitFor({state:'hidden'});
+ assert(await w.getByRole('button',{name:'保存纪念卡',exact:true}).isVisible());
  const invite=w.getByRole('button',{name:/送礼物给朋友.*1 份/});
  await invite.waitFor();
  assert.equal(await w.locator('#input-sheet').isVisible(),false);

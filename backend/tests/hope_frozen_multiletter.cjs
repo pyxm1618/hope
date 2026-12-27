@@ -2,6 +2,7 @@ const assert=require('node:assert/strict'),{chromium}=require('playwright'),base
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 (async()=>{const b=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--mute-audio']});try{
 const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMobile:true,reducedMotion:'reduce'});p.setDefaultTimeout(6500);await p.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+await p.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));
 const phase=process.env.HOPE_PHASE;const stage=id=>p.locator('[data-design="'+id+'"]:visible').first();
 const shot=async(id,key)=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+key+'.png'});};
 const fontsBeforeList=[],giftRequests=[];p.on('request',r=>{if(/signature-(core|extra)\.woff2/.test(r.url()))fontsBeforeList.push(r.url());if(/gift-closed(?:-right)?\.webp$/.test(r.url()))giftRequests.push(new URL(r.url()).pathname)});

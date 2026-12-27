@@ -42,7 +42,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await cards.count(),2);
    for(const row of same){
     const ref='邀请 #'+row.invite_id,card=cards.filter({hasText:ref});
-    assert.equal(await card.count(),1);assert.match(await card.locator('h4').innerText(),new RegExp('邀请 #'+row.invite_id+'$'));
+    assert.equal(await card.count(),1);assert.match(await card.locator('.hg-who small').innerText(),new RegExp('^邀请 #'+row.invite_id+'$'));
     assert.equal(await btn(card,'撤回邀请 · 小李 · '+ref).count(),1);
     await btn(card,'撤回邀请 · 小李 · '+ref).click();
     const dialog=st('40');await dialog.waitFor();assert.match(await dialog.innerText(),new RegExp('邀请 #'+row.invite_id+'(?:\\s|$)'));
@@ -53,7 +53,8 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.doesNotMatch(await only.innerText(),/邀请 #/);assert.equal(await btn(only,'撤回邀请').count(),1);
    const chosen=same[1],ref='邀请 #'+chosen.invite_id,card=cards.filter({hasText:ref});
    await btn(card,'查看邀请卡 · 小李 · '+ref).click();const share=st('21');await share.waitFor();
-   assert.match(await share.innerText(),new RegExp('邀请 '+chosen.invite_id+'(?:\\s|$)'));
+   assert.match(await share.locator('.hg-print').getAttribute('aria-label'),new RegExp('邀请 '+chosen.invite_id+'，小李'));
+   assert(requests.some(r=>r.method==='GET'&&r.path==='/api/hope/cards/invite/'+chosen.invite_id+'/qr.png'&&r.query==='?compact=1'));
    await p.locator('#btn-close-card').click();await inBounds();
    await btn(card,'撤回邀请 · 小李 · '+ref).click();await st('40').waitFor();
    const result=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/invite/revoke'));
@@ -104,7 +105,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await p.goto(base+'/h5/c/'+encodeURIComponent(inv)+'?mock_openid='+(mode==='unauthorized'?'identity-stranger':'resume-friend'));
    if(mode==='claim'){
     await st('22').waitFor();assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,0);
-    await btn(st('22'),'看看怎么领取').click();await st('23').waitFor();
+    await btn(st('22'),'立即领取').click();await st('23').waitFor();
     assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,0);
     await p.locator('#sheet-submit').click();await p.locator('#j-idea').waitFor();
     assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,1);

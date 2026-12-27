@@ -84,6 +84,7 @@ async function main() {
     await get(buyer,'j-confirm').click();
     await buyer.locator('[data-scene=choose]').tap();
     for(let i=1;i<5;i++)await buyer.locator('#j-plus:enabled').tap();
+    await get(buyer,'j-show-terms').tap();
     await get(buyer,'agree-terms').check();
 
     let checkoutCount = 0;
@@ -97,17 +98,18 @@ async function main() {
     const checkoutURL = '**/api/hope/orders';
     await buyer.route(checkoutURL,dropFirstCheckoutResponse);
     await get(buyer,'btn-pay').click();
-    await buyer.waitForFunction(() => !document.getElementById('btn-pay').disabled);
+    await buyer.locator('#pay-result').getByText(/付款结果还在确认中/).waitFor();
+    assert.equal(checkoutCount,1);
+    assert(await get(buyer,'btn-pay').isHidden());
+    const recovery = buyer.waitForResponse(r => new URL(r.url()).pathname.includes('/api/hope/checkout/intents/'));
+    await get(buyer,'pay-result').getByRole('button',{name:'刷新',exact:true}).tap();
+    const recovered=await recovery;
+    assert.ok(recovered.ok());
+    const saleData=(await recovered.json()).order;
+    await get(buyer,'pay-result').getByRole('button',{name:'继续这笔原单支付',exact:true}).tap();
+    await buyer.locator('#sheet-submit').tap();
     assert.equal(checkoutCount,1);
     await buyer.unroute(checkoutURL,dropFirstCheckoutResponse);
-    await buyer.getByRole('button',{name:'返回结账核对',exact:true}).tap();
-    const recovery = buyer.waitForResponse(r => new URL(r.url()).pathname.includes('/api/hope/checkout/intents/'));
-    const order = posted(buyer,'/api/hope/orders');
-    await get(buyer,'btn-pay').click();
-    assert.ok((await recovery).ok());
-    const sale = await order;
-    assert.ok(sale.ok());
-    const saleData = await sale.json();
     assert.equal(saleData.seat_count,6);
     assert.equal(saleData.amount_fen,3000);
     await buyer.getByText(/支付成功！填写截止/).waitFor();

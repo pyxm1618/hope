@@ -32,7 +32,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     viewport:innerWidth}));
   const geometry=await measure();assert(geometry.nav-geometry.screen<=1,JSON.stringify(geometry));assert.equal(geometry.scroll,geometry.viewport);
   await p.locator('#j-confirm').click();
-  await p.locator('#j-show-terms').click();await p.locator('#j-terms[open]').waitFor();
+  await p.locator('#j-show-terms').click();await p.locator('#j-review:visible').waitFor();await p.locator('#j-service').click();await p.locator('#j-terms[open]').waitFor();
   assert(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')));
   await p.locator('#j-terms .j-close').click();
   assert.equal(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')),false);

@@ -7,7 +7,7 @@ const boundary=(n,suffix='待办137')=>'🔎'+'记'.repeat(n-1-[...suffix].lengt
  const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--mute-audio']});
  try{
   const p=await browser.newPage({viewport:{width:1024,height:820}}),writes=[],errors=[];
-  p.setDefaultTimeout(6500);p.on('pageerror',e=>errors.push(e.message));
+  p.setDefaultTimeout(6500);await p.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));p.on('pageerror',e=>errors.push(e.message));
   await p.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   p.on('request',r=>{if(r.method()==='POST'&&/\/api\/hope\/admin\//.test(r.url()))writes.push(r);});
   const insert=async(el,value)=>{await el.fill('');await el.focus();await p.keyboard.insertText(value);assert.equal(await el.inputValue(),value,'valid Unicode boundary must retain final character');};

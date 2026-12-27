@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import pytest
 
 from app.hope.auth import resolve_or_create_user
+from app.hope.config import ATTEMPTS_PER_PERSON
 from app.hope.orders import create_order, confirm_payment_from_wx_payload
 from app.hope.bill_jobs import run_operational_alert_scan
 from tests import test_hope_ops_acceptance as fixture
@@ -29,7 +30,7 @@ def extra_order(state, clock, label, source, paid):
 def test_real_operator_drill_and_query_receipt(monkeypatch, mode):
     @contextmanager
     def seeded(start):
-        with local_browser_server(ai_day_attempt_budget=22*250) as (clock, run):
+        with local_browser_server(ai_day_attempt_budget=250*ATTEMPTS_PER_PERSON) as (clock, run):
             clock.set(start)
             s=run.app.state
             yield s.hope_pg,s.hope_pay_gw,s.hope_cfg,clock

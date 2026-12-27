@@ -64,9 +64,18 @@ def _receiver(value: str) -> str:
     return hashlib.sha256(_identifier(value).encode("ascii")).hexdigest()
 
 
-def _fen(value: str, *, allow_negative: bool = False) -> int:
-    if not MONEY.fullmatch(value) or (value.startswith("-") and not allow_negative):
+def _fen(value: str) -> int:
+    if not MONEY.fullmatch(value) or value.startswith("-"):
         raise BillError("金额必须是元，精确到两位小数")
+    return int(value.replace(".", ""))
+
+
+def _fee_millifen(value: str) -> int:
+    """Compare signed WeChat fees in 1/1000 fen without rounding individual rows."""
+    if MONEY.fullmatch(value):
+        return int(value.replace(".", "")) * 1000
+    if not re.fullmatch(r"-?[0-9]{1,12}\.[0-9]{5}", value):
+        raise BillError("手续费须为元，精确到两位或五位小数")
     return int(value.replace(".", ""))
 
 
@@ -120,7 +129,7 @@ def parse_bill(raw: bytes, bill_kind: str, day: date, mchid: str, appid: str) ->
             when = _when(entry["交易时间"], day)
             if entry["商户号"] != mchid or entry["特约商户号"] != "0":
                 raise BillError("须使用当前普通商户的交易账单")
-            amounts = [_fen(entry[k], allow_negative=k == "手续费") for k in (
+            amounts = [_fee_millifen(entry[k]) if k == "手续费" else _fen(entry[k]) for k in (
                 "应结订单金额", "退款金额", "充值券退款金额", "手续费", "订单金额", "申请退款金额")]
             check = [a + b for a, b in zip(check, amounts, strict=True)]
             if entry["公众账号ID"] != appid:
@@ -147,7 +156,7 @@ def parse_bill(raw: bytes, bill_kind: str, day: date, mchid: str, appid: str) ->
                                  amount_fen=amounts[5], state=state))
             else:
                 raise BillError("当前 AppID 的账单含有未支持的交易状态")
-        if check != [_fen(n, allow_negative=i == 3) for i, n in enumerate(supplied)]:
+        if check != [_fee_millifen(n) if i == 3 else _fen(n) for i, n in enumerate(supplied)]:
             raise BillError("账单金额与汇总不一致")
         totals = {
             "payment": sum(r["amount_fen"] for r in rows if r["kind"] == "PAYMENT"),
