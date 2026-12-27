@@ -208,11 +208,12 @@
   }
   function lock(){
     locked=true;epoch++;sessionEpoch++;csrf='';offset=0;staffLast=null;staffRowsLive=false;
-    mask('身份已变化或会话失效，请从原微信重新进入。');
+    const message=staff?'运营会话已失效，请返回后台重新登录。':'身份已变化或会话失效，请从原微信重新进入。';
+    mask(message);
     $('next').hidden=true;$('next').onclick=null;$('filter-box').hidden=true;
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
-    $('notice').textContent='身份已变化或会话失效，请从原微信重新进入。';
+    $('notice').textContent=message;
     pendingSubmission=null;busy=false;displayed=[];if(j)layout([],false);
   }
   async function verify(){
@@ -442,6 +443,11 @@
     }catch(e){
       if(e.name!=='StalePage'&&!locked&&generation===sessionEpoch)mask(e.message,true);
     }
+  }
+  if(staff){
+    const back=text('a','返回运营后台');
+    back.href='/h5/admin#ops-cases';
+    $('case-gate').append(back);
   }
   $('case-gate-retry').onclick=restore;
   document.addEventListener('visibilitychange',()=>{
