@@ -247,6 +247,7 @@
     const presentation=vendor || Boolean(options.view);
     const viewLabel=(label,k)=>presentation && k.endsWith('_fen')?label.replace('（分）','')+'（元）':label;
     const viewValue=(k,v)=>{
+      if(k==='conversion_rate' && options.view)return v==null?'—':(100*Number(v)).toFixed(1)+'%';
       if(v==null)return ['conversion_rate','visitors','visits','converted_visits'].includes(k)?'样本不足，不披露':'待确认';
       if(presentation && k.endsWith('_fen'))return (Number(v)/100).toFixed(2);
       if(['moment','paid_at','split_at','delivered_at','bound_at'].includes(k))return times.format(new Date(v))+'（北京时间）';
@@ -404,7 +405,7 @@
               const money=item[k]==null?'待核实':(requestedView==='funds' && k==='amount_fen'?(item.event_type==='PAYMENT'?'+ ':'− '):'')+'¥'+(Number(item[k])/100).toFixed(2);
               cell.textContent=money;
             } else if(options.view && k==='conversion_rate'){
-              cell.textContent=item[k]==null?'样本不足，不披露':(100*Number(item[k])).toFixed(1)+'%';
+              cell.textContent=viewValue(k,item[k]);
             } else if(options.view && enumText[item[k]]){
               const badge=node('span',enumText[item[k]]);
               if(['payout','payment','code_status'].includes(k))badge.className='obadge '+(['VERIFY','PROCESSING','ANOMALY_REVIEW','UNBOUND'].includes(item[k])?'pending':['NONE','CANCELLED','UNPAID','DISABLED','PAUSED'].includes(item[k])?'paused':'');
