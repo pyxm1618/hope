@@ -2,14 +2,39 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..qr_gen import build_qr_zip
+from ..wechat_auth import AuthError, issue_token, verify_token
+from .auth import set_secure_cookie
 from . import codes_ops
 from .cards import render_share_card_qr_png
+
+
+def _resume_cookie(cfg):
+    return "hope_activation_return" if cfg.mock_mode else "__Host-hope_activation_return"
+
+
+def remember_activation(response, cfg, *, sid, token, state, code):
+    # Only a signed, explicitly consented login may resume a particular invitation.
+    import hashlib
+    payload = {"role": "activation_return", "sid": sid, "token": token,
+               "callback": hashlib.sha256((state + ":" + code).encode()).hexdigest()}
+    value = issue_token(payload, cfg.app_secret, ttl_seconds=120)
+    set_secure_cookie(response, _resume_cookie(cfg), value, max_age=120, cfg=cfg)
+
+
+def activation_return(request, cfg, user):
+    try:
+        resume = verify_token(request.cookies.get(_resume_cookie(cfg), ""), cfg.app_secret, "activation_return")
+    except AuthError:
+        return {}
+    if not user.get("sid") or resume.get("sid") != user["sid"]:
+        return {}
+    return resume
 
 
 class Batch(BaseModel):
@@ -131,5 +156,8 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
 
 
     @app.post("/api/hope/vendor/activation/preview")
-    def application_preview(req: Apply, user=Depends(user_dep)):
-        return result(codes_ops.preview(pg,clock,token=req.token))
+    def application_preview(request: Request, req: Apply, user=Depends(user_dep)):
+        info = codes_ops.preview(pg,clock,token=req.token)
+        info.pop("label")
+        info["resume"] = activation_return(request, cfg, user).get("token") == req.token
+        return result(info)

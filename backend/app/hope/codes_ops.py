@@ -317,10 +317,10 @@ def applicant_status(pg, clock, *, token, user_id):
 
 
 def preview(pg, clock, *, token):
-    """An authenticated invite holder can review the delivery name, not identities."""
+    """Only return the delivery name to authenticated callers."""
     now=clock.now_utc()
     with pg.transaction("api") as conn:
-        r=conn.execute("""SELECT p.code,p.delivery_name,i.expires_at FROM code_activation_invites i
+        r=conn.execute("""SELECT p.code,p.label,p.delivery_name,i.expires_at FROM code_activation_invites i
             JOIN promo_codes p ON p.id=i.code_id WHERE i.token_digest=%s AND i.retired_at IS NULL
               AND i.expires_at>%s AND i.attempts<5 AND p.status='UNBOUND' AND p.paused_at IS NULL
               AND p.delivered_at IS NOT NULL AND (p.expires_at IS NULL OR p.expires_at>%s)""",
