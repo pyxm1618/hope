@@ -514,3 +514,73 @@ def test_flash_max_fifty_valid_turns_and_separate_tone(writer, monkeypatch):
         budget = conn.execute("SELECT guide_attempts,tone_attempts FROM ai_seat_budgets WHERE seat_id=%s",
                               (who["seat_id"],)).fetchone()
         assert budget == {"guide_attempts":50,"tone_attempts":1}
+
+
+@pytest.mark.parametrize("failure", ["throttle", "long_pause", "unexpected_question"])
+def test_guide_retry_waits_before_reserving_and_validates_again(writer, failure):
+    from app.hope.ai_guide import AIProviderError
+
+    pg, cipher, cfg, clock, who = writer
+    calls = []
+
+    class Recovering(MockAIGuideProvider):
+        def next_step(self, **params):
+            calls.append(params["force_draft"])
+            if len(calls) == 1:
+                if failure == "unexpected_question":
+                    return AIProviderResult({"type": "ask", "question": "还想说什么？", "options": []},
+                                            "mock", "fixture", 1, 1, 1)
+                raise AIProviderError("MODEL_HTTP_429", "busy", retry_after=30 if failure == "long_pause" else 1)
+            return super().next_step(**params)
+
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=Recovering())
+    payload = dict(**who, request_id="recovery", user_input="希望能陪家人去海边", finish_now=True)
+    result = svc.submit_turn(**payload)
+    if failure == "long_pause":
+        assert result["error_code"] == "MODEL_HTTP_429"
+        assert calls == [True] and svc.pacer.claim() > 20
+    else:
+        assert result["type"] == "draft" and calls == [True, True]
+        assert svc.submit_turn(**payload)["idempotent"] and len(calls) == 2
+    with pg.transaction("api") as conn:
+        rows = conn.execute("SELECT success FROM ai_usage_ledger WHERE seat_id=%s ORDER BY id",
+                            (who["seat_id"],)).fetchall()
+        budget = conn.execute("SELECT guide_attempts, lease_token FROM ai_seat_budgets WHERE seat_id=%s",
+                              (who["seat_id"],)).fetchone()
+    assert [r["success"] for r in rows] == ([False] if failure == "long_pause" else [False, True])
+    assert budget["guide_attempts"] == len(calls) and not budget["lease_token"]
+
+
+def test_provider_reuses_connections_without_forwarding_cookies(monkeypatch):
+    from dataclasses import replace
+    import httpx
+    from app.hope.config import DEEPSEEK_BASE, DEEPSEEK_MODEL
+    from tests.pg_test_helper import make_test_hope_settings
+
+    cfg = make_test_hope_settings("postgresql://localhost/hope_test")
+    provider = DeepSeekAIGuideProvider(replace(
+        cfg, base=replace(cfg.base, mock_mode=False), deepseek_api_key="offline-fixture",
+        deepseek_base_url=DEEPSEEK_BASE, deepseek_model=DEEPSEEK_MODEL))
+    clients = []
+    requests = []
+    client_type = httpx.Client
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, headers={"Set-Cookie": "sample=fixture; Path=/"}, json={
+            "model": DEEPSEEK_MODEL, "usage": {"prompt_tokens": 5, "completion_tokens": 6},
+            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]})
+
+    def build(**kwargs):
+        assert not kwargs["follow_redirects"] and not kwargs["trust_env"]
+        client = client_type(transport=httpx.MockTransport(respond), **kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(httpx, "Client", build)
+    provider._call_chat([])
+    provider._call_chat([])
+    assert len(clients) == 1 and not clients[0].is_closed
+    assert len(requests) == 2 and all("cookie" not in req.headers for req in requests)
+    provider.close()
+    assert clients[0].is_closed

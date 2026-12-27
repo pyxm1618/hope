@@ -36,7 +36,7 @@ from .admin import (
 from .ai_capacity import CapacityChange, capacity_report
 from .admin_session import ADMIN_API, AdminSessions
 from .ai_dispatch import AIDispatch
-from .ai_guide import AIGuideProvider, AIGuideService
+from .ai_guide import AIGuideProvider, AIGuideService, DeepSeekAIGuideProvider
 from .wechat_reminder import WechatReminders
 from . import wechat_once
 from .auth import (
@@ -380,16 +380,22 @@ def create_hope_app(
     pg = PgDatabase(cfg,clock=app_clock,run_migrations=run_migrations,role="both" if cfg.mock_mode else "api")
     cipher = cfg.build_cipher()
     pay_gw = pay_gateway or WeChatPayGateway(cfg.base)
-    ai_dispatch = AIDispatch(cfg.ai_max_concurrency)
     ai_svc = AIGuideService(pg, cipher, cfg, app_clock, provider=ai_provider)
+    ai_dispatch = AIDispatch(cfg.ai_max_concurrency, ai_svc.pacer)
     sms_svc = SmsReminderService(pg, cipher, cfg, app_clock, provider=sms_provider)
     ticket_cache = JsapiTicketCache(cfg)
     admin_sessions = AdminSessions(pg, cfg, app_clock)
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        pg.close()
+        try:
+            yield
+        finally:
+            try:
+                if isinstance(ai_svc.provider, DeepSeekAIGuideProvider):
+                    ai_svc.provider.close()
+            finally:
+                pg.close()
 
     app = FastAPI(title="HOPE 跨年愿望 V1", docs_url="/docs" if cfg.mock_mode else None,
                   redoc_url="/redoc" if cfg.mock_mode else None,

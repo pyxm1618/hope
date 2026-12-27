@@ -13,6 +13,7 @@ import httpx
 from fastapi import HTTPException
 
 from .clock import BJ_TZ, Clock, is_within_write_window
+from .ai_dispatch import ModelPacer
 from .ai_capacity import current_setting, lock_capacity
 from .deepseek import ALLOWED_SLOT_KEYS, SYSTEM_PROMPT_GUIDE, SYSTEM_PROMPT_TONE, guide_schema, build_request, validate_structure
 from .config import DEEPSEEK_BASE, DEEPSEEK_MODEL, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS, HopeSettings
@@ -86,6 +87,7 @@ class AIProviderError(Exception):
         message: str,
         *,
         retryable: bool = True,
+        retry_after: int = 0,
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
         latency_ms: int = 0,
@@ -93,6 +95,7 @@ class AIProviderError(Exception):
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+        self.retry_after = retry_after
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
         self.latency_ms = latency_ms
@@ -239,9 +242,34 @@ class MockAIGuideProvider:
         )
 
 
+def _omit_model_cookies(request: httpx.Request) -> None:
+    request.headers.pop("cookie", None)
+
+
 class DeepSeekAIGuideProvider:
     def __init__(self, cfg: HopeSettings) -> None:
         self.cfg = cfg
+        self._client: httpx.Client | None = None
+        self._client_lock = threading.Lock()
+
+    def _connection_pool(self) -> httpx.Client:
+        # Share only the transport between calls. Authentication and dialogue
+        # are supplied per request, and no response cookie may reach another turn.
+        with self._client_lock:
+            if self._client is None:
+                self._client = httpx.Client(
+                    timeout=self.cfg.deepseek_timeout_seconds, follow_redirects=False, trust_env=False,
+                    limits=httpx.Limits(max_connections=self.cfg.ai_max_concurrency,
+                                        max_keepalive_connections=self.cfg.ai_max_concurrency),
+                    event_hooks={"request": [_omit_model_cookies]},
+                )
+            return self._client
+
+    def close(self) -> None:
+        with self._client_lock:
+            if self._client is not None:
+                self._client.close()
+                self._client = None
 
     def _call_chat(self, messages: list[dict[str, str]], *, schema: dict | None = None) -> AIProviderResult:
         if self.cfg.mock_mode or self.cfg.deepseek_base_url != DEEPSEEK_BASE or self.cfg.deepseek_model != DEEPSEEK_MODEL:
@@ -250,12 +278,11 @@ class DeepSeekAIGuideProvider:
             raise AIProviderError("DEEPSEEK_NOT_CONFIGURED", "未配置 DEEPSEEK_API_KEY", retryable=False)
         t0 = time.monotonic()
         try:
-            with httpx.Client(timeout=self.cfg.deepseek_timeout_seconds, follow_redirects=False, trust_env=False) as client:
-                resp = client.post(
-                    f"{self.cfg.deepseek_base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {self.cfg.deepseek_api_key}"},
-                    json=build_request(messages, schema, MAX_COMPLETION_TOKENS),
-                )
+            resp = self._connection_pool().post(
+                f"{self.cfg.deepseek_base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self.cfg.deepseek_api_key}"},
+                json=build_request(messages, schema, MAX_COMPLETION_TOKENS),
+            )
         except httpx.TimeoutException as exc:
             raise AIProviderError("MODEL_TIMEOUT", "AI 服务响应超时", retryable=True, latency_ms=int((time.monotonic() - t0) * 1000)) from exc
         except httpx.HTTPError as exc:
@@ -263,16 +290,20 @@ class DeepSeekAIGuideProvider:
 
         latency_ms = int((time.monotonic() - t0) * 1000)
         if resp.status_code != 200:
+            hint = resp.headers.get("Retry-After", "").strip()
+            seconds = int(hint) if re.fullmatch(r"[0-9]{1,6}", hint) else 0
             raise AIProviderError(
                 f"MODEL_HTTP_{resp.status_code}",
                 f"AI 服务返回异常状态 {resp.status_code}",
                 retryable=(resp.status_code >= 500 or resp.status_code == 429),
+                retry_after=seconds,
                 latency_ms=latency_ms,
             )
 
         # Fix I07: extract billable usage tokens BEFORE parsing JSON content so malformed JSON still logs actual usage!
         prompt_tokens = 0
         completion_tokens = 0
+        retry_format = False
         try:
             body = resp.json()
             usage = body.get("usage") or {}
@@ -285,6 +316,7 @@ class DeepSeekAIGuideProvider:
                     or choice.get("finish_reason") != "stop"):
                 raise ValueError("incomplete completion")
             content = choice["message"]["content"]
+            retry_format = schema is not None
             parsed = json.loads(content)
             if not isinstance(parsed, dict):
                 raise ValueError("not dict")
@@ -294,7 +326,7 @@ class DeepSeekAIGuideProvider:
             raise AIProviderError(
                 "MODEL_BAD_OUTPUT",
                 "AI 返回格式异常",
-                retryable=False,
+                retryable=retry_format,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 latency_ms=latency_ms,
@@ -491,6 +523,7 @@ class AIGuideService:
             self.provider = MockAIGuideProvider()
         else:
             self.provider = DeepSeekAIGuideProvider(cfg)
+        self.pacer = ModelPacer()
         self._sem = threading.BoundedSemaphore(cfg.ai_max_concurrency)
 
     def _failure_provider(self) -> str:
@@ -962,6 +995,9 @@ class AIGuideService:
         last_err: AIProviderError | None = None
         valid_answer_ids = set(_guide_answer_ids(plain_turns))
         for attempt in range(1, 3):
+            # Retry only after backoff, then recheck ownership, version and budget.
+            if last_err is not None and not self.pacer.wait_retry(last_err.retry_after):
+                break
             unavailable = self._reserve_attempt(
                 seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_version=expected_draft_version,
                 expected_step=expected_max_step, operation="guide", token=token, retry=True,
@@ -983,7 +1019,7 @@ class AIGuideService:
                         t["role"] == "AI_ASK" and t["content"].strip() == step["question"] for t in plain_turns
                     )):
                         raise AIProviderError(
-                            "MODEL_UNHELPFUL_ASK", "未得到合适的新问题", retryable=False,
+                            "MODEL_UNHELPFUL_ASK", "未得到合适的新问题", retryable=force_draft and attempt == 1,
                             prompt_tokens=provider_res.prompt_tokens, completion_tokens=provider_res.completion_tokens,
                             latency_ms=provider_res.latency_ms,
                         )
@@ -1009,6 +1045,8 @@ class AIGuideService:
             except AIProviderError as exc:
                 provider_res = None
                 last_err = exc
+                if exc.code == "MODEL_HTTP_429":
+                    self.pacer.throttle(exc.retry_after)
                 self._record_usage(
                     experience_id=exp_id,
                     seat_id=seat_id,
@@ -1330,6 +1368,8 @@ class AIGuideService:
                 latency_ms=res.latency_ms,
             )
         except AIProviderError as exc:
+            if exc.code == "MODEL_HTTP_429":
+                self.pacer.throttle(exc.retry_after)
             self._record_usage(
                 experience_id=exp_id,
                 seat_id=seat_id,
