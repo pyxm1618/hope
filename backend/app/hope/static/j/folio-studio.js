@@ -40,7 +40,7 @@ window.HopeFolioStudio=(({escape:e})=>{
      consent+'<div class="ws-start-row"><button type="button" class="ws-decline" hidden>返回修改</button>'+
      act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
    const body=header(act('orders','查看订单'))+
-     '<div class="ws-start"><div class="ws-intro"><h3>到了明年，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p></div>'+
+     '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3><p>不用想得很清楚，先说说看。</p></div>'+
      (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.input||p.wish)+'</p></div>':
        ink('j-idea','我的想法',p.input,'先写一句，几个词也好…'))+
      '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+action)+invite(p)+cutoff(p.deadline)+'</footer></div>';
@@ -122,11 +122,11 @@ window.HopeFolioStudio=(({escape:e})=>{
  function ready(section,p,h){
    const when=p.date?'<time datetime="'+e(p.date)+'">'+e(p.date.replace(/^(\d{4})-0?(\d{1,2})-0?(\d{1,2})$/,'$1年$2月$3日'))+'</time>':'开封日';
    const html=header(act('earlier','返回上一问','ws-previous'))+
-     '<div class="ws-ready"><h3>给明年的自己</h3>'+ink('j-wish','愿望正文',p.wish,'写下你的愿望…')+
+     '<div class="ws-ready"><h3>'+(p.when==='明年'?'给明年的自己':'给未来的自己')+'</h3>'+ink('j-wish','愿望正文',p.wish,'写下你的愿望…')+
      '<div class="ws-tools">'+act('save','保存草稿')+act('feedback','还没说准')+act('tone','换个语气')+'</div>'+
      '<span id="j-unsaved"'+(p.unsaved?'':' hidden')+'>尚未保存</span>'+
      '<div class="ws-box" aria-hidden="true"></div>'+
-     '<footer class="actions">'+status(p.status)+'<p>锁上后不能修改，'+when+'才能拆开。</p>'+
+     '<footer class="actions">'+status(p.status)+'<p>锁上后不能修改，'+(window.HopeFolio.nextAnniversary(p.date)?'明年今天，':'')+when+'才能拆开。</p>'+
      act('seal',p.needsReply?'写下回赠':'锁上礼盒','ws-primary')+phraseList(p)+'</footer></div>';
    const root=render(section,p,h,'13','05',html);
    if(root){

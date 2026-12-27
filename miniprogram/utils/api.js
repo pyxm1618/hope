@@ -62,6 +62,7 @@ function clearAuthCache() {
 
 function rawRequest(path, options = {}) {
   const globalData = getApp().globalData;
+  if (!globalData.apiBaseUrl) return Promise.reject(new Error('仅支持旧版开发环境'));
   const method = options.method || 'GET';
   const headers = Object.assign({ 'Content-Type': 'application/json' }, options.header || {});
   if (globalData.token) {
@@ -86,6 +87,7 @@ function rawRequest(path, options = {}) {
 
 function rawDownload(path) {
   const globalData = getApp().globalData;
+  if (!globalData.apiBaseUrl) return Promise.reject(new Error('仅支持旧版开发环境'));
   const headers = {};
   if (globalData.token) {
     headers.Authorization = `Bearer ${globalData.token}`;

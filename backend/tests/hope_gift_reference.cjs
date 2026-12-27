@@ -7,10 +7,11 @@ const small=process.env.HOPE_GIFT_SMALL==='1',viewport=small?{width:320,height:5
 const newP=async()=>{const q=await b.newPage({viewport,hasTouch:true,isMobile:true,reducedMotion:small?'reduce':'no-preference'});q.setDefaultTimeout(6000);
 await q.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.push(r.request().url());return r.abort()}return r.continue()});q.on('pageerror',e=>errors.push(e.message));q.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/sms/verify-code'))phone.push(1);if(r.method()==='POST'&&r.url().endsWith('/api/hope/orders'))orders.push(1)});return q;};
 const shot=async(q,id)=>{await q.locator('[data-design="'+id+'"]:visible').first().waitFor();
+ if(['18','24'].includes(id))assert(await q.locator('#sheet-fields textarea').evaluate(t=>parseFloat(getComputedStyle(t).fontSize)>=16),'short-width native input must be at least 16px');
  if(id==='26')assert(await q.locator('[data-design="26"]:visible').evaluate(el=>{const ink=[el.querySelector('#sent-heading'),...el.querySelectorAll('.ff-record h4,.ff-record .fb-status,.ff-record-action')].map(n=>n?.innerText||'').join('');return [400,600].every(w=>document.fonts.check(w+' 20px "Hope Folio Serif"',ink));}),'the rendered invitation list font ranges are ready at first visibility');
  await q.evaluate(async()=>{await Promise.allSettled([...document.querySelectorAll('.hg-view')].flatMap(el=>el.getAnimations({subtree:true})).map(a=>a.finished));});
  await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await q.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
-const p=await newP(),arrivals=[];p.on('response',async r=>{if(r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url())&&r.ok())arrivals.push(await r.json())});
+const p=await newP(),arrivals=[],exports=[];p.on('request',r=>{const url=new URL(r.url());if(url.pathname.startsWith('/api/hope/cards/'))exports.push(url);});p.on('response',async r=>{if(r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url())&&r.ok())arrivals.push(await r.json())});
 await p.goto(origin+'/h5?mock_openid=author-gift');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
 await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=choose]').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
 if(small)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
@@ -46,6 +47,10 @@ if(small){
 }
 await p.locator('#sheet-submit').click();await shot(p,'21');assert.match(await p.locator('.ff-private-notice').innerText(),/请只私发给对方，不要发到群里。\s*第一个符合条件并确认收下的人，会收到这份礼物。/);await p.getByText('怎么私发邀请卡',{exact:true}).click();assert(await p.getByText(/粘贴并发送/).isVisible());await p.getByText('怎么私发邀请卡',{exact:true}).click();assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
 const print=p.locator('#share-card-modal .hg-print');
+assert.equal(card.qr_png_url,'/api/hope/cards/invite/'+card.invite_id+'/qr.png');
+assert.equal(card.share_url.split('/').at(-1),card.token);
+assert(exports.some(u=>u.pathname===card.qr_png_url&&u.search==='?compact=1'));
+assert(exports.every(u=>!u.href.includes(card.token)&&!u.searchParams.has('token')));
 const label=await print.getAttribute('aria-label');
 assert(label.includes(name)&&label.includes(sender)&&label.includes('邀请 '+card.invite_id));
 assert(!label.includes(wish)&&!label.includes(memo));
@@ -66,7 +71,7 @@ await print.locator('canvas').waitFor();
 assert(await print.locator('canvas').evaluate((c,original)=>c.toDataURL().split(',')[1]===original,master),'reopened card matches the original');
 await p.locator('#btn-close-card').click();
 if(small){
-  await p.route('**/api/hope/cards/qr.png?kind=invite*',r=>r.abort(),{times:1});
+  await p.route('**/api/hope/cards/invite/*/qr.png?compact=1',r=>r.abort(),{times:1});
   await p.getByRole('button',{name:'查看邀请卡',exact:true}).click();
   await p.locator('#share-card-modal .hg-fallback').waitFor();
   assert.equal(await p.locator('#share-card-modal canvas,#share-card-modal a[download]').count(),0);
@@ -150,10 +155,10 @@ await p.locator('#btn-close-card').click();
 const same=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈妈',exact:true})});
 assert.equal(await same.count(),2);
 assert.match(await p.locator('#sent-heading').innerText(),/1\s*份/);
-const pending=same.filter({hasText:'邀请 '+arrivals[2].invite_id});
+const pending=same.filter({hasText:'邀请 #'+arrivals[2].invite_id});
 await pending.getByRole('button',{name:'撤回邀请'}).click();
 await p.locator('#input-sheet[data-design="40"]').waitFor();
-assert((await p.locator('#input-sheet').innerText()).includes('邀请 '+arrivals[2].invite_id));
+assert((await p.locator('#input-sheet').innerText()).includes('邀请 #'+arrivals[2].invite_id));
 const refreshed=p.waitForResponse(r=>r.url().endsWith('/sent')&&r.ok());
 await p.locator('#sheet-submit').click();await refreshed;
 await p.locator('#sent-heading .ff-main').waitFor();

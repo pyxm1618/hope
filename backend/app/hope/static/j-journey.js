@@ -35,7 +35,7 @@ window.HopeJJourney = (() => {
   const dateTime = value => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',
     month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replaceAll('-','.');
   const anniversary = w => {
-    const then=chinaDate(w.sealed_at), now=date(w.unlock_date);
+    const then=chinaDate(w.sealed_at), now=date(window.HopeFolio.today());
     if(then && now && then.slice(4)===now.slice(4)){
       return ({1:'一年前',2:'两年前',3:'三年前'})[Number(now.slice(0,4))-Number(then.slice(0,4))];
     }
@@ -59,6 +59,7 @@ window.HopeJJourney = (() => {
     current.className='j-screen '+cls;
     current.dataset.jPage=page;delete current.dataset.design;
     current.innerHTML=inner;
+    for(const input of current.querySelectorAll("textarea[maxlength]"))window.HopeText.bind(input,input.maxLength);
     if(id==='studio'&&page!=='06')current.querySelector('.actions')?.classList.add('j-guide-actions');
     for(const b of current.querySelectorAll('[data-j-act]')){
       const handler=handlers[b.dataset.jAct];

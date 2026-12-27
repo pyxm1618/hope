@@ -4,7 +4,7 @@ window.HopeParcel = (() => {
   const art = new URL('assets/velvet/',document.currentScript.src);
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const frames = new Array(40);
-  const url = i => new URL('box-'+String(i).padStart(2,'0')+'.webp',art).href;
+  const url = i => window.HopePublicAsset(new URL('box-'+String(i).padStart(2,'0')+'.webp',art).href);
   let loading,active;
   const limited = () => still.matches || navigator.connection?.saveData;
   async function preload(){

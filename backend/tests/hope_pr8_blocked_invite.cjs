@@ -11,7 +11,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   await p.clock.setFixedTime(new Date(env.HOPE_BROWSER_NOW));
   await p.goto(base+'/h5/c/'+encodeURIComponent(env.INV)+'?mock_openid=mock-support-friend');
   if(env.STALE==='1'){
-   await p.getByRole('button',{name:'继续写这份愿望',exact:true}).click();
+   await p.locator('[data-design="27"]:visible').getByRole('button',{name:'继续写',exact:true}).click();
    const editor=p.locator('#j-wish:visible'); await editor.waitFor();
    assert.equal(await editor.inputValue(),env.WISH);
    await editor.fill('只存在于旧编辑器中的测试增量');

@@ -4,7 +4,7 @@
 window.HopeJSound=(()=>{
   const Context=window.AudioContext||window.webkitAudioContext;
   if(!Context)return;
-  const url=new URL('assets/hope.mp3',document.currentScript.src).href;
+  const url=(window.HopePublicAsset||((url)=>url))(new URL('assets/hope.mp3',document.currentScript.src).href);
   // [first sample, length] in the 44.1 kHz master. decodeAudioData resamples
   // to the device rate, so pass seconds, never decoded sample positions.
   const cuts={

@@ -41,8 +41,8 @@ window.HopeGiftArt=(()=>{
  function compose(id,opt){
    switch(id){
      case '17':return '<div class="hg-grip"></div>'+title+pic('folio/family','hg-family','一家三口相拥')+
-       '<p class="hg-personal">想一个你惦记的人，<br>给明年的他留一句祝福。</p>'+
-       '<p class="hg-together">都锁好礼盒后，明年也会收到他的祝福。</p><h3>还有 '+e(opt.count)+' 份礼物可以送</h3>'+note+submit+cancel;
+       '<p class="hg-personal">想一个你惦记的人，<br>给'+(window.HopeFolio.nextYear(opt.opening)?'明年':'未来')+'的他留一句祝福。</p>'+
+       '<p class="hg-together">都锁好礼盒后，'+(window.HopeFolio.nextYear(opt.opening)?'明年':'开封日')+'也会收到他的祝福。</p><h3>还有 '+e(opt.count)+' 份礼物可以送</h3>'+note+submit+cancel;
      case '18':return lead+pic('quill','hg-quill')+title+inputs+note+submit+'<canvas class="hg-curl" aria-hidden="true"></canvas>';
      case '19':return lead+edge+title+note+inputs+submit;
      case '20':return lead+edge+title+review(opt)+note+submit;
@@ -56,14 +56,14 @@ window.HopeGiftArt=(()=>{
        '<div class="hg-signed">'+e(opt.reply.signature)+'</div></section></div>'+
        '<footer><b>'+e(opt.opening)+' 拆礼物</b>'+note+submit+'</footer>';
      case '40':return mast()+'<section class="hg-revoke">'+pic('revoke','hg-mail')+sprig+title+note+sep+
-       '<p class="hg-due">'+(opt.number?'邀请 '+e(opt.number)+' · ':'')+e(F.due(opt.deadline))+' 截止</p>'+cancel+submit+'</section>';
+       '<p class="hg-due">'+(opt.number?'邀请 #'+e(opt.number)+' · ':'')+e(F.due(opt.deadline))+' 截止</p>'+cancel+submit+'</section>';
    }
  }
  function review({draft,deadline,opening}){
    return '<div class="ff-upper">'+action('<canvas></canvas>','hg-proof')+
      '<div class="hg-facts"><h3>现在，对方会看到</h3><p><b>'+e(draft.recipient)+'</b><br>一起许个愿吧。<br>这份我已经付好了。</p>'+
      '<div>— '+e(draft.sender)+'</div>'+sep+'<p>各自许个愿，<br>再给对方留一句祝福。</p>'+F.dates(deadline,opening)+'</div></div>'+
-     '<h3 class="hg-later">'+pic('mini-lock','hg-lock')+'明年，对方才能读到</h3>'+
+     '<h3 class="hg-later">'+pic('mini-lock','hg-lock')+(window.HopeFolio.nextYear(opening)?'明年':'开封日')+'，对方才能读到</h3>'+
      '<div class="hg-envelope"><div class="hg-inside"></div><div class="hg-letter"><p tabindex="0">'+e(draft.body)+'</p></div>'+
      '<div class="hg-pocket"></div><div class="hg-lid"></div>'+pic('visual-c/wax','hg-seal')+'</div>'+
      '<p class="hg-terms">对方在截止前封好愿望和回赠，这句祝福才生效。</p>';
@@ -84,14 +84,14 @@ window.HopeGiftArt=(()=>{
    if(id==='19')box.querySelector('details').open=!!controls[2].value;
    controls.forEach((el,i)=>{
      const isLetter=el.tagName==='TEXTAREA'&&id!=='19',memo=id==='19'&&i===2;
-     const max=el.maxLength;
+     const max=fields[i].max||80;
      el.setAttribute('aria-label',fields[i].label+'，最多'+max+'字');
-     el.placeholder=memo?'仅自己可见，最多 32 字':isLetter?(id==='18'?'写给明年的一声祝福…':'留一句祝福吧…'):
+     el.placeholder=memo?'仅自己可见，最多 32 字':isLetter?(id==='18'?'写下一声祝福…':'留一句祝福吧…'):
        id==='19'&&!i?'写下称呼':'点此署名';
      const update=()=>{
        if(id==='19'&&i===1)el.value=el.value.replace(/[\r\n]+/g,'');
        const n=Array.from(el.value).length;
-       el.setCustomValidity(el.required&&!el.value.trim()?'请填写'+fields[i].label:'');
+       window.HopeText.validate(el);
        if(isLetter)box.querySelector('.hg-count').textContent=n?n+' / '+max:'最多 '+max+' 字';
        else if(!memo){
          const width=id==='19'?(i?139:212):id==='23'?204:232;
@@ -270,7 +270,7 @@ window.HopeGiftArt=(()=>{
        if(id==='40')await motion(root.querySelector('.hg-revoke'),[{transform:'none'},{transform:'translateY(-68%) rotateX(42deg) scale(.9)',opacity:0}],465);
      }
    };
-   const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit?commit:null);
+   const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit?commit:null,{onBack:opt.onBack});
    dlg.dataset.design=id;dlg.classList.add('hg-dialog');
    const controls=[...by('sheet-fields').querySelectorAll('input,textarea')];
    by('sheet-cancel').textContent=opt.back;
@@ -315,10 +315,10 @@ window.HopeGiftArt=(()=>{
    if(expired){
      page.innerHTML=mast()+'<section><h2>这份邀请已过期</h2>'+
        '<svg aria-hidden="true" viewBox="0 0 178 13"><path fill="#c48b48" d="M0 10C54-3 85 1 118 5C143 8 161 8 177 .5C158 11 141 10 118 7C85 3 54 .4 0 10Z"/></svg>'+
-       '<p>无法再使用。</p><p>没有留下彼此的祝福。</p></section>'+pic('expired','hg-expired');
+       '<p>无法再使用。</p>'+(info.product_version===2?'<p>没有留下彼此的祝福。</p>':'')+'</section>'+pic('expired','hg-expired');
    }else{
      page.innerHTML=mast()+'<div class="hg-given">'+pic('arrival-silk','hg-trail')+
-       '<h2>有一句祝福，<br>明年才能读到。</h2><div class="hg-names"><p>送给<span>'+e(info.recipient_label)+'</span></p>'+
+       '<h2>有一句祝福，<br>'+(window.HopeFolio.nextYear(info.unlock_date)?'明年':'开封日')+'才能读到。</h2><div class="hg-names"><p>送给<span>'+e(info.recipient_label)+'</span></p>'+
        '<p>来自<span>'+e(info.sender_display_name)+'</span></p></div>'+pic('arrival','hg-arrival','系着酒红绒带的密封礼盒')+'</div>'+
        '<h3>这份礼物，已经为你付好了。</h3><p>和 AI 聊聊自己的愿望，再回赠对方一句祝福。<br>你的愿望只有你能看。</p>'+sep+
        F.dates(info.write_deadline_at,info.unlock_date);

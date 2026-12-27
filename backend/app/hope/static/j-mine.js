@@ -30,7 +30,9 @@ window.HopeJMine = (() => {
   }
   function archiveCard(item,main,rest) {
     const expiredEmpty=!item.write_window_active&&!item.has_unlockable_content&&item.my_wish_status==='EXPIRED';
-    const [state,mark]=expiredEmpty?['填写已截止','clock2']:item.wish_opened?['已开封','bookmark']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
+    const letters=window.HopeFolio?.letterProgress(item);
+    const [state,mark]=expiredEmpty?['填写已截止','clock2']:item.wish_opened||letters==='read'?['已开封','bookmark']:
+      letters==='remaining'?['还有 '+item.unread_letters+' 封未拆','openletter']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
       :item.product_version===2&&item.my_wish_status==='EXPIRED'&&item.has_unlockable_content?['来信待开封','mail']
       :({SEALED:['已封存','key'],DELETED:['已删除','mail'],EDITING:['待填写','pen'],EXPIRED:['未完成，已到截止','clock2'],NONE:['收到的礼物与便笺','mail']})[item.my_wish_status]||['愿望记录','mail'];
     const when=expiredEmpty?dateTime(item.write_deadline_at).slice(0,10):item.my_wish_status==='EDITING'?dateTime(item.write_deadline_at).slice(5)+' 截止':date(item.unlock_date)+(item.is_unlocked?'':' 开封');
@@ -53,8 +55,8 @@ window.HopeJMine = (() => {
       toggle?node('details','j-more',toggle,div('row',rest)):null);
     legacyCard.dataset.purchase=item.is_buyer?'own':'gift';return legacyCard;
   }
-  function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe,initialFilter,onFilter}) {
-    if(modern&&window.HopeAlbum)return window.HopeAlbum.archive(cards,{orders,sent,history,vendor,offer,extra,back,initialFilter,onFilter});
+  function archive(cards,{modern,orders,sent,history,vendor,offer,extra,back,canSubscribe,initialFilter,onFilter,backLabel,scoped}) {
+    if(modern&&window.HopeAlbum)return window.HopeAlbum.archive(cards,{orders,sent,history,vendor,offer,extra,back,initialFilter,onFilter,backLabel,scoped});
     return screen(21,'我的存折',aside('订单',orders),[div('salute',node('h3','','我的记录'),node('p','','用原微信就能找回'),gift()),
       ...(cards.length?cards:[slip(sub('还没有愿望记录。'))]),canSubscribe&&hint('请保存回访凭证，也可自愿开启备用短信。','bell')],
       [sent?primary(modern?'我的邀请':'我送出的愿望',sent):offer,div('j-archive-tools',history&&secondary('我送出的愿望',history),vendor&&secondary('我的摊位',vendor),extra)],'free archive',back);
@@ -149,7 +151,7 @@ window.HopeJMine = (() => {
         }else if(err?.reason==='SMS_UNAVAILABLE'){
           status('暂时无法获取验证码。不开启也能按时开封。');
         }else{
-          currentPhone=number;code.value='';code.hidden=false;
+          currentPhone=number;code.value='';code.hidden=false;cooldown(60);
           status('未确认验证码是否发出。如已收到，请手动输入最新一条短信的验证码；不会自动重发。');
         }
       }finally{requesting=false;if(get.isConnected)sync();}
@@ -164,9 +166,9 @@ window.HopeJMine = (() => {
   }
   function outcome({w,unlockDate,save,back}) {
     let current=w.outcome?.outcome_status||'';
-    const reflection=node('textarea','hand');reflection.maxLength=300;reflection.rows=2;reflection.value=w.outcome?.reflection||'';
+    const reflection=node('textarea','hand');reflection.rows=2;reflection.value=w.outcome?.reflection||'';window.HopeText.bind(reflection,300);
     reflection.setAttribute('aria-label','再给自己留一句话');
-    const submit=primary('保存这段后来',()=>save(current,reflection.value.trim()));submit.disabled=!current;
+    const submit=primary('保存这段后来',()=>{if(window.HopeText.check(reflection))return save(current,window.HopeText.trim(reflection.value));});submit.disabled=!current;
     const bs=Object.entries({ACHIEVED:'已实现',PARTIAL:'部分实现',IN_PROGRESS:'仍在努力',LET_GO:'不再想实现'}).map(([key,t])=>{
       const b=button(t,()=>{current=key;bs.forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.outcome===current)));submit.disabled=false;});
       b.dataset.outcome=key;b.setAttribute('aria-pressed',String(key===current));return b;

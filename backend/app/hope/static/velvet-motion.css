@@ -8,7 +8,7 @@
   clip-path:inset(50%); white-space:nowrap; margin:0;
 }
 .velvet-box-motion {
-  --gift-image:url("/h5/static/velvet-gift.webp");
+  --gift-image:url("velvet-gift.webp");
   width:98px; max-width:100%; aspect-ratio:1; margin:3px auto 8px;
   display:block; position:relative; isolation:isolate; pointer-events:none;
 }

@@ -200,7 +200,7 @@ try{
   const privateMemo=alternative.getByLabel('仅自己可见的备注（可选）',{exact:true});
   assert.equal(await privateMemo.evaluate(x=>getComputedStyle(x).fontSize),'14px');
   await privateMemo.press('Enter');
-  const memo=alternative.getByLabel('仅我可见的备注（可选）',{exact:true});
+  const memo=alternative.getByLabel('仅我可见的备注（可选，最多80字）',{exact:true});
   await memo.fill('可改、未提交的私人备注');
   assert.equal(await memo.inputValue(),'可改、未提交的私人备注');
   assert.equal(changed,0);
@@ -383,6 +383,9 @@ try{
   await blessing.fill('');
   assert.equal(await blessing.evaluate(el=>el.getBoundingClientRect().height),empty);
   await pal.setViewportSize({width:390,height:844});
+  const largeBlessing='愿'.repeat(499)+'𠮷',largeName='阿'.repeat(39)+'𠮷';
+  await blessing.focus();await pal.keyboard.insertText(largeBlessing);assert.equal(await blessing.inputValue(),largeBlessing);
+  const signature=pal.locator('#bls-name');await signature.focus();await pal.keyboard.insertText(largeName);assert.equal(await signature.inputValue(),largeName);
   await blessing.fill('来自朋友的生日祝福');await pal.locator('#bls-name').fill('小禾');
   await pal.locator('#bls-ok').check();await pal.locator('#bls-submit').click();await shot(pal,'32');
  }

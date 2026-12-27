@@ -162,7 +162,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
           });
           opening.observe(document,{subtree:true,attributes:true,attributeFilter:['open']});
         });
-        await page.route('**/h5/media/daylight.mp4',async r=>{await heldFilm;await r.continue().catch(()=>{});});
+        await page.route('**/j/assets/daylight.mp4',async r=>{await heldFilm;await r.continue().catch(()=>{});});
       });
       try{
         const film=scan.locator('#daylight[open]');await film.waitFor();

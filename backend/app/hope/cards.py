@@ -72,12 +72,8 @@ def render_commemorative_ticket_png(
 
     # Ticket border
     draw.rectangle([(24, 24), (width - 24, height - 24)], outline="#D4A373", width=3)
-    def ticket_font(size):
-        try:
-            return ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", size, index=2)
-        except OSError:
-            return ImageFont.truetype("/System/Library/Fonts/STHeiti Light.ttc", size)
-    f_title, f_sub, f_meta = ticket_font(34), ticket_font(22), ticket_font(20)
+
+    f_title, f_sub, f_meta = _load_font(34), _load_font(22), _load_font(20)
 
     draw.text((56, 56), "时光存折 · 回访凭证", fill="#18181B", font=f_title)
     draw.text((56, 110), f"编号  {ticket_no}", fill="#52525B", font=f_sub)

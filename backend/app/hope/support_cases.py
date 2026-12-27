@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
@@ -148,7 +148,7 @@ def _submit(pg, clock, ref, role, user, req):
         return _serialize(conn,row)
 
 
-def register_support_cases(app, pg, clock, current_user, require_admin, no_store, static, security_headers):
+def register_support_cases(app, pg, clock, current_user, require_admin, no_store, static, security_headers, ui_page):
     router = APIRouter()
 
     def mine(ref, role, user):
@@ -237,8 +237,8 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
             return no_store(_serialize(conn,row,internal=True))
 
     @router.get("/h5/cases")
-    def case_page():
-        return FileResponse(Path(static)/"cases.html", media_type="text/html", headers=security_headers)
+    def case_page(request: Request):
+        return ui_page(request, "cases.html")
 
     @router.get("/h5/cases.js")
     def case_script():

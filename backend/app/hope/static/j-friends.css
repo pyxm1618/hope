@@ -134,7 +134,7 @@
 
 /* Match the typography of the original stationery span and signed line,
    keeping the value a native, editable and keyboard-accessible input. */
-.hope-j .j-aligned-form .fieldline input {font:inherit;font-weight:500;letter-spacing:inherit}
+.hope-j .j-aligned-form .fieldline input {font:inherit;font-size:max(16px,1em);font-weight:500;letter-spacing:inherit}
 .hope-j .j-aligned-form .message textarea {letter-spacing:.35px;color:#641e24}
 .hope-j .j-sheet-source {white-space:pre-wrap;overflow-wrap:anywhere}
 
@@ -143,7 +143,7 @@
 .hope-j .j-blessing-form .j-bls-consent {
   color:#ffeddc;justify-content:center;min-height:44px;margin:0;
 }
-.hope-j .j-blessing-form .fieldline input {font:inherit;font-weight:500;letter-spacing:inherit}
+.hope-j .j-blessing-form .fieldline input {font:inherit;font-size:max(16px,1em);font-weight:500;letter-spacing:inherit}
 .hope-j .j-blessing-form .message textarea {height:70px;color:#641e24;letter-spacing:.35px}
 @container (max-width:365px) {
   .hope-j .j-blessing-form .message textarea {font-size:17px}

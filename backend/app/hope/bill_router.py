@@ -29,15 +29,15 @@ class DifferenceAction(BaseModel):
     next_step: str = Field(min_length=1, max_length=300)
 
 
-def create_bill_router(pg: Any, cfg: Any, clock: Any, require_admin: Callable[..., Any]) -> APIRouter:
+def create_bill_router(pg: Any, cfg: Any, clock: Any, require_admin: Callable[..., Any], ui_page) -> APIRouter:
     router = APIRouter()
 
     def response(data: dict[str, Any]) -> JSONResponse:
         return JSONResponse(jsonable_encoder(data), headers={**SECURITY_HEADERS, "Cache-Control": "no-store"})
 
     @router.get("/h5/admin/bills")
-    def page() -> FileResponse:
-        return FileResponse(STATIC / "bills.html", media_type="text/html", headers=SECURITY_HEADERS)
+    def page(request: Request):
+        return ui_page(request, "bills.html")
 
     @router.get("/h5/admin/bills.js")
     def script() -> FileResponse:

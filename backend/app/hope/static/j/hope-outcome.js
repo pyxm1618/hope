@@ -2,9 +2,9 @@
 // Revisit the same outcome in place. This controller never writes to the
 // sealed wish; the only mutation is the caller's verified outcome request.
 window.HopeOutcome=(()=>{
- const penSource=new URL('assets/velvet/pen.webp',document.currentScript.src).href;
+ const penSource=(window.HopePublicAsset||((url)=>url))(new URL('assets/velvet/pen.webp',document.currentScript.src).href);
  const states=['ACHIEVED','PARTIAL','IN_PROGRESS','LET_GO'];
- return function mountOutcome(root,w,h,back){
+ return function mountOutcome(root,w,h,back,unlockDate){
   const stage=document.createElement('article');
   stage.id='j-unlock-screen';
   stage.className='j-screen ff-surface journal-page';
@@ -12,7 +12,7 @@ window.HopeOutcome=(()=>{
   stage.innerHTML=`<header><span class="brand"><i></i>时光存折</span><small>仅自己可见</small></header>
 <div id="volume">
  <section class="leaf">
-  <h1><span>这一年，</span>后来怎样？</h1>
+  <h1><span>${window.HopeFolio.today()===unlockDate?'这一年':'这些日子'}，</span>后来怎样？</h1>
   <div class="legend" id="legend"><span>圈出你的答案</span></div>
   <div id="answers" role="radiogroup" aria-labelledby="legend">
     <button type="button" role="radio" aria-checked="false"><span>已实现</span></button>
@@ -110,10 +110,11 @@ options.forEach((el,i)=>{
     options[j].focus();choose(j);
   };
 });
+window.HopeText.bind(field,300);
 function count(){
   const chars=Array.from(field.value);
-  if(chars.length>300)field.value=chars.slice(0,300).join('');
-  $('#counter').hidden=chars.length<250;$('#counter').textContent=Math.min(chars.length,300)+' / 300';
+
+  $('#counter').hidden=chars.length<250;$('#counter').textContent=chars.length+' / 300';
   if(!motion)rest();
 }
 field.oninput=e=>{if(!e.isComposing)count()};
@@ -139,7 +140,8 @@ field.onblur=()=>requestAnimationFrame(()=>{if(!motion)rest()});
       if(!reduce())$('#legend').animate([{color:'#89111c'},{scale:1.04,color:'#89111c'},{scale:1}],420);
       return;
     }
-    const data={outcome_status:states[index],reflection:field.value.trim()};
+    if(!window.HopeText.check(field))return;
+    const data={outcome_status:states[index],reflection:window.HopeText.trim(field.value)};
     locked=true;leaf.inert=true;busy(true);rest();
     $('#status').hidden=true;
     try{

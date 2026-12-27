@@ -11,13 +11,16 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')orders.push(r.postDataJSON());});
   const shot=async key=>{await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+key+'-'+w+'x'+h+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));};
   if(w===390&&h===693){
-   let release;const blocked=new Promise(ok=>{release=ok});await p.route('**/h5/media/daylight.mp4',async r=>{await blocked;return r.continue();},{times:1});
+   let release;const blocked=new Promise(ok=>{release=ok});await p.route('**/j/assets/daylight.mp4',async r=>{await blocked;return r.continue();},{times:1});
    await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=folio-scan',{waitUntil:'domcontentloaded'});const film=p.locator('#daylight[open]');await film.waitFor();assert(await film.locator('video').evaluate(v=>v.muted));assert.equal(await film.getAttribute('data-playing'),null);
    assert(await film.locator('.film-caption').isVisible());await shot('01-poster');release();
    await p.locator('#daylight[open][data-playing=true]').waitFor();assert(await film.locator('.film-caption').isHidden());await shot('01');await film.getByRole('button',{name:'跳过'}).click();await p.locator('#j-confirm:enabled').waitFor();
    await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=folio-scan');await p.locator('#j-confirm:enabled').waitFor();assert.equal(await film.count(),0);await ctx.clearCookies();}
   await p.goto(origin+'/h5?mock_openid=folio-purchase-'+w+'x'+h);await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
   await p.locator('#j-confirm:enabled').waitFor();await shot('02');
+  const tail=await p.evaluate(()=>({nav:document.getElementById('j-navigation').getBoundingClientRect().top,
+    bottom:document.getElementById('j-front').getBoundingClientRect().bottom}));
+  assert(tail.nav-tail.bottom<=1,'blank tail before more navigation '+JSON.stringify(tail));
   await p.locator('#j-confirm').tap();await p.locator('#j-order h2').waitFor();await shot('03-friend');
   assert.equal(await p.locator('#j-front').evaluate(e=>e.inert),true);
   assert.equal(orders.length,0);await p.locator('[data-scene=parents]').tap();

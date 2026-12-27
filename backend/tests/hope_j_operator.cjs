@@ -222,9 +222,10 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
     });
     await control('仅暂停新订单').click();
     let dialog=page.getByRole('dialog',{name:/暂停推广码/});
-    await dialog.getByLabel('暂停原因').fill('合成暂停验证');
+    const reason='🔎'+'暂停'.repeat(57)+'原因135';assert.equal([...reason].length,120);
+    const reasonField=dialog.getByLabel('暂停原因');await reasonField.focus();await page.keyboard.insertText(reason);assert.equal(await reasonField.inputValue(),reason);
     const committed=page.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname.endsWith('/pause'));
-    await dialog.getByRole('button',{name:'确认暂停'}).click();await committed;
+    await dialog.getByRole('button',{name:'确认暂停'}).click();assert.equal((await committed).request().postDataJSON().reason,reason);
     await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='true');
     assert.match(await done.innerText(),/已记录操作。名单和统计未更新/);
     assert.equal(await tile('已暂停').locator('strong').innerText(),'0 张');
@@ -237,17 +238,20 @@ const screenshotDir=process.env.HOPE_VISUAL_DIR;
     assert.equal(await selectC.getAttribute('aria-pressed'),'true');
     await control('恢复').click();
     dialog=page.getByRole('dialog',{name:'恢复推广码'});
-    await dialog.getByLabel('运营复核凭证编号').fill('synthetic-recheck');
-    await dialog.getByRole('button',{name:'确认恢复'}).click();
+    const reviewId='🔎'+'核'.repeat(114)+'凭证135';assert.equal([...reviewId].length,120);
+    const reviewField=dialog.getByLabel('运营复核凭证编号');await reviewField.focus();await page.keyboard.insertText(reviewId);assert.equal(await reviewField.inputValue(),reviewId);
+    const restored=page.waitForResponse(r=>r.ok()&&r.url().endsWith('/resume'));await dialog.getByRole('button',{name:'确认恢复'}).click();assert.equal((await restored).request().postDataJSON().reason,reviewId);
     await control('仅暂停新订单').waitFor();
     assert.equal(await tile('已暂停').locator('strong').innerText(),'0 张');
 
-    // A failed drill may not give the previous rows the new scope label.
+    // A failed drill must remove the previous rows rather than present
+    // another scope's actionable inventory as this result.
     failNextMetrics=true;
     await tile('已绑定').click();
-    await page.waitForFunction(()=>document.querySelector('#codes-list').dataset.stale==='true');
-    assert.equal(await page.locator('#codes-scope').innerText(),'曾实际交付');
-    assert.equal(await list.locator('tbody tr').count(),3);
+    await done.filter({hasText:'本次范围无结果'}).waitFor();
+    assert.equal(await page.locator('#codes-scope').innerText(),'曾核实绑定（待查询）');
+    assert.equal(await list.locator('tbody tr').count(),0);
+    assert.equal(await list.evaluate(el=>el.inert),true);
     let fullMetricsReads=0, extraCodeTotalsReads=0;
     const unexpected=()=>{extraCodeTotalsReads++;};
     const global=()=>{fullMetricsReads++;};

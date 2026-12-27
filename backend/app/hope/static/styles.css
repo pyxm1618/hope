@@ -130,3 +130,16 @@ h4 { font-size: 14px; margin: 0 0 6px; }
 
 #checkout-controls { margin:0; border:0; padding:0; }
 #checkout-controls legend { font-size:1.05rem; font-weight:bold; margin-bottom:10px; }
+
+/* Shared, local operator forms; keep all text accessible and no private data in attributes. */
+.ops-prompt{box-sizing:border-box;width:min(calc(100% - 28px),32rem);max-height:85dvh;overflow:auto;overscroll-behavior:contain;margin:auto;padding:18px;border:1px solid #cdb99c;border-radius:12px;background:#fff9ed;color:#43271f;}
+.ops-prompt::backdrop{background:#24170f85}
+.ops-prompt form{display:grid;gap:12px}
+.ops-prompt label{display:grid;gap:6px}
+.ops-prompt :is(input,textarea){box-sizing:border-box;width:100%;min-width:0;font-size:16px}
+.ops-prompt .row{display:flex;gap:8px;justify-content:flex-end}
+.ops-prompt button{min-height:44px}
+.ops-prompt-fallback{position:fixed;inset:0;z-index:100}
+
+html.hope-dialog-open{overflow:hidden;overscroll-behavior:none}
+.mobile-app dialog[open]{overscroll-behavior:contain}

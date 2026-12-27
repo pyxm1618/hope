@@ -8,7 +8,7 @@ function warmSilk(){
  if(textures.length||reduced.matches)return;
  for(let i=1;i<=24;i++){
    const image=new Image();
-   image.src=new URL('studio/ribbon-'+String(i).padStart(2,'0')+'.webp',base).href;
+   image.src=(window.HopePublicAsset||((url)=>url))(new URL('studio/ribbon-'+String(i).padStart(2,'0')+'.webp',base).href);
    textures.push(image);
  }
 }
@@ -271,7 +271,7 @@ function toneForm(original,candidate,submit){
  const radios=Array.from(form.querySelectorAll('input[type=radio]'));
  const actions=radios.map(input=>input.parentElement);
  const pen=document.createElement('img');
- pen.src=new URL('velvet/pen.webp',base).href;pen.alt='';pen.className='ws-pen';
+ pen.src=(window.HopePublicAsset||((url)=>url))(new URL('velvet/pen.webp',base).href);pen.alt='';pen.className='ws-pen';
  stage.dataset.studioTone=proof?'proof':'choose';
  const originalText=sheet.querySelector('.ws-original p');
  originalText.textContent=original;

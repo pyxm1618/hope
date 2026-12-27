@@ -16,7 +16,7 @@ window.HopeGiftFolio=(()=>{
   41:'这份邀请已过期无法再使用没有留下彼此的祝福查看历史记录重新购买',
   42:'明年的你还想要同一件事吗和 AI 聊清真正想要的锁上礼盒一年后拆开看看今天的自己扫码了解朋友自行购买不占你的赠送名额分享复制链接关闭卡片'
  };
- const src=name=>new URL((name.includes('/')?'':'folio-b/')+name+'.webp',root).href;
+ const src=name=>window.HopePublicAsset(new URL((name.includes('/')?'':'folio-b/')+name+'.webp',root).href);
  function warm(name){
    if(!ready.has(name)){
      const img=new Image();

@@ -3,7 +3,7 @@
 .hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]),article.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--bw:min(1vw,4.8px);--bp:#f9eee0;--bi:#4c291e;--br:#740919;--redcloth:#510616 url(assets/folio-b/velvet.webp) 50% 30%/100% auto;--parch:#faf0e4 url(assets/folio-b/paper.webp) repeat 0 0/130px 68px}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]) #sheet-form{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:stretch;gap:0;min-height:100%;width:100%;padding:0 calc(4*var(--bw)) 18px;color:var(--bi);background:var(--parch);text-align:left;border:0;border-radius:0}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"],[data-design="40"]) #sheet-form>*{flex:none}
-.hope-j #input-sheet.ff-dialog .fb-back,.hope-j .ff-invite .fb-report{appearance:none;background:none;box-shadow:none;border:0;border-radius:0;padding:0 4px;min-height:36px;color:inherit;text-align:left;font:500 14px/1.4 var(--f-serif);text-decoration:underline;text-underline-offset:5px;}
+.hope-j #input-sheet.ff-dialog .fb-back,.hope-j .ff-invite .fb-report{appearance:none;background:none;box-shadow:none;border:0;border-radius:0;padding:0 4px;min-height:44px;color:inherit;text-align:left;font:500 14px/1.4 var(--f-serif);text-decoration:underline;text-underline-offset:5px;}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.ff-lead{position:static;min-height:0}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.row>#sheet-cancel{display:none}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"],[data-design="40"]) .ff-lead .ff-bar {height:calc(11.5*var(--bw));min-height:40px;color:#f2d9ab;font:600 calc(3.8*var(--bw))/1.35 var(--f-serif)}
@@ -122,7 +122,7 @@
 .hope-j #invite-detail article[data-design="22"] .paper{position:relative;isolation:isolate;padding:0 6%;margin:0;overflow:visible;color:#f5dfbd;min-height:0}
 .hope-j #invite-detail article[data-design="22"] .paper:before{content:"";display:block;position:absolute;top:0;left:0;right:0;height:calc(101*var(--bw));z-index:-2;background:var(--redcloth);clip-path:polygon(0 0,100% 0,100% 78%,87% 72%,66% 68%,34% 73%,13% 77%,0 85%)}
 .hope-j #invite-detail article[data-design="22"] .paper .ff-bar{color:#f8dcb5;height:calc(12*var(--bw));min-height:40px;font:600 calc(4.05*var(--bw))/1.3 var(--f-serif)}
-.hope-j #invite-detail article[data-design="22"] .fb-report{font-size:14px;text-decoration:none;color:#f1d7b1;min-height:42px}
+.hope-j #invite-detail article[data-design="22"] .fb-report{font-size:14px;text-decoration:none;color:#f1d7b1;min-height:44px}
 .hope-j #invite-detail article[data-design="22"] .paper h3{position:relative;z-index:1;font:650 calc(8.25*var(--bw))/1.21 var(--f-serif);color:#ffe7c7;margin:5px 0 7px;letter-spacing:.06em}
 .hope-j #invite-detail article[data-design="22"] .paper>h3+p{font:550 calc(4.4*var(--bw))/1.55 var(--f-serif);margin:0 0 0 6px;color:#f5dcba;max-width:77%;position:relative;z-index:1}
 .hope-j #invite-detail article[data-design="22"] .ff-art{position:relative;display:block;width:113.64%;height:calc(65.9*var(--bw));max-height:none;margin:calc(-8.9*var(--bw)) -6.82% 0;background:url(assets/folio-b/arrival.webp) center/100% 100% no-repeat;mix-blend-mode:normal;mask:none}
@@ -149,7 +149,7 @@
 .hope-j #view-sent article[data-design="26"] .ff-record[data-claimed=true] p.fb-status{color:#746536;border:0;grid-row:1/span 2}
 .hope-j #view-sent article[data-design="26"] .ff-record[data-claimed=true] p.fb-status:before{content:'✓';display:inline-block;font-family:sans-serif;color:#fff;background:#766938;border-radius:50%;padding:0 4px;margin-right:6px;font-size:13px}
 .hope-j #view-sent article[data-design="26"] .ff-record>.row{grid-column:2;grid-row:2;display:flex;justify-content:center;gap:0 5px;margin:0}
-.hope-j #view-sent article[data-design="26"] .ff-record-action{border:0;background:transparent;box-shadow:none;text-decoration:underline;font:500 14px/1.45 var(--f-serif);min-height:36px;padding:2px 3px}
+.hope-j #view-sent article[data-design="26"] .ff-record-action{border:0;background:transparent;box-shadow:none;text-decoration:underline;font:500 14px/1.45 var(--f-serif);min-height:44px;padding:2px 3px}
 .hope-j #view-sent article[data-design="26"] .fb-memo{grid-column:1/-1;font:500 13px/1.5 var(--f-serif)}
 .hope-j #view-sent article[data-design="26"] .ff-record:before,.hope-j #view-sent article[data-design="26"] .ff-record:after{display:none}
 .hope-j #input-sheet.ff-dialog[data-design="40"]{background:var(--redcloth)}
@@ -277,7 +277,7 @@
 .hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row{margin-top:17px}
 .hope-j #share-card-modal[data-design="42"] #share-card-title{font-size:calc(8.55*var(--bw))}
 .hope-j #share-card-modal[data-design="42"]>.ff-main{font:600 calc(6.5*var(--bw))/1.3 var(--f-serif)}
-.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields textarea{font-size:calc(4.85*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields textarea{font-size:max(16px,calc(4.85*var(--bw)))}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-upper>.ff-block:first-child>p{max-width:87.6%}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form>.row>#sheet-submit{font-size:calc(6.45*var(--bw));letter-spacing:.03em}
 .hope-j #view-sent article[data-design="26"] #sent-heading h2{margin-top:calc(1.8*var(--bw))}
@@ -302,7 +302,7 @@
 .hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline{position:relative;width:88%}
 .hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline:before{content:"";position:absolute;top:-9px;left:50%;transform:translateX(-50%);width:27px;height:18px;background:url(assets/folio-b/floret.webp) center/22px 18px no-repeat,var(--parch)}
 .hope-j #invite-detail article[data-design="41"]>.actions{width:84.6%;margin-top:-29px}
-.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{font-size:calc(4.95*var(--bw))}
+.hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{font-size:max(16px,calc(4.95*var(--bw)))}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-note{font-size:calc(4.14*var(--bw))}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-upper>.ff-block:nth-of-type(2)>p:first-of-type{max-width:92%}
 /* Restore the spacing of the lower invitation, not the first-fold actions.

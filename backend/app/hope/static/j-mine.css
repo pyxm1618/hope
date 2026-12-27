@@ -72,7 +72,7 @@
 .hope-j .j-order-tools .j-order-full-ref {
   display:block;width:100%;margin-block:4px 0;min-height:34px;padding:4px 7px;
   border-color:#ceb290;color:var(--wine);background:#fffcf4;user-select:text;
-  font:12px/1.4 var(--digits);
+  font:16px/1.4 var(--digits);
 }
 .hope-j .j-order-tools a {min-height:38px}
 

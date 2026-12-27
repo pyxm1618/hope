@@ -75,7 +75,8 @@
 .hope-j .j-phrases summary {cursor:pointer;min-height:44px;padding-block:11px;font:14px/1.5 var(--body)}
 .hope-j .j-phrases button {display:block;width:100%;min-height:44px;margin:4px 0;padding:8px 10px;text-align:start;
   color:var(--wine);background:#fff8ed;border:1px solid #c8a67557;border-radius:5px}
-.hope-j .j-screen .actions button:disabled {opacity:.55;cursor:wait}
+.hope-j .j-screen .actions button:disabled {opacity:.55;cursor:not-allowed}
+.hope-j .j-screen[aria-busy=true] .actions button:disabled{cursor:wait}
 .hope-j .j-screen .j-guide-tools {flex-wrap:wrap}
 .hope-j .j-screen textarea {overflow-wrap:anywhere}
 

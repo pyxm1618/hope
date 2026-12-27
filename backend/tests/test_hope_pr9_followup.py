@@ -1,5 +1,6 @@
 """Defensive acceptance for current checkout, private cards and date display."""
 from datetime import datetime, timezone
+import hashlib
 
 from fastapi.testclient import TestClient
 
@@ -35,6 +36,11 @@ def test_share_configuration_and_author_owned_downloads():
             seal = experiences.confirm_seal_wish(pg, cipher, clock, user_id=owner["id"], seat_id=own_seat,
                 expected_draft_version=observed_draft_version(pg, own_seat), confirmed_explicitly=True)
             tokens = {"gift": gift["card_token"], "blessing": seal["blessing_card_token"]}
+            urls = {
+                "gift": f"/api/hope/cards/gift/{gift['gift_id']}/qr.png?revision="+hashlib.sha256(tokens["gift"].encode("ascii")).hexdigest()[:24],
+                "blessing": f"/api/hope/cards/blessing/{seal['sealed_wish_id']}/qr.png",
+            }
+            assert all(tokens[k] not in u for k, u in urls.items())
             share = "/api/hope/jssdk-config"
             permitted = client.post(share, json={"page_url": cfg.public_base_url + "/h5/app?view=home"},
                                     headers=_csrf(owner_session))
@@ -43,22 +49,73 @@ def test_share_configuration_and_author_owned_downloads():
                 blocked = client.post(share, json={"page_url": disallowed}, headers=_csrf(owner_session))
                 assert blocked.status_code == 400 and blocked.json().get("signature") is None
             for kind, token in tokens.items():
-                r = client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token})
+                r = client.get(urls[kind])
                 assert r.status_code == 200 and r.headers["content-type"] == "image/png"
                 assert r.content.startswith(b"\x89PNG") and "no-store" in r.headers["cache-control"]
+                assert client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token}).status_code == 404
 
             _enter(client, "/h5", "fixture-viewer")
             assert client.get("/api/hope/blessings/" + tokens["blessing"]).json()["status"] == "OPEN"
             assert client.get("/api/hope/gifts/card/" + tokens["gift"]).json()["status"] == "APPLICABLE"
             for kind, token in tokens.items():
-                blocked = client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token})
+                blocked = client.get(urls[kind])
                 assert blocked.status_code == 404
+
+            # Reissue cannot silently make an older shared image URL point at a
+            # different gift token, even for the original author.
+            owner_session = _enter(client, "/h5", "fixture-author")
+            reissued = client.post(f"/api/hope/gifts/{gift['gift_id']}/reissue",
+                                   headers=_csrf(owner_session)).json()
+            assert reissued["card_token"] not in reissued["qr_png_url"]
+            assert client.get(urls["gift"]).status_code == 404
+            urls["gift"] = reissued["qr_png_url"]
+            assert client.get(urls["gift"]).status_code == 200
+            assert client.get(urls["gift"].split("?")[0]).status_code == 404
 
             # Issued QR links also stop being re-exportable when the card is no longer in use.
             clock.set(datetime(2027, 12, 24, 1, 0, tzinfo=BJ_TZ))
             _enter(client, "/h5", "fixture-author")
             for kind, token in tokens.items():
-                assert client.get("/api/hope/cards/qr.png", params={"kind": kind, "token": token}).status_code == 404
+                assert client.get(urls[kind]).status_code == 404
+
+
+def test_invite_image_exports_are_bound_to_the_sender_and_active_original():
+    from tests.test_hope_frontend_receipts import user, buy
+
+    with isolated_test_schema() as dsn:
+        cfg = make_test_hope_settings(dsn)
+        clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
+        app = create_hope_app(cfg, clock=clock)
+        with TestClient(app, base_url=cfg.public_base_url) as c:
+            author = _enter(c, "/h5", "qr-fixture-author")
+            owner = user(app.state, clock, "qr-fixture-author")
+            exp = buy(app.state, clock, owner)
+            def seat():
+                return experiences.list_sent_seats(app.state.hope_pg, clock, buyer_user_id=owner["id"], experience_id=exp)["seats"][0]
+            row = seat()
+            created = c.post(f"/api/hope/seats/{row['seat_id']}/invite", headers=_csrf(author),
+                json={"sender_display_name":"合成赠礼人", "recipient_label":"合成收礼人",
+                      "attached_note_body":"本地合成祝愿", "expected_seat_version":row["seat_version"],
+                      "confirmed_explicitly":True})
+            assert created.status_code == 200
+            card = created.json()
+            image = card["qr_png_url"]
+            assert image == f"/api/hope/cards/invite/{card['invite_id']}/qr.png" and card["token"] not in image
+            for suffix in ("", "?compact=1"):
+                result = c.get(image+suffix)
+                assert result.status_code == 200 and result.content.startswith(b"\x89PNG") and "no-store" in result.headers["cache-control"]
+            old = c.get("/api/hope/cards/qr.png", params={"kind":"invite", "token":card["token"]})
+            assert old.status_code == 404 and "no-store" in old.headers["cache-control"]
+            _enter(c, "/h5", "qr-fixture-not-owner")
+            for suffix in ("", "?compact=1"):
+                result = c.get(image+suffix)
+                assert result.status_code == 404 and "no-store" in result.headers["cache-control"]
+            public = c.get("/api/hope/cards/qr.png", params={"kind":"product_intro"})
+            assert public.status_code == 200 and public.content.startswith(b"\x89PNG")
+            author = _enter(c, "/h5", "qr-fixture-author")
+            assert c.post(f"/api/hope/seats/{row['seat_id']}/invite/revoke", headers=_csrf(author),
+                          params={"expected_seat_version":seat()["seat_version"]}, json={}).status_code == 200
+            assert c.get(image).status_code == 404 and c.get(image+"?compact=1").status_code == 404
 
 
 def test_local_booking_year_and_model_redaction():

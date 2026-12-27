@@ -5,7 +5,9 @@ const path = "/api/hope/admin/bills";
 let csrf = "";
 let preview = null;
 let after = 0, billEpoch = 0;
-let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false;
+let alertAfter = 0, alertEpoch = 0, sessionEpoch = 0, parked=false,lastBill=null,lastAlert=null;
+let billScopeEpoch=0,fileEpoch=0,alertScopeEpoch=0,messageEpoch=0;
+const billScope=()=>get("day").value+'|'+get("kind").value;
 const stale=()=>Object.assign(Error("页面状态已更换，请重试。"),{name:"StalePage"});
 const types = {PAYMENT:"支付", REFUND:"退款", SPLIT:"分账", REVOKED:"撤销", SPLIT_RETURN:"分账回退"};
 const reasons = {EXTERNAL_ONLY:"微信独有", LOCAL_ONLY:"本地独有", IDENTIFIER_MISMATCH:"单号不符",
@@ -29,16 +31,16 @@ function period() {
 
 async function api(url, options = {}) {
   const epoch=sessionEpoch;
-  if(parked)throw stale();
+  if(parked||document.hidden||(options.method==='POST'&&!csrf))throw stale();
   const response = await fetch(url, {credentials:"same-origin", cache:"no-store", ...options,
     headers:{...(options.method === "POST" ? {"X-CSRF-Token":csrf} : {}), ...options.headers}});
-  if(parked||epoch!==sessionEpoch)throw stale();
+  if(parked||document.hidden||epoch!==sessionEpoch)throw stale();
   if([401,403].includes(response.status)){
     clearSession("会话已结束，请返回运营后台登录。");
     throw stale();
   }
   const data = await response.json();
-  if(parked||epoch!==sessionEpoch)throw stale();
+  if(parked||document.hidden||epoch!==sessionEpoch)throw stale();
   if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "操作未完成，复核账单格式或重新登录后再试。");
   return data;
 }
@@ -54,8 +56,25 @@ async function render(cursor = 0) {
   const generation=++billEpoch;
   const query = period();
   query.set("after", cursor);
-  const data = await api(path + "?" + query);
+  const key=query.toString(),old=lastBill?.key===key?lastBill:null,list=get("differences");
+  list.inert=true;get("next").hidden=true;
+  if(!old){lastBill=null;list.replaceChildren();get("bill-state").textContent="所选账期查询中…";}
+  let data;
+  try{data=await api(path+"?"+query);}
+  catch(err){
+    if(generation===billEpoch&&csrf){
+      get("bill-state").textContent=old?old.label+" · 查询失败；保留上次成功读取 "+old.time+"，旧操作暂不启用。":"本次账期查询失败，暂无结果。";
+    }
+    throw err;
+  }
   if (generation!==billEpoch || query.get("day") !== get("day").value || query.get("kind") !== get("kind").value) return;
+  // The documented WAITING_BILL reply omits day/kind; it is bound to
+  // the exact current request. An imported bill always carries both.
+  if((data.day!=null&&data.day!==query.get("day"))||(data.kind!=null&&data.kind!==query.get("kind"))||
+    (data.status!=="WAITING_BILL"&&(data.day!==query.get("day")||data.kind!==query.get("kind")))){
+    get("bill-state").textContent="无法核实所选账日和类型，请重新查询。";return;
+  }
+  list.inert=false;
   get("bill-state").textContent = data.label + (data.bill ? ` · 检查于 ${bjStamp(data.bill.checked_at)} · ${data.bill.row_count} 笔 · ${({MOCK_FIXTURE:"模拟样本，不是实际账单", WECHAT_OFFICIAL:"微信官方取账"})[data.bill.import_source] ?? "运营复核导入"}` : "");
   if (data.official_fetch) {
     const phases = {RUNNING:"取账中", WAITING_BILL:"账单未出或不存在", TEMP_UNAVAILABLE:"稍后重试",
@@ -63,7 +82,7 @@ async function render(cursor = 0) {
                     FORMAT_REVIEW:"文件格式待核", SOURCE_CONFLICT:"已有不同证据"};
     get("bill-state").textContent += " · 官方取账：" + (phases[data.official_fetch.status] || "等待核实");
   }
-  const list = get("differences");
+  lastBill={key,label:get("bill-state").textContent,time:bjStamp(new Date())};
   list.replaceChildren();
   for (const row of data.differences) {
     const li = document.createElement("li");
@@ -84,16 +103,18 @@ async function render(cursor = 0) {
         select.add(new Option(label, value, false, row.status === value));
       }
       const note = document.createElement("input");
-      note.maxLength = 300;
+      note.required = true;
       note.placeholder = "处理依据或下一步（不要填写私密信息）";
       note.setAttribute("aria-label", "处理依据或下一步");
       note.value = row.next_step;
+      window.HopeText.bind(note,300);
       const save = document.createElement("button");
       save.textContent = "保存处置";
-      save.addEventListener("click", guarded(save, async () => {
+      save.addEventListener("click", guarded(save, async live => {
+        if(!window.HopeText.check(note))return;
         await api(path + `/differences/${row.id}/disposition`, {method:"POST",
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value, next_step:note.value})});
-        await render(cursor);
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:select.value, next_step:window.HopeText.trim(note.value)})});
+        if(live())await render(cursor);
       }));
       li.append(select, note, save);
     }
@@ -104,12 +125,21 @@ async function render(cursor = 0) {
 }
 
 async function localAlerts(cursor = 0) {
-  const current = ++alertEpoch;
-  const data = await api(path + "/alerts?after=" + cursor + "&include_cleared=" + get("show-cleared").checked);
-  if(current !== alertEpoch) return;
-  const list = get("local-alert-list");
+  const current = ++alertEpoch,cleared=get("show-cleared").checked,key=String(cleared),list=get("local-alert-list");
+  const old=lastAlert?.key===key?lastAlert:null;
+  list.inert=true;get("local-next").hidden=true;
+  if(!old){lastAlert=null;list.replaceChildren();get("watch-time").textContent="所选预警范围查询中…";}
+  let data;
+  try{data=await api(path + "/alerts?after=" + cursor + "&include_cleared=" + cleared);}
+  catch(err){
+    if(current===alertEpoch&&csrf)get("watch-time").textContent=old?old.label+" · 查询失败；保留上次成功读取 "+old.time+"，旧操作暂不启用。":"本次预警范围查询失败，暂无结果。";
+    throw err;
+  }
+  if(current!==alertEpoch||get("show-cleared").checked!==cleared)return;
+  list.inert=false;
   if (cursor === 0) list.replaceChildren();
   get("watch-time").textContent = data.last_scan_at ? "扫描更新时间 " + bjStamp(data.last_scan_at) : "没有本地扫描记录";
+  lastAlert={key,label:get("watch-time").textContent,time:bjStamp(new Date())};
   const labels = {ORDER_CLOSE_REVIEW:"原单关单待核",PAYMENT_REVIEW:"支付待核", PAID_WITHOUT_ENTITLEMENT:"已扣未交付", SPLIT_STALE:"分账超时",
     SPLIT_REVIEW:"分账异常", REFUND_REVIEW:"退款待核",REMINDER_REVIEW:"提醒异常",
     DUPLICATE_PAYMENT_REVIEW:"重复扣款申诉待核"};
@@ -127,15 +157,16 @@ async function localAlerts(cursor = 0) {
     if(item.present){
       const review=document.createElement("button");
       review.type="button"; review.textContent="登记核查";
-      review.onclick=guarded(review, async()=>{
-        const assigned=prompt("负责人", item.assigned_to || "");
-        if(!assigned)return;
-        const next=prompt("下一步（勿填写姓名、手机号、密钥或原始回执）",item.next_step || "");
-        if(!next)return;
+      review.onclick=guarded(review, async live=>{
+        const result=await window.HopeOpsDialog.form("登记核查",[
+          {label:"负责人",value:item.assigned_to||"",max:64},
+          {label:"下一步（勿填写姓名、手机号、密钥或原始回执）",value:item.next_step||"",long:true,max:300}
+        ],"确认登记");
+        if(!result||!live())return;const [assigned,next]=result;
         await api(path+"/alerts/"+item.id+"/review",{method:"POST",headers:{"Content-Type":"application/json"},
           body:JSON.stringify({assigned_to:assigned,next_step:next})});
-        await localAlerts();
-      });
+        if(live())await localAlerts();
+      },'alert');
       row.append(review);
     }
     list.append(row);
@@ -145,38 +176,50 @@ async function localAlerts(cursor = 0) {
   get("local-next").hidden = !alertAfter;
 }
 
-function guarded(button, action) {
+function guarded(button, action, family='bill') {
   return async () => {
-    if(!csrf||parked)return;
-    const epoch=sessionEpoch;
+    if(!csrf||parked||document.hidden||!button.isConnected||button.closest('[inert]')||button.disabled)return;
+    const epoch=sessionEpoch,scope=billScope(),billScopeAt=billScopeEpoch,fileAt=fileEpoch,alertAt=alertScopeEpoch,actionAt=++messageEpoch;
+    const sessionLive=()=>epoch===sessionEpoch&&!!csrf&&!parked&&!document.hidden&&button.isConnected;
+    const live=()=>sessionLive()&&!button.closest('[inert]')&&
+      (family==='alert'?alertAt===alertScopeEpoch:
+        billScopeAt===billScopeEpoch&&scope===billScope()&&(family!=='file'||fileAt===fileEpoch));
+    const feedback=()=>live()&&actionAt===messageEpoch;
     button.disabled = true;
     try {
       get("message").textContent = "";
-      await action();
+      await action(live,feedback);
     } catch (err) {
-      if(epoch===sessionEpoch)get("message").textContent = err.message;
+      if(feedback()&&err.name!=='StalePage')get("message").textContent = err.message;
     } finally {
-      button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
+      // A displaced action must not leave a live static button disabled;
+      // the currently selected preview/confirmation alone controls send.
+      if(sessionLive())button.disabled = button.id === "send" && (!preview || !get("confirmed").checked);
     }
   };
 }
 
 function reset() {
-  billEpoch++;
+  billScopeEpoch++;billEpoch++;messageEpoch++;after=0;lastBill=null;
+  get("message").textContent="";
   setPreview(null);
-  get("differences").replaceChildren();
-  get("bill-state").textContent = "";
+  get("differences").replaceChildren();get("differences").inert=false;
+  get("bill-state").textContent = get("day").value?"所选账期尚未查询，请查看账单状态。":"";
   get("next").hidden = true;
 }
 function clearSession(label) {
-  csrf="";sessionEpoch++;alertEpoch++;after=0;alertAfter=0;
+  csrf="";sessionEpoch++;alertEpoch++;alertScopeEpoch++;fileEpoch++;after=0;alertAfter=0;lastAlert=null;
   get("desk").hidden=true;get("bill-mock").hidden=true;
+  window.HopeOpsDialog.close();
+  // In-flight static actions belonged to the invalidated session. Reset
+  // them here, not from old asynchronous finally blocks after re-entry.
+  for(const id of ["load","next","local-next","preview","check"])get(id).disabled=false;
   get("access-retry").hidden=true;
   reset();
   get("file").value="";
   get("day").value="";
   get("show-cleared").checked=false;
-  get("local-alert-list").replaceChildren();
+  get("local-alert-list").replaceChildren();get("local-alert-list").inert=false;
   get("watch-time").textContent="";
   get("local-next").hidden=true;
   get("message").textContent="";
@@ -185,10 +228,10 @@ function clearSession(label) {
 window.addEventListener("pagehide",()=>{parked=true;clearSession("正在确认运营登录…");});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 for (const id of ["day", "kind"]) get(id).addEventListener("change", reset);
-get("file").addEventListener("change", () => setPreview(null));
+get("file").addEventListener("change", () => {fileEpoch++;messageEpoch++;get("message").textContent="";setPreview(null);});
 get("confirmed").addEventListener("change", () => { get("send").disabled = !preview || !get("confirmed").checked; });
 
-async function sendFile(which) {
+async function sendFile(which,live,feedback) {
   const file = get("file").files[0];
   const query = period().toString();
   if (!file || file.size < 1 || file.size > 2 * 1024 * 1024) throw Error("请选择至多 2 MiB 的 CSV 文件");
@@ -196,26 +239,38 @@ async function sendFile(which) {
     throw Error("请先预览并确认核对");
   }
   const headers = {"Content-Type":"text/csv"};
-  if (which === "import") headers["X-Reviewed-File-Digest"] = preview.file_digest;
+  const expectedDigest=which==="import"?preview.file_digest:null;
+  if (which === "import") headers["X-Reviewed-File-Digest"] = expectedDigest;
   const data = await api(path + "/" + which + "?" + query, {method:"POST", headers, body:file});
-  if (period().toString() !== query || get("file").files[0] !== file) return;
+  if (!live() || period().toString() !== query || get("file").files[0] !== file) return;
+  const selected=new URLSearchParams(query);
+  if(data.bill_day!==selected.get("day")||data.bill_kind!==selected.get("kind")||
+    typeof data.file_digest!=="string"||!data.file_digest||
+    (which==="preview"?data.status!=="PREVIEW":
+      !["ALREADY_IMPORTED","IMPORTED"].includes(data.status)||data.file_digest!==expectedDigest)){
+    setPreview(null);throw Error("无法核实这份文件的账单回执，请查看所选账单状态。");
+  }
   if (which === "preview") {
     setPreview({...data, query, file});
   } else {
     setPreview(null);
-    get("message").textContent = data.status === "ALREADY_IMPORTED" ? "相同账单已经导入。" : "账单已导入并核对。";
+    if(feedback())get("message").textContent = data.status === "ALREADY_IMPORTED" ? "相同账单已经导入。" : "账单已导入并核对。";
     await render();
   }
 }
 
 const actions = {load: () => Promise.all([render(), localAlerts()]), next: () => render(after),
-                 "local-next": () => localAlerts(alertAfter), preview: () => sendFile("preview"),
-                 send: () => sendFile("import"), check: async () => {
-                   await api(path + "/recheck?" + period(), {method:"POST"}); await render();
+                 "local-next": () => localAlerts(alertAfter), preview: (live,feedback) => sendFile("preview",live,feedback),
+                 send: (live,feedback) => sendFile("import",live,feedback), check: async live => {
+                   await api(path + "/recheck?" + period(), {method:"POST"});if(live())await render();
                  }};
-for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click", guarded(get(id), action));
+for (const [id, action] of Object.entries(actions)) get(id).addEventListener("click",
+  guarded(get(id),action,id==='local-next'?'alert':['preview','send'].includes(id)?'file':'bill'));
 
-get("show-cleared").addEventListener("change", () => localAlerts().catch(e=>{if(e.name!=="StalePage")get("message").textContent=e.message;}));
+get("show-cleared").addEventListener("change", () => {
+  const scope=++alertScopeEpoch,session=sessionEpoch,action=++messageEpoch;
+  localAlerts().catch(e=>{if(e.name!=="StalePage"&&scope===alertScopeEpoch&&session===sessionEpoch&&action===messageEpoch)get("message").textContent=e.message;});
+});
 async function bootstrap(){
   const epoch=sessionEpoch;
   get("access-retry").hidden=true;
@@ -236,4 +291,9 @@ async function bootstrap(){
   }
 }
 get("access-retry").onclick=bootstrap;
+document.addEventListener("visibilitychange",()=>{
+  if(parked)return;
+  if(document.hidden)clearSession("正在确认运营登录…");
+  else bootstrap();
+});
 bootstrap();
