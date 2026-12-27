@@ -111,8 +111,8 @@
 .hope-j #page-views .fa-wish:before{border:0;border-image:url(assets/visual-c/wish-sheet.webp) 428 0 357 0 fill /61cqi 0 51cqi 0 stretch;inset:0;content:"";position:absolute;z-index:-1;mask:none;pointer-events:none}
 .hope-j #page-views .fa-wish h2{font:600 8.18cqi/1.38 var(--c-serif);letter-spacing:.022em;margin:5.64cqi 0 7.69cqi;overflow-wrap:anywhere;color:var(--c-wine)}
 .hope-j #page-views .fa-wish.long h2{font-size:max(20px,5.9cqi);line-height:1.56}
-.hope-j #page-views .fa-wish>small{align-self:flex-start;margin:0;border-radius:3px 12px 12px 3px;padding:.5cqi 3.8cqi;font:600 max(13px,3.85cqi)/1.5 var(--c-serif)}
-.hope-j #page-views .fa-wish>small:before{display:inline-block;content:"";width:5px;height:5px;transform:rotate(45deg);margin-right:8px;background:#ad7130}
+.hope-j #page-views .fa-wish small{align-self:flex-start;margin:0;border-radius:3px 12px 12px 3px;padding:.5cqi 3.8cqi;font:600 max(13px,3.85cqi)/1.5 var(--c-serif)}
+.hope-j #page-views .fa-wish small:before{display:inline-block;content:"";width:5px;height:5px;transform:rotate(45deg);margin-right:8px;background:#ad7130}
 .hope-j #page-views .fa-wish .fa-compare{display:grid;grid-template-columns:1fr 1.17fr;margin:0 0 4.2cqi;gap:2.31cqi}
 .hope-j #page-views .fa-wish .fa-compare>div{min-width:0}
 .hope-j #page-views .fa-wish .fa-compare p{font:400 max(14px,3.92cqi)/1.65 var(--c-serif);white-space:pre-wrap;overflow-wrap:anywhere}
