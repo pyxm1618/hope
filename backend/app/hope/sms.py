@@ -667,14 +667,15 @@ class SmsReminderService:
                 with self.pg.transaction("worker") as conn:
                     late = conn.execute(
                         """
-                        SELECT status, provider_msg_id
+                        SELECT status, provider_msg_id, provider
                         FROM sms_delivery_logs
                         WHERE subscription_id = %s AND client_msg_ref = %s AND client_msg_ref <> ''
                         ORDER BY id DESC LIMIT 1
                         """,
                         (sub_id, sub["client_msg_ref"]),
                     ).fetchone()
-                if late is not None and late["status"] == "SENT":
+                # A recovered Tencent SendSms log only proves submission, even after a crash.
+                if late is not None and late["status"] == "SENT" and late["provider"] != "tencent":
                     finish("SENT_RECOVERED_FROM_RECEIPT", status="SENT", msg_id=late["provider_msg_id"], error="", purge_phone=True)
                     continue
                 if late is not None and late["status"] == "FAILED":
@@ -683,6 +684,12 @@ class SmsReminderService:
                     continue
                 if late is not None:
                     msg_id = late["provider_msg_id"]
+            if (query_only and msg_id and sub["send_started_at"] is not None
+                    and self.clock.now_utc() >= sub["send_started_at"] + SMS_UNCONFIRMED_RETENTION):
+                # The receipt lookup only covers the past day. Do not reuse the phone beyond it.
+                finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=msg_id,
+                       error="UNKNOWN_QUERY_WINDOW_EXPIRED", purge_phone=True)
+                continue
             if query_only and not msg_id:
                 # Missing a provider ID is not a failed delivery. Leave time for review, keep the local
                 # correlation ref, and never resend automatically. Purge the number after the review window.
@@ -719,7 +726,8 @@ class SmsReminderService:
                 queried = self.provider.query_delivery_status(provider_msg_id=msg_id, phone=phone)
                 new_q_att = sub["query_attempts"] + 1
                 if queried == "SENT":
-                    finish("SENT_CONFIRMED_BY_QUERY", status="SENT", msg_id=msg_id, error="", purge_phone=True)
+                    finish("SENT_CONFIRMED_BY_QUERY", status="SENT", msg_id=msg_id, error="", purge_phone=True,
+                           query_attempts=new_q_att)
                 elif queried == "FAILED" or new_q_att >= MAX_SMS_QUERY_ATTEMPTS:
                     err_code = "PROVIDER_REPORTED_FAIL" if queried == "FAILED" else "UNKNOWN_QUERY_BUDGET_EXHAUSTED"
                     finish("FAILED_FINAL", status="FAILED_FINAL", msg_id=msg_id, error=err_code, purge_phone=True, query_attempts=new_q_att)
@@ -743,7 +751,9 @@ class SmsReminderService:
                 )
 
             new_attempts = sub["attempts"] + 1
-            if res.status == "SENT":
+            # Tencent can accept a submission and subsequently report delivery failure.
+            # Keep the existing bounded query-only path until a matching receipt arrives.
+            if res.status == "SENT" and self.provider.name != "tencent":
                 finish("SENT", status="SENT", msg_id=res.provider_msg_id, error="", purge_phone=True, attempts=new_attempts)
             elif res.status != "FAILED":
                 finish(
