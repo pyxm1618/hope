@@ -25,7 +25,7 @@ window.HopeJMine = (() => {
   function screen(n,title,top,content,actions,style,back) {
     const b=back?button('',back,'back'):node('span');if(back)b.append(icon('back'),'返回');
     const j=node('article','j-screen additional '+style,node('header','bar',b,node('h2','',title),top||node('span')),
-      style.split(' ').includes('free')?content:div('paper',content),node('footer','actions',actions));
+      style==='free purchases'?div('order-scroll',content):style.split(' ').includes('free')?content:div('paper',content),node('footer','actions',actions));
     j.dataset.jPage=String(n);return j;
   }
   function archiveCard(item,main,rest) {

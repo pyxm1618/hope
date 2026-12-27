@@ -1,0 +1,34 @@
+'use strict';
+const assert = require('node:assert/strict');
+
+// Playwright's click scrolls targets into view. Check the original viewport first.
+module.exports = async function checkViewport(page, design) {
+  const original = page.viewportSize();
+  try {
+    for (const size of [{width:375,height:620}, {width:320,height:568}, original]) {
+      await page.setViewportSize(size);
+      const problems = await page.evaluate(async id => {
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        const host = [...document.querySelectorAll('[data-design="'+id+'"]')]
+          .find(el=>el.getBoundingClientRect().width);
+        if (!host) return ['missing surface'];
+        const issues = [];
+        const doc = document.scrollingElement;
+        if (doc.scrollHeight>innerHeight+1 || doc.scrollWidth>innerWidth+1) issues.push('document overflow');
+        const actions = host.querySelectorAll('#sheet-submit,.ff-actions button,.fc-page-actions button,.hg-links button,.hg-share,.hg-mast button,.ff-bar button,footer button');
+        for (const el of actions) {
+          const box = el.getBoundingClientRect();
+          if (!el.checkVisibility() || !box.width || !box.height) continue;
+          const center = document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+          if (box.top < -1 || box.bottom > innerHeight+1 || !el.contains(center)) {
+            issues.push([el.id||el.className,box.top,box.bottom]);
+          }
+        }
+        return issues;
+      }, design);
+      assert.deepEqual(problems, [], 'H5 '+design+' at '+size.width+'×'+size.height);
+    }
+  } finally {
+    await page.setViewportSize(original);
+  }
+};

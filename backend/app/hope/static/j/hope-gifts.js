@@ -45,7 +45,7 @@ window.HopeGiftArt=(()=>{
        '<p class="hg-together">都锁好礼盒后，'+(window.HopeFolio.nextYear(opt.opening)?'明年':'开封日')+'也会收到他的祝福。</p><h3>还有 '+e(opt.count)+' 份礼物可以送</h3>'+note+submit+cancel;
      case '18':return lead+pic('quill','hg-quill')+title+inputs+note+submit+'<canvas class="hg-curl" aria-hidden="true"></canvas>';
      case '19':return lead+edge+title+note+inputs+submit;
-     case '20':return lead+edge+title+review(opt)+note+submit;
+     case '20':return lead+edge+title+'<div class="hg-review">'+review(opt)+'</div>'+note+submit;
      case '23':return '<div class="hg-grip"></div>'+title+note+inputs+'<p>先许自己的愿，再给赠礼的人写一句祝福。</p>'+sep+
        F.dates(opt.deadline,opt.opening)+submit+cancel+pen;
      case '24':return mast()+cancel+pic('arrival-silk','hg-trail')+title+inputs+note+submit+pen;

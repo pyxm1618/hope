@@ -5,6 +5,30 @@ window.HopeMobile = (() => {
   const $ = id => document.getElementById(id);
   const titles = {checkout:'许愿选购',home:'我的存折',orders:'订单售后',vendor:'我的摊位',
     sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封',giftletter:'读礼物'};
+  // WebKit can pan the visual viewport without resizing the layout viewport.
+  const viewport=window.visualViewport;
+  function fitViewport(){
+    const root=document.documentElement;
+    root.style.setProperty('--visible-height',viewport.height+'px');
+    root.style.setProperty('--visible-top',viewport.offsetTop+'px');
+    root.classList.toggle('compact-input',viewport.height<500);
+  }
+  if(viewport){
+    viewport.addEventListener('resize',()=>{
+      fitViewport();
+      // A keyboard can obscure an already focused field inside a scrolling form.
+      if(viewport.height<500)requestAnimationFrame(()=>{
+        const input=document.activeElement;
+        if(!input?.matches('#view-blessing .paper :is(input,textarea),#input-sheet.hg-dialog #sheet-fields :is(input,textarea)'))return;
+        const panel=input.closest('.paper,#sheet-fields');
+        const field=input.getBoundingClientRect(),area=panel.getBoundingClientRect();
+        if(field.top<area.top||field.bottom>area.bottom)
+          panel.scrollTop+=field.top-area.top-(area.height-field.height)/2;
+      });
+    });
+    viewport.addEventListener('scroll',fitViewport);
+    fitViewport();
+  }
   const entries = new Map();
   let next=0, current=null, restoring=null, cancelSheet=null, serial=0, forgotten=false, headingObserver=null;
   const controls=new WeakSet();
@@ -16,8 +40,7 @@ window.HopeMobile = (() => {
   const fallbackRegions='#page-views,#j-navigation,.topbar,#page-feedback';
   const fallbackState=new WeakMap();
   function syncScrollLock(){
-    // Only modal surfaces own scrolling; the normal long-letter page and
-    // inline checkout overlay still use natural document scrolling.
+    // Keep background controls still while a modal is open.
     document.documentElement.classList.toggle('hope-dialog-open',!!document.querySelector('dialog[open]'));
   }
   function openDialog(d){
