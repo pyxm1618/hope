@@ -114,7 +114,7 @@
     }
     if(key==='usage')return;
     const f=data.filters||{};
-    const whenText=data.range_mode==='ORDER_LIFETIME'?'原单全周期 · 跨日':
+    const whenText=f.undated?'待核日期 · 不限日期':data.range_mode==='ORDER_LIFETIME'?'原单全周期 · 跨日':
       f.start && f.end ? dotted(f.start)+' — '+dotted(f.end).slice(5) :
       f.from_time||f.to_time ? '按所选时刻' :
       day(data.from) && day(data.to) ? dotted(data.from)+' — '+dotted(data.to).slice(5)+'（止日不含）':'全站';

@@ -285,7 +285,10 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
     def when(ts):
         return _csv_value(datetime.fromisoformat(ts)) if ts else ""
     w.writerow(["统计截至(北京时间)", "生效开始（含，北京时间）", "生效结束（不含，北京时间）", "生效范围", "原筛选条件", "导出行数"])
-    w.writerow([when(blob["as_of"]),when(blob["from"]),when(blob["to"]),("该订单全周期（含跨日）" if blob.get("range_mode")=="ORDER_LIFETIME" else "所选时段"),_csv_value(q.model_dump_json()),len(rows)])
+    scope = "该订单全周期（含跨日）" if blob.get("range_mode")=="ORDER_LIFETIME" else "所选时段"
+    undated = view=="funds" and q.undated
+    w.writerow([when(blob["as_of"]),"" if undated else when(blob["from"]),"" if undated else when(blob["to"]),
+                "待核日期（不按日期筛选）" if undated else scope,_csv_value(q.model_dump_json()),len(rows)])
     w.writerow(["事件或归集时间(北京时间)",*(f+"(分)" if f.endswith("_fen") else f for f in fields)])
     time_fields={"paid_at","bound_at","delivered_at","split_at"}
     for row in rows:
@@ -588,9 +591,11 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday
-        blob=jsonable_encoder({"basis":"该订单全周期（含跨日）；原日期仅作记录" if lifetime else "北京时间；同一快照中的汇总、分页与导出一致",
-            "range_mode":"ORDER_LIFETIME" if lifetime else "PERIOD",
-            "as_of":p["asof"],"from":None if lifetime else start,"to":None if lifetime else end,
+        undated = view=="funds" and q.undated
+        basis = "该订单全周期（含跨日）；原日期仅作记录" if lifetime else "北京时间；同一快照中的汇总、分页与导出一致"
+        blob=jsonable_encoder({"basis":"待核日期；原日期不参与筛选" if undated else basis,
+            "range_mode":"UNDATED" if undated else "ORDER_LIFETIME" if lifetime else "PERIOD",
+            "as_of":p["asof"],"from":None if lifetime or undated else start,"to":None if lifetime or undated else end,
             "timezone":"Asia/Shanghai","filters":q.model_dump(mode="json"),
             "summary":agg,"items":rows,"fields":fields,"expires_at":p["asof"]+SNAPSHOT_TTL})
         if len(json.dumps(blob,ensure_ascii=False,separators=(",",":")).encode("utf-8"))>SNAPSHOT_MAX_BYTES:
