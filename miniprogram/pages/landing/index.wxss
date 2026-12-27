@@ -37,7 +37,7 @@
 
 .cover-title {
   font-size: 38rpx;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .cover-sub {
@@ -52,7 +52,7 @@
 
 .section-label {
   font-size: 26rpx;
-  font-weight: 700;
+  font-weight: 600;
   color: #374151;
   margin-bottom: 18rpx;
 }
@@ -78,13 +78,13 @@
 
 .tier-title {
   font-size: 30rpx;
-  font-weight: 700;
+  font-weight: 600;
   color: #111827;
 }
 
 .tier-price {
   font-size: 34rpx;
-  font-weight: 800;
+  font-weight: 600;
   color: #ef4444;
 }
 
@@ -125,7 +125,7 @@
 }
 
 .notice-strong {
-  font-weight: 700;
+  font-weight: 600;
   color: #b91c1c;
 }
 
@@ -139,7 +139,7 @@
 
 .paid-title {
   font-size: 30rpx;
-  font-weight: 700;
+  font-weight: 600;
   color: #15803d;
   margin-bottom: 8rpx;
 }
@@ -219,7 +219,7 @@
 
 .privacy-title {
   font-size: 34rpx;
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
   margin-bottom: 20rpx;
 }

@@ -135,7 +135,7 @@
 /* The review card uses a 30px inline action. Keep a full 44px pointer hit
    area without reserving a taller visual row for the native button. */
 .hope-j .archive .slipbottom .j-inline-link {
-  position:relative;min-height:30px;font-weight:500;font-size:14px;color:var(--wine);letter-spacing:inherit;
+  position:relative;min-height:30px;font-weight:400;font-size:14px;color:var(--wine);letter-spacing:inherit;
 }
 .hope-j .archive .slipbottom .j-inline-link::after {
   content:'';position:absolute;inset:-7px 0;
@@ -150,7 +150,7 @@
 .hope-j .purchases .j-order-status {align-items:center}
 .hope-j .purchases .j-order-disclosure > summary {min-height:22px;font-size:inherit}
 .hope-j .purchases .j-purchase-detail {
-  position:relative;min-height:30px;font-weight:500;font-size:14px;color:var(--wine);letter-spacing:inherit;
+  position:relative;min-height:30px;font-weight:400;font-size:14px;color:var(--wine);letter-spacing:inherit;
 }
 .hope-j .purchases .j-purchase-detail::after {content:'';position:absolute;inset:-7px 0}
 @container (max-width:365px) {
@@ -162,7 +162,7 @@
 .hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code) {
   margin:0;padding:0;border:0;border-radius:3px;min-width:0;min-height:38px;
   background:transparent;color:var(--wine);text-align:right;
-  font:inherit;font-weight:500;letter-spacing:inherit;
+  font:inherit;font-weight:400;letter-spacing:inherit;
 }
 .hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code)::placeholder {color:var(--wine);opacity:1}
 .hope-j .j-sms-reminder .j-sms-phone {width:min(192px,70%)}
@@ -170,7 +170,7 @@
 .hope-j .j-sms-reminder .j-code-input {max-width:76%;min-height:41px}
 .hope-j .j-sms-reminder .j-code-input:has(.j-sms-code:not([hidden])) {gap:7px}
 .hope-j .j-sms-reminder .j-code-input > .tag {
-  position:relative;min-height:0;font:500 12px/1.6 var(--body);letter-spacing:inherit;
+  position:relative;min-height:0;font:400 12px/1.6 var(--body);letter-spacing:inherit;
 }
 .hope-j .j-sms-reminder .j-code-input > .tag::after {
   content:'';position:absolute;inset:-8.5px 0;

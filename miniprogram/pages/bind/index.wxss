@@ -7,7 +7,7 @@
 
 .code-big {
   font-size: 54rpx;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 4rpx;
   margin: 16rpx 0 12rpx;
   color: #111827;
@@ -94,7 +94,7 @@
 
 .privacy-title {
   font-size: 34rpx;
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
   margin-bottom: 20rpx;
 }

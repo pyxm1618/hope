@@ -12,7 +12,7 @@
 [hidden] { display: none !important; }
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-family: var(--body, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif);
   background: var(--bg);
   color: var(--ink);
   line-height: 1.55;
@@ -23,7 +23,7 @@ body {
   gap: 8px; padding: 10px 4px 14px; border-bottom: 1px solid var(--border);
   margin-bottom: 14px;
 }
-.brand { font-weight: 700; font-size: 16px; color: var(--accent); }
+.brand { font-weight: 600; font-size: 16px; color: var(--accent); }
 .nav { display: flex; gap: 6px; flex-wrap: wrap; }
 .nav-btn {
   border: 1px solid var(--border); background: #fff; border-radius: 999px;
@@ -105,7 +105,7 @@ h4 { font-size: 14px; margin: 0 0 6px; }
 .mobile-app .mock-mark { margin-inline-start:auto; font-size:.8rem; }
 .mobile-app .nav { position:fixed; inset:auto 0 0; z-index:5; margin:auto; max-width:var(--hand-width); background:#fff; border-top:1px solid var(--border); display:flex; flex-wrap:nowrap; gap:0; padding:4px 4px calc(4px + env(safe-area-inset-bottom)); }
 .mobile-app .nav-btn { flex:1; border:0; border-radius:6px; }
-.mobile-app [aria-current=page] { color:#78350f; background:var(--accent-bg); font-weight:700; }
+.mobile-app [aria-current=page] { color:#78350f; background:var(--accent-bg); font-weight:600; }
 .mobile-app :is(button,a,summary), .mobile-flow :is(button,a,summary) { min-height:44px; touch-action:manipulation; }
 .mobile-app a, .mobile-flow a { display:inline-flex; align-items:center; }
 .mobile-app :focus-visible, .mobile-flow :focus-visible { outline:3px solid #2764a1; outline-offset:2px; }
@@ -129,7 +129,7 @@ h4 { font-size: 14px; margin: 0 0 6px; }
 .mobile-app.has-fallback-sheet::after { content:""; position:fixed; inset:0; z-index:11; background:rgb(0 0 0 / .42); }
 
 #checkout-controls { margin:0; border:0; padding:0; }
-#checkout-controls legend { font-size:1.05rem; font-weight:bold; margin-bottom:10px; }
+#checkout-controls legend { font-size:1.05rem; font-weight:600; margin-bottom:10px; }
 
 /* Shared, local operator forms; keep all text accessible and no private data in attributes. */
 .ops-prompt{box-sizing:border-box;width:min(calc(100% - 28px),32rem);max-height:85dvh;overflow:auto;overscroll-behavior:contain;margin:auto;padding:18px;border:1px solid #cdb99c;border-radius:12px;background:#fff9ed;color:#43271f;}

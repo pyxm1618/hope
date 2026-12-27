@@ -717,7 +717,10 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
-            "hope-type.css",
+            "hope-type.css", "typography.css", "typography.js", "type-pages.css",
+            *(f"assets/type/{face}-{page:02}.woff2"
+              for face, count in (("regular", 40), ("emphasis", 40), ("signature", 8))
+              for page in range(count)),
             "hope-recovery.css",
             "hope-parcel.css",
             "hope-studio.css",
