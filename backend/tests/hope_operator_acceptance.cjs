@@ -122,7 +122,16 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    }
   }
   if(mode==='cases'){
-   await go('cases');await p.getByText('买家与摊主工单 ›',{exact:true}).click();
+   await go('cases');
+   const trigger=panel('cases').locator('.op-filter-fold > summary');
+   await el('#ops-cases-time').filter({hasText:'更新'}).waitFor();
+   for(const width of [320,390]){
+    await p.setViewportSize({width,height:740});
+    assert.ok((await trigger.boundingBox()).width>=90);
+    await trigger.click();await el('#work-start').waitFor();
+    await trigger.click();await el('#work-start').waitFor({state:'hidden'});
+   }
+   await p.getByText('买家与摊主工单 ›',{exact:true}).click();
    await el('#cases select').first().waitFor();
    const action=async(label,value)=>{
     await btn(p,label).first().click();await el('dialog :is(input,textarea)').fill(value);

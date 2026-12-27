@@ -623,8 +623,8 @@ body.op-detail {
 #operations .op-filter-fold form.op-filters {margin-top:8px;}
 @media(max-width:730px) {
   #operations .op-filter-fold > summary {min-height:28px;padding-block:4px;}
-  #operations .op-controlbar > time {align-self:center;}
-  #operations .op-controlbar:has(> .op-filter-fold[open]) {grid-template-columns:minmax(0,1fr);}
+  #operations .op-controlbar {grid-template-columns:minmax(0,1fr);}
+  #operations .op-controlbar > time {margin-inline-start:0;overflow-wrap:anywhere;}
 }
 #operations :is(.op-report-filters,#work-filter,.op-range) {
   display:flex;
