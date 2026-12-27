@@ -19,9 +19,10 @@ def test_default_concurrency_and_explicit_override(monkeypatch):
     assert load_hope_settings(base, validate=False).ai_max_concurrency == 8
 
 
-def test_model_wait_never_uses_the_general_pool_and_only_one_wave_queues():
+def test_model_wait_avoids_general_pool_and_excess_work_is_rejected():
     async def exercise():
         dispatch = AIDispatch(1)
+        dispatch.admission.total_tokens = 2
         release = threading.Event()
         running = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -178,3 +179,41 @@ def test_http_busy_keeps_receipts_and_quota_while_payments_and_logins_continue(m
                     release.set()
                 assert pending.result().json()["type"] == "draft"
             assert charges() == 2
+
+
+def test_pacing_spreads_starts_and_recovers_gradually_after_429(monkeypatch):
+    from app.hope import ai_dispatch
+
+    now = [100.0]
+    monkeypatch.setattr(ai_dispatch, "monotonic", lambda: now[0])
+    pace = ai_dispatch.ModelPacer()
+    assert pace.claim() == 0
+    initial = pace.claim()
+    assert 0.04 < initial < 0.1
+    now[0] += 30
+    assert pace.claim() == 0
+    assert pace.claim() == pytest.approx(initial)  # no accumulated burst
+    pace.throttle(2)
+    assert pace.claim() == pytest.approx(2)
+    now[0] += 2
+    assert pace.claim() == 0
+    assert pace.claim() > initial
+    now[0] += 60
+    assert pace.claim() == 0
+    assert pace.claim() == pytest.approx(initial)
+
+
+def test_pacing_deadline_releases_slot_and_never_calls_late(monkeypatch):
+    from app.hope import ai_dispatch
+
+    async def exercise():
+        gate = AIDispatch(48)
+        assert gate.admission.total_tokens == 200
+        gate.pacer.throttle(2)
+        seen = []
+        await gate.run(seen.append)
+        assert seen == [False]
+        assert gate.admission.borrowed_tokens == gate.slots.borrowed_tokens == 0
+
+    monkeypatch.setattr(ai_dispatch, 'QUEUE_SECONDS', 0.05)
+    asyncio.run(asyncio.wait_for(exercise(), 2))
