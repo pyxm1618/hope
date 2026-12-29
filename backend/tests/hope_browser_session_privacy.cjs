@@ -8,7 +8,8 @@ const path=require('node:path');
 const root=path.join(__dirname,'../app/hope/static');
 const origin='https://mock-hope.invalid';
 const sdk=origin+'/fixture-sdk.js';
-const html=fs.readFileSync(path.join(root,'index.html'),'utf8')
+// Use the server-rendered agreement and the independent checkout quote version.
+const html=fs.readFileSync(0,'utf8')
   .replace('<!-- HOPE_WECHAT_SDK -->',`<meta name="hope-wechat-sdk" content="${sdk}">`);
 const fakeSdk=`window.shareSteps=[];window.wx={
   config(){shareSteps.push('config')},
@@ -61,7 +62,8 @@ const handoff='fixtureInvite001';
         }
         if(u.pathname==='/api/hope/checkout/quote'){
           notifyQuote();await quoteGate;
-          return json({entry_source:'ORGANIC',tiers:[{seat_count:2,amount_fen:1000,label:'双人',giftable_count:1}],
+          return json({entry_source:'ORGANIC',after_sales_terms_version:process.argv[2],
+            tiers:[{seat_count:2,amount_fen:1000,label:'双人',giftable_count:1}],
             unlock_date_min:'2027-06-24',unlock_date_max:'2029-12-24',unlock_date_default:'2027-12-24',after_sales_notice:'模拟报价'});
         }
         if(u.pathname.startsWith('/api/hope/invites/')){
