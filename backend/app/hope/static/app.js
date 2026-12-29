@@ -1084,7 +1084,6 @@
     if(pager)pager.setAttribute('aria-label','愿望记录分页');
     paging.forEach(([title,n])=>{const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=title;
       btn.onclick=()=>loadHome('',null,n,purchaseFilter);pager.append(btn);});
-    const hasOrders=data.items.some(x=>x.is_buyer);
     const pending=(data.pending_orders||[]).map(order=>{
       const unresolved=order.pay_status==='UNPAID';
       const label=unresolved?'付款确认中':'付款待核实';
@@ -1094,6 +1093,8 @@
           loadCheckout({checkOrder:order.out_trade_no}):loadOrders(order.out_trade_no)));
       return section;
     });
+    const hasPending=pending.length>0||data.has_pending_order;
+    const hasRecords=data.items.length>0||data.has_records;
     if(pager)cards.push(pager);
     const shareLink=j.node('p','explain');shareLink.setAttribute('role','status');
     const extra=j.node('details','j-privacy',j.node('summary','','其他服务'),
@@ -1103,9 +1104,9 @@
     // archive anew (including after a change of identity) uses its own default.
     list.replaceChildren(window.HopeAlbum.archive(cards,{pending,
       initialFilter:purchaseFilter||'all',onFilter:type=>loadHome('',null,0,type),orders:()=>loadOrders(),
-      offer:pending.length?null:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('去许愿',loadCheckout),extra,
-      back:resumed?homeBack:null,renew:!resumed&&!pending.length&&data.items.length?startRenewal:null,
-      homepage:pending.length?null:()=>loadCheckout({reverifiedQuote:true}),backLabel:resumed?'全部历史记录':null,scoped:resumed}));
+      offer:hasPending||hasRecords?null:j.primary('去许愿',loadCheckout),extra,
+      back:resumed?homeBack:null,renew:!resumed&&!hasPending&&hasRecords?startRenewal:null,
+      homepage:hasPending||hasRecords?null:()=>loadCheckout({reverifiedQuote:true}),backLabel:resumed?'全部历史记录':null,scoped:resumed}));
   }
 
   function reminderSettings(item){

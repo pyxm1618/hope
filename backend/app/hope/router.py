@@ -14,6 +14,7 @@ from typing import Annotated, Any, AsyncIterator, Literal
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import anyio
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -440,6 +441,7 @@ def create_hope_app(
                      AND (recipient_user_id=%(uid)s OR sender_user_id=%(uid)s)
                )
                SELECT EXISTS (SELECT 1 FROM purchases WHERE pay_status='PAID') AS has_paid_order,
+                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('UNPAID','ANOMALY_REVIEW')) AS has_pending_order,
                    EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('PAID','UNPAID','ANOMALY_REVIEW'))
                    OR EXISTS (
                        SELECT 1 FROM gifts g JOIN experiences e ON e.id=g.experience_id
@@ -724,10 +726,16 @@ def create_hope_app(
             with pg.transaction("api") as c:
                 c.execute("INSERT INTO hope_h5_sessions(session_ref,user_id,expires_at) VALUES(%s,%s,%s)",
                      (sid,uid,now+timedelta(minutes=30)))
-                # Only a valid customer scan can change landing. Setup, seller,
-                # invite, invalid-code and explicit renewal routes keep priority.
-                return bool(entry == "DIRECT_SCAN" and ent_token and not destination
-                            and _customer_history(c, uid)["has_records"])
+            # The OAuth code is single use. Commit the session before the
+            # optional history read so a timeout can retry in the archive.
+            if entry != "DIRECT_SCAN" or not ent_token or destination:
+                return False
+            try:
+                with pg.transaction("api") as c:
+                    return _customer_history(c, uid)["has_records"]
+            except psycopg.OperationalError:
+                logger.warning("Scan history unavailable, opening the archive for a fresh read")
+                return True
         show_wishes = await anyio.to_thread.run_sync(register_session)
         cookie_val, _ = issue_h5_session_cookie(
             cfg,
@@ -1265,8 +1273,21 @@ def create_hope_app(
     def api_my_wishes(experience_id:int|None=Query(None,ge=1),offset:int=Query(0,ge=0,le=100000),
                       purchase:Literal["all","own","gift"]|None=Query(None),
                       user:dict[str,Any]=Depends(_current_user))->JSONResponse:
-        return _json_no_store(list_my_wishes(pg,app_clock,user_id=int(user["uid"]),
-                                           experience_id=experience_id,offset=offset,purchase=purchase))
+        uid = int(user["uid"])
+        result = list_my_wishes(pg, app_clock, user_id=uid, experience_id=experience_id,
+                                offset=offset, purchase=purchase)
+        if purchase and experience_id is None:
+            # A filtered page must not offer a new purchase while an original
+            # payment is pending, or show that order in the gifts tab.
+            if purchase == "all" and offset == 0:
+                result["has_pending_order"] = bool(result["pending_orders"])
+                result["has_records"] = bool(result["items"] or result["pending_orders"])
+            else:
+                with pg.transaction("api") as conn:
+                    history = _customer_history(conn, uid)
+                result["has_records"] = history["has_records"]
+                result["has_pending_order"] = history["has_pending_order"]
+        return _json_no_store(result)
 
     @app.get("/api/hope/experiences/{experience_id}/sent")
     def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
