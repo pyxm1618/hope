@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.hope import codes_ops
+from app.hope.admin import create_promo_batch
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
@@ -187,6 +188,159 @@ def test_one_time_code_is_bound_to_qr_and_wechat(stall):
             "distributor_openid": "shopkeeper",
             "delivered_at": clock.now_utc(),
         }
+
+
+def _place_order(client, session, quote, intent):
+    return client.post(
+        "/api/hope/orders",
+        headers={"X-Hope-CSRF": session["csrf"]},
+        json={
+            "quote_day": quote["quote_day"],
+            "seat_count": 2,
+            "unlock_date": quote["unlock_date_default"],
+            "checkout_intent": intent,
+            "terms_version": quote["after_sales_terms_version"],
+            "return_entry_saved": True,
+            "agreed_after_sales": True,
+        },
+    )
+
+
+@pytest.mark.parametrize("reopen", ["bound", "rescan", "vendor"])
+def test_owner_home_and_order_are_organic_without_promotion(stall, reopen):
+    client, app, _, code, _ = stall
+    admin = _login_admin(client, app.hope_cfg)
+    pin = _issue(client, code, admin)
+    owner = _scan(client, code, "owner-home")
+    assert _submit(client, owner, pin).json() == {"state": "BOUND"}
+    if reopen != "bound":
+        page = client.get("/q/" + code if reopen == "rescan" else "/vendor")
+        assert page.url.params["view"] == "vendor"
+    session = client.get("/api/hope/session").json()
+    assert session["entry"] == "ORGANIC" and session["is_vendor"]
+    assert not session["promo_error"] and not session["has_promo_entitlement"]
+    quote = client.get("/api/hope/checkout/quote").json()
+    assert quote["entry_source"] == "ORGANIC" and quote["promo_status"] == "NONE"
+    order = _place_order(client, session, quote, "owner-home-checkout")
+    assert order.status_code == 200
+    with app.hope_pg.transaction() as conn:
+        assert not conn.execute("SELECT 1 FROM promo_entitlements").fetchone()
+        assert conn.execute(
+            """SELECT entry_source,commission_fen,profit_sharing_enabled,distributor_id,
+                      promo_entitlement_id FROM orders WHERE buyer_openid='owner-home'"""
+        ).fetchall() == [
+            {
+                "entry_source": "ORGANIC",
+                "commission_fen": 0,
+                "profit_sharing_enabled": False,
+                "distributor_id": None,
+                "promo_entitlement_id": None,
+            }
+        ]
+
+
+def test_only_the_active_owner_of_the_scanned_code_gets_organic_checkout(stall):
+    client, app, _, code, other = stall
+    admin = _login_admin(client, app.hope_cfg)
+    pin = _issue(client, code, admin)
+    owner = _scan(client, code, "owner")
+    assert _submit(client, owner, pin).json()["state"] == "BOUND"
+    for target in (other, "UNKNOWN_ABCDEF"):
+        client.get("/q/" + target)
+        assert (
+            client.get("/api/hope/checkout/quote").json()["promo_status"] == "INVALID"
+        )
+    # An existing seller buying through another seller's QR still counts as a customer.
+    headers = _scan(client, other, "another-owner")
+    second_pin = _issue(client, other, admin)
+    assert _submit(client, headers, second_pin).json()["state"] == "BOUND"
+    client.get("/q/" + other, params={"mock_openid": "owner"})
+    quote = client.get("/api/hope/checkout/quote").json()
+    assert quote["entry_source"] == "DIRECT_SCAN" and quote["promo_status"] == "VALID"
+    session = client.get("/api/hope/session").json()
+    assert _place_order(client, session, quote, "another-stall").status_code == 200
+    with app.hope_pg.transaction() as conn:
+        assert conn.execute(
+            """SELECT distributor_openid,commission_fen FROM orders
+               WHERE buyer_openid='owner' AND entry_source='DIRECT_SCAN'"""
+        ).fetchall() == [{"distributor_openid": "another-owner", "commission_fen": 300}]
+    for version, action in ((3, "pause"), (4, "revoke")):
+        changed = client.post(
+            f"/api/hope/admin/codes/{code}/{action}",
+            headers=admin,
+            json={"version": version, "reason": "现场停止推广"},
+        )
+        assert changed.status_code == 200
+        client.get("/q/" + code)
+        session = client.get("/api/hope/session").json()
+        assert session["entry"] == "DIRECT_SCAN" and session["promo_error"]
+        blocked = client.get("/api/hope/checkout/quote").json()
+        assert blocked["promo_status"] == "INVALID"
+        assert _place_order(client, session, blocked, "blocked-" + action).status_code == 400
+
+
+def test_first_delivery_requires_a_new_code_and_keeps_the_printed_qr(stall):
+    client, app, clock, code, _ = stall
+    admin = _login_admin(client, app.hope_cfg)
+    previous = _issue(client, code, admin)
+    owner = _scan(client, code, "delivery-owner")
+    receipt = client.post(
+        f"/api/hope/admin/codes/{code}/deliver",
+        headers=admin,
+        json={
+            "version": 2,
+            "name": "测试摊主",
+            "delivered_at": clock.now_utc().isoformat(),
+        },
+    )
+    assert receipt.status_code == 200
+    assert _submit(client, owner, previous).status_code == 400
+    replacement = _issue(client, code, admin, receipt.json()["version"])
+    assert _submit(client, owner, previous).status_code == 400
+    assert _submit(client, owner, replacement).json() == {"state": "BOUND"}
+    assert client.get("/q/" + code).url.params["view"] == "vendor"
+
+
+def test_expiry_during_self_binding_preserves_user_audit(stall, monkeypatch):
+    client, app, clock, _, _ = stall
+    code = create_promo_batch(
+        app.hope_pg,
+        app.hope_cfg,
+        clock,
+        batch_name="旧码",
+        prefix="OLD",
+        count=1,
+        expires_in_days=1,
+    )[0]["code"]
+    clock.advance(seconds=86399)
+    pin = _issue(client, code, _login_admin(client, app.hope_cfg))
+    owner = _scan(client, code, "old-code-owner")
+    actor = str(client.get("/api/hope/session").json()["user_id"])
+    register = app.hope_pay_gw.add_profitsharing_receiver
+
+    def late_receipt(**kwargs):
+        clock.advance(seconds=2)
+        return register(**kwargs)
+
+    monkeypatch.setattr(app.hope_pay_gw, "add_profitsharing_receiver", late_receipt)
+    assert _submit(client, owner, pin).json() == {"state": "VERIFIED_EXPIRED"}
+    assert client.get("/api/hope/checkout/quote").json()["promo_status"] == "INVALID"
+    with app.hope_pg.transaction() as conn:
+        events = conn.execute(
+            """SELECT event_type,actor_type,actor_id FROM audit_events
+               WHERE resource_id=%s AND event_type IN
+               ('CODE_RECEIVER_REGISTRATION_STARTED','CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED')
+               ORDER BY id""",
+            (code,),
+        ).fetchall()
+        assert [(e["event_type"], e["actor_type"], e["actor_id"]) for e in events] == [
+            ("CODE_RECEIVER_REGISTRATION_STARTED", "USER", actor),
+            ("CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED", "USER", actor),
+        ]
+        row = conn.execute(
+            "SELECT status,distributor_id FROM promo_codes WHERE code=%s", (code,)
+        ).fetchone()
+        assert row == {"status": "UNBOUND", "distributor_id": None}
 
 
 def test_expiry_attempt_limit_pause_and_revocation(stall):

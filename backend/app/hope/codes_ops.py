@@ -327,7 +327,8 @@ def _finish_registration(pg, clock, gateway, candidate, attempt, code, version, 
             # and its audit references, retire the expired invite and release
             # this seller's in-flight slot. Never bind/reactivate the old code.
             _audit(conn,now,actor,"CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED",code,evidence,
-                   application=candidate["id"],registration_attempt=attempt,verified_registration=True)
+                   application=candidate["id"],registration_attempt=attempt,verified_registration=True,
+                   actor_type=actor_type)
             _retire(conn,c["id"],now)
             return {"code":code,"state":"VERIFIED_EXPIRED","version":version}
         name = c["delivery_name"] or "摊位 " + (c["label"] or c["code"])

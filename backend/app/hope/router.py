@@ -410,6 +410,23 @@ def create_hope_app(
     def _current_user(request: Request) -> dict[str, Any]:
         return require_h5_user(request, cfg, pg=pg, check_csrf=True)
 
+    def _checkout_user(user: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+        # A binding can finish after OAuth, including while the browser is offline.
+        # Keep the signed scan for bind/status retries. Only its verified owner
+        # gets the same checkout as /vendor. All other scans retain their gates.
+        if user["entry"] != "DIRECT_SCAN" or user.get("promo_entitlement") or not user.get("promo"):
+            return user
+        with pg.transaction("api") as conn:
+            own_code = conn.execute(
+                """SELECT 1 FROM promo_codes p JOIN distributors d ON d.id=p.distributor_id
+                   WHERE p.code=%(code)s AND p.distributor_openid=%(openid)s
+                     AND d.openid=p.distributor_openid AND d.user_id=%(uid)s AND """ + sellable_code_sql(),
+                {"code": user["promo"], "openid": user["openid"], "uid": user["uid"], "now": app_clock.now_utc()},
+            ).fetchone()
+        if not own_code:
+            return user
+        return {**user, "entry": "ORGANIC", "promo": "", "promo_error": ""}
+
     def _budget_read(user_id, operation, maximum):
         now = app_clock.now_utc()
         minute=now.replace(second=0,microsecond=0)
@@ -876,7 +893,7 @@ def create_hope_app(
         return response
 
     @app.get("/api/hope/session")
-    def api_session(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_session(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         with pg.transaction("api") as conn:
             is_vendor = (
                 conn.execute("SELECT 1 FROM distributors WHERE openid = %s", (user["openid"],)).fetchone() is not None
@@ -915,7 +932,7 @@ def create_hope_app(
     # ---------------- Checkout, Orders, Pay Notify & Appeals ----------------
 
     @app.get("/api/hope/checkout/quote")
-    def api_quote(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_quote(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
         data = get_checkout_quote(
             pg,
@@ -929,7 +946,7 @@ def create_hope_app(
         return _json_no_store(data)
 
     @app.post("/api/hope/checkout/intro")
-    def api_begin_intro(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_begin_intro(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         if user["entry"] != "DIRECT_SCAN":
             raise HTTPException(403, "请从有效摊位码进入")
         quote = get_checkout_quote(pg, cfg, app_clock, buyer_user_id=int(user["uid"]),
@@ -965,7 +982,7 @@ def create_hope_app(
         return _json_no_store(instrumented, status_code=202 if instrumented["prepay_retry_available"] else 200)
 
     @app.post("/api/hope/orders")
-    def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         if not req.return_entry_saved:
             raise HTTPException(400, "请先保存回访二维码并勾选已保存")
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
