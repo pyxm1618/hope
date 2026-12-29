@@ -50,11 +50,14 @@
     <section id="view-checkout" class="view" hidden>
       <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
 <article class="j-screen folio-front" data-j-page="01" data-design="02" id="j-front">
-        <header id="front-bar" class="folio-bar ui-bar"><strong class="ui-brand"><i aria-hidden="true"></i>时光存折</strong><span class="ui-side"><button type="button" data-nav="home">历史记录</button></span></header>
-        <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2><p>明年的你，最希望什么能成真？</p></div>
+        <header id="front-bar" class="folio-bar ui-bar">
+          <button type="button" id="front-back" class="ui-back" hidden>返回</button>
+          <strong class="ui-brand"><i aria-hidden="true"></i>时光存折</strong>
+        </header>
+        <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2></div>
         <div class="folio-pair" data-art-status="loading" aria-hidden="true"></div>
-        <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自和 AI 理清愿望，互写一句祝福。<br>明年拆开礼物，才知道对方写了什么。</p></div>
-        <p id="j-refresh-notice" class="inline-status" role="status" hidden></p><div id="promo-banner" class="inline-status" hidden></div><div id="midnight-notice" class="inline-status" hidden></div>
+        <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自许愿，互写祝福，明年一起拆开。</p></div>
+        <p id="j-refresh-notice" class="inline-status" role="status" hidden></p><div id="promo-banner" class="inline-status" hidden></div>
         <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button><span id="front-sound"></span></footer>
       </article>
       <article class="j-screen folio-order" id="j-order" data-j-page="02" data-design="03" aria-label="选择赠礼份数" hidden>

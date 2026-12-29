@@ -17,7 +17,7 @@ from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from app.wechat_pay import PayResult
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import invite_test_friend, isolated_test_schema, make_test_hope_settings
 from tests.test_hope_h5_browser_smoke import local_browser_server
 
 
@@ -204,6 +204,52 @@ def _place_order(client, session, quote, intent):
             "agreed_after_sales": True,
         },
     )
+
+
+def test_scan_lands_on_the_authenticated_customers_existing_wishes(stall):
+    client, app, clock, code, unbound = stall
+    pin = _issue(client, code, _login_admin(client, app.hope_cfg))
+    assert _submit(client, _scan(client, code, "seller"), pin).json()["state"] == "BOUND"
+
+    def scan(who):
+        page = client.get("/q/" + code, params={"mock_openid": who})
+        assert page.status_code == 200
+        return page.url.params["view"]
+
+    assert scan("buyer") == "checkout"
+    session = client.get("/api/hope/session").json()
+    quote = client.get("/api/hope/checkout/quote").json()
+    assert not quote["has_records"] and not quote["has_paid_order"]
+    order = _place_order(client, session, quote, "scan-return-test").json()
+    assert scan("buyer") == "home"
+    pending = client.get("/api/hope/wishes/mine?purchase=all").json()["pending_orders"]
+    assert [row["out_trade_no"] for row in pending] == [order["out_trade_no"]]
+    paid = client.post(
+        "/api/hope/mock/pay-success/" + order["out_trade_no"], json={},
+        headers={"X-Hope-CSRF": client.get("/api/hope/session").json()["csrf"]},
+    ).json()
+    assert paid["pay_status"] == "PAID"
+    assert scan("buyer") == "home"
+    assert client.get("/api/hope/checkout/quote").json()["has_paid_order"]
+    assert client.get("/h5/renew").url.params["view"] == "checkout"
+    assert client.get("/q/" + unbound).url.path == "/h5/bind"
+
+    invite = invite_test_friend(app.hope_pg, app.hope_cfg, clock, session["user_id"], paid["experience_id"])
+    client.get("/h5/c/" + invite["token"], params={"mock_openid": "friend"})
+    claim = client.post(
+        "/api/hope/invites/" + invite["token"] + "/claim", json={},
+        headers={"X-Hope-CSRF": client.get("/api/hope/session").json()["csrf"]},
+    )
+    assert claim.status_code == 200
+    assert scan("friend") == "home"
+    quote = client.get("/api/hope/checkout/quote").json()
+    assert quote["has_records"] and not quote["has_paid_order"]
+    assert scan("new-customer") == "checkout"
+    assert scan("seller") == "vendor"
+    with app.hope_pg.transaction() as conn:
+        assert conn.execute("SELECT out_trade_no,commission_fen FROM orders").fetchall() == [
+            {"out_trade_no": order["out_trade_no"], "commission_fen": order["commission_fen"]}
+        ]
 
 
 @pytest.mark.parametrize("reopen", ["bound", "rescan", "vendor"])

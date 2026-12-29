@@ -427,6 +427,27 @@ def create_hope_app(
             return user
         return {**user, "entry": "ORGANIC", "promo": "", "promo_error": ""}
 
+    def _customer_history(conn, user_id: int) -> dict[str, bool]:
+        # Use the same ownership and product boundaries as the wish list.
+        return conn.execute(
+            """WITH purchases AS (
+                   SELECT pay_status FROM orders WHERE buyer_user_id=%(uid)s AND product_version=2
+               ), gifts AS (
+                   SELECT experience_id FROM seats WHERE holder_user_id=%(uid)s
+                   UNION ALL
+                   SELECT experience_id FROM sealed_notes
+                   WHERE status='BOUND' AND attached_invite_id IS NOT NULL
+                     AND (recipient_user_id=%(uid)s OR sender_user_id=%(uid)s)
+               )
+               SELECT EXISTS (SELECT 1 FROM purchases WHERE pay_status='PAID') AS has_paid_order,
+                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('PAID','UNPAID','ANOMALY_REVIEW'))
+                   OR EXISTS (
+                       SELECT 1 FROM gifts g JOIN experiences e ON e.id=g.experience_id
+                       JOIN orders o ON o.id=e.order_id WHERE o.product_version=2
+                   ) AS has_records""",
+            {"uid": user_id},
+        ).fetchone()
+
     def _budget_read(user_id, operation, maximum):
         now = app_clock.now_utc()
         minute=now.replace(second=0,microsecond=0)
@@ -695,13 +716,17 @@ def create_hope_app(
         uid, ent_token, promo_err, destination = await anyio.to_thread.run_sync(_complete_oauth_in_db)
 
         sid = secrets.token_urlsafe(24)
-        def register_session():
+        def register_session() -> bool:
             # Session lifetime is infrastructure time, not the business/rehearsal clock.
             now=datetime.now(timezone.utc)
             with pg.transaction("api") as c:
                 c.execute("INSERT INTO hope_h5_sessions(session_ref,user_id,expires_at) VALUES(%s,%s,%s)",
                      (sid,uid,now+timedelta(minutes=30)))
-        await anyio.to_thread.run_sync(register_session)
+                # Only a valid customer scan can change landing. Setup, seller,
+                # invite, invalid-code and explicit renewal routes keep priority.
+                return bool(entry == "DIRECT_SCAN" and ent_token and not destination
+                            and _customer_history(c, uid)["has_records"])
+        show_wishes = await anyio.to_thread.run_sync(register_session)
         cookie_val, _ = issue_h5_session_cookie(
             cfg,
             user_id=uid,
@@ -713,6 +738,8 @@ def create_hope_app(
             session_ref=sid,
         )
         target = destination or validate_return_path(str(flow.get("return_to", "/h5/app")))
+        if show_wishes:
+            target = "/h5/app?view=home"
         # Keep the credential in the signed OAuth flow until the callback. The
         # final browser handoff uses a fragment, not an HTTP query parameter.
         private_target = re.fullmatch(r"/h5/app\?view=(invite|vendor_activate)&token=([A-Za-z0-9_-]{8,96})", target)
@@ -943,7 +970,9 @@ def create_hope_app(
             entry_source=entry_source,
             promo_entitlement_token=str(user.get("promo_entitlement", "")),
         )
-        return _json_no_store(data)
+        with pg.transaction("api") as conn:
+            history = _customer_history(conn, int(user["uid"]))
+        return _json_no_store({**data, **history})
 
     @app.post("/api/hope/checkout/intro")
     def api_begin_intro(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:

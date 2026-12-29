@@ -3,7 +3,7 @@
 // card tokens and wish text are not copied into new entries or storage.
 window.HopeMobile = (() => {
   const $ = id => document.getElementById(id);
-  const titles = {checkout:'许愿选购',home:'历史记录',orders:'订单售后',vendor:'我的摊位',
+  const titles = {checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
     sent:'邀请记录',studio:'写愿望',invite:'领取邀请',unlock:'到期开封'};
   // WebKit can pan the visual viewport without resizing the layout viewport.
   const viewport=window.visualViewport;
@@ -131,10 +131,6 @@ window.HopeMobile = (() => {
     }
     active().reload=reload;
     document.title=(titles[name]||'愿望')+' · 时光存折';
-    for(const el of document.querySelectorAll('nav [data-nav]')){
-      const selected=el.dataset.nav===(['studio','sent','unlock'].includes(name)?'home':name);
-      if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
-    }
     $('page-retry').onclick=retry;
     $('page-feedback').hidden=true;
     $('page-wait').hidden=true;

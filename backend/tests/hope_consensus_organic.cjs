@@ -54,6 +54,10 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
    quote_day:quote.quote_day,unlock_date:quote.unlock_date_default,checkout_intent:'synthetic-pending-original',
    return_entry_saved:true,agreed_after_sales:true,terms_version:quote.after_sales_terms_version}});
   assert(create.ok());const no=(await create.json()).out_trade_no;
+  await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=test-organic-pending');
+  await p.locator('.book-pending').getByRole('button',{name:'查原单'}).waitFor();
+  assert.equal(await p.locator('#j-front:visible,#daylight[open],.book-renew,.book-home').count(),0);
+  assert.match(await p.locator('.book-pending').innerText(),new RegExp(no.slice(-4)));
   await p.goto(origin+'/q/BAD_LOCAL_CODE?mock_openid=test-organic-pending');await p.getByRole('link',{name:'改为直接购买（不归属摊主）'}).click();
   await p.locator('#j-confirm:enabled').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
   await p.getByRole('button',{name:'核对原单',exact:true}).waitFor();

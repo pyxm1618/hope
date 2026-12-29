@@ -124,7 +124,7 @@ window.HopeJCheckout=(()=>{
   function quote(q,seats,cb,previousScene){
     terms=q;selectTier=cb;party=seats;
     const notice=$('j-quote-notice');
-    notice.textContent=[q.spans_midnight?q.midnight_notice:'',!$('promo-banner').hidden?$('promo-banner').textContent:''].filter(Boolean).join(' ');
+    notice.textContent=[q.spans_midnight?q.midnight_notice:'',q.promo_status==='SELF_PURCHASE'?q.promo_message:''].filter(Boolean).join(' ');
     notice.hidden=!notice.textContent;
     scene=previousScene||(seats===2?'friend':'choose');
     showWindow(q);
