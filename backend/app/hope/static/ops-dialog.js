@@ -3,25 +3,28 @@
 // private modal fields suspended over a signed-out or backgrounded workspace.
 window.HopeOpsDialog=(()=>{
   let cancelActive=null;
-  const close=()=>cancelActive?.();
-  function form(title, fields=[], action='确认', note='', notice=false){
+  let owner='';
+  const close=scope=>{if(!scope||scope===owner)cancelActive?.();};
+  function form(title, fields=[], action='确认', note='', notice=false,scope=''){
     close();
+    owner=scope;
     if(document.hidden)return Promise.resolve(null);
     return new Promise(resolve=>{
       const dlg=document.createElement('dialog'),f=document.createElement('form'),heading=document.createElement('h2');
       dlg.className='op-card ops-prompt';dlg.setAttribute('aria-labelledby','ops-prompt-heading');
+      if(scope==='codes')dlg.classList.add('op-codes-form');
       heading.id='ops-prompt-heading';heading.textContent=title;f.append(heading);
       if(note){const p=document.createElement('p');p.textContent=note;f.append(p);}
       const controls=fields.map(field=>{
         const label=document.createElement('label'),control=document.createElement(field.long?'textarea':'input');
         label.textContent=field.label;
-        if(!field.long)control.type='text';
+        if(!field.long)control.type=field.type||'text';
         control.value=field.value||'';control.required=field.required!==false;
         control.autocomplete='off';
         if(field.mode)control.inputMode=field.mode;
         if(field.long)control.rows=3;
         if(field.pattern)control.pattern=field.pattern;
-        if(field.pattern||['decimal','numeric','tel'].includes(field.mode)){
+        if(field.fixed||field.type==='datetime-local'||field.pattern||['decimal','numeric','tel'].includes(field.mode)){
           control.maxLength=field.max||300;control.oninput=()=>control.setCustomValidity('');
         }else window.HopeText.bind(control,field.max||300);
         label.append(control);f.append(label);return control;
@@ -66,7 +69,7 @@ window.HopeOpsDialog=(()=>{
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   document.addEventListener('hope:admin-session',e=>{if(!e.detail?.signedIn)close();});
-  window.addEventListener('pagehide',close);
+  window.addEventListener('pagehide',()=>close());
   return Object.freeze({form,close,
     confirm:async(note,action='确认')=>(await form('请确认',[],action,note))!==null,
     notice:note=>form('操作结果',[],'知道了',note,true)});

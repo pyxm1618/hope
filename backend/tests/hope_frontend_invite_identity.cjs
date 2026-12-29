@@ -34,7 +34,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const inBounds=async()=>{for(const width of [320,390]){await p.setViewportSize({width,height:693});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}};
   if(mode==='manage'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');const a=st('27');await a.waitFor();
-   let nav=a.getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible())await a.getByText('更多操作',{exact:true}).click();await nav.click();await st('26').waitFor();
+   let nav=a.getByRole('button',{name:/^(邀请记录|送礼物给朋友)$/}).first();if(!await nav.isVisible())await a.getByText('更多操作',{exact:true}).click();await nav.click();await st('26').waitFor();
    const sent=async()=>{const r=await p.request.get(base+'/api/hope/experiences/'+exp+'/sent');assert(r.ok());return (await r.json()).seats};
    const rows=await sent(),same=rows.filter(x=>x.display_label==='小李'),unique=rows.find(x=>x.display_label==='独名');
    assert.equal(same.length,2);assert.notEqual(same[0].invite_id,same[1].invite_id);
@@ -43,27 +43,18 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    for(const row of same){
     const ref='邀请 #'+row.invite_id,card=cards.filter({hasText:ref});
     assert.equal(await card.count(),1);assert.match(await card.locator('.hg-who small').innerText(),new RegExp('^邀请 #'+row.invite_id+'$'));
-    assert.equal(await btn(card,'撤回邀请 · 小李 · '+ref).count(),1);
-    await btn(card,'撤回邀请 · 小李 · '+ref).click();
-    const dialog=st('40');await dialog.waitFor();assert.match(await dialog.innerText(),new RegExp('邀请 #'+row.invite_id+'(?:\\s|$)'));
-    const other=same.find(x=>x!==row);assert.doesNotMatch(await dialog.innerText(),new RegExp('邀请 #'+other.invite_id+'(?:\\s|$)'));
-    await btn(dialog,'保留邀请').click();
+    assert.equal(await btn(card,'查看邀请卡 · 小李 · '+ref).count(),1);
+    assert.equal(await card.locator('.ui-record-menu').count(),0);
    }
    const only=st('26').locator('.ff-record').filter({hasText:unique.display_label});
-   assert.doesNotMatch(await only.innerText(),/邀请 #/);assert.equal(await btn(only,'撤回邀请').count(),1);
+   assert.doesNotMatch(await only.innerText(),/邀请 #/);assert.equal(await only.locator('.invite-row-link').count(),1);
    const chosen=same[1],ref='邀请 #'+chosen.invite_id,card=cards.filter({hasText:ref});
    await btn(card,'查看邀请卡 · 小李 · '+ref).click();const share=st('21');await share.waitFor();
    assert.match(await share.locator('.hg-print').getAttribute('aria-label'),new RegExp('邀请 '+chosen.invite_id+'，小李'));
    assert(requests.some(r=>r.method==='GET'&&r.path==='/api/hope/cards/invite/'+chosen.invite_id+'/qr.png'&&r.query==='?compact=1'));
    await p.locator('#btn-close-card').click();await inBounds();
-   await btn(card,'撤回邀请 · 小李 · '+ref).click();await st('40').waitFor();
-   const result=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/invite/revoke'));
-   await btn(st('40'),'确认撤回').click();const res=await result;assert.equal(res.status(),200);
-   assert.match(new URL(res.url()).pathname,new RegExp('/seats/'+chosen.seat_id+'/invite/revoke$'));
-   await p.waitForFunction(()=>[...document.querySelectorAll('#sent-seats-list .ff-record:not([data-available=true])')].filter(x=>x.innerText.includes('小李')).length===1);
-   const fresh=await sent();assert.equal(fresh.find(x=>x.seat_id===chosen.seat_id).available,true);
-   const keep=fresh.find(x=>x.seat_id===same[0].seat_id);assert.equal(keep.invite_id,same[0].invite_id);
-   assert.doesNotMatch(await cards.filter({hasText:'小李'}).filter({visible:true}).first().innerText(),/邀请 #/);
+   assert.deepEqual(await sent(),rows);
+   assert.equal(await st('26').getByRole('button',{name:/撤回/}).count(),0);
   }else if(mode==='letters'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');await btn(st('27'),'打开').click();await btn(st('28'),'打开我的愿望').click();
    // The mock direct-plan wish has no outstanding revisit question.
@@ -86,7 +77,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.doesNotMatch(await letter.innerText(),/01 已拆开/);
    const selected=opens().filter(x=>x.path.includes('/letters/'));assert.equal(selected.length,1);assert.match(selected[0].path,new RegExp('/letters/'+second.note_id+'/read$'));
    // Return to the list to verify only the selected note has changed.
-   await btn(letter,'全部礼物').first().click();await list.waitFor();
+   await btn(letter,'返回全部礼物').first().click();await list.waitFor();
    assert.equal(await btn(list,'重读 小李（邀请 #'+second.invite_id+'） 的礼物').count(),1);
    assert.equal(await btn(list,'拆开 小李（邀请 #'+first.invite_id+'） 的礼物').count(),1);
    // Reopen the second and follow the "next unread" button. Find the next
@@ -96,7 +87,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    if(next.invite_id===first.invite_id){
     await btn(letter,'拆开小李（邀请 #'+first.invite_id+'）的礼物').click();
    }else{
-    await btn(letter,'全部礼物').first().click();await list.waitFor();await btn(list,'拆开 小李（邀请 #'+first.invite_id+'） 的礼物').click();
+    await btn(letter,'返回全部礼物').first().click();await list.waitFor();await btn(list,'拆开 小李（邀请 #'+first.invite_id+'） 的礼物').click();
    }
    await letter.getByText('合成回赠邀请 '+first.invite_id,{exact:true}).waitFor();
    assert.match(opens().filter(x=>x.path.includes('/letters/')).at(-1).path,new RegExp('/letters/'+first.note_id+'/read$'));
@@ -105,12 +96,9 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await p.goto(base+'/h5/c/'+encodeURIComponent(inv)+'?mock_openid='+(mode==='unauthorized'?'identity-stranger':'resume-friend'));
    if(mode==='claim'){
     await st('22').waitFor();assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,0);
-    await btn(st('22'),'立即领取').click();await st('23').waitFor();
-    assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,0);
-    await p.locator('#sheet-submit').click();await p.locator('#j-idea').waitFor();
+    await btn(st('22'),'立即领取').click();await p.locator('#j-idea').waitFor();
     assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,1);
    }else if(mode==='unauthorized'){
-    await p.locator('#btn-unbox-skip').click();
     await p.getByText(/邀请目前无法领取/).waitFor();
     assert.equal(requests.filter(r=>r.path.endsWith('/wishes/mine')).length,0);
     const body=await p.locator('body').innerText();assert.doesNotMatch(body,/合成赠礼人|合成收礼人|这是私密合成祝愿/);
@@ -130,7 +118,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.equal(await archive.locator('h2').first().innerText(),'这份礼物的记录');
     assert.equal(await archive.locator('.fa-slip').count(),1);
     assert.equal(await archive.locator('.fa-slip').getAttribute('data-purchase'),'gift');
-    assert.equal(await btn(archive,'朋友送的').getAttribute('aria-pressed'),'true');
+    assert.equal(await archive.locator('.fa-tabs').count(),0);
     assert.equal(await btn(archive,'全部历史记录').count(),1);
     assert(requests.some(r=>r.path.endsWith('/wishes/mine')&&r.query==='?experience_id='+exp));
     assert(!requests.some(r=>r.path.endsWith('/wishes/mine')&&!r.query));
@@ -141,22 +129,19 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     if(mode==='editing'){
      assert.equal(item.my_wish_status,'EDITING');
      await archive.getByText('更多操作',{exact:true}).click();
-     await btn(archive,'举报邀请卡').click();await p.locator('#sheet-fields textarea').fill('本地合成举报');
-     const report=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reports'));
-     await p.locator('#sheet-submit').click();const res=await report;assert.equal(res.status(),200);
-     assert.equal(res.request().postDataJSON().target_id,Number(process.env.HOPE_INV_ID));
+     assert.equal(await archive.getByRole('button',{name:/举报/}).count(),0);
      await btn(archive,'继续写').click();await p.locator('#j-wish').waitFor();
      assert.match(await p.locator('#j-wish').inputValue(),/记日记/);
      assert(requests.some(r=>r.path.endsWith('/seats/'+seat+'/draft')));
      await p.goBack();await archive.waitFor();assert.equal(await archive.locator('.fa-slip').count(),1);
      assert.equal(await p.locator('#view-invite:visible').count(),0);
      assert.equal(await p.locator('#mobile-back:visible').count(),0);
-     await btn(archive,'全部历史记录').click();await p.waitForFunction(()=>document.querySelector('.fa-tabs button[aria-pressed=true]')?.textContent==='我买的');
+     await btn(archive,'全部历史记录').click();await p.waitForFunction(()=>document.querySelector('.fa-tabs button[aria-pressed=true]')?.textContent==='全部');
      assert.equal(await p.locator('.fa-slip[data-purchase=own]').count(),1);
     }else if(mode==='waiting'){
-     assert.equal(item.my_wish_status,'SEALED');await text(archive,'礼盒已锁上');
+     assert.equal(item.my_wish_status,'SEALED');await text(archive,'我的愿望已锁好');
      assert.equal(await btn(archive,'继续写').count(),0);assert.equal(await btn(archive,'打开').count(),0);
-     await btn(archive,'查看纪念票').click();await st('15').waitFor();assert.match(await st('15').innerText(),/2027/);
+     await archive.getByText('更多操作',{exact:true}).click();await btn(archive,'查看纪念票').click();await st('15').waitFor();assert.match(await st('15').innerText(),/2027/);
      await p.goBack();await archive.waitFor();
     }else if(mode==='expired'){
      assert.equal(item.my_wish_status,'EXPIRED');assert.equal(item.has_unlockable_content,false);

@@ -7,7 +7,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
  try{
   const c=await browser.newContext({viewport:{width:390,height:693},isMobile:true,hasTouch:true,timezoneId:'Asia/Shanghai',reducedMotion:'reduce'});
   const p=await c.newPage();p.setDefaultTimeout(8500);await p.clock.install({time:new Date(process.env.HOPE_BROWSER_NOW)});
-  let verifies=0,saves=0,replyWrites=0,gets=0,delivery,deleteReceipt,conflict=false,failedRead=false;
+  let simulateWriteError=false,verifies=0,saves=0,replyWrites=0,gets=0,delivery,deleteReceipt,conflict=false,failedRead=false;
   const errors=[];p.on('pageerror',err=>errors.push(err.message));
   await c.route('**/*',async r=>{
    const url=new URL(r.request().url()),method=r.request().method();
@@ -35,8 +35,8 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    }
    if(url.pathname.endsWith('/reply')&&method==='PUT'){
     ++replyWrites;
-    if(mode==='reply-rejected'&&replyWrites===1)return r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'合成未提交'})});
-    if(mode==='reply-lost'&&replyWrites===1){const actual=await r.fetch();assert.equal(actual.status(),200);return r.abort();}
+    if(mode==='reply-rejected'&&simulateWriteError)return r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'合成未提交'})});
+    if(mode==='reply-lost'&&simulateWriteError){const actual=await r.fetch();assert.equal(actual.status(),200);return r.abort();}
    }
    return r.continue();
   });
@@ -72,21 +72,16 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await d.getByText('已开启',{exact:true}).waitFor();assert.equal(saves,1);assert.equal(verifies,1);
   }else if(mode.startsWith('cancel')){
    await visit('receipt-cancel');let cancel,d;
-   if(mode==='cancel'){
-    await btn(p,'设置提醒').first().click();d=stage('16');cancel=btn(d,'取消短信提醒');
-   }else{
-    const more=p.getByLabel('更多操作').first();await more.waitFor();await more.click();
-    cancel=btn(p,'取消短信提醒').first();
-   }
+   await btn(p,'设置提醒').first().click();d=stage('16');cancel=btn(d,'取消短信提醒');
    await cancel.waitFor();fs.writeFileSync(path.join(process.env.HOPE_SYNC_DIR,'open'),'yes');
    for(let i=0;i<140&&!fs.existsSync(path.join(process.env.HOPE_SYNC_DIR,'ready'));i++)await new Promise(r=>setTimeout(r,50));
    assert(fs.existsSync(path.join(process.env.HOPE_SYNC_DIR,'ready')));
    await cancel.click();
-   if(mode==='cancel'){
+
     await d.getByRole('status').filter({hasText:/本次未取消.*已发送/}).waitFor();
     assert.equal(await d.getByText('已发送',{exact:true}).count(),1);
     assert.equal(await btn(d,'开启短信提醒').count(),0);
-   }else await p.locator('#toast').filter({hasText:/本次未取消/}).waitFor();
+
    assert.equal(deleteReceipt.cancelled,false);assert.equal(deleteReceipt.phone_purged,true);
   }else if(mode.startsWith('reply')){
    await visit('receipt-reply-receiver');await btn(p,'继续写').first().click();
@@ -98,45 +93,42 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await btn(reply,'返回愿望').first().click();await p.locator('#j-wish').waitFor();
    await p.locator('#j-wish').fill('修改自己写给未来的愿望。');
    await seal.click();await reply.waitFor();
-   assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);assert.equal(replyWrites,0);
+   assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);assert(replyWrites>0);const persisted=replyWrites;
    if(mode==='reply-back'){
-    await btn(reply,'返回愿望').first().click();await p.locator('#j-navigation summary').click();
-    await p.locator('#j-navigation [data-nav=home]').click();
-    await p.locator('#input-sheet[open] #sheet-submit').click();
+    await btn(reply,'返回愿望').first().click();await p.locator('#j-studio-screen .ui-back').click();
     await stage('27').waitFor();await btn(p,'继续写').first().click();await seal.click();await reply.waitFor();
-    assert.equal(await text.inputValue(),'');assert.notEqual(await signature.inputValue(),sign);
-    assert.equal(replyWrites,0);
+    assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);
+    assert.equal(replyWrites,persisted);
    }else if(mode==='reply-restart'||mode.startsWith('reply-reload')){
     await btn(reply,'返回愿望').first().click();
-    await p.locator('#j-studio-screen [data-j-act=feedback]').click();await p.locator('#j-feedback').waitFor();
-    if(mode==='reply-restart'){
-     await p.locator('.ws-more summary').click();
-     await p.locator('[data-j-act=restart]:visible').click();await p.locator('#input-sheet[open] #sheet-submit').click();
-     await p.locator('#j-idea').waitFor();await p.locator('#j-idea').fill('我已经想清楚，想每天坚持早睡。');
-     await p.locator('[data-j-act=ask]:visible').click();await p.locator('#folio-consent').check();await p.locator('[data-j-act=ask]:visible').click();
-     await p.locator('#j-wish').waitFor();
-    }else{
-     await p.locator('#j-feedback').fill('请再核对这次修改');
-     await p.locator('[data-j-act=ask]:visible').click();await btn(p.locator('#input-sheet[open]'),'同意并发送').click();await stage('38').waitFor();
-     await p.locator('[data-j-act=reload]:visible').click();
-     if(mode==='reply-reload-failed'){
-      await p.locator('#page-feedback:not([hidden]) #page-retry').click();assert(failedRead);
-     }
-     await p.locator('#j-wish').waitFor();
+    assert.equal(await p.locator('.ws-more,[data-j-act=restart]:visible,[data-j-act=feedback]:visible').count(),0);
+    await p.fill('#j-wish','我已经想清楚，想每天坚持早睡。');
+    await p.locator('#j-unsaved[data-saved=true]').waitFor({state:'attached'});
+    if(mode.startsWith('reply-reload')){
+      await p.goto(base+'/h5/app?view=home');await btn(p,'继续写').first().click();
+      assert.equal(await p.inputValue('#j-wish'),'我已经想清楚，想每天坚持早睡。');
     }
     await seal.click();await reply.waitFor();
     assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);
-    assert.equal(replyWrites,0);
+    assert.equal(replyWrites,persisted);
    }else{
-    const before=gets;await p.locator('#sheet-submit').click();
-    await p.locator('#toast:visible').filter({hasText:/合成未提交|未收到完整结果/}).waitFor();
-    await seal.click();await reply.waitFor();assert(gets>before);
-    assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);
-    await p.locator('#sheet-submit').click();await stage('25').waitFor();
-    assert.equal(replyWrites,mode==='reply-lost'?1:2);assert.match(await stage('25').innerText(),/把你最喜欢的花送到新家。/);
+    const before=gets;simulateWriteError=true;
+    await text.fill(body+'再见。');
+    await p.locator('#sheet-submit').click();
+    if(mode==='reply-rejected'){
+      await reply.getByText(/草稿暂未保存/).waitFor();
+      assert.equal(await text.inputValue(),body+'再见。');
+      assert.equal(await signature.inputValue(),sign);
+      simulateWriteError=false;
+      await p.locator('#sheet-submit').click();
+    }
+    await stage('25').waitFor();assert(gets>before);
+    if(mode==='reply-lost')assert.equal(replyWrites,persisted+1);
+    else assert(replyWrites>=persisted+2);
+    assert.match(await stage('25').innerText(),/把你最喜欢的花送到新家。再见。/);
     // Returning to edit the now-confirmed reply keeps the persisted original.
     await btn(stage('25'),'修改祝福').click();await reply.waitFor();
-    assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);
+    assert.equal(await text.inputValue(),body+'再见。');assert.equal(await signature.inputValue(),sign);
    }
   }else if(mode==='date'){
    await visit('receipt-date');await btn(p,'继续写').first().click();const when=stage('13').locator('.actions time'),rule=await when.locator('..').innerText(),exact=process.env.HOPE_DATE_EXACT==='1';

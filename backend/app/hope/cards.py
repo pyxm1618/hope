@@ -86,16 +86,16 @@ def render_commemorative_ticket_png(
     qr_y = 285
     canvas.paste(qr_img, (qr_x, qr_y))
 
-    draw.text((56, 600), "开封当天用原微信扫一扫，进入「我的存折」免费开封。", fill="#3F3F46", font=f_meta)
+    draw.text((56, 600), "开封当天用原微信扫一扫，进入「历史记录」免费开封。", fill="#3F3F46", font=f_meta)
     draw.text((56, 636), "换手机也请登录原微信，从相册选择这张图识别二维码。", fill="#71717A", font=f_meta)
-    draw.text((56, 740), home_url, fill="#A1A1AA", font=_load_font(16))
+    draw.text((56, 740), "时光存折", fill="#A1A1AA", font=_load_font(16))
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")
     return buf.getvalue()
 
 
-def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: str) -> bytes:
+def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: str, claim_write_days: int | None = None) -> bytes:
     """Private invite image: explicitly allowed metadata and an invite QR; no messages or identity keys."""
     from PIL.PngImagePlugin import PngInfo
 
@@ -103,7 +103,8 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
 
     sender=" ".join(sender.split())[:40] or "朋友"
     rows=[("邀请你一起许愿",font(28)),("这份我已经付好了",font(20)),("发件人："+sender,font(20)),
-          ("填写截止："+deadline+"（北京时间）",font(18)),
+          (("领取截止：" if claim_write_days else "填写截止：")+deadline+"（北京时间）",font(18)),
+          *([(f"领取后 {claim_write_days} 天内写完愿望和回赠。",font(18))] if claim_write_days else []),
           ("开封日："+unlock_date+" 00:00（北京时间）",font(18))]
     qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H,box_size=8,border=4)
     qr.add_data(url); qr.make(fit=True)
@@ -138,7 +139,16 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
     return buf.getvalue()
 
 
-def render_compact_blessing_qr_png(*, url: str) -> bytes:
+def render_return_qr_png(*, url: str) -> bytes:
+    """Keep a four-module quiet zone even when the return code is on artwork."""
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=12, border=4)
+    qr.add_data(url)
+    buf = io.BytesIO()
+    qr.make_image(fill_color="black", back_color="#fcf3ea").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_compact_qr_png(*, url: str) -> bytes:
     """Render a screen-sized preview without resampling a printed card."""
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=2, border=4)
     qr.add_data(url)
@@ -153,7 +163,7 @@ def render_compact_blessing_qr_png(*, url: str) -> bytes:
 
 
 def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
-    """Render a long-press-saveable QR PNG for invite / gift / blessing / reminder cards (zero body text)."""
+    """Render a long-press-saveable QR PNG for invitation and reminder cards (zero body text)."""
     qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=10, border=2)
     qr.add_data(url)
     qr.make(fit=True)

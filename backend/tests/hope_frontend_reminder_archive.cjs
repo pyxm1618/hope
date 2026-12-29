@@ -35,23 +35,23 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    const receipt=async()=>{const r=await p.request.get(base+wxPath);assert(r.ok());return r.json();};
    const data=await receipt(),txt=()=>wx.innerText();
    if(mode==='ordinary-healthy'||mode==='ordinary-refresh-failure'){
-    assert.deepEqual([data.status,data.available,data.following],['ACTIVE',true,true]);assert.match(await txt(),/已开启/);assert.match(await txt(),/拆礼物当天提醒一次/);
+    assert.deepEqual([data.status,data.available,data.following],['ACTIVE',true,true]);assert.match(await txt(),/已开启/);assert.match(await txt(),/开封当天，服务号会提醒你一次/);
    }else if(mode==='ordinary-unfollow'||mode==='ordinary-disabled'||mode==='once-active-disabled'){
     assert.equal(data.status,'ACTIVE');assert.equal(data.available,mode==='ordinary-unfollow');assert.equal(data.following,mode==='ordinary-unfollow'?false:null);
     if(mode==='once-active-disabled')assert.equal(data.mode,'one_time');
-    assert.doesNotMatch(await txt(),/已开启|拆礼物当天提醒一次/);
+    assert.doesNotMatch(await txt(),/已开启|开封当天，服务号会提醒你一次/);
     assert.match(await txt(),/已记录|已同意/);assert.match(await txt(),/无法确认能否发送/);
-    assert.match(await txt(),/保存纪念卡/);
+    assert.match(await txt(),/保存下方二维码/);
    }else if(mode==='once-unavailable'){
     assert.deepEqual([data.mode,data.status,data.available,data.following],['one_time','OFF',false,null]);assert.match(await txt(),/暂未开放|暂不可用/);
     assert.doesNotMatch(await txt(),/确认一次即可/);assert.equal(await wx.getByRole('button').count(),0);
    }else{
-    assert.deepEqual([data.mode,data.status,data.available,data.following],['one_time','OFF',true,null]);assert.match(await txt(),/无需关注，确认一次即可/);
+    assert.deepEqual([data.mode,data.status,data.available,data.following],['one_time','OFF',true,null]);assert.match(await txt(),/无需关注.*开封当天.*服务号/);
     await btn(wx,'开启微信提醒').click();const result=p.locator('#input-sheet[open]');
     await result.getByText(/已记录你的同意/).waitFor();assert.doesNotMatch(await result.innerText(),/开封当天提醒一次/);
     await result.locator('#sheet-submit').click();assert.equal(cb,1);await open();const confirmed=await receipt();
     assert.deepEqual([confirmed.mode,confirmed.status,confirmed.available,confirmed.following],['one_time','ACTIVE',true,null]);
-    assert.match(await txt(),/已开启/);assert.match(await txt(),/拆礼物当天提醒一次/);
+    assert.match(await txt(),/已开启/);assert.match(await txt(),/开封当天，服务号会提醒你一次/);
    }
    assert.equal(await btn(sm,'开启短信提醒').count(),1);
    if(['ordinary-unfollow','ordinary-disabled','once-active-disabled'].includes(mode)){
@@ -115,7 +115,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
      await p.goBack();await stage('31').waitFor();assert.equal(await stage('28').count(),0);
      assert.match(await stage('31').locator('h2').innerText(),/还有 1 份礼物未拆/);
      assert.equal(reads.length,1);await p.goBack();await stage('27').waitFor();
-    }else{await btn(stage('32'),'历史记录').click();await stage('27').waitFor();}
+    }else{await stage('32').locator('.ui-back').click();await stage('31').locator('.ui-back').click();if(own)await stage('30').locator('.ui-back').click();await stage('27').waitFor();}
     // Also exercise a fresh page read, not just optimistic in-memory labels.
     await p.reload();await stage('27').waitFor();
    }

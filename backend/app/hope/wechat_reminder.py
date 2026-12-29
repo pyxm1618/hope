@@ -166,7 +166,7 @@ class TemplateProvider:
         reply = self._request("message/template/subscribe", {"access_token": token}, {
             "touser": openid, "template_id": self.profile["template_id"], "scene": str(scene),
             "url": self.cfg.public_base_url.rstrip("/") + "/h5", "title": "时光存折开封提醒",
-            "data": {"content": {"value": question + "你的时光存折今天可以开封了。点这里，用原微信打开「我的存折」。"}},
+            "data": {"content": {"value": question + "你的礼物今天可以打开了。点这里，用原微信打开「历史记录」。"}},
         })
         code = reply.get("errcode")
         if type(code) is int and code == 0 and reply.get("errmsg") == "ok":

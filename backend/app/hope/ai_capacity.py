@@ -39,7 +39,7 @@ def commitments(conn, now):
                   + GREATEST(0, %(tone)s - COALESCE(b.tone_attempts, 0)))
                 FROM experiences e JOIN seats s ON s.experience_id=e.id
                 LEFT JOIN ai_seat_budgets b ON b.seat_id=s.id
-                WHERE e.write_deadline_at>%(now)s AND s.status IN ('AVAILABLE','INVITED','CLAIMED')
+                WHERE COALESCE(s.write_deadline_at,e.write_deadline_at)>%(now)s AND s.status IN ('AVAILABLE','INVITED','CLAIMED')
                   AND NOT EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.seat_id=s.id)
                   AND NOT EXISTS (SELECT 1 FROM ({UNAVAILABLE_PAIRS_SQL}) p
                                   WHERE p.seat_id=s.id AND p.claimed_by_user_id=s.holder_user_id)), 0)

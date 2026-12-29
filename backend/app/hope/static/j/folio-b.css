@@ -1,20 +1,20 @@
 /* The 390px reference is a scale, not a clipped viewport: real long text and
    native inputs may extend the paper. Data, private codes and labels are DOM. */
-.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]),article.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--bw:min(1vw,4.8px);--bp:#f9eee0;--bi:#4c291e;--br:#740919;--redcloth:#510616 url(assets/folio-b/velvet.webp) 50% 30%/100% auto;--parch:#faf0e4 url(assets/folio-b/paper.webp) repeat 0 0/130px 68px}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]) #sheet-form{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:stretch;gap:0;min-height:100%;width:100%;padding:0 calc(4*var(--bw)) 18px;color:var(--bi);background:var(--parch);text-align:left;border:0;border-radius:0}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"],[data-design="40"]) #sheet-form>*{flex:none}
-.hope-j #input-sheet.ff-dialog .fb-back,.hope-j .ff-invite .fb-report{appearance:none;background:none;box-shadow:none;border:0;border-radius:0;padding:0 4px;min-height:44px;color:inherit;text-align:left;font:400 14px/1.4 var(--f-serif);text-decoration:underline;text-underline-offset:5px;}
+.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]),article.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--bw:min(1vw,4.8px);--bp:#f9eee0;--bi:#4c291e;--br:#740919;--redcloth:#510616 url(assets/folio-b/velvet.webp) 50% 30%/100% auto;--parch:#faf0e4 url(assets/folio-b/paper.webp) repeat 0 0/130px 68px}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:stretch;gap:0;min-height:100%;width:100%;padding:0 calc(4*var(--bw)) 18px;color:var(--bi);background:var(--parch);text-align:left;border:0;border-radius:0}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>*{flex:none}
+.hope-j #input-sheet.ff-dialog .fb-back{appearance:none;background:none;box-shadow:none;border:0;border-radius:0;padding:0 4px;min-height:44px;color:inherit;text-align:left;font:400 14px/1.4 var(--f-serif);text-decoration:underline;text-underline-offset:5px;}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.ff-lead{position:static;min-height:0}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.row>#sheet-cancel{display:none}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"],[data-design="40"]) .ff-lead .ff-bar {height:calc(11.5*var(--bw));min-height:40px;color:#f2d9ab;font:600 calc(3.8*var(--bw))/1.35 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) .ff-lead .ff-bar {height:calc(11.5*var(--bw));min-height:40px;color:#f2d9ab;font:600 calc(3.8*var(--bw))/1.35 var(--f-serif)}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"]) .fb-back{color:#f2dec5}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"]) #sheet-form::before{content:"";position:absolute;inset:0 0 auto;height:calc(70*var(--bw));background:var(--redcloth);z-index:-1}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"],[data-design="40"]) .ff-lead .ff-art{display:block;position:absolute;inset:0 0 auto auto;width:100%;height:calc(48*var(--bw));margin:0;pointer-events:none;mask:none;mix-blend-mode:normal;background-repeat:no-repeat;background-size:100% 100%;z-index:-1}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="25"]) .ff-lead .ff-art{display:block;position:absolute;inset:0 0 auto auto;width:100%;height:calc(48*var(--bw));margin:0;pointer-events:none;mask:none;mix-blend-mode:normal;background-repeat:no-repeat;background-size:100% 100%;z-index:-1}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields{border:0;border-radius:9px;box-shadow:0 4px 8px #6c432e42;background:var(--parch);position:relative}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields:before,.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields>.field:before{content:"";position:absolute;inset:0;border:22px solid transparent;border-image:url(assets/folio-b/write-frame.webp) 44 / 22px / 0 stretch;pointer-events:none;z-index:1;border-radius:9px;clip-path:inset(0 round 9px)}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-title{font:600 calc(7.6*var(--bw))/1.32 var(--f-serif);color:#fae6cc;min-height:0;margin:0;max-width:none;text-align:left;letter-spacing:.015em}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"]) #sheet-form>.row {width:94%;margin:0 auto;gap:0;padding:0}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"]) #sheet-submit{min-height:46px;border:0;background:linear-gradient(105deg,#640619,#800b23,#640619);font:600 calc(5.05*var(--bw))/1.35 var(--f-serif)}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.row {width:94%;margin:0 auto;gap:0;padding:0}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-submit{min-height:46px;border:0;background:linear-gradient(105deg,#640619,#800b23,#640619);font:600 calc(5.05*var(--bw))/1.35 var(--f-serif)}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields .ff-count{color:#876855;font:400 12px/1.35 var(--f-serif)}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="24"]) #sheet-fields textarea{border:0;border-radius:0;box-shadow:none;width:100%;font:600 calc(4.7*var(--bw))/calc(7.9*var(--bw)) var(--f-serif);color:#39251e;resize:vertical;background:repeating-linear-gradient(transparent 0 calc(7.9*var(--bw) - 1px),#bcaa9585 calc(7.9*var(--bw) - 1px) calc(7.9*var(--bw)));padding:0 3px}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-form:before{height:calc(131*var(--bw));clip-path:polygon(0 0,100% 0,100% 80%,0 99%)}
@@ -49,16 +49,6 @@
 .hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block:nth-child(2)>p{font:600 18px/1.6 var(--f-serif);padding:10px 0}
 .hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block small{display:block;border-top:1px solid #bea888;padding-top:9px;font:400 13px/1.55 var(--f-serif)}
 .hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-note{margin:6px 0 22px;font-size:13px}
-.hope-j #input-sheet.ff-dialog[data-design="23"]{color:var(--bi);border-radius:25px 25px 0 0}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-form{padding:3px 6% 10px;text-align:center;min-height:min(53svh,385px)}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-title{margin:12px 0 4px;font-size:calc(6.9*var(--bw))}
-.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-upper #sheet-note{font:400 14px/1.6 var(--f-serif);color:var(--bi)}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields{text-align:left;margin-top:12px}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields label{display:block;margin:0}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields input{display:block;height:38px;min-height:38px}
-.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-count{font-size:11px;min-height:12px}
-.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-after .fb-claim-note{font-size:13px;margin:0 0 7px}
-.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-dates{border-top:1px solid #c4ac81;padding:8px 0 10px;font-size:15px}
 .hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-form{padding-inline:4%;border-left:5px double #78172c}
 .hope-j #input-sheet.ff-dialog[data-design="24"] .ff-lead .ff-bar{color:var(--br)}
 .hope-j #input-sheet.ff-dialog[data-design="24"] .ff-lead:after{content:"";position:absolute;top:0;right:0;width:28%;aspect-ratio:107/68;background:url(assets/folio-b/ribbon-loop.webp) right top/100% auto no-repeat;pointer-events:none}
@@ -122,7 +112,6 @@
 .hope-j #invite-detail article[data-design="22"] .paper{position:relative;isolation:isolate;padding:0 6%;margin:0;overflow:visible;color:#f5dfbd;min-height:0}
 .hope-j #invite-detail article[data-design="22"] .paper:before{content:"";display:block;position:absolute;top:0;left:0;right:0;height:calc(101*var(--bw));z-index:-2;background:var(--redcloth);clip-path:polygon(0 0,100% 0,100% 78%,87% 72%,66% 68%,34% 73%,13% 77%,0 85%)}
 .hope-j #invite-detail article[data-design="22"] .paper .ff-bar{color:#f8dcb5;height:calc(12*var(--bw));min-height:40px;font:600 calc(4.05*var(--bw))/1.3 var(--f-serif)}
-.hope-j #invite-detail article[data-design="22"] .fb-report{font-size:14px;text-decoration:none;color:#f1d7b1;min-height:44px}
 .hope-j #invite-detail article[data-design="22"] .paper h3{position:relative;z-index:1;font:600 calc(8.25*var(--bw))/1.21 var(--f-serif);color:#ffe7c7;margin:5px 0 7px;letter-spacing:.06em}
 .hope-j #invite-detail article[data-design="22"] .paper>h3+p{font:600 calc(4.4*var(--bw))/1.55 var(--f-serif);margin:0 0 0 6px;color:#f5dcba;max-width:77%;position:relative;z-index:1}
 .hope-j #invite-detail article[data-design="22"] .ff-art{position:relative;display:block;width:113.64%;height:calc(65.9*var(--bw));max-height:none;margin:calc(-8.9*var(--bw)) -6.82% 0;background:url(assets/folio-b/arrival.webp) center/100% 100% no-repeat;mix-blend-mode:normal;mask:none}
@@ -133,7 +122,7 @@
 .hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions>button.primary,.hope-j #view-sent article[data-design="26"] #sent-heading>.ff-main{min-height:48px;background:linear-gradient(105deg,#70071d,#890b26,#660416);color:#fff0d4;font:600 calc(5.5*var(--bw))/1.35 var(--f-serif);border-radius:99px;border:0;box-shadow:0 2px 4px #531a2229}
 .hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions>button.secondary{display:block;margin:auto;text-align:center;background:none;border:0;box-shadow:none;min-height:38px;color:var(--bi);font:600 15px/1.4 var(--f-serif);text-decoration:underline}
 .hope-j #view-sent article[data-design="26"]{padding:0 4.8% 18px;display:block;background:var(--parch);min-height:100svh;overflow:visible;isolation:isolate}
-.hope-j #view-sent article[data-design="26"] :is(.postmark,.slipbottom),.hope-j #view-sent article[data-design="26"]>.hint,.hope-j #view-sent article[data-design="26"]:before,.hope-j #view-sent article[data-design="26"]:after{display:none}
+.hope-j #view-sent article[data-design="26"] .slipbottom,.hope-j #view-sent article[data-design="26"]>.hint,.hope-j #view-sent article[data-design="26"]:before,.hope-j #view-sent article[data-design="26"]:after{display:none}
 .hope-j #view-sent article[data-design="26"] #sent-heading{position:relative;isolation:isolate;padding:0}
 .hope-j #view-sent article[data-design="26"] #sent-heading>.ff-bar{height:calc(11.6*var(--bw));min-height:42px;color:var(--br)}
 .hope-j #view-sent article[data-design="26"] #sent-heading h2{font:600 calc(10.9*var(--bw))/1.09 var(--f-serif);padding:0;margin:calc(3.8*var(--bw)) 0 0;color:var(--br);letter-spacing:0}
@@ -152,21 +141,6 @@
 .hope-j #view-sent article[data-design="26"] .ff-record-action{border:0;background:transparent;box-shadow:none;text-decoration:underline;font:400 14px/1.45 var(--f-serif);min-height:44px;padding:2px 3px}
 .hope-j #view-sent article[data-design="26"] .fb-memo{grid-column:1/-1;font:400 13px/1.5 var(--f-serif)}
 .hope-j #view-sent article[data-design="26"] .ff-record:before,.hope-j #view-sent article[data-design="26"] .ff-record:after{display:none}
-.hope-j #input-sheet.ff-dialog[data-design="40"]{background:var(--redcloth)}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form{padding:0 8% calc(15*var(--bw));background:var(--redcloth);align-items:stretch;text-align:center;justify-content:flex-start}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form:before{content:"";position:absolute;top:calc(38*var(--bw));bottom:calc(31*var(--bw));min-height:calc(108*var(--bw));left:4.8%;right:4.8%;border-radius:23px;background:var(--parch);box-shadow:0 5px 16px #18000999;outline:1px solid #c3a077;outline-offset:-9px;z-index:-1}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.ff-lead{position:static;min-height:0;padding:0}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead .ff-bar{margin-left:-4%;height:calc(12*var(--bw))}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead .ff-art{inset:calc(15.65*var(--bw)) auto auto 0;width:63%;height:calc(41*var(--bw));background-image:url(assets/folio-b/revoke.webp);z-index:0}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead>p{position:relative;z-index:1;margin:calc(36.1*var(--bw)) 0 0;font:600 calc(4.35*var(--bw))/1.5 var(--f-serif);color:var(--bi)}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead>p:after{content:'✦';color:#bb915b;display:block;letter-spacing:.25em;font-size:16px;padding:4px 0}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-title{margin:calc(4.4*var(--bw)) 0 10px;font:600 calc(7.9*var(--bw))/1.35 var(--f-serif);color:var(--br);text-align:center}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-note{order:1;margin:0 auto 12px;max-width:96%;text-align:center;font:600 calc(4.35*var(--bw))/1.55 var(--f-serif)}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-after{order:2}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline{border-top:1px solid #c3aa85;padding:10px 0;margin:0 auto;color:var(--bi);text-align:center;font:600 16px/1.45 var(--f-serif)}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row{order:3;margin:6px auto 0;width:88%;padding:0;gap:7px}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row>#sheet-cancel{font-size:21px;min-height:44px;background:#72091b}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row>#sheet-submit{color:var(--bi);font:600 19px/1.5 var(--f-serif);min-height:40px}
 .hope-j #invite-detail article[data-design="41"]{min-height:100svh;background:var(--parch);padding:0;align-items:stretch}
 .hope-j #invite-detail article[data-design="41"] .paper{margin:0;padding:0 7.5%;position:relative;background:none;isolation:isolate;min-height:calc(145*var(--bw))}
 .hope-j #invite-detail article[data-design="41"] .paper>.ff-bar{color:var(--br);text-decoration:none;min-height:42px;margin-left:-4%}
@@ -192,13 +166,13 @@
 .hope-j #share-card-modal[data-design="42"] #btn-close-card{order:5}
 .hope-j #share-card-modal[data-design="42"] #share-card-url{order:4;font:12px/1.35 var(--f-text);margin:0 auto}
 .hope-j #share-card-modal[data-design="42"] :is(#btn-close-card,#btn-copy-card){border:0;background:none;box-shadow:none}
-@media(max-height:580px){.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-form{min-height:0}.hope-j #input-sheet.ff-dialog[data-design="23"]{max-height:90dvh}.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) textarea:focus{scroll-margin-block:12vh}}
+@media(max-height:580px){.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) textarea:focus{scroll-margin-block:12vh}}
 /* Calibrated against the same-input 390px run; decorative perimeters never carry text. */
-.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]),.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--redcloth:radial-gradient(ellipse at 68% 3%,#790e2644,transparent 43%),linear-gradient(123deg,#38000c70,transparent 33%,#87163344 70%,#2e000c45),#530618 url(assets/folio-b/velvet.webp) repeat 0 0/400px auto;--parch:linear-gradient(138deg,#fff5e973,transparent 34%,#e8c6ac28 78%,#fff9ef30),#fbf0e2 url(assets/folio-b/paper.webp) repeat 0 0/158px auto}
+.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]),.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--redcloth:radial-gradient(ellipse at 68% 3%,#790e2644,transparent 43%),linear-gradient(123deg,#38000c70,transparent 33%,#87163344 70%,#2e000c45),#530618 url(assets/folio-b/velvet.webp) repeat 0 0/400px auto;--parch:linear-gradient(138deg,#fff5e973,transparent 34%,#e8c6ac28 78%,#fff9ef30),#fbf0e2 url(assets/folio-b/paper.webp) repeat 0 0/158px auto}
 .hope-j #share-card-modal article[data-design="21"] .paper>.frame,.hope-j #invite-detail article:is([data-design="22"],[data-design="41"]) .paper>.frame{display:none}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"]) .ff-bar>span{font:600 calc(3.85*var(--bw))/1.4 var(--f-serif)}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="24"]) #sheet-fields textarea{font-size:calc(5*var(--bw));resize:none}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="23"],[data-design="24"]) :is(input,textarea):focus-visible{outline:2px solid #ab8760;outline-offset:2px}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) :is(input,textarea):focus-visible{outline:2px solid #ab8760;outline-offset:2px}
 .hope-j #input-sheet.ff-dialog[data-design="19"] #sheet-fields{gap:6px;padding-bottom:12px}
 .hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after summary{list-style:none}
 .hope-j #input-sheet.ff-dialog[data-design="19"] .ff-after summary::-webkit-details-marker{display:none}
@@ -225,19 +199,11 @@
 .hope-j #invite-detail article[data-design="22"] .paper h3{font-size:calc(8.8*var(--bw))}
 .hope-j #invite-detail article[data-design="22"]>.actions{margin-top:0}
 .hope-j #invite-detail article:is([data-design="22"],[data-design="41"])>.actions button.primary{font-size:calc(6.15*var(--bw))}
-.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-count{position:absolute;right:11px;bottom:2px;background:#fcf3e8}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields label{position:relative}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-fields input{padding-right:62px}
-.hope-j #input-sheet.ff-dialog[data-design="23"] .ff-after .fb-claim-note{margin:5px 0 9px}
 .hope-j #view-sent article[data-design="26"] #sent-heading>.ff-main{font-size:calc(7*var(--bw))}
 .hope-j #view-sent article[data-design="26"] #sent-heading>.ff-art{margin-top:calc(-26.4*var(--bw))}
 .hope-j #view-sent article[data-design="26"] .ff-record:not([data-available=true]){box-sizing:border-box;min-height:66px;padding:4px 9px;margin:6px 0;}
 .hope-j #view-sent article[data-design="26"] .ff-record :is(h4,p.fb-status){margin-block:0}
 .hope-j #view-sent article[data-design="26"] .ff-record:not([data-available=true]) .row{min-height:0}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-title{font-size:calc(8.45*var(--bw));margin-top:calc(3.3*var(--bw))}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-note{margin-bottom:18px}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline{padding:12px 0}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form:before{background:var(--parch);border:1px solid #dbc7aa;box-sizing:border-box}
 .hope-j #invite-detail article[data-design="41"] .paper>h3{font-size:calc(10.8*var(--bw));letter-spacing:.018em}
 .hope-j #invite-detail article[data-design="41"]>.actions{margin-top:-23px;position:relative}
 .hope-j #share-card-modal[data-design="42"]>.fa-intro-paper:after{content:"";position:absolute;pointer-events:none;right:-5.7%;top:calc(-8*var(--bw));width:81.5%;height:calc(26.4*var(--bw));background:url(assets/folio-b/corner-fold.webp) right top/100% 100% no-repeat;z-index:0}
@@ -248,7 +214,7 @@
 .hope-j #input-sheet.ff-dialog[data-design="25"] .ff-block p{font-size:calc(5.65*var(--bw));line-height:1.5}
 /* Reference-sized ink, writing space and live counters. The trim is only a
    transparent perimeter; it must never paint over interactive text. */
-.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"],[data-design="40"]),article.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--f-serif:XiSong,"Songti SC","Noto Serif CJK SC",STSong,SimSun,serif}
+.hope-j :is(#input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]),article.ff-surface:is([data-design="21"],[data-design="22"],[data-design="26"],[data-design="41"]),#share-card-modal[data-design="42"]){--f-serif:XiSong,"Songti SC","Noto Serif CJK SC",STSong,SimSun,serif}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="24"]) #sheet-fields:before,.hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields>.field:before{border-image-slice:76;border-image-width:38px;z-index:0}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="24"]) #sheet-fields :is(textarea,.ff-count){position:relative;z-index:1}
 .hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="24"]) #sheet-fields .ff-count{display:block;flex:none;margin:4px 0 0;padding:1px 3px;line-height:17px;text-align:right}
@@ -258,7 +224,7 @@
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{height:calc(67*var(--bw));min-height:calc(67*var(--bw))}
 .hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields .field:first-child{padding-top:calc(11.2*var(--bw));padding-bottom:9px}
 .hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields textarea{height:calc(57*var(--bw));min-height:calc(57*var(--bw))}
-.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="23"],[data-design="24"],[data-design="25"]) #sheet-form>.row>#sheet-submit{font:600 calc(5.28*var(--bw))/1.3 var(--f-serif);color:#ffead0;background:linear-gradient(108deg,#6f071b,#800c22 56%,#700618);border:1px solid #7c1a26}
+.hope-j #input-sheet.ff-dialog:is([data-design="18"],[data-design="19"],[data-design="20"],[data-design="24"],[data-design="25"]) #sheet-form>.row>#sheet-submit{font:600 calc(5.28*var(--bw))/1.3 var(--f-serif);color:#ffead0;background:linear-gradient(108deg,#6f071b,#800c22 56%,#700618);border:1px solid #7c1a26}
 .hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form .ff-upper>.ff-block>h3{padding-left:16px}
 .hope-j #input-sheet.ff-dialog[data-design="20"] #sheet-form .ff-block:first-child h3:after{width:calc(16.67*var(--bw));height:calc(15.65*var(--bw));right:-8px;top:-14px;mix-blend-mode:normal}
 .hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block h3{background:linear-gradient(#ba9b6c,#ba9b6c) right 49%/40% 1px no-repeat}
@@ -267,14 +233,11 @@
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form>.row>#sheet-submit{font-size:calc(7.2*var(--bw));letter-spacing:.055em}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-upper>.ff-block:first-child>p{max-width:94%;font-size:calc(5.65*var(--bw));line-height:1.43}
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .ff-art{transform:translate(-4px,7px)}
-.hope-j #invite-detail article[data-design="22"] .fb-report{transform:translate(7px,3px)}
 .hope-j #invite-detail article[data-design="22"]>.actions{margin-top:-13px}
 .hope-j #view-sent article[data-design="26"] #sent-heading h2 b{font:400 calc(28*var(--bw))/.65 'Times New Roman',Times,serif;display:inline-block;transform:translateY(-.085em);vertical-align:.01em}
 .hope-j #view-sent article[data-design="26"] .ff-record:not([data-available=true]){border:13px solid transparent;border-image-source:url(assets/folio-b/pending-slip.webp);border-image-slice:24;border-image-width:13px;background-clip:padding-box;border-radius:0;padding:0;margin:7px -3px;min-height:72px;box-shadow:none}
 .hope-j #view-sent article[data-design="26"] .ff-record[data-claimed=true]{border-image-source:url(assets/folio-b/claimed-slip.webp);background-color:#f3e9cd}
 .hope-j #view-sent article[data-design="26"] .ff-record h4{font-family:var(--f-serif)}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form:before{top:calc(37.2*var(--bw));bottom:calc(30.1*var(--bw));left:3.85%;right:3.6%;min-height:calc(110.5*var(--bw));border:43px solid transparent;border-image:url(assets/folio-b/revoke-frame.webp) 86 / 43px / 0 round;border-radius:0;background:var(--parch);background-clip:padding-box;outline:0;box-shadow:none}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row{margin-top:17px}
 .hope-j #share-card-modal[data-design="42"] #share-card-title{font-size:calc(8.55*var(--bw))}
 .hope-j #share-card-modal[data-design="42"]>.ff-main{font:600 calc(6.5*var(--bw))/1.3 var(--f-serif)}
 .hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-fields textarea{font-size:max(16px,calc(4.85*var(--bw)))}
@@ -293,20 +256,14 @@
 .hope-j #input-sheet.ff-dialog[data-design="20"] .ff-block:nth-child(2)>h3:after{background:url(assets/folio-b/mini-lock.webp) center/contain no-repeat,var(--parch)}
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-sharing-help{margin:-3px auto 0;width:92%}
 .hope-j #invite-detail article[data-design="22"]>.actions{width:86.6%;margin-top:-16px}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-form>.row{width:98.5%}
-.hope-j #input-sheet.ff-dialog[data-design="23"] #sheet-form{padding-bottom:2px}
 .hope-j #input-sheet.ff-dialog[data-design="24"] #sheet-form>.row{width:95.5%;margin-top:11px}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form>.row{width:99.5%;margin-top:7px}
-.hope-j #input-sheet.ff-dialog[data-design="40"] #sheet-form>.row{width:85%}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .ff-lead>p:after{content:"";height:23px;margin:4px 0 3px;padding:0;background:url(assets/folio-b/sprig.webp) center/115px 22px no-repeat}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline{position:relative;width:88%}
-.hope-j #input-sheet.ff-dialog[data-design="40"] .fb-deadline:before{content:"";position:absolute;top:-9px;left:50%;transform:translateX(-50%);width:27px;height:18px;background:url(assets/folio-b/floret.webp) center/22px 18px no-repeat,var(--parch)}
 .hope-j #invite-detail article[data-design="41"]>.actions{width:84.6%;margin-top:-29px}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-fields textarea{font-size:max(16px,calc(4.95*var(--bw)))}
 .hope-j #input-sheet.ff-dialog[data-design="18"] #sheet-note{font-size:calc(4.14*var(--bw))}
 .hope-j #input-sheet.ff-dialog[data-design="25"] #sheet-form .ff-upper>.ff-block:nth-of-type(2)>p:first-of-type{max-width:92%}
 /* Restore the spacing of the lower invitation, not the first-fold actions.
-   The legacy suite adds thirty mandatory pixels to all additional footers. */
+   The shared suite adds thirty mandatory pixels to all additional footers. */
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .fb-card-explain{margin:8px 0 0;padding:0}
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .ff-dates{margin:0;padding:5px 0 0;font:400 13px/27px var(--f-serif)}
 .hope-j #share-card-modal.j-friends-overlay article[data-design="21"] .ff-card .coded{display:flex;align-items:center;justify-content:center;gap:29px;margin:0;padding:2px 0 0 12px}

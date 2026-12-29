@@ -7,7 +7,7 @@ from typing import Any
 from contextlib import contextmanager
 
 import pytest
-from tests.pg_test_helper import historical_order, guide_test_wish
+from tests.pg_test_helper import guide_test_wish, invite_test_friend
 from fastapi import HTTPException
 
 from app.hope.admin import (
@@ -21,7 +21,7 @@ from app.hope.admin import (
 from app.hope.ai_guide import AIGuideService, MockAIGuideProvider, strip_pii
 from app.hope.auth import activate_vendor_code, issue_promo_entitlement_for_scan, resolve_or_create_user
 from app.hope.cards import build_jssdk_signature, render_commemorative_ticket_png, render_share_card_qr_png
-from app.hope.clock import BJ_TZ, Clock
+from app.hope.clock import BJ_TZ, Clock, anniversary
 from app.hope.experiences import confirm_seal_wish, list_my_wishes, open_my_wish, save_wish_draft
 from app.hope.orders import confirm_payment_from_wx_payload, create_order
 from app.hope.pg import PgDatabase
@@ -45,15 +45,13 @@ def _setup(start_bj: datetime):
             pg.close()
 
 
-def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="", intent="ci_m4", legacy=False) -> dict[str, Any]:
+def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="", intent="ci_m4", seat_count=2) -> dict[str, Any]:
     o = create_order(
         pg, pay_gw, cfg, clock,
         buyer_user_id=user["id"], buyer_openid=user["openid"],
-        seat_count=2, unlock_date_str="2027-12-24", checkout_intent=intent,
+        seat_count=seat_count, unlock_date_str=anniversary(clock.now_utc()).isoformat(), checkout_intent=intent,
         agreed_after_sales=True, entry_source=entry_source, promo_entitlement_token=promo_ent,
     )
-    if legacy:
-        historical_order(pg, o)
     return confirm_payment_from_wx_payload(
         pg, cfg, clock,
         resource={
@@ -210,11 +208,12 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
             )
             assert ent
 
-        paid = _buy_paid(pg, pay_gw, cfg, clock, buyer, entry_source="DIRECT_SCAN", promo_ent=ent, intent="ci_ops1", legacy=True)
+        paid = _buy_paid(pg, pay_gw, cfg, clock, buyer, entry_source="DIRECT_SCAN", promo_ent=ent, intent="ci_ops1")
         exp_id = paid["experience_id"]
         seat_id = list_my_wishes(pg, clock, user_id=buyer["id"])["items"][0]["my_seat_id"]
 
-        # Seal wish & render body-free commemorative ticket PNG & share card QR
+        # Seal the guided wish and check that the ticket omits its contents.
+        guide_test_wish(pg, cfg, clock, buyer["id"], seat_id)
         save_wish_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=seat_id, wish_text="秘密愿望文本ABC")
         sealed = confirm_seal_wish(
             pg, cipher, clock, user_id=buyer["id"], seat_id=seat_id,
@@ -230,7 +229,8 @@ def test_sms_reminders_cards_admin_reconciliation_and_worker():
         assert ticket_png[:8] == b"\x89PNG\r\n\x1a\n"
         assert "秘密愿望文本ABC".encode("utf-8") not in ticket_png
 
-        card_png = render_share_card_qr_png(url=f"{cfg.public_base_url}/h5/b/{sealed['blessing_card_token']}", header="Blessing", subtitle="Free")
+        invitation = invite_test_friend(pg, cfg, clock, buyer["id"], exp_id)
+        card_png = render_share_card_qr_png(url=f"{cfg.public_base_url}/h5/c/{invitation['token']}", header="Invite", subtitle="Friend")
         assert card_png[:8] == b"\x89PNG\r\n\x1a\n"
         jssdk = build_jssdk_signature(cfg, page_url="https://hope.example.com/h5/app#top")
         assert jssdk["appId"] == cfg.wx_appid and len(jssdk["signature"]) == 40

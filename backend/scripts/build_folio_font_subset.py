@@ -81,7 +81,7 @@ def main(sourcedir):
     fixed |= PUNCT
     html = (STATIC / "index.html").read_text()
     section = html.split('id="view-checkout"', 1)[1].split('id="view-home"', 1)[0]
-    core = cjk(section + (STATIC / "j/checkout.js").read_text() + "时光存折历史记录我的愿望朋友送的我买的明年见今天的我还可以送礼物我的订单重新连接微信") | PUNCT
+    core = cjk(section + (STATIC / "j/checkout.js").read_text() + "时光存折历史记录我的愿望朋友送的我买的明年见今天的我还可以送礼物订单重新连接微信") | PUNCT
     hand_core = set(map(ord, "一份留给自己，一份送给惦记的人。时光存折把今天的愿望变成明年的礼物？明年见你想实现什么，写下再打开；过去未未来回想我和家人希望")) | set(range(32,127))
     manifest = []
     for srcname, base, family, style, active_core in [

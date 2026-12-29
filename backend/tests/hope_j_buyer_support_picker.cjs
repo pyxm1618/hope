@@ -11,32 +11,33 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():(external.push(r.request().url()),r.abort()));
    p.on('pageerror',e=>errors.push(e.message));
    await p.goto(base+'/h5?mock_openid=buyer-order-picker-owner');
-   await p.getByRole('button',{name:/^(我的)?订单$/}).click();
+   await p.locator('#view-home').getByRole('button',{name:/^(我的)?订单$/}).click();
    p.on('request',r=>{if(r.method()!=='GET')writes.push(r.method());});
-   const list=p.locator('[data-j-page="25"]:visible'),toggle=list.getByRole('button',{name:'申诉',exact:true});
-   const panel=list.getByRole('region',{name:'选择售后订单'});
-   await toggle.waitFor();assert.equal(await list.locator('.j-purchase-detail').count(),3);
+   const list=p.locator('[data-j-page="25"]:visible');
+   const help=list.locator('.j-support-receipt');
+   await list.locator('.j-purchase-detail').first().waitFor();
+   assert.equal(await list.locator('.j-purchase-detail').count(),3);
+   assert.equal(await list.locator('#j-support-picker,.j-support-receipt').count(),0);
    for(const ref of [E.OLD,E.CURRENT]){
-    // Each full-page return from support has its own signed document URL.
-    const start=p.url();
-    await toggle.press('Enter');assert.equal(p.url(),start);
-    assert.equal(await toggle.getAttribute('aria-expanded'),'true');assert.equal(await panel.getByRole('link').count(),2);
-    const names=await panel.innerText();assert(!names.includes(E.PENDING)&&!names.includes(E.OTHER));
-    let selected=panel.getByRole('link',{name:new RegExp(ref)});
-    await selected.focus();await selected.press('Escape');
-    assert.equal(await toggle.evaluate(e=>document.activeElement===e),true);assert.equal(await panel.count(),0);
-    await toggle.tap();selected=panel.getByRole('link',{name:new RegExp(ref)});
-    assert((await selected.boundingBox()).height>=44);
-    const sheet=base+'/__picker-large.css';await p.route(sheet,r=>r.fulfill({contentType:'text/css',body:'.j-support-receipt :is(strong,span){font-size:200%!important}'}),{times:1});
-    const style=await p.addStyleTag({url:sheet});
-    assert(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth&&document.documentElement.scrollWidth<=innerWidth));
-    await style.evaluate(e=>e.remove());
+    const row=list.locator('.slip').filter({has:p.locator('input[value="'+ref+'"]')});
+    await row.getByRole('button',{name:'查看详情'}).click();
+    const detail=p.locator('[data-j-page="26"]:visible');
+    const selected=detail.getByRole('link',{name:'查看进度'});
+    await selected.waitFor();assert((await selected.boundingBox()).height>=44);
+    assert.equal(new URL(await selected.getAttribute('href'),base).searchParams.get('ref'),ref);
+    const url=base+'/__picker-large.css';await p.route(url,r=>r.fulfill({contentType:'text/css',body:'.j-open-progress{font-size:180%!important}'}),{times:1});
+    const style=await p.addStyleTag({url});
+    assert(await detail.evaluate(e=>e.scrollWidth<=e.clientWidth&&document.documentElement.scrollWidth<=innerWidth));await style.evaluate(e=>e.remove());
     await selected.press('Enter');await p.locator('[data-j-page="28"]:visible').waitFor();
     assert.equal(new URL(p.url()).searchParams.get('ref'),ref);assert.equal(new URL(p.url()).searchParams.get('mode'),'progress');
     await p.getByText('还没有已提交的工单。',{exact:true}).waitFor();
-    await p.getByRole('button',{name:'我的订单',exact:true}).click();await toggle.waitFor();
+    await p.getByRole('button',{name:'申请售后',exact:true}).waitFor();
+    await p.getByRole('button',{name:'订单',exact:true}).click();await list.waitFor();
    }
-   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+   assert.equal(await list.locator('input[value="'+E.OTHER+'"]').count(),0);
+   await list.locator('.slip').filter({has:p.locator('input[value="'+E.PENDING+'"]')}).getByText('查看详情').click();
+   await p.locator('[data-j-page="26"]:visible').waitFor();
+   assert.equal(await p.locator('.j-open-complaint,.j-open-progress').count(),0);
    // A normal foreground refresh keeps the complete case workspace (including
    // the separate J footer submit) unavailable until this generation verifies.
    if(width===390){
@@ -69,8 +70,8 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
       }finally{for(const release of pending)release();await p.unroute('**/api/hope/session',routeHandler);}
     }
    }
-   await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.getByRole('button',{name:/^(我的)?订单$/}).click();
-   await p.getByText('暂无订单记录。',{exact:true}).waitFor();assert.equal(await toggle.count(),0);
+   await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.locator('#view-home').waitFor();await p.locator('#view-home').getByRole('button',{name:/^(我的)?订单$/}).tap();
+   await p.getByText('还没有订单',{exact:true}).waitFor();assert.equal(await help.count(),0);await p.getByRole('button',{name:'去许愿',exact:true}).waitFor();
    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await ctx.close();
   }
  }finally{await b.close();}

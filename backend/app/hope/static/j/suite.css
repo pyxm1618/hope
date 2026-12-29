@@ -200,52 +200,6 @@
   padding: 5px 10px;
   border-radius: 6px;
 }
-.postmark {
-  position: absolute;
-  right: 21px;
-  top: 19px;
-  transform: rotate(7deg);
-  color: #9c302f;
-}
-.postmark span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 1px;
-  width: 39px;
-  height: 44px;
-  border: 2px dotted currentColor;
-  outline: 1px solid currentColor;
-  outline-offset: -5px;
-  background: #f6e5d9;
-}
-.postmark i {
-  width: 15px;
-  height: 15px;
-}
-.postmark em {
-  font: 9px JBrand;
-  letter-spacing: 0.6px;
-}
-.postmark::before {
-  content: '';
-  width: 48px;
-  height: 17px;
-  position: absolute;
-  top: 22px;
-  right: 33px;
-  opacity: 0.6;
-  background: url(assets/postmark.svg)
-    no-repeat;
-}
-.slip:nth-of-type(2) .postmark {
-  transform: rotate(-4deg);
-  color: #8d6530;
-}
-.slip:nth-of-type(3) .postmark {
-  color: #356055;
-}
 .additional.free > .hint {
   margin-top: 26px;
   color: #fff7e9;
@@ -256,26 +210,6 @@
   font-size: 12.5px;
   color: #f4d8ca;
 }
-.postcard .cardgift {
-  height: 128px;
-  display: grid;
-  place-items: center;
-  position: relative;
-}
-.cardgift::before {
-  content: '';
-  position: absolute;
-  inset: 45% calc(0px - var(--inner) - 2px) 44%;
-  background: linear-gradient(#930b20, #550619 25%, #891428 80%, #8a1520);
-  box-shadow: 0 2px 3px #56142533;
-}
-.cardgift .package {
-  width: 118px;
-  height: 129px;
-  z-index: 1;
-  transform: rotate(-5deg);
-}
-.coded,
 .sharecode {
   display: flex;
   align-items: center;
@@ -286,10 +220,6 @@
   text-align: left;
   color: var(--wine);
 }
-.coded b {
-  font: 16px var(--display);
-}
-.coded p,
 .sharecode p {
   margin-top: 7px;
   font-size: 12px;
@@ -298,52 +228,6 @@
 .sample {
   width: min(24cqi, 82px);
   height: auto;
-}
-.arrival .gift-stage {
-  margin: 0;
-}
-.shortcode {
-  background: #f8ead2a6;
-  padding: 17px 0;
-  border: 1px dashed #c4926d;
-  border-radius: 5px;
-}
-.shortcode strong {
-  display: block;
-  font: 37px var(--digits);
-  color: var(--wine);
-  margin: 9px 0 13px;
-}
-.letter-open .paper {
-  text-align: left;
-  padding: 72px 38px 49px;
-}
-.letter-open .postmark {
-  top: 45px;
-  right: 42px;
-}
-.letter-open .hand {
-  font-size: clamp(18px, 5.64cqi, 23px);
-  line-height: 2.25;
-  transform: rotate(-2deg);
-  background: repeating-linear-gradient(
-    transparent 0 calc(2.25em - 1px),
-    #dcc8ac calc(2.25em - 1px) 2.25em
-  );
-}
-.signature {
-  text-align: right;
-  color: #78302a;
-  font: 21px/1.45 var(--hand);
-}
-.signature time {
-  font: 14px var(--digits);
-}
-.archive .salute {
-  margin-bottom: 10px;
-}
-.archive .slip {
-  padding: 16px 21px;
 }
 .archive-row {
   gap: 7px;
@@ -356,27 +240,10 @@
   font: 13px var(--body);
   color: var(--sienna);
 }
-.archive .slipbottom {
-  margin-top: 9px;
-}
 .outcomes {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-}
-.outcomes > span {
-  border: 1px solid #dac5aa;
-  border-radius: 7px;
-  padding: 11px 0;
-}
-.outcomes > span:first-child {
-  border-color: var(--wine);
-  background: #f8e7dc;
-  color: var(--wine);
-}
-.outcomes > span:first-child::before {
-  content: '✓';
-  margin-right: 5px;
 }
 .purchases .slipbottom {
   margin-top: 8px;
@@ -541,17 +408,11 @@
   .additional .archive-row {
     font-size: 14px;
   }
-  .additional .coded b {
-    font-size: 14px;
-  }
   .additional .slipbottom {
     font-size: 12px;
   }
   .additional .slipbottom a {
     font-size: 13px;
-  }
-  .additional .postmark {
-    right: 16px;
   }
 }
 
@@ -577,19 +438,6 @@
 .j-screen .j-qr-square img,.j-screen .j-qr-square img.sample{
   position:absolute;width:180%;height:180%;max-width:none;max-height:none;left:-40%;top:-40%;
   padding:0;margin:0;border:0;border-radius:0;image-rendering:pixelated}
-
-/* Invitation card's separate 640px original has a 320px QR aligned to its
-   horizontal centre and a fixed 90px bottom inset, including long senders. */
-.j-screen .j-qr-invite img,.j-screen .j-qr-invite img.sample{
-  width:200%;height:auto;top:auto;bottom:-28.125%;left:-50%}
-.j-qr-invite #share-card-qr{aspect-ratio:auto}
-
-/* Native 2px modules in the display PNG avoid resampling a full card onto
-   the review-sized tile. The surrounding link still opens the full-size card. */
-.j-screen .j-qr-blessing{width:82px}
-.j-screen .j-qr-blessing img,.j-screen .j-qr-blessing img.sample{
-  inset:0;width:82px;height:82px;
-}
 
 .workspace .tag.j-tag-neutral,.vlist .tag.j-tag-neutral { color:#66555b; background:#eee6e7; }
 .vlist .tag.j-tag-warn { color:#89501e; background:#faecd5; }

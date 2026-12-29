@@ -149,7 +149,7 @@ def test_return_card_offer_and_png_share_identical_v2_clock_boundary(setup):
         buyer={'id':ses['user_id'],'openid':'clock-boundary-owner'}
         eid=_buy_paid(pg,gw,cfg,clock,buyer,intent='boundary-card')['experience_id']
         paid=clock.now_utc()
-        for offset,allowed in [(-61,False),(-60,True),(0,True),(72*3600-1,True),(72*3600,False)]:
+        for offset,allowed in [(-61,False),(-60,True),(0,True),(30*86400-1,True),(30*86400,False)]:
             # Keep OAuth session valid with a normal re-entry at each time.
             clock.set(paid+timedelta(seconds=offset))
             _enter(holder,'/h5','clock-boundary-owner')

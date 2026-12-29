@@ -25,7 +25,7 @@ from ..wechat_pay import WeChatPayGateway
 from .ai_guide import MockAIGuideProvider
 from .bill_jobs import run_local_daily_check, run_operational_alert_scan
 from .config import AFTER_SALES_TERMS_VERSION
-from .clock import BJ_TZ, Clock, checkout_unlock_date_window
+from .clock import BJ_TZ, Clock, anniversary
 from .config import ATTEMPTS_PER_PERSON, HopeSettings, load_hope_settings, validate_hope_settings
 from .crypto import CryptoError
 from .pg import MIGRATIONS_DIR, PgDatabase
@@ -268,10 +268,10 @@ def _smoke(cfg: HopeSettings) -> None:
         headers = {"X-Hope-CSRF": session["csrf"]}
         now = Clock().now_utc()
         quote_day = now.astimezone(BJ_TZ).date()
-        _, _, unlock, _ = checkout_unlock_date_window(now, cfg.order_expire_minutes)
+        unlock = anniversary(now)
         order = response(client.post("/api/hope/orders", headers=headers, json={
             "quote_day": quote_day.isoformat(), "seat_count": 2, "unlock_date": unlock.isoformat(),
-            "checkout_intent": ref, "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
+            "checkout_intent": ref, "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
         }), "synthetic checkout").json()
         pay_path = "/api/hope/mock/pay-success/" + order["out_trade_no"]
         a = response(client.post(pay_path, headers=headers, json={}), "first mock confirmation").json()

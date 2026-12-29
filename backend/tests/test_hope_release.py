@@ -89,23 +89,28 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
             assert m.api_pool.max_size==1 and m.worker_pool is None and m.notify_pool is None
             m.close()
             with psycopg.connect(target(owner)) as command:
-                command.execute(sql.SQL("""GRANT SELECT ON gift_claim_confirmation_windows,
-                    hope_h5_sessions,hope_high_cost_windows TO {}""").format(ident(runtime)))
+                command.execute(sql.SQL("""GRANT SELECT ON hope_h5_sessions,hope_high_cost_windows TO {}""").format(ident(runtime)))
                 command.execute(sql.SQL("""GRANT SELECT ON oauth_nonces,hope_h5_sessions,
                     hope_high_cost_windows,hope_admin_sessions,hope_admin_login_limits,experiences,background_jobs TO {}""").format(ident(tasks)))
+                command.execute(sql.SQL("""GRANT SELECT (write_deadline_at), UPDATE (write_deadline_at)
+                    ON seats TO {}""").format(ident(runtime)))
+                command.execute(sql.SQL("""GRANT SELECT (claim_write_days), INSERT (claim_write_days)
+                    ON experiences TO {}""").format(ident(runtime)))
+                command.execute(sql.SQL("GRANT SELECT (id, product_version) ON orders TO {}").format(ident(tasks)))
+                command.execute(sql.SQL("""GRANT SELECT (id, experience_id, write_deadline_at),
+                    UPDATE (updated_at) ON seats TO {}""").format(ident(tasks)))
             check_database(migrate_cfg, migration=True, expected_role=owner, post_migration=True)
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 with pytest.raises(RuntimeError, match="runtime table privilege missing"):
                     check_database(cfg, migration=False, expected_role=role)
             with psycopg.connect(target(owner)) as command:
-                command.execute(sql.SQL("""GRANT INSERT,UPDATE ON gift_claim_confirmation_windows,hope_h5_sessions,
+                command.execute(sql.SQL("""GRANT INSERT,UPDATE ON hope_h5_sessions,
                     hope_high_cost_windows TO {}""").format(ident(runtime)))
                 command.execute(sql.SQL("GRANT DELETE ON oauth_nonces,hope_h5_sessions,hope_high_cost_windows,hope_admin_sessions,hope_admin_login_limits TO {}").format(ident(tasks)))
                 command.execute(sql.SQL("""GRANT UPDATE (status,attempts,lease_owner,lease_until,lease_version,
                     needs_escalation,last_error,updated_at) ON background_jobs TO {}""").format(ident(tasks)))
                 assert command.execute("SELECT to_regclass('hope_high_cost_windows_expiry') IS NOT NULL").fetchone()==(True,)
-            # API's logout and user erasure both DELETE sessions; the
-            # otherwise complete API grants must still fail without it.
+            # The API needs DELETE on sessions for logout.
             with pytest.raises(RuntimeError,match="runtime table privilege missing"):
                 check_database(runtime_cfg,migration=False,expected_role=runtime)
             with psycopg.connect(target(owner)) as command:
@@ -205,6 +210,19 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     role_pg.close()
                 with pytest.raises(RuntimeError, match="role"):
                     check_database(cfg, migration=True, expected_role=role)
+            for cfg, role, privilege, column in (
+                (runtime_cfg, runtime, "UPDATE", "write_deadline_at"),
+                (worker_cfg, tasks, "SELECT", "write_deadline_at"),
+            ):
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(sql.SQL("REVOKE {} ({}) ON seats FROM {}").format(
+                        sql.SQL(privilege), ident(column), ident(role)))
+                with pytest.raises(RuntimeError, match="runtime deadline privilege missing"):
+                    check_database(cfg, migration=False, expected_role=role)
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(sql.SQL("GRANT {} ({}) ON seats TO {}").format(
+                        sql.SQL(privilege), ident(column), ident(role)))
+                check_database(cfg, migration=False, expected_role=role)
             # Explicit activation checks the role actually used, not just configuration or a heartbeat.
             from dataclasses import replace
             from app.hope import wechat_reminder
@@ -216,7 +234,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 with psycopg.connect(target(owner)) as grant:
                     for role in (runtime,tasks):
                         for table in ("wechat_unlock_reminders","wechat_reminder_workers","users","experiences",
-                                      "orders","seats","sealed_wishes","sealed_notes","gifted_wishes","shared_sentences"):
+                                      "orders","seats","sealed_wishes","sealed_notes"):
                             grant.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(ident(table),ident(role)))
                         grant.execute(sql.SQL("GRANT UPDATE ON wechat_unlock_reminders TO {}").format(ident(role)))
                     grant.execute(sql.SQL("GRANT INSERT ON wechat_unlock_reminders TO {}").format(ident(runtime)))
@@ -238,7 +256,7 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 check_database(runtime_cfg,migration=False,expected_role=runtime)
                 check_database(worker_cfg,migration=False,expected_role=tasks)
                 with psycopg.connect(target(owner)) as grant:
-                    grant.execute(sql.SQL("REVOKE SELECT ON users,orders,seats,sealed_wishes,sealed_notes,gifted_wishes,shared_sentences FROM {}").format(ident(tasks)))
+                    grant.execute(sql.SQL("REVOKE SELECT ON users,orders,seats,sealed_wishes,sealed_notes FROM {}").format(ident(tasks)))
             # One real optional process cycle using the established Worker login,
             # with only the alert scanner's grants. Do not stub the scanner,
             # entrypoint or database; replace only the loop clock and 10s wait.

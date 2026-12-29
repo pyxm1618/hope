@@ -168,7 +168,7 @@ def test_midnight_keeps_unclaimed_friend_and_remaining_buyer_attempts(fixture, s
     clock.advance(hours=3)
     denied(fixture, needed - 1, "second")
     assert purchase(fixture, needed, "second")["pay_params"]
-    clock.advance(hours=69)
+    clock.advance(days=30, hours=-3)
     # First order's writing window ended. Second order still awaits channel closure.
     denied(fixture, 207, "third")
     assert purchase(fixture, 208, "third")["pay_params"]

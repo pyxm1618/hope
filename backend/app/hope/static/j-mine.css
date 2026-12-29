@@ -84,10 +84,10 @@
 
 /* Secondary archive operations share the card's heading instead of adding
    a third row to every closed record. The controls expand inside the card. */
-.hope-j .archive .slip:has(> .j-more) .archive-row {padding-inline-end:27px}
+.hope-j .archive .slip:has(> .j-more) .archive-row {padding-inline-end:38px}
 .hope-j .archive .j-more {margin:0}
 .hope-j .archive .j-more > summary {
-  position:absolute;right:5px;top:0;display:grid;place-items:center;
+  position:absolute;right:5px;top:0;display:grid;place-items:center;rotate:none;font-size:13px;
   box-sizing:border-box;width:44px;min-height:44px;padding:8px 0 0;line-height:1;list-style:none;
 }
 .hope-j .archive .j-more > summary::-webkit-details-marker {display:none}
@@ -155,43 +155,6 @@
 .hope-j .purchases .j-purchase-detail::after {content:'';position:absolute;inset:-7px 0}
 @container (max-width:365px) {
   .hope-j .purchases .j-purchase-detail {font-size:13px}
-}
-
-/* Keep the reference's two ink-lined rows. The Get button expands its pointer
-   area above/below the visible tag, without colliding with the next row. */
-.hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code) {
-  margin:0;padding:0;border:0;border-radius:3px;min-width:0;min-height:38px;
-  background:transparent;color:var(--wine);text-align:right;
-  font:inherit;font-weight:400;letter-spacing:inherit;
-}
-.hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code)::placeholder {color:var(--wine);opacity:1}
-.hope-j .j-sms-reminder .j-sms-phone {width:min(192px,70%)}
-.hope-j .j-sms-reminder .j-sms-code {width:min(95px,100%);flex:1 1 auto}
-.hope-j .j-sms-reminder .j-code-input {max-width:76%;min-height:41px}
-.hope-j .j-sms-reminder .j-code-input:has(.j-sms-code:not([hidden])) {gap:7px}
-.hope-j .j-sms-reminder .j-code-input > .tag {
-  position:relative;min-height:0;font:400 12px/1.6 var(--body);letter-spacing:inherit;
-}
-.hope-j .j-sms-reminder .j-code-input > .tag::after {
-  content:'';position:absolute;inset:-8.5px 0;
-}
-.hope-j .j-sms-reminder .j-sms-status:empty {
-  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
-}
-
-/* The recorded outcomes keep the design's inline checkmark and lined paper,
-   with actual buttons and a resizable, editable private field. */
-.hope-j .j-outcome-form .outcomes > button {
-  display:block;text-align:center;font:inherit;letter-spacing:inherit;
-}
-.hope-j .j-outcome-form .message textarea {
-  display:block;margin:18px 0 0;padding:0;border:0;border-radius:0;
-  width:100%;height:70px;min-height:70px;
-  color:#641e24;font:19px/35px var(--hand);letter-spacing:.35px;
-  background:repeating-linear-gradient(transparent 0 34px,#e0cbb0b8 34px 35px);
-}
-@container (max-width:365px) {
-  .hope-j .j-outcome-form .message textarea {font-size:17px}
 }
 
 /* Customer order details and support retain the original paper spacing,
@@ -265,29 +228,11 @@
 .j-case-history {color:#6b4e42;text-align:left}
 .j-case-history summary {cursor:pointer;min-height:44px;line-height:44px}
 
-/* Centre the principal after-sales action like the review card, without
-   letting the genuine progress link push it off-centre or lose focus. */
-@container (min-width:320px) {
-  .j-customer-order .j-order-secondary:has(.j-open-complaint):has(.j-open-progress) {
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
-    gap:0;
-  }
-  .j-order-secondary:has(.j-open-complaint) .j-open-complaint {grid-column:2}
-  .j-order-secondary:has(.j-open-complaint) .j-open-progress {grid-column:3;justify-self:end;min-height:44px}
-}
+
 @container (max-width:365px) {
   /* Use the narrow card's paired order caption, while the unabridged real ID
      still opens as ordinary, selectable text in the same control. */
   .j-customer-complaint .j-case-compact-no {display:block}
-}
-
-/* Preserve comfortable editing without the browser grip on supported WebViews:
-   longer reflections grow the paper naturally. Older WebViews still resize. */
-@supports (field-sizing:content) {
-  .hope-j .j-outcome-form .message textarea {
-    field-sizing:content;height:auto;min-height:70px;resize:none;
-  }
 }
 
 /* A block flow avoids an extra inline baseline below the complaint label.
@@ -307,7 +252,7 @@
 .j-case-original summary::before {content:'';position:absolute;inset:-8px -6px}
 .j-case-original > p {overflow-wrap:anywhere;white-space:pre-wrap}
 
-/* Retain the reference's centred "我的订单" while the real refresh/new-case
+/* Retain the reference's centred "订单" while the real refresh/new-case
    disclosure uses the available space at the right. Open or narrow forms
    can wrap the native controls freely. */
 @container (min-width:320px) {
@@ -335,30 +280,33 @@
   }
 }
 
-/* Keep real verification feedback beside its fields. A short success
-   message uses at most one line, capped by the paper's 16px minimum gap.
-   Wrapped text, larger fonts and non-success feedback stay in flow. */
-.hope-j .j-sms-reminder .fieldline + .j-sms-code-block {margin-top:-14px}
-.hope-j .j-sms-reminder .j-sms-code-block .j-sms-status {
-  font-size:12px;line-height:1.3333;color:var(--sienna);overflow-wrap:anywhere;
+@media (max-height:750px) {
+  .hope-j #view-orders .j-customer-order .paper {gap:12px;padding-block:24px}
+  .hope-j #view-orders .j-customer-order .fieldline {min-height:36px;margin:0}
+  .hope-j #view-orders .j-customer-order .fieldline + .fieldline {margin-top:-10px}
+  .hope-j #view-orders .j-customer-order .bigvalue {font-size:28px;gap:2px}
 }
-@supports (margin-bottom:1lh) {
-  @container (min-width:320px) {
-    .hope-j .j-sms-reminder .j-sms-status[data-sms-fit] {margin-block-end:max(-1lh,-16px)}
-  }
+/* Keep support attached to the receipt it opens. */
+.purchases .order-scroll > .slip {flex:none}
+.purchases .j-receipt-actions {display:flex;align-items:center;gap:16px}
+.hope-j .purchases .j-support-receipt,.j-customer-order .j-manage-order {
+  color:var(--wine);display:inline-flex;align-items:center;gap:5px;min-height:44px;font:14px/1.45 var(--body);
 }
-
-/* The header shortcut opens only after a tap, with the real eligible receipts. */
-.hope-j .purchases .j-support-picker[hidden] {display:none}
-.hope-j .purchases .j-support-receipt {
-  display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;
-  gap:3px 8px;padding:8px 0;min-height:44px;text-align:left;color:var(--wine);
+.j-customer-order .j-manage-order {align-self:center;text-decoration:underline;text-underline-offset:4px}
+.purchases .j-support-receipt i,.j-customer-order .j-manage-order i {width:7px;height:12px}
+.purchases .order-scroll > .package {height:145px;margin:12px auto;width:160px}
+.purchases .actions:empty {display:none}
+.j-standalone > .j-standalone-main > .j-screen:is(.j-customer-complaint,.j-customer-progress) {
+  height:100vh;height:100dvh;min-height:0;overflow:auto;
 }
-.hope-j .purchases .j-support-receipt + .j-support-receipt {border-top:1px dashed #c29366}
-.hope-j .purchases .j-support-receipt span {grid-column:1;overflow-wrap:anywhere}
-.hope-j .purchases .j-support-receipt i {grid-column:2;grid-row:1 / span 2;align-self:center}
-.hope-j .purchases .j-support-receipt strong {font:600 14px/1.6 var(--body)}
-
+.j-standalone #case-mock:not([hidden]) ~ .j-screen:is(.j-customer-complaint,.j-customer-progress) {
+  height:calc(100dvh - 30px);
+}
+.j-standalone :is(.j-customer-complaint,.j-customer-progress) .paper {
+  flex:1 1 auto;min-height:125px;overflow:auto;overscroll-behavior:contain;
+}
+.j-standalone :is(.j-customer-complaint,.j-customer-progress) .paper > * {flex-shrink:0}
+.j-standalone :is(.j-customer-complaint,.j-customer-progress) .actions {flex:none;padding-top:14px}
 /* The complaint sheet stays lined up for short messages and grows to show
    a long description without a nested scroller. Old engines keep resize. */
 @supports (field-sizing:content) {

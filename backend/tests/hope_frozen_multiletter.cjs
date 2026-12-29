@@ -27,8 +27,12 @@ if(phase==='gift-counts'){
 }
 await p.goto(base+'/h5?mock_openid=folio-multi-buyer');await stage('27').waitFor();
 if(phase==='sent'){
-const a=stage('27');let nav=a.getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const details=a.getByText('更多操作',{exact:true});if(await details.isVisible())await details.click();}await nav.click();await stage('26').waitFor();await shot('26','26-mixed');
-const records=await stage('26').innerText();assert(records.includes('阿宁')&&records.includes('妈妈')&&records.includes('待领朋友'));assert.equal(await stage('26').getByRole('button',{name:'撤回邀请',exact:true}).count(),1);
+const a=stage('27');let nav=a.getByRole('button',{name:/^(邀请记录|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const details=a.getByText('更多操作',{exact:true});if(await details.isVisible())await details.click();}await nav.click();await stage('26').waitFor();await shot('26','26-mixed');
+const records=await stage('26').innerText();assert(records.includes('阿宁')&&records.includes('妈妈')&&records.includes('待领朋友'));assert.equal(await stage('26').getByRole('button',{name:'撤回邀请',exact:true}).count(),0);
+await stage('26').locator('[data-claimed=true] .invite-row-link').first().click();
+await p.locator('#input-sheet').waitFor();
+assert.match(await p.locator('#sheet-note').innerText(),/已领取/);
+assert.equal(await p.locator('#share-card-modal').isVisible(),false);
 }else{
  if(phase==='gift-degraded'){
    await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').waitFor();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();
@@ -67,16 +71,9 @@ const records=await stage('26').innerText();assert(records.includes('阿宁')&&r
  }
  assert.equal(await stage('31').locator('.fa-letter').count(),2);assert.equal(await stage('31').getByRole('button',{name:/举报/}).count(),0);assert(!(await stage('31').innerText()).includes('合成回信'));
  const reads=[],reports=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/read'))reads.push(r.url());if(r.method()==='POST'&&r.url().endsWith('/reports'))reports.push(r.postDataJSON());});
- const reportNow=async()=>{const report=stage('32').getByRole('button',{name:'举报这封信',exact:true});assert.equal(await report.count(),1);
-   await report.click();await p.locator('#sheet-fields textarea').fill('合成举报原因');
-   const done=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reports'));
-   await p.locator('#sheet-submit').click();assert.equal((await done).status(),200);
-   await stage('32').getByRole('button',{name:'已提交举报',exact:true}).waitFor();
-   assert.equal(reports.at(-1).target_type,'SEALED_NOTE');assert.equal(reports.at(-1).target_id,Number(reads.at(-1).split('/').at(-2)));
- };
  await stage('31').locator('.fa-letter').first().click();await stage('32').waitFor();assert.equal(reads.length,1);await shot('32','32-two-first');
- await stage('32').getByRole('button',{name:'举报这封信',exact:true}).click();await p.locator('#sheet-cancel').click();assert.equal(reports.length,0);await reportNow();const next=stage('32').getByRole('button',{name:/拆开.*的礼物/});assert.equal(await next.count(),1);
- await next.click();await stage('32').getByText('合成回信2',{exact:true}).waitFor();assert.equal(reads.length,2);assert.notEqual(reads[0],reads[1]);await shot('32','32-two-second');await reportNow();assert.equal(reports.length,2);assert.notEqual(reports[0].target_id,reports[1].target_id);
+ assert.equal(await stage('32').getByRole('button',{name:/举报/}).count(),0);const next=stage('32').getByRole('button',{name:/拆开.*的礼物/});assert.equal(await next.count(),1);
+ await next.click();await stage('32').getByText('合成回信2',{exact:true}).waitFor();assert.equal(reads.length,2);assert.notEqual(reads[0],reads[1]);await shot('32','32-two-second');assert.equal(reports.length,0);
  await p.context().clearCookies();giftRequests.length=0;await p.goto(base+'/h5?mock_openid=folio-multi-zero');await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();await stage('30').waitFor();await shot('30','30-zero');assert.equal(await stage('30').getByRole('button',{name:/拆朋友的礼物/}).count(),0);assert.equal(await stage('30').getByRole('button',{name:/举报/}).count(),0);assert.deepEqual(giftRequests,[]);
 }
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1});

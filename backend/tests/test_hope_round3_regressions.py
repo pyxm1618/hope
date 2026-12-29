@@ -16,12 +16,8 @@ from app.hope.clock import BJ_TZ, Clock
 from app.hope.crypto_migrate import migrate_legacy_ciphertexts_to_field_aad
 from app.hope.experiences import (
     confirm_seal_wish,
-    delete_own_private_content,
-    get_or_init_draft,
-    open_experience_items,
     list_my_wishes,
     open_my_wish,
-    record_wish_outcome,
     save_wish_draft,
 )
 from app.hope.jobs import claim_due_jobs
@@ -254,7 +250,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
 
 
 def test_c05_legacy_ciphertext_aad_migration_upgrade():
-    """Fix C05: Legacy generic-AAD ciphertexts (draft:*, seal:*, gift:*, smssub:*) migrate cleanly to strict per-field AADs."""
+    """Generic wish ciphertext is re-encrypted for the matching seat, author and field."""
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
         clock = Clock(start)
@@ -276,11 +272,11 @@ def test_c05_legacy_ciphertext_aad_migration_upgrade():
                 conn.execute(
                     """
                     INSERT INTO sealed_wishes (
-                        seat_id, experience_id, owner_user_id, ticket_no, blessing_card_token,
+                        seat_id, experience_id, owner_user_id, ticket_no,
                         mode, original_input_encrypted, final_wish_encrypted,
                         confirmed_by_user_id, sealed_at, unlock_date, remaining_days_at_seal, created_at
                     )
-                    VALUES (%s, %s, %s, 'HOPE-MIG-01', 'bls_mig_01', 'HANDWRITTEN', %s, %s, %s, %s, '2027-12-24', 365, %s)
+                    VALUES (%s, %s, %s, 'HOPE-MIG-01', 'HANDWRITTEN', %s, %s, %s, %s, '2027-12-24', 365, %s)
                     """,
                     (
                         seat_id, exp_id, u["id"],
@@ -301,13 +297,17 @@ def test_c05_legacy_ciphertext_aad_migration_upgrade():
                 sw_id = conn.execute("SELECT id FROM sealed_wishes WHERE seat_id = %s", (seat_id,)).fetchone()["id"]
             opened = open_my_wish(pg, cipher, clock, user_id=u["id"], sealed_wish_id=sw_id)
             assert opened["final_wish"] == "旧格式愿望"
-            assert opened["original_input"] == "旧格式原话"
+            assert "original_input" not in opened
+            with pg.transaction() as conn:
+                encrypted = conn.execute("SELECT original_input_encrypted FROM sealed_wishes WHERE id=%s",
+                                         (sw_id,)).fetchone()["original_input_encrypted"]
+                assert cipher.decrypt_text(encrypted, aad=f"sealed_wishes:{seat_id}:{u['id']}:original_input") == "旧格式原话"
         finally:
             pg.close()
 
 
 def test_c05_historical_m1_schema_upgrade():
-    """Upgrade actual 8f0a581 M1 DDL and verify synthetic legacy content through live services."""
+    """Apply all migrations to the initial schema and check field re-encryption and constraints."""
     legacy = Path(__file__).parent / "fixtures" / "hope_m1" / "0001_hope_v1_init.sql"
     start = datetime(2026, 12, 24, 21, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
@@ -325,10 +325,10 @@ def test_c05_historical_m1_schema_upgrade():
                 unlock_date,quote_valid_until,order_expires_at,pay_status,transaction_id,paid_at,write_deadline_at,created_at,updated_at)
                 VALUES ('m1-order',1,'m1-buyer','m1-intent','ORGANIC','m1',%s,2,1000,%s,%s,
                 '2027-12-24',%s,%s,'PAID','m1-transaction',%s,%s,%s,%s)""",
-                (start,cfg.wx_appid,cfg.wxpay_mchid,start,start,start,start+timedelta(days=1),start,start))
+                (start,cfg.wx_appid,cfg.wxpay_mchid,start,start,start,start+timedelta(days=3),start,start))
             conn.execute("""INSERT INTO experiences (experience_no,order_id,buyer_user_id,seat_count,unlock_date,
                 paid_at,write_deadline_at,created_at,updated_at) VALUES ('m1-exp',1,1,2,'2027-12-24',%s,%s,%s,%s)""",
-                (start,start+timedelta(days=1),start,start))
+                (start,start+timedelta(days=3),start,start))
             conn.execute("""INSERT INTO seats (experience_id,seat_index,role,mode,status,holder_user_id,buyer_private_memo,created_at,updated_at)
                 VALUES (1,1,'BUYER','SELF_WRITE','CLAIMED',1,'',%s,%s),
                        (1,2,'COMPANION','SELF_WRITE','CLAIMED',2,'历史备注',%s,%s)""",(start,start,start,start))
@@ -337,13 +337,6 @@ def test_c05_historical_m1_schema_upgrade():
             conn.execute("""INSERT INTO ai_turns (seat_id,draft_id,step_no,request_id,role,content_encrypted,options_json,metadata_json,created_at)
                 VALUES (2,1,1,'m1-ask','AI_ASK',%s,'["历史选项"]','{"fixture":true}',%s)""",
                 (cipher.encrypt_text("历史问题",aad="aiturn:2:1"),start))
-            conn.execute("""INSERT INTO sealed_wishes (seat_id,experience_id,owner_user_id,ticket_no,blessing_card_token,
-                mode,final_wish_encrypted,confirmed_by_user_id,sealed_at,unlock_date,remaining_days_at_seal,created_at)
-                VALUES (1,1,1,'m1-ticket','m1-blessing','HANDWRITTEN',%s,1,%s,'2027-12-24',365,%s)""",
-                (cipher.encrypt_text("历史原封",aad="seal:1:1"),start,start))
-            conn.execute("""INSERT INTO sealed_notes (experience_id,sender_user_id,recipient_user_id,body_encrypted,
-                confirmed_at,created_at,updated_at) VALUES (1,1,2,%s,%s,%s,%s)""",
-                (cipher.encrypt_text("历史便笺",aad="note:1:1:2"),start,start,start))
             conn.execute("""INSERT INTO sms_subscriptions (experience_id,user_id,unlock_date,phone_hash,phone_encrypted,
                 consented_at,created_at,updated_at) VALUES (1,2,'2027-12-24',%s,%s,%s,%s,%s)""",
                 (cipher.hash_phone("13800000000"),cipher.encrypt_text("13800000000",aad="smssub:1:2"),start,start,start))
@@ -354,7 +347,7 @@ def test_c05_historical_m1_schema_upgrade():
                 versions = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations")}
                 assert {f.name for f in (Path(__file__).parents[1] / "migrations").glob("*.sql")} == versions
                 assert conn.execute("SELECT buyer_private_memo FROM seats WHERE id=2").fetchone()["buyer_private_memo"] == "历史备注"
-            expected = {"seat_memos", "drafts", "ai_turns", "sealed_wishes", "sealed_notes", "sms_subscriptions"}
+            expected = {"seat_memos", "drafts", "ai_turns", "sms_subscriptions"}
             audit = migrate_legacy_ciphertexts_to_field_aad(pg, cipher, clock, verify_only=True)
             assert {k for k,v in audit.items() if v} == expected
             assert audit == migrate_legacy_ciphertexts_to_field_aad(pg, cipher, clock)
@@ -369,24 +362,14 @@ def test_c05_historical_m1_schema_upgrade():
                 phone = conn.execute("SELECT phone_encrypted FROM sms_subscriptions").fetchone()["phone_encrypted"]
                 assert cipher.decrypt_text(phone,aad="sms_subscriptions:1:2:phone") == "13800000000"
             for sql in ("UPDATE seats SET seat_index=7 WHERE id=2",
-                        "UPDATE sealed_wishes SET unlock_date='2027-12-25' WHERE id=1",
-                        "UPDATE wish_drafts SET seat_mode='GIFT_BY_BUYER' WHERE id=1"):
+                        "UPDATE experiences SET unlock_date='2027-12-25' WHERE id=1",
+                        "UPDATE wish_drafts SET seat_mode='INVALID' WHERE id=1"):
                 with pytest.raises((psycopg.IntegrityError, psycopg.errors.RaiseException)):
                     with pg.transaction("api") as conn:
                         conn.execute(sql)
 
-            assert get_or_init_draft(pg,cipher,clock,user_id=2,seat_id=2)["current_wish"] == "历史草稿"
-            sw = confirm_seal_wish(pg,cipher,clock,user_id=2,seat_id=2,confirmed_explicitly=True,
-                                   expected_draft_version=observed_draft_version(pg,2))
-            clock.set(datetime(2027,12,24,0,0,tzinfo=BJ_TZ))
-            assert open_my_wish(pg,cipher,clock,user_id=1,sealed_wish_id=1)["final_wish"] == "历史原封"
-            assert open_my_wish(pg,cipher,clock,user_id=2,sealed_wish_id=sw["sealed_wish_id"])["final_wish"] == "历史草稿"
-            assert "历史便笺" in str(open_experience_items(pg,cipher,clock,user_id=2,experience_id=1))
-            delete_own_private_content(pg,clock,user_id=2,impact_acknowledged=True)
-            with pytest.raises(HTTPException) as missing:
-                open_my_wish(pg,cipher,clock,user_id=2,sealed_wish_id=sw["sealed_wish_id"])
-            assert missing.value.status_code == 404
-            assert open_my_wish(pg,cipher,clock,user_id=1,sealed_wish_id=1)["final_wish"] == "历史原封"
+            assert not list_my_wishes(pg, clock, user_id=1)["items"]
+            assert not list_my_wishes(pg, clock, user_id=2)["items"]
         finally:
             pg.close()
 

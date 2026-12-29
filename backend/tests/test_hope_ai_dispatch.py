@@ -132,7 +132,7 @@ def test_http_busy_keeps_receipts_and_quota_while_payments_and_logins_continue(m
                 order = client.post("/api/hope/orders", headers=headers, json={
                     "checkout_intent": f"isolated-buyer-{index}", "seat_count": 2,
                     "quote_day": quote["quote_day"], "unlock_date": quote["unlock_date_default"],
-                    "terms_version": AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
+                    "terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
                 }).json()
                 assert order["commission_fen"] == 0
                 ref = order["out_trade_no"]

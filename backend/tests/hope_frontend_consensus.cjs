@@ -37,7 +37,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await p.unroute('**/api/hope/session');
   // Verify actual 320-wide mobile navigation geometry, not just a selector.
   await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
-  const measure=()=>p.evaluate(()=>({nav:document.querySelector('#j-navigation').getBoundingClientRect().top,
+  const measure=()=>p.evaluate(()=>({nav:innerHeight,
     screen:document.querySelector('#j-front').getBoundingClientRect().bottom,scroll:document.documentElement.scrollWidth,
     viewport:innerWidth}));
   const geometry=await measure();assert(geometry.nav-geometry.screen<=1,JSON.stringify(geometry));assert.equal(geometry.scroll,geometry.viewport);
@@ -45,6 +45,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await p.locator('#j-show-terms').click();await p.locator('#j-review:visible').waitFor();await p.locator('#j-service').click();await p.locator('#j-terms[open]').waitFor();
   assert(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')));
   await p.locator('#j-terms .j-close').click();
+  assert(await p.locator('#j-review[open]').isVisible());
+  assert(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')));
+  await p.locator('#entry-back').click();
   assert.equal(await p.evaluate(()=>document.documentElement.classList.contains('hope-dialog-open')),false);
   // Admin gets real isolated server data; use simulated visibility to exercise
   // the platform event deterministically. Hold restoration and ensure no stale reveal.

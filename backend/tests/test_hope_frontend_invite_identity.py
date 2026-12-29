@@ -55,16 +55,10 @@ def test_same_name_management_uses_real_invitation_not_seat_number():
     with local_browser_server() as (clock, run):
         s = run.app.state
         owner, exp, cards = three_invites(s, clock)
-        # Reissue one card first, so actual invitation identifiers deliberately
-        # differ from seat numbers or list indices. The visible ID must be the
-        # new active invitation, not its revoked predecessor.
-        ex.revoke_self_write_invite(s.hope_pg, clock, buyer_user_id=owner["id"], seat_id=cards[0]["seat_id"],
-            expected_seat_version=next(s0["seat_version"] for s0 in ex.list_sent_seats(s.hope_pg,clock,buyer_user_id=owner["id"],experience_id=exp)["seats"] if s0["seat_id"]==cards[0]["seat_id"]))
-        cards[0] = invite(s, clock, owner, exp, "小李")
         run("hope_frontend_invite_identity.cjs", HOPE_IDENTITY_MODE="manage", HOPE_EXP=str(exp))
         rows = ex.list_sent_seats(s.hope_pg, clock, buyer_user_id=owner["id"], experience_id=exp)["seats"]
         assert rows[0]["invite_id"] == cards[0]["invite_id"] and rows[0]["active_invite_token"]
-        assert rows[1]["available"] and rows[1]["invite_id"] is None
+        assert not rows[1]["available"] and rows[1]["invite_id"] == cards[1]["invite_id"]
         assert rows[2]["invite_id"] == cards[2]["invite_id"] and rows[2]["active_invite_token"]
 
 
@@ -119,7 +113,7 @@ def test_original_recipient_expired_unfinished_shows_no_open_or_edit_actions():
         card=invite(s,clock,owner,exp,"合成收礼人")
         ex.confirm_claim_invite(s.hope_pg,s.hope_cfg.build_cipher(),clock,token=card["token"],
                                 claimer_user_id=receiver["id"],claimer_display_name="合成收礼人")
-        for now in (datetime(2026,12,28,9,tzinfo=BJ_TZ),datetime(2027,12,24,9,tzinfo=BJ_TZ)):
+        for now in (datetime(2026,12,31,21,30,tzinfo=BJ_TZ),datetime(2027,12,24,9,tzinfo=BJ_TZ)):
             clock.set(now)
             run("hope_frontend_invite_identity.cjs", HOPE_IDENTITY_MODE="expired",HOPE_EXP=str(exp),
                 HOPE_INV=card["token"],HOPE_SEAT=str(card["seat_id"]),HOPE_INV_ID=str(card["invite_id"]))

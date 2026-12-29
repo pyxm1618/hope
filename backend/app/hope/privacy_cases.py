@@ -24,22 +24,17 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
         # An older completion receipt cannot erase a newer memo, pending gift
         # or re-consent. Keep the restore isolated and the transaction intact.
         predicates = [
-            ("seats s JOIN experiences ex ON ex.id=s.experience_id", "ex.buyer_user_id=%s AND s.experience_id=%s AND s.buyer_private_memo_encrypted<>'' AND s.updated_at>%s"),
+            ("seats s JOIN experiences ex ON ex.id=s.experience_id", "ex.buyer_user_id=%s AND s.experience_id=%s AND (s.buyer_private_memo_encrypted<>'' OR s.invitation_draft_encrypted<>'') AND s.updated_at>%s"),
             ("ai_turns a JOIN wish_drafts d ON d.id=a.draft_id", "d.owner_user_id=%s AND d.experience_id=%s AND a.created_at>%s"),
             ("seat_invites i JOIN sealed_notes n ON n.attached_invite_id=i.id", "i.sender_user_id=%s AND i.experience_id=%s AND n.status='PENDING_CLAIM' AND i.updated_at>%s"),
             ("sealed_notes n", "n.sender_user_id=%s AND n.experience_id=%s AND n.status='PENDING_CLAIM' AND n.updated_at>%s"),
-            ("gifted_wishes g", "g.author_user_id=%s AND g.experience_id=%s AND g.recipient_user_id IS NULL AND g.updated_at>%s"),
-            ("gift_claim_requests q JOIN gifted_wishes g ON g.id=q.gifted_wish_id", "g.author_user_id=%s AND g.experience_id=%s AND g.recipient_user_id IS NULL AND q.status='PENDING' AND q.updated_at>%s"),
-            ("shared_sentences v", "v.author_user_id=%s AND v.experience_id=%s AND v.status IN ('ACTIVE','INVALIDATED') AND v.sentence_encrypted<>'' AND v.updated_at>%s"),
-            ("shared_responses a", "a.responder_user_id=%s AND a.experience_id=%s AND a.status IN ('ACTIVE','INVALIDATED') AND a.body_encrypted<>'' AND a.updated_at>%s"),
-            ("shared_responses a JOIN shared_sentences v ON v.id=a.shared_sentence_id", "v.author_user_id=%s AND v.experience_id=%s AND v.status IN ('ACTIVE','INVALIDATED') AND a.status='ACTIVE' AND a.updated_at>%s"),
         ]
         if c.execute("SELECT 1 WHERE "+" OR ".join("EXISTS(SELECT 1 FROM "+tbl+" WHERE "+where+")" for tbl,where in predicates),
                      (uid,eid,now)*len(predicates)).fetchone():
             raise HTTPException(409,"存在确认后写入的本笔内容，保持隔离")
     seats=[x["seat_id"] for x in content]
     c.execute("DELETE FROM ai_turns WHERE seat_id=ANY(%s)",(seats,))
-    c.execute("""UPDATE wish_drafts SET status='EXPIRED_PURGED',reply_encrypted='',original_input_encrypted='',
+    c.execute("""UPDATE wish_drafts SET status='EXPIRED_PURGED',unsent_encrypted='',reply_encrypted='',original_input_encrypted='',
       current_wish_encrypted='',ai_analysis_encrypted='',ai_candidate_encrypted='',slots_encrypted='',
       ai_cited_turn_ids='[]',revisit_question_turn_id=NULL,updated_at=%s WHERE seat_id=ANY(%s)""",(now,seats))
     wishes=c.execute("""UPDATE sealed_wishes SET deleted_by_owner=TRUE,deleted_at=coalesce(deleted_at,%s),original_input_encrypted='',
@@ -48,27 +43,20 @@ def scoped_delete(c, *, uid, eid, request_no, now, actor, replay=False):
     ids=[x["id"] for x in wishes]
     c.execute("UPDATE wish_openings SET revisit_new_answer_encrypted='',updated_at=%s WHERE sealed_wish_id=ANY(%s) AND owner_user_id=%s",(now,ids,uid))
     c.execute("DELETE FROM wish_outcomes WHERE sealed_wish_id=ANY(%s) AND owner_user_id=%s",(ids,uid))
-    c.execute("""UPDATE seats s SET buyer_private_memo_encrypted='',updated_at=%s FROM experiences e WHERE s.experience_id=%s AND s.experience_id=e.id AND e.buyer_user_id=%s""",(now,eid,uid))
-    if exp["product_version"]==2:
-        # Only unclaimed cards whose own unbound message is being erased.
-        # The seat locks above serialize a concurrent claim. A claimed seat
-        # or existing pair, another order, and independent drafts are untouched.
-        revoked=c.execute("""UPDATE seat_invites i SET status='REVOKED',revoked_at=%s,updated_at=%s
-          FROM sealed_notes n WHERE i.id=n.attached_invite_id AND n.experience_id=%s
-            AND n.sender_user_id=%s AND n.status='PENDING_CLAIM' AND i.status='ACTIVE'
-            AND i.sender_user_id=n.sender_user_id AND i.experience_id=n.experience_id
-          RETURNING i.seat_id,i.seat_version""",(now,now,eid,uid)).fetchall()
-        for inv in revoked:
-            c.execute("""UPDATE seats SET mode='UNASSIGNED',status=%s,version=version+1,updated_at=%s
-                WHERE id=%s AND version=%s AND status='INVITED'""",
-                ('AVAILABLE' if now<exp['write_deadline_at'] else 'EXPIRED',now,inv['seat_id'],inv['seat_version']))
+    c.execute("""UPDATE seats s SET buyer_private_memo_encrypted='',invitation_draft_encrypted='',invitation_draft_revision=invitation_draft_revision+1,updated_at=%s FROM experiences e WHERE s.experience_id=%s AND s.experience_id=e.id AND e.buyer_user_id=%s""",(now,eid,uid))
+    # Only unclaimed cards whose own unbound message is being erased.
+    # The seat locks above serialize a concurrent claim. A claimed seat
+    # or existing pair, another order, and independent drafts are untouched.
+    revoked=c.execute("""UPDATE seat_invites i SET status='REVOKED',revoked_at=%s,updated_at=%s
+      FROM sealed_notes n WHERE i.id=n.attached_invite_id AND n.experience_id=%s
+        AND n.sender_user_id=%s AND n.status='PENDING_CLAIM' AND i.status='ACTIVE'
+        AND i.sender_user_id=n.sender_user_id AND i.experience_id=n.experience_id
+      RETURNING i.seat_id,i.seat_version""",(now,now,eid,uid)).fetchall()
+    for inv in revoked:
+        c.execute("""UPDATE seats SET mode='UNASSIGNED',status=%s,version=version+1,updated_at=%s
+            WHERE id=%s AND version=%s AND status='INVITED'""",
+            ('AVAILABLE' if now<exp['write_deadline_at'] else 'EXPIRED',now,inv['seat_id'],inv['seat_version']))
     c.execute("""UPDATE sealed_notes SET status='UNDELIVERED_VOID',void_reason='OWNER_DELETED',body_encrypted='',sender_display_name='',updated_at=%s WHERE experience_id=%s AND sender_user_id=%s AND status='PENDING_CLAIM'""",(now,eid,uid))
-    gifts=c.execute("""UPDATE gifted_wishes SET body_encrypted='',author_display_name='',recipient_label='',active_card_token=NULL,active_card_expires_at=NULL,updated_at=%s WHERE experience_id=%s AND author_user_id=%s AND recipient_user_id IS NULL RETURNING id""",(now,eid,uid)).fetchall()
-    if gifts:
-        c.execute("""UPDATE gift_claim_requests SET status='INVALIDATED',card_token='',verify_code='',verify_code_encrypted='',updated_at=%s WHERE gifted_wish_id=ANY(%s) AND status='PENDING'""",(now,[g["id"] for g in gifts]))
-    invalid=c.execute("""UPDATE shared_sentences SET status='INVALIDATED',invalidated_reason='OWNER_DELETED',sentence_encrypted='',updated_at=%s WHERE experience_id=%s AND author_user_id=%s AND status IN ('ACTIVE','INVALIDATED') RETURNING id""",(now,eid,uid)).fetchall()
-    c.execute("""UPDATE shared_responses SET status='INVALIDATED',updated_at=%s WHERE shared_sentence_id=ANY(%s) AND status='ACTIVE'""",(now,[x['id'] for x in invalid]))
-    c.execute("""UPDATE shared_responses SET status='INVALIDATED',body_encrypted='',updated_at=%s WHERE experience_id=%s AND responder_user_id=%s AND status IN ('ACTIVE','INVALIDATED')""",(now,eid,uid))
     # Bound notes and independent copies already received by others are not ours to erase.
     # Reminders may still be wanted for a received, still-readable letter.
     from .sms import _user_has_unlockable_content

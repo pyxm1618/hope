@@ -6,7 +6,7 @@ from datetime import timedelta
 import json
 
 import pytest
-from tests.pg_test_helper import historical_order
+from tests.pg_test_helper import guide_test_wish
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -96,7 +96,7 @@ def test_refund_query_crossing_365_days_settles_lease_without_resending(fixture,
 @pytest.mark.parametrize('feature',['zero-budget','tone-followed-by-manual','tone-then-confirmed-new-topic'])
 def test_ai_label_requires_a_real_assisted_turn(fixture,feature):
     pg,_,cfg,clock,b,create=fixture
-    order=historical_order(pg, create()); confirmed=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b['openid'],clock.now_bj()))
+    order=create(); confirmed=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b['openid'],clock.now_bj()))
     with pg.transaction() as c:
         seat=c.execute("SELECT id FROM seats WHERE experience_id=%s AND role='BUYER'",(confirmed['experience_id'],)).fetchone()['id']
     cipher=cfg.build_cipher(); draft=get_or_init_draft(pg,cipher,clock,user_id=b['id'],seat_id=seat)
@@ -118,9 +118,15 @@ def test_ai_label_requires_a_real_assisted_turn(fixture,feature):
             draft=restart_wish_topic(pg,clock,user_id=b['id'],seat_id=seat,expected_draft_version=draft['draft_version'],
                         expected_step=change['guide_step'],confirmed_explicitly=True)
     manual=save_wish_draft(pg,cipher,clock,user_id=b['id'],seat_id=seat,wish_text='我自己把最后一句改成这样',expected_draft_version=draft['draft_version'])
-    confirm_seal_wish(pg,cipher,clock,user_id=b['id'],seat_id=seat,confirmed_explicitly=True,expected_draft_version=manual['draft_version'])
+    with pytest.raises(HTTPException) as blocked:
+        confirm_seal_wish(pg,cipher,clock,user_id=b['id'],seat_id=seat,confirmed_explicitly=True,expected_draft_version=manual['draft_version'])
+    assert blocked.value.status_code==409
     with pg.transaction() as c:
-        assert c.execute('SELECT ai_assisted_label FROM sealed_wishes WHERE seat_id=%s',(seat,)).fetchone()['ai_assisted_label']==(feature=='tone-followed-by-manual')
+        assert not c.execute('SELECT id FROM sealed_wishes WHERE seat_id=%s',(seat,)).fetchone()
+    version=guide_test_wish(pg,cfg,clock,b['id'],seat)
+    confirm_seal_wish(pg,cipher,clock,user_id=b['id'],seat_id=seat,confirmed_explicitly=True,expected_draft_version=version)
+    with pg.transaction() as c:
+        assert c.execute('SELECT ai_assisted_label FROM sealed_wishes WHERE seat_id=%s',(seat,)).fetchone()['ai_assisted_label']
 
 
 def test_only_confirmed_finite_financial_diagnostics_and_alias_are_returned():

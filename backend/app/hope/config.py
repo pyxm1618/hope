@@ -16,7 +16,10 @@ DEEPSEEK_MODEL = "deepseek-flash"
 FIXED_COMMISSION_FEN = 300
 COMMISSION_RULE_VERSION = "FIXED_300_V1"
 PRICING_VERSION = "HOPE_V1_2026"
-AFTER_SALES_TERMS_VERSION = "HOPE_AFTERSALES_V3_2026"
+CLAIM_WINDOW_TERMS_VERSION = "HOPE_AFTERSALES_V4_2026"
+AFTER_SALES_TERMS_VERSION = CLAIM_WINDOW_TERMS_VERSION
+BUYER_WRITE_DAYS = 30
+CLAIM_WRITE_DAYS = 7
 PROMO_ENTITLEMENT_TTL_SECONDS = 1800
 SESSION_TTL_SECONDS = 1800
 
@@ -133,7 +136,7 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
     if cfg.app_env in LIVE_APP_ENVS and cfg.mock_mode:
         raise ValueError("生产/预发环境 (APP_ENV=production/staging) 严禁开启 MOCK_MODE=true")
     if cfg.fixed_commission_fen != FIXED_COMMISSION_FEN:
-        raise ValueError(f"HOPE V1 固定分账佣金必须为 {FIXED_COMMISSION_FEN} 分 (¥3.00)")
+        raise ValueError(f"HOPE 固定分账佣金必须为 {FIXED_COMMISSION_FEN} 分 (¥3.00)")
     if cfg.merchant_max_split_bps < 3000 or cfg.merchant_max_split_bps > 10000:
         raise ValueError("商户最大分账比例必须在 3000-10000 bps 之间，否则 10 元订单无法足额分出 3 元")
     if cfg.estimated_fee_bps < 0 or cfg.estimated_fee_bps >= 10000:
@@ -149,9 +152,9 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
     if not 0 <= cfg.ai_day_attempt_budget <= MAX_AI_DAY_BUDGET:
         raise ValueError("AI_DAY_ATTEMPT_BUDGET 必须在 0-520000 之间")
     if not cfg.database_url.startswith(("postgresql://", "postgres://")):
-        raise ValueError("HOPE V1 必须配置 PostgreSQL DATABASE_URL")
+        raise ValueError("HOPE 必须配置 PostgreSQL DATABASE_URL")
     if cfg.order_expire_minutes != 15 and not cfg.mock_mode:
-        raise ValueError("HOPE V1 生产模式微信支付窗口固定为 15 分钟 (ORDER_EXPIRE_MINUTES=15)")
+        raise ValueError("HOPE 生产模式微信支付窗口固定为 15 分钟 (ORDER_EXPIRE_MINUTES=15)")
     if cfg.order_expire_minutes < 5 or cfg.order_expire_minutes > 30:
         raise ValueError("ORDER_EXPIRE_MINUTES 必须在 5-30 分钟之间")
     if (not 0 <= cfg.sms_verify_day_budget <= 10000 or not 1 <= cfg.sms_verify_user_day_limit <= 10
@@ -167,7 +170,7 @@ def validate_hope_settings(cfg: HopeSettings) -> None:
         }:
             raise ValueError("HOPE 管理端必须独立配置随机 ADMIN_PASSWORD（16 至 256 位且至少 8 种字符）")
         if cfg.base.wx_channel != "h5":
-            raise ValueError("HOPE V1 生产模式要求 WX_CHANNEL=h5")
+            raise ValueError("HOPE 生产模式要求 WX_CHANNEL=h5")
         if cfg.split_delay_seconds < 60:
             raise ValueError("生产模式 SPLIT_DELAY_SECONDS 不得低于 60 秒（默认 65 秒）")
         if not cfg.encryption_keys_raw.strip():

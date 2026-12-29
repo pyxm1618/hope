@@ -95,6 +95,11 @@ assert.match(origin, /^http:\/\/127[.]0[.]0[.]1:\d+$/);
       document.querySelector('#sheet-note').dataset.typeface === 'system-ui' &&
       document.querySelector('.folio-front-letter p').hasAttribute('data-font-missing'),
       null, {timeout: 6000});
+    // Font selection updates before the browser paints the replacement glyphs.
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     for (const selector of ['#sheet-note', '.folio-front-letter p']) {
       const {root} = await cd.send('DOM.getDocument');
       const {nodeId} = await cd.send('DOM.querySelector', {nodeId: root.nodeId, selector});

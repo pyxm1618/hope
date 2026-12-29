@@ -75,7 +75,8 @@ def _watch(conn: Any, mchid: str, appid: str, clock: Clock, wx_profile=None) -> 
           WHERE r.status IN ('ABNORMAL','SHORT_REFUND_REVIEW','UNKNOWN_PENDING_QUERY')
              OR (r.status IN ('PENDING','PROCESSING') AND r.requested_at <= %s)
           UNION ALL
-          SELECT 'EXPIRY_CLEANUP',o.out_trade_no,'FAILED' FROM scoped o JOIN experiences e ON e.order_id=o.id JOIN background_jobs j ON j.dedupe_key='deadline_cleanup:'||e.id WHERE j.job_type='EXPERIENCE_DEADLINE_CLEANUP' AND j.status='FAILED'
+          SELECT 'EXPIRY_CLEANUP',o.out_trade_no,'FAILED' FROM scoped o JOIN experiences e ON e.order_id=o.id JOIN background_jobs j ON j.dedupe_key ~ ('^deadline_cleanup:'||e.id||'(:seat:[0-9]+)?$')
+          WHERE j.job_type='EXPERIENCE_DEADLINE_CLEANUP' AND j.status='FAILED'
           UNION ALL
           SELECT 'REMINDER_REVIEW',o.out_trade_no,s.status FROM scoped o JOIN experiences e ON e.order_id=o.id
           JOIN sms_subscriptions s ON s.experience_id=e.id WHERE s.status IN ('UNKNOWN_PENDING_QUERY','FAILED_FINAL')

@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 
 import pytest
-from tests.pg_test_helper import historical_order, seal_test_buyer
+from tests.pg_test_helper import complete_test_erasure, seal_test_buyer
 from fastapi import HTTPException
 
 from app.hope.auth import resolve_or_create_user
@@ -196,7 +196,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
     if block == "duplicate":
         create("different")
     if block == "expired":
-        clock.advance(hours=72)
+        clock.advance(days=30)
     if block == "refund":
         with pytest.raises(HTTPException, match="售后"):
             appeal("REFUND")
@@ -237,7 +237,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
         row = c.execute("SELECT * FROM orders WHERE id=%s", (o["order_id"],)).fetchone()
         assert row["pay_status"] == "PAID" and row["write_deadline_at"] - row[
             "paid_at"
-        ] == timedelta(hours=72)
+        ] == timedelta(days=30)
         assert (
             c.execute(
                 "SELECT count(*) n FROM experiences WHERE order_id=%s", (row["id"],)
@@ -1015,84 +1015,6 @@ def test_unverified_paid_anomaly_cannot_schedule_provider_refund(fixture):
         assert not c.execute("SELECT id FROM refunds").fetchone()
 
 
-def test_gift_code_attempt_limit_is_committed_and_redisplay_stays_authorized(fixture):
-    from app.hope.experiences import (
-        seal_gifted_wish,
-        apply_for_gift_claim,
-        confirm_gift_claim,
-    )
-
-    pg, gw, cfg, clock, b, create = fixture
-    o = historical_order(pg, create())
-    result = confirm_payment_from_wx_payload(
-        pg, cfg, clock, resource=_wx_paid(o, cfg, b["openid"], clock.now_bj())
-    )
-    with pg.transaction() as c:
-        recipient = resolve_or_create_user(
-            c, cfg, openid="gift-code-recipient", now=clock.now_utc()
-        )
-        seat = c.execute(
-            "SELECT id FROM seats WHERE experience_id=%s AND role='COMPANION'",
-            (result["experience_id"],),
-        ).fetchone()
-    gift = seal_gifted_wish(
-        pg,
-        cfg.build_cipher(),
-        clock,
-        buyer_user_id=b["id"],
-        seat_id=seat["id"],
-        author_display_name="我",
-        recipient_label="朋友",
-        buyer_private_memo="",
-        body="测试礼物",
-    )
-
-    def apply():
-        return apply_for_gift_claim(
-            pg, clock, card_token=gift["card_token"], applicant_user_id=recipient["id"]
-        )
-
-    def verify(receipt, code):
-        return confirm_gift_claim(
-            pg,
-            clock,
-            buyer_user_id=b["id"],
-            claim_request_id=receipt["claim_request_id"],
-            verify_code=code,
-        )
-
-    first = apply()
-    assert apply()["verify_code"] == first["verify_code"]
-    with pg.transaction() as c:
-        raw = c.execute(
-            "SELECT verify_code,verify_code_encrypted FROM gift_claim_requests"
-        ).fetchone()
-        assert raw["verify_code"].startswith("v1:")
-        assert (
-            first["verify_code"] != raw["verify_code"]
-            and first["verify_code"] != raw["verify_code_encrypted"]
-        )
-    for n in range(1, 6):
-        with pytest.raises(HTTPException) as denied:
-            verify(first, "wrong")
-        assert denied.value.status_code == (400 if n < 5 else 429)
-    with pg.transaction() as c:
-        r = c.execute(
-            "SELECT status,failed_attempts,verify_code,verify_code_encrypted FROM gift_claim_requests"
-        ).fetchone()
-        assert r == {
-            "status": "INVALIDATED",
-            "failed_attempts": 5,
-            "verify_code": "",
-            "verify_code_encrypted": "",
-        }
-    with pytest.raises(HTTPException):
-        verify(first, first["verify_code"])
-    second = apply()
-    assert second["claim_request_id"] != first["claim_request_id"]
-    assert verify(second, second["verify_code"])["recipient_user_id"] == recipient["id"]
-
-
 def test_current_browser_session_can_be_logged_out_and_not_reused(fixture):
     from fastapi.testclient import TestClient
     from app.hope.router import create_hope_app
@@ -1412,11 +1334,10 @@ def test_ai_after_privacy_delete_never_returns_or_rewrites_old_content(fixture, 
     from app.hope.experiences import (
         get_or_init_draft,
         save_wish_draft,
-        delete_own_private_content,
     )
 
     pg, gw, cfg, clock, b, create = fixture
-    order = historical_order(pg, create())
+    order = create()
     paid = confirm_payment_from_wx_payload(
         pg, cfg, clock, resource=_wx_paid(order, cfg, b["openid"], clock.now_bj())
     )
@@ -1430,7 +1351,7 @@ def test_ai_after_privacy_delete_never_returns_or_rewrites_old_content(fixture, 
     private = "仅供测试的删除前正文"
 
     def delete():
-        delete_own_private_content(pg, clock, user_id=b["id"], impact_acknowledged=True)
+        complete_test_erasure(pg, clock, b["id"], paid["experience_id"])
 
     class DeletingProvider(MockAIGuideProvider):
         def next_step(self, **kwargs):

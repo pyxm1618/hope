@@ -8,10 +8,10 @@ window.HopeGiftArt=(()=>{
  const action=(label,css='')=>'<button type="button" class="'+css+'">'+label+'</button>';
  const nib='<svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M18.2 1.8a2.84 2.84 0 014 4l-3.7 4-4.3-4.2zM13 6.8l4.2 4.2-2 6.1L3 21.8l5.7-5.7a2.22 2.22 0 10-1-1l-5.5 5.5 4.5-11.8z"/></svg>';
  const sep='<div class="hg-sep" aria-hidden="true"></div>';
- const mast=(right='')=>'<header class="hg-mast"><strong><i></i>时光存折</strong><span>'+right+'</span></header>';
+ const mast=(right='')=>window.HopeControls.bar('hg-mast','',right);
  const slot=name=>'<span data-put="'+name+'"></span>';
  const title=slot('sheet-title'), note=slot('sheet-note'), submit=slot('sheet-submit'), cancel=slot('sheet-cancel'), inputs=slot('sheet-fields');
- const lead=mast('我的邀请')+cancel;
+ const lead=mast()+cancel;
  const edge='<div class="hg-banner"></div>';
  const pen=pic('velvet/pen','hg-pen');
  const sprig=pic('sprig','hg-sprig');
@@ -40,14 +40,9 @@ window.HopeGiftArt=(()=>{
  }
  function compose(id,opt){
    switch(id){
-     case '17':return '<div class="hg-grip"></div>'+title+pic('folio/family','hg-family','一家三口相拥')+
-       '<p class="hg-personal">想一个你惦记的人，<br>给'+(window.HopeFolio.nextYear(opt.opening)?'明年':'未来')+'的他留一句祝福。</p>'+
-       '<p class="hg-together">都锁好礼盒后，'+(window.HopeFolio.nextYear(opt.opening)?'明年':'开封日')+'也会收到他的祝福。</p><h3>还有 '+e(opt.count)+' 份礼物可以送</h3>'+note+submit+cancel;
      case '18':return lead+pic('quill','hg-quill')+title+inputs+note+submit+'<canvas class="hg-curl" aria-hidden="true"></canvas>';
      case '19':return lead+edge+title+note+inputs+submit;
      case '20':return lead+edge+title+'<div class="hg-review">'+review(opt)+'</div>'+note+submit;
-     case '23':return '<div class="hg-grip"></div>'+title+note+inputs+'<p>先许自己的愿，再给赠礼的人写一句祝福。</p>'+sep+
-       F.dates(opt.deadline,opt.opening)+submit+cancel+pen;
      case '24':return mast()+cancel+pic('arrival-silk','hg-trail')+title+inputs+note+submit+pen;
      case '25':return mast(action('查看回赠<span aria-hidden="true">↓</span>','hg-jump'))+'<div class="hg-wine">'+pic('folio/small-box','hg-open')+pic('arrival-silk','hg-satin')+
        action('返回','hg-back')+title+'</div><div class="hg-pair" tabindex="0">'+
@@ -55,14 +50,12 @@ window.HopeGiftArt=(()=>{
        '<section><div><h3>写给'+e(opt.inviter)+'</h3>'+action('修改祝福','hg-edit')+'</div><p>'+e(opt.reply.body)+'</p>'+
        '<div class="hg-signed">'+e(opt.reply.signature)+'</div></section></div>'+
        '<footer><b>'+e(opt.opening)+' 拆礼物</b>'+note+submit+'</footer>';
-     case '40':return mast()+'<section class="hg-revoke">'+pic('revoke','hg-mail')+sprig+title+note+sep+
-       '<p class="hg-due">'+(opt.number?'邀请 #'+e(opt.number)+' · ':'')+e(F.due(opt.deadline))+' 截止</p>'+cancel+submit+'</section>';
    }
  }
- function review({draft,deadline,opening}){
+ function review({draft,deadline,opening,claimDays}){
    return '<div class="ff-upper">'+action('<canvas></canvas>','hg-proof')+
      '<div class="hg-facts"><h3>现在，对方会看到</h3><p><b>'+e(draft.recipient)+'</b><br>一起许个愿吧。<br>这份我已经付好了。</p>'+
-     '<div>— '+e(draft.sender)+'</div>'+sep+'<p>各自许个愿，<br>再给对方留一句祝福。</p>'+F.dates(deadline,opening)+'</div></div>'+
+     '<div>— '+e(draft.sender)+'</div>'+sep+'<p>各自许个愿，<br>再给对方留一句祝福。</p>'+F.dates(deadline,opening,claimDays)+'</div></div>'+
      '<h3 class="hg-later">'+pic('mini-lock','hg-lock')+(window.HopeFolio.nextYear(opening)?'明年':'开封日')+'，对方才能读到</h3>'+
      '<div class="hg-envelope"><div class="hg-inside"></div><div class="hg-letter"><p tabindex="0">'+e(draft.body)+'</p></div>'+
      '<div class="hg-pocket"></div><div class="hg-lid"></div>'+pic('visual-c/wax','hg-seal')+'</div>'+
@@ -70,9 +63,7 @@ window.HopeGiftArt=(()=>{
  }
  function fieldsMarkup(id,opt){
    if(id==='18')return sprig+slot(0)+count;
-   if(id==='19')return '<div class="hg-parcel">'+pic('giving/silk','hg-silk')+label('送给','hg-who',0)+label('我的落款','hg-from',1)+'</div>'+
-     '<details><summary>加一条只给自己看的备注</summary>'+slot(2)+'</details>';
-   if(id==='23')return pic('giving/slip','hg-slip')+label('我的落款','hg-sign',0);
+   if(id==='19')return '<div class="hg-parcel">'+pic('giving/silk','hg-silk')+label('送给谁','hg-who',0)+label('我的落款','hg-from',1)+'</div><p class="hg-error" role="alert" hidden></p>';
    if(id==='24')return sprig+'<div class="hg-salute">送给 <span>'+e(opt.inviter)+'</span></div>'+slot(0)+
       '<div class="hg-signature">'+count+'<label>'+slot(1)+nib+'</label></div>';
    return '';
@@ -81,20 +72,19 @@ window.HopeGiftArt=(()=>{
    if(!controls.length)return;
    box.innerHTML=fieldsMarkup(id,opt);
    fillSlots(box,controls);
-   if(id==='19')box.querySelector('details').open=!!controls[2].value;
    controls.forEach((el,i)=>{
-     const isLetter=el.tagName==='TEXTAREA'&&id!=='19',memo=id==='19'&&i===2;
+     const isLetter=el.tagName==='TEXTAREA'&&id!=='19';
      const max=fields[i].max||80;
      el.setAttribute('aria-label',fields[i].label+'，最多'+max+'字');
-     el.placeholder=memo?'仅自己可见，最多 32 字':isLetter?(id==='18'?'写下一声祝福…':'留一句祝福吧…'):
-       id==='19'&&!i?'写下称呼':'点此署名';
+     el.placeholder=isLetter?(id==='18'?'写下一声祝福…':'留一句祝福吧…'):
+       id==='19'&&!i?'点这里填称呼':'点此署名';
      const update=()=>{
        if(id==='19'&&i===1)el.value=el.value.replace(/[\r\n]+/g,'');
        const n=Array.from(el.value).length;
        window.HopeText.validate(el);
        if(isLetter)box.querySelector('.hg-count').textContent=n?n+' / '+max:'最多 '+max+' 字';
-       else if(!memo){
-         const width=id==='19'?(i?139:212):id==='23'?204:232;
+       else {
+         const width=id==='19'?(i?139:212):232;
          const size=Math.min(id==='19'?(i?32:36):37,width/Math.max(1,n));
          el.style.setProperty('--ink-size',size);
          if(id==='19'&&i===1){
@@ -106,7 +96,8 @@ window.HopeGiftArt=(()=>{
            el.closest('.hg-signature').classList.toggle('hg-many',n>=6);
          }
        }
-       if(id==='19')opt.draft[['recipient','sender','memo'][i]]=el.value;
+       if(id==='18')opt.draft.body=el.value;
+       if(id==='19')opt.draft[['recipient','sender'][i]]=el.value;
        if(id==='24')opt.draft[i===0?'body':'signature']=el.value;
      };
      update();
@@ -120,9 +111,37 @@ window.HopeGiftArt=(()=>{
        if(id==='19'&&!i)controls[1].focus();else el.blur();
      };
      el.onblur=()=>{
-       if(el.value.trim()&&!memo)motion(el,[{textShadow:id==='19'&&!i?'0 0 7px #fff3b9,0 0 14px #ffc86b':'0 0 6px #f7a13f99',filter:'brightness(1.32)'},{textShadow:getComputedStyle(el).textShadow,filter:'none'}],490);
+       if(el.value.trim())motion(el,[{textShadow:id==='19'&&!i?'0 0 7px #fff3b9,0 0 14px #ffc86b':'0 0 6px #f7a13f99',filter:'brightness(1.32)'},{textShadow:getComputedStyle(el).textShadow,filter:'none'}],490);
      };
    });
+ }
+ function guideNames(controls,box){
+   const hint=box.querySelector('.hg-error');
+   function clear(){
+     controls.forEach(el=>{
+       el.closest('label').classList.remove('hg-focus');
+       el.removeAttribute('aria-invalid');el.removeAttribute('aria-describedby');
+     });
+     hint.hidden=true;hint.textContent='';
+   }
+   for(const [i,el] of controls.entries()){
+     el.addEventListener('input',clear);
+     el.addEventListener('invalid',event=>{
+       event.preventDefault();
+       if(controls.find(x=>!x.validity.valid)!==el)return;
+       clear();
+       hint.textContent=window.HopeText.size(el.value)>12?'请缩短到 12 字以内':i?'请写下你的落款':'请填收礼人的称呼';
+       hint.id='hg-name-error';hint.hidden=false;
+       el.setAttribute('aria-describedby',hint.id);el.setAttribute('aria-invalid','true');
+       const label=el.closest('label');
+       label.getAnimations().forEach(anim=>anim.cancel());
+       label.classList.add('hg-focus');
+       el.focus({preventScroll:true});
+       const frame=()=>{if(label.isConnected&&label.classList.contains('hg-focus'))
+         label.scrollIntoView({block:'center',inline:'nearest',behavior:reduce()?'instant':'smooth'});};
+       frame();setTimeout(frame,320);
+     });
+   }
  }
  function signName(root,input,delay){
    if(reduce()||!input.value)return;
@@ -181,7 +200,6 @@ window.HopeGiftArt=(()=>{
  }
  function decorateForm(id,root,controls,opt){
    const find=selector=>root.querySelector(selector);
-   if(id==='17'){reveal(root,96,0,510);reveal(find('.hg-family'),12,135,435);}
    if(id==='18'||id==='24'){
      heading(by('sheet-title').textContent);
      reveal(find('#sheet-fields'),43,0,550);
@@ -195,7 +213,7 @@ window.HopeGiftArt=(()=>{
    if(id==='20'){
      const proof=find('.hg-proof');
      proof.setAttribute('aria-label','放大邀请卡预览');
-     const preview={recipient:opt.draft.recipient,sender:opt.draft.sender,deadline:opt.deadline,unlockDate:opt.opening};
+     const preview={recipient:opt.draft.recipient,sender:opt.draft.sender,claimDays:opt.claimDays,deadline:opt.deadline,unlockDate:opt.opening};
      if(!F.invitePrint(find('canvas'),preview,null))proof.hidden=true;
      proof.onclick=()=>{
        const large=proof.classList.toggle('hg-large');
@@ -215,13 +233,8 @@ window.HopeGiftArt=(()=>{
      }
      reveal(find('.ff-upper'),-30,0,450);reveal(find('.hg-envelope'),50,140,510);
    }
-   if(id==='23'){
-     signName(root,controls[0],380);
-     reveal(root,190);
-     motion(find('#sheet-fields'),[{transform:'perspective(660px) rotateX(94deg) rotateZ(-11deg)',opacity:0},{offset:.68,transform:'perspective(660px) rotateX(-12deg) rotateZ(2deg)',opacity:1},{transform:'none',opacity:1}],585,120);
-   }
    if(id==='25'){
-     const edit=()=>{opt.editReply();by('sheet-cancel').click();};
+     const edit=()=>{if(!by('sheet-cancel').disabled){opt.editReply();by('sheet-cancel').click();}};
      find('.hg-edit').onclick=edit;
      find('.hg-back').onclick=edit;
      const pair=find('.hg-pair'),jump=find('.hg-jump'),heading=find('.hg-pair section:last-child h3');
@@ -242,19 +255,26 @@ window.HopeGiftArt=(()=>{
      reveal(pair);
      return ()=>window.removeEventListener('resize',sync);
    }
-   if(id==='40'){
-     const name=document.createElement('span');
-     name.textContent=opt.recipient;
-     by('sheet-title').replaceChildren('要撤回给',name,document.createElement('br'),'的邀请吗？');
-     root.classList.toggle('hg-many',opt.recipient.length>4);
-     by('sheet-note').replaceChildren('原卡和祝福都会作废。',document.createElement('br'),'截止前可重写祝福，送给别人。');
-     reveal(find('.hg-revoke'),24,0,510);
-   }
  }
  async function form(id,text,fields,button,description,opt){
    const dlg=by('input-sheet'),form=by('sheet-form'),row=by('sheet-cancel').parentNode;
+   if(id==='17'){
+     const detail='还有 '+opt.count+' 份礼物可以送。\n';
+     const pending=window.HopeMobile.form(text,fields,button,detail+description,opt.commit);
+     dlg.dataset.design=id;
+     by('sheet-cancel').textContent=opt.back;
+     try{return await pending}finally{delete dlg.dataset.design;by('sheet-cancel').textContent='取消';}
+   }
    const root=stage(id);
+   let saver;
    const commit=async()=>{
+     if(saver){
+       controls.forEach(el=>el.readOnly=true);
+       try{
+         if(!await saver.flush())throw Error('草稿暂未保存，请重试或重新打开核对。');
+       }finally{controls.forEach(el=>el.readOnly=false);}
+       if(id!=='18')return;
+     }
      if(id==='18'){
        const sheet=by('sheet-fields'),input=sheet.querySelector('textarea'),canvas=root.querySelector('canvas');
        if(reduce()||!sheet.offsetWidth||!canvas.offsetHeight)return;
@@ -267,10 +287,9 @@ window.HopeGiftArt=(()=>{
        if(!root.isConnected||!dlg.hasAttribute('open'))return;
        by('sheet-note').textContent=description;
        if(id==='20')await closeEnvelope(root);
-       if(id==='40')await motion(root.querySelector('.hg-revoke'),[{transform:'none'},{transform:'translateY(-68%) rotateX(42deg) scale(.9)',opacity:0}],465);
      }
    };
-   const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit?commit:null,{onBack:opt.onBack});
+   const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit||opt.saveDraft?commit:null,{onBack:opt.onBack,beforeBack:()=>saver?saver.flush():true});
    dlg.dataset.design=id;dlg.classList.add('hg-dialog');
    const controls=[...by('sheet-fields').querySelectorAll('input,textarea')];
    by('sheet-cancel').textContent=opt.back;
@@ -278,13 +297,24 @@ window.HopeGiftArt=(()=>{
    form.append(root);
    fillSlots(root,{});
    setupFields(id,by('sheet-fields'),controls,fields,opt);
+   if(id==='19')guideNames(controls,by('sheet-fields'));
+   if(opt.saveDraft){
+     const hint=document.createElement('span');hint.className='hg-sync';hint.setAttribute('role','status');
+     hint.textContent='自动保存';root.querySelector('.hg-mast .ui-side').replaceChildren(hint);
+     saver=window.HopeAutosave.create(()=>root.isConnected&&dlg.hasAttribute('open'),opt.saveDraft,
+       msg=>{hint.textContent=msg;});
+     saver.bind(controls,()=>Object.fromEntries((id==='24'?['body','signature']:['body','recipient','sender'])
+       .map(k=>[k,window.HopeText.trim(opt.draft[k])])));
+   }
+   const restore=window.HopeControls.sheetBack(root,id==='25'?root.querySelector('.hg-back'):by('sheet-cancel'),id==='25'?'返回修改回赠':opt.back);
+   if(id==='25')dlg.oncancel=event=>{event.preventDefault();root.querySelector('.hg-back').click();};
    dlg.scrollTop=0;
    let cleanup;
    try{
      cleanup=decorateForm(id,root,controls,opt);
      return await task;
    }finally{
-     cleanup?.();
+     saver?.stop();restore();cleanup?.();
      form.append(by('sheet-title'),by('sheet-note'),by('sheet-fields'),row);
      row.append(by('sheet-cancel'),by('sheet-submit'));
      by('sheet-cancel').textContent='取消';
@@ -295,19 +325,22 @@ window.HopeGiftArt=(()=>{
    book.classList.add('hg-view','hg-full');book.dataset.design='26';
    const head=by('sent-heading'),left=data.available_count;
    head.innerHTML=mast()+ '<div class="hg-dispatch">'+pic('envelopes','hg-bundle')+
-     (left?'<h2>还有<b>'+e(left)+'</b>份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+'</div>'+
+     (left?'<h2>还有<b>'+e(left)+'</b>份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>邀请记录</h2>')+'</div>'+
      (left?action('写祝福，送礼物','ff-main'):'')+
-     '<p class="hg-due">'+(data.write_window_ended?'填写期已结束':'朋友需在 '+e(F.due(data.write_deadline_at))+' 前领取并锁上礼盒。')+'</p>'+
+     '<p class="hg-due">'+(data.write_window_ended?'领取已截止':data.claim_write_days?
+       ((left||data.seats.some(s=>s.active_invite_token))&&Date.parse(data.write_deadline_at)-Date.parse(data.server_now)<=259200000?'请提醒朋友及时领取。':'')+
+       e(F.due(data.write_deadline_at))+' 前领取，领取后 7 天内写完。':
+       '朋友需在 '+e(F.due(data.write_deadline_at))+' 前领取并锁上礼盒。')+'</p>'+
      sep+'<h3>邀请记录</h3>';
-   head.querySelector('.hg-mast span').append(window.HopeFolio.action('历史记录',home));
+   window.HopeControls.back(head.querySelector('header'),home,'返回历史记录');
    const rows=by('sent-seats-list');
    if(left)head.querySelector('.ff-main').onclick=()=>rows.querySelector('[data-available=true] .ff-record-action')?.click();
-   if(!data.seats.some(s=>s.invite_id))head.querySelector('h3').hidden=true;
+   if(!left||!data.seats.some(s=>s.invite_id))head.querySelector('h3').hidden=true;
    head.classList.toggle('hg-all-sent',!left);
    reveal(head.querySelector('h2'),10);
    for(const [i,row] of [...rows.querySelectorAll('[data-available=false]')].entries())reveal(row,12,80+i*60);
  }
- function arrival({target,info,claim,studio,home,checkout}){
+ function arrival({target,info,claim,home,checkout}){
    const expired=info.status==='EXPIRED',canClaim=info.status==='CLAIMABLE',id=expired?'41':'22';
    const page=stage(id);
    page.dataset.design=id;page.dataset.jPage=expired?'31':'13';
@@ -320,14 +353,14 @@ window.HopeGiftArt=(()=>{
      page.innerHTML=mast()+'<div class="hg-given">'+pic('arrival-silk','hg-trail')+
        '<h2>有一句祝福，<br>'+(window.HopeFolio.nextYear(info.unlock_date)?'明年':'开封日')+'才能读到。</h2><div class="hg-names"><p>送给<span>'+e(info.recipient_label)+'</span></p>'+
        '<p>来自<span>'+e(info.sender_display_name)+'</span></p></div>'+pic('arrival','hg-arrival','系着酒红绒带的密封礼盒')+'</div>'+
-       '<h3>这份礼物，已经为你付好了。</h3><p>和 AI 聊聊自己的愿望，再回赠对方一句祝福。<br>你的愿望只有你能看。</p>'+sep+
-       F.dates(info.write_deadline_at,info.unlock_date);
+       '<h3>这份礼物，已经为你付好了。</h3>'+sep+
+       F.dates(info.write_deadline_at,info.unlock_date,info.claim_write_days);
      page.querySelector('.hg-mast').classList.add('ff-bar');
      page.classList.toggle('hg-long',Math.max(info.recipient_label.length,info.sender_display_name.length)>4);
    }
    const foot=document.createElement('footer');
-   foot.append(window.HopeFolio.action(expired?'重新购买':canClaim?'立即领取':'继续写这份愿望',expired?()=>checkout():canClaim?claim:studio,true));
-   if(expired||canClaim)foot.append(window.HopeFolio.action(expired?'查看历史记录':'暂不领取',home));
+   foot.append(window.HopeFolio.action(expired?'重新购买':'立即领取',expired?()=>checkout():claim,true));
+   if(canClaim)foot.append(window.HopeFolio.action('暂不领取',home));
    page.append(foot);
    target.replaceChildren(page);target.hidden=false;
    if(expired)reveal(page.querySelector('.hg-expired'),-11,0,650);
@@ -351,7 +384,7 @@ window.HopeGiftArt=(()=>{
    const canvas=document.createElement('canvas');
    const painted=ready.qrReady&&(personal?F.invitePrint(canvas,meta,ready.image):F.introPrint(canvas,ready.image));
    const alt=personal?'邀请 '+meta.inviteId+'，'+meta.recipient+'，一起许个愿吧。这份我已经付好了。—— '+meta.sender+
-     '。各自许个愿，再给对方留一句祝福。'+F.due(meta.deadline)+' 前锁上礼盒，'+F.date(meta.unlockDate)+' 拆礼物。':
+     '。各自许个愿，再给对方留一句祝福。'+F.due(meta.deadline)+(meta.claimDays?' 前领取，领取后 7 天内写完，':' 前锁上礼盒，')+F.date(meta.unlockDate)+' 拆礼物。':
      '时光存折。明年的你，还想要同一件事吗？和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。扫码了解。';
    const mounted=painted?'<a class="hg-print" target="_blank" rel="noopener" aria-label="'+e('打开完整原图。'+alt)+'"><i class="hg-glint"></i></a>':
      '<p class="hg-fallback">'+e(personal?alt:alt.replace('扫码了解。',''))+'<br>二维码暂不可用，请复制'+(personal?'邀请':'介绍')+'链接。</p>';
@@ -364,14 +397,15 @@ window.HopeGiftArt=(()=>{
        '<p>复制邀请链接，在微信里打开对方的聊天窗口，粘贴并发送。'+(painted?'也可以点开完整原图，长按保存后单独发给对方。':'')+'</p></details>'+
        '<div class="hg-links">'+save+'</div>';
    }else{
-     page.innerHTML='<div class="hg-display">'+mounted+'</div><p>朋友自行购买，不占你的赠送名额。</p>'+
+     page.innerHTML=mast()+'<div class="hg-display">'+mounted+'</div><p>朋友自行购买，不占你的赠送名额。</p>'+
        action('分享','hg-share')+'<div class="hg-links">'+save+'</div>';
      page.querySelector('.hg-share').onclick=shareLink;
    }
    by('share-copy-label').textContent=personal?'复制邀请链接':'复制链接';
    close.textContent=personal?'返回':'关闭卡片';
    link.hidden=true;
-   page.append(close);page.querySelector('.hg-links').prepend(copy);page.append(link);
+   const restoreBack=window.HopeControls.sheetBack(page,close,personal?'返回':'关闭卡片');
+   page.querySelector('.hg-links').prepend(copy);page.append(link);
    dlg.append(page);dlg.scrollTop=0;
    const print=page.querySelector('.hg-print');
    let localURL;
@@ -398,7 +432,7 @@ window.HopeGiftArt=(()=>{
      if(localURL)URL.revokeObjectURL(localURL);
      dlg.append(...original);page.remove();canvas.width=1;
      delete dlg.dataset.design;dlg.classList.remove('hg-dialog');
-     close.textContent=originalText;link.hidden=hidden;
+     restoreBack();close.textContent=originalText;link.hidden=hidden;
    };
  }
 // The visible portion of a scrolling letter curls up from the bottom edge.

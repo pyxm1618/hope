@@ -48,8 +48,8 @@ const apiPath=(r,p)=>new URL(r.url()).pathname===p;
       assert.match(await report.innerText(),/支付成功/);
       await button(report,'返回').click();
       await focus.waitFor();
-      await button(j(p,25),'申诉').click();
-      const choose=j(p,25).getByRole('link').filter({hasText:number});
+      await button(card,'查看详情').click();
+      const choose=report.getByRole('link',{name:'查看进度',exact:true});
       const stored=p.waitForResponse(r=>r.ok()&&
         new URL(r.url()).pathname==='/api/hope/orders/'+number+'/case');
       await choose.click();

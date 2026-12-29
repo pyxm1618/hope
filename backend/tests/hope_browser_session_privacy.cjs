@@ -23,9 +23,9 @@ const handoff='fixtureInvite001';
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--disable-dev-shm-usage']});
   try{
     async function navigate(p,target){
-      const menu=p.locator('#j-navigation');
-      if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
-      await menu.locator('nav [data-nav="'+target+'"]').tap();
+      if(target==='orders'){
+        await p.locator('#view-home').getByRole('button',{name:/^(我的)?订单$/}).click();
+      }else await p.goto(origin+'/h5/app?view=checkout');
     }
     async function fixture({onceOffline=false,deferConfig=false,deferQuote=false,records=[],wechat=true}={}){
       const ctx=await browser.newContext({viewport:{width:390,height:780},isMobile:true,hasTouch:true,userAgent:wechat?"Fixture WebView MicroMessenger/8.0":"Fixture Chrome"});
@@ -65,7 +65,7 @@ const handoff='fixtureInvite001';
             unlock_date_min:'2027-06-24',unlock_date_max:'2029-12-24',unlock_date_default:'2027-12-24',after_sales_notice:'模拟报价'});
         }
         if(u.pathname.startsWith('/api/hope/invites/')){
-          return json({sender_display_name:'测试朋友',already_paid_notice:'这份名额已支付',status:'CLAIMABLE',write_deadline_at:'2026-12-25T21:00:00+08:00',unlock_date:'2027-12-24'});
+          return json({product_version:2,recipient_label:'朋友',sender_display_name:'测试朋友',already_paid_notice:'这份名额已支付',status:'CLAIMABLE',write_deadline_at:'2026-12-25T21:00:00+08:00',unlock_date:'2027-12-24'});
         }
         if(u.pathname==='/api/hope/wishes/mine')return json({items:records});
         if(u.pathname==='/api/hope/orders/mine')return json({items:[]});
@@ -83,20 +83,20 @@ const handoff='fixtureInvite001';
         assert.equal(f.config(),undefined);
       }finally{await f.ctx.close();}
     }
-    const expired={experience_id:1,product_version:1,is_buyer:true,my_wish_status:'EXPIRED',
+    const expired={experience_id:1,product_version:2,is_buyer:true,my_wish_status:'EXPIRED',
       write_window_active:false,write_deadline_at:'2026-12-25T12:00:00Z',unlock_date:'2027-12-24',
       available_count:0,is_unlocked:false,has_unlockable_content:false,sms_reminder_status:'NOT_SUBSCRIBED'};
     {
-      const active={...expired,experience_id:42,write_window_active:true,my_wish_status:'EDITING',my_seat_id:9};
+      const active={...expired,experience_id:42,available_count:1,write_window_active:true,my_wish_status:'EDITING',my_seat_id:9};
       const f=await fixture({records:[expired,active]});
       try{
         await f.page.route('**/api/hope/experiences/*/sent',r=>r.fulfill({json:{
           ...active,seats:[],write_window_ended:false,
         }}));
         await f.page.goto(origin+'/h5/app?view=home');
-        const footer=f.page.locator('[data-j-page="21"] footer');
+        const footer=f.page.locator('[data-j-page="21"]');
         const delivery=f.page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/sent'));
-        await footer.getByRole('button',{name:'我送出的愿望',exact:true}).click();
+        await footer.getByRole('button',{name:'送礼物给朋友',exact:true}).click();
         assert.equal(new URL((await delivery).url()).pathname,'/api/hope/experiences/42/sent');
         await f.page.locator('#view-sent').waitFor();
         assert.deepEqual(f.errors,[]);
@@ -109,7 +109,7 @@ const handoff='fixtureInvite001';
         await f.page.goto(origin+'/h5/app?view=home');
         const archive=f.page.locator('[data-j-page="21"]:visible');
         await archive.waitFor();
-        assert.equal(await f.page.title(),'我的存折 · 时光存折');
+        assert.equal(await f.page.title(),'历史记录 · 时光存折');
         for(const width of [320,390,430]){
           await f.page.setViewportSize({width,height:780});
           assert(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -118,9 +118,9 @@ const handoff='fixtureInvite001';
         if(record===expired){
           assert.match(copy,/未封存，暂无可读内容/);
           assert.doesNotMatch(copy,/今晚的礼物|开封|短信|我送出的愿望|2027/);
-          await archive.getByRole('button',{name:'查看订单'}).waitFor();
-          await archive.getByLabel('更多操作').click();
-          await archive.getByRole('button',{name:'历史邀请'}).waitFor();
+          await archive.getByRole('button',{name:'订单'}).waitFor();
+          await archive.getByText('更多操作',{exact:true}).click();
+          await archive.getByRole('button',{name:'邀请记录'}).waitFor();
         }else if(record.has_unlockable_content){
           assert.match(copy,/来信待开封/);
           await archive.getByRole('button',{name:'设置提醒'}).waitFor();
@@ -164,16 +164,14 @@ const handoff='fixtureInvite001';
         await p.locator('#page-retry').waitFor();
         assert.equal(p.url(),origin+'/h5/app');
         await p.locator('#page-retry').tap();
-        await p.locator('#btn-unbox-skip').tap();
-        await p.locator('#invite-detail').getByText('测试朋友 请你',{exact:true}).waitFor();
+        await p.locator('#invite-detail').getByText('测试朋友',{exact:true}).waitFor();
         assert(!JSON.stringify(await p.evaluate(()=>history.state)).includes(handoff));
         assert.equal(f.sdkRequests(),0);
         await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
         assert.equal(await p.locator('#invite-detail').textContent(),'');
         const prior=f.reads();
         await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
-        await p.locator('#btn-unbox-skip').tap();
-        await p.locator('#invite-detail').getByText('测试朋友 请你',{exact:true}).waitFor();
+        await p.locator('#invite-detail').getByText('测试朋友',{exact:true}).waitFor();
         assert(f.reads()>prior);
         await navigate(p,'checkout');
         await f.quoteStarted;
@@ -181,7 +179,7 @@ const handoff='fixtureInvite001';
         f.releaseQuote();
         await p.waitForFunction(()=>!document.getElementById('j-confirm').disabled);
         assert(await p.locator('#checkout-controls').evaluate(el=>!el.disabled),'verified restored checkout must be usable');
-        assert(await p.locator('#btn-pay').isEnabled());
+        assert(await p.locator('#j-show-terms').isEnabled());
         f.end();
         await navigate(p,'checkout');
         await p.locator('#session-stop').waitFor();

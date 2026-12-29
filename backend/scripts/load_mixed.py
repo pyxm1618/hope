@@ -114,7 +114,7 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         quote = call(buyer, "GET", "/api/hope/checkout/quote").json()
         order = call(buyer, "POST", "/api/hope/orders", headers=h, json={
             "checkout_intent": f"load-intent-{prefix}-{sample}", "seat_count": 2,
-            "quote_day": quote["quote_day"], "unlock_date": quote["unlock_date_default"], "terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
+            "quote_day": quote["quote_day"], "unlock_date": quote["unlock_date_default"], "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
         }).json()
         require(order["amount_fen"] == 1000 and order["commission_fen"] == 300, "Wrong price or attribution")
         ref = order["out_trade_no"]

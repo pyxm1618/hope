@@ -66,49 +66,6 @@ def test_deploy_staging_browser_walks_j_and_restores_unsealed_draft():
                                 env=os.environ | {"HOPE_BROWSER_ORIGIN": browser.app.state.hope_cfg.public_base_url})
         assert result.returncode == 0, result.stdout + result.stderr
 
-@pytest.fixture
-def historical_browser_checkout(monkeypatch):
-    """Only legacy journeys exercise the discontinued independent notes and gifts."""
-    from app.hope import router
-    from tests.pg_test_helper import historical_order
-    original = router.create_order
-
-    def pending_order(pg, *args, **kwargs):
-        row = original(pg, *args, **kwargs)
-        if row["pay_status"] == "UNPAID" and row["product_version"] == 2:
-            historical_order(pg, row)
-        return row
-
-    monkeypatch.setattr(router, "create_order", pending_order)
-
-
-def test_h5_browser_smoke(historical_browser_checkout):
-    with local_browser_server() as (_, run_case):
-        run_case("hope_h5_browser_smoke.cjs")
-
-
-@pytest.mark.parametrize('reduced', (0, 1), ids=('motion', 'reduced-motion'))
-def test_h5_mobile_lifecycle(tmp_path, reduced, historical_browser_checkout):
-    # A synthetic fixture mailbox. No network SMS and no test-only endpoint in the app.
-    otp = tmp_path / "sample-sms"
-    class FixtureSMS(MockSmsProvider):
-        def send_verification_code(self, phone, code):
-            result = super().send_verification_code(phone, code)
-            otp.write_text(code)
-            return result
-
-    with local_browser_server(FixtureSMS()) as (clock, run_case):
-        for phase, instant in [
-            ("buy", datetime(2026,12,24,21,30,tzinfo=BJ_TZ)),
-            ("join", datetime(2026,12,25,12,0,tzinfo=BJ_TZ)),
-            ("expired", datetime(2026,12,25,21,30,tzinfo=BJ_TZ)),
-            ("open", datetime(2027,12,24,0,0,tzinfo=BJ_TZ)),
-        ]:
-            clock.set(instant)
-            run_case("hope_mobile_lifecycle.cjs", HOPE_PHASE=phase, HOPE_TEST_OTP=str(otp),
-                     HOPE_TEST_STATE=str(tmp_path / "sample-cards.json"), HOPE_VELVET_REDUCED=str(reduced),
-                     HOPE_VISUAL_DIR="" if reduced else os.environ.get("HOPE_VISUAL_DIR", ""))
-
 def test_h5_mobile_vendor(tmp_path):
     from app.hope import codes_ops
 

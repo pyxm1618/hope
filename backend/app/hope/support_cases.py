@@ -99,7 +99,7 @@ def _submit(pg, clock, ref, role, user, req):
     with pg.transaction("api") as conn:
         now = clock.now_utc()
         o = _order(conn, ref, role, user, lock=True)
-        if role == "BUYER" and o["product_version"] == 2 and len(message) > 300:
+        if role == "BUYER" and len(message) > 300:
             raise HTTPException(422, "申诉说明最多 300 字")
         if o["pay_status"] not in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
             raise HTTPException(400, "当前订单不支持提交")

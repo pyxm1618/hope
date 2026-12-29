@@ -126,7 +126,7 @@ def test_once_retry_and_expiry_review_queue(setup):
     with pg.transaction() as c:assert c.execute('select status from wechat_unlock_reminders').fetchone()['status']=='ACCEPTED'
 
 def test_expiry_repair_never_reschedules_money_job(setup):
-    state,client,clock,path=setup;pg=state.hope_pg;eid=int(path.split('/')[4]);clock.advance(days=4)
+    state,client,clock,path=setup;pg=state.hope_pg;eid=int(path.split('/')[4]);clock.advance(days=30)
     with pg.transaction() as c:
         c.execute("update background_jobs set attempts=max_attempts,status='FAILED' where dedupe_key=%s",('deadline_cleanup:'+str(eid),))
     assert run_operational_alert_scan(pg,state.hope_cfg,clock)['observed']>=1

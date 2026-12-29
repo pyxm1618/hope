@@ -1,3 +1,4 @@
+<import src="../../templates/privacy.wxml"/>
 <view class="container">
   <view class="card" wx:if="{{loading}}">
     <view class="loading-box">正在加载...</view>
@@ -11,7 +12,7 @@
           <text class="tag tag-green">摊主预览模式</text>
           <view class="muted" style="margin-top:8rpx;">这是您专属码 {{promoCode}} 的顾客下单页</view>
         </view>
-        <button class="btn-outline mini-btn" bindtap="goDashboard">返回工作台</button>
+        <button class="btn-outline mini-btn" bindtap="goDashboard">去工作台</button>
       </view>
     </view>
 
@@ -74,7 +75,7 @@
           <view class="muted">商品：{{lastOrder.product_title}}</view>
           <view class="row-between" style="margin-top: 20rpx; gap: 16rpx;">
             <button class="btn-outline flex-btn" bindtap="refreshLastOrder">刷新状态</button>
-            <button class="btn-primary flex-btn" bindtap="goMyOrders">查看我的订单</button>
+            <button class="btn-primary flex-btn" bindtap="goMyOrders">查看订单</button>
           </view>
         </view>
       </view>
@@ -85,11 +86,11 @@
       <view style="color:#b91c1c;font-weight:600;">{{errorMsg}}</view>
     </view>
 
-    <!-- 买家通用底部入口（仅“我的订单”，绝不向顾客暴露任何分销入口） -->
+    <!-- 买家通用底部入口（仅“订单”，绝不向顾客暴露任何分销入口） -->
     <view class="card">
       <view class="row-between" bindtap="goMyOrders">
         <view>
-          <view style="font-weight:600;">我的订单与已购权益</view>
+          <view style="font-weight:600;">订单</view>
           <view class="muted">查看购买记录及权益有效期</view>
         </view>
         <text class="arrow">查看 ›</text>
@@ -116,22 +117,6 @@
   </block>
 
   <!-- 微信隐私保护指引合规弹窗（仅当微信要求时展示） -->
-  <view class="privacy-mask" wx:if="{{showPrivacyModal}}">
-    <view class="privacy-card">
-      <view class="privacy-title">用户隐私保护提示</view>
-      <view class="privacy-desc">
-        在您使用本小程序服务前，请仔细阅读
-        <text class="privacy-link" bindtap="openPrivacyContract">{{privacyContractName}}</text>
-        。如您同意，请点击下方“同意并继续”。
-      </view>
-      <view class="privacy-actions">
-        <button class="btn-outline flex-btn" bindtap="handleDisagreePrivacy">暂不同意</button>
-        <button
-          class="btn-primary flex-btn"
-          open-type="agreePrivacyAuthorization"
-          bindagreeprivacyauthorization="handleAgreePrivacy"
-        >同意并继续</button>
-      </view>
-    </view>
-  </view>
+  <template is="privacy" wx:if="{{showPrivacyModal}}"
+    data="{{privacyContractName, description: '在您使用本小程序服务前，请仔细阅读', accept: '同意并继续'}}"/>
 </view>

@@ -155,7 +155,7 @@ assert.ok(dashWxml.includes('onToggleNotify'), 'F24: 必须存在真实的通知
 assert.ok(dashWxml.includes('loadMoreOrders'), 'F35: 工作台明细必须支持加载更多');
 
 const ordersWxml = fs.readFileSync(path.join(MINI_DIR, 'pages/orders/index.wxml'), 'utf8');
-assert.ok(ordersWxml.includes('loadMore'), 'F23: 我的订单必须支持加载更多');
+assert.ok(ordersWxml.includes('loadMore'), 'F23: 订单必须支持加载更多');
 
 console.log('ALL MINIPROGRAM V2.2 REGRESSION CHECKS PASSED!');
 

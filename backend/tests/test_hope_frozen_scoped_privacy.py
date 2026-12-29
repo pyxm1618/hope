@@ -77,10 +77,6 @@ def test_frozen_scoped_privacy_repeat_has_new_receipt_and_keeps_other_order():
         completed_at=clock.now_utc()
         clock.advance(minutes=1)
         assert ex.preview_self_write_invite(pg,clock,token=first["token"],viewer_user_id=viewer)["status"]=="REVOKED"
-        # An already-completed deletion atomically invalidated the old invitation.
-        with pytest.raises(HTTPException) as rejected:
-            ex.revoke_self_write_invite(pg,clock,buyer_user_id=uid,seat_id=first["seat_id"],expected_seat_version=first["seat_version"])
-        assert rejected.value.status_code==409
         fresh=invite(old,"本笔删除后新增的合成备注")
         assert fresh["seat_id"]==first["seat_id"] and memo(fresh["seat_id"])
 

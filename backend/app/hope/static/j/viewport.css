@@ -4,31 +4,6 @@
   --inset:calc(16px + env(safe-area-inset-bottom,0px));
 }
 .hope-j #page-views {min-height:0}
-.hope-j #j-navigation {
-  position:fixed;z-index:8;top:var(--hope-safe-top);right:max(6px,calc(50% - 211px));
-  background:none;padding:0 0 var(--hope-safe-bottom);width:44px;
-}
-.hope-j #j-navigation summary {
-  display:grid;place-items:center;list-style:none;width:44px;height:44px;margin-left:auto;font-size:0;line-height:0;
-}
-.hope-j #j-navigation summary::-webkit-details-marker {display:none}
-.hope-j #j-navigation summary::before {content:"•••";grid-area:1/1;
-  font:600 14px/25px system-ui;letter-spacing:2px;padding-left:2px;
-  width:39px;border:1px solid #8746303d;border-radius:20px;color:#731528;background:#fff6e7ed;
-}
-.hope-j #j-navigation[open] {
-  width:min(95%,360px);background:#4a101d;border-radius:16px;
-  max-height:calc(var(--screen) - var(--hope-safe-top));overflow:auto;box-shadow:0 8px 24px #38031445;
-}
-.hope-j #page-views :is(.folio-bar,.ff-bar,.ws-brand,.hg-mast,.journal-page header,.bar) {
-  padding-right:54px;
-}
-.hope-j #view-checkout #j-front .folio-bar,
-.hope-j #view-studio #j-studio-screen .ws-brand {padding-right:38px}
-.hope-j #page-views #sent-heading .hg-mast,
-.hope-j #page-views #invite-detail .hg-mast {padding-right:54px}
-.compact-input .hope-j:has(input:focus,textarea:focus) #j-navigation {display:none}
-
 /* Anchor the live price announcement inside the page, not after the last row. */
 .hope-j #view-checkout #checkout-total.sr {top:0;left:0}
 
@@ -67,7 +42,7 @@
 .hope-j :is(#input-sheet,#share-card-modal).hg-dialog[open] {
   inset:var(--visible-top,0px) 0 auto;height:var(--screen);max-height:var(--screen);
 }
-.hope-j #input-sheet.hg-dialog:is([data-design="17"],[data-design="23"])[open] {
+.hope-j #input-sheet.hg-dialog:is([data-design="17"])[open] {
   top:auto;bottom:calc(100% - var(--screen) - var(--visible-top,0px));height:auto;
 }
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail) .hg-view:not(.hg-17,.hg-23) {
@@ -143,17 +118,17 @@
 .hope-j #page-views #j-unlock-screen.journal-page {height:var(--screen);min-height:0}
 
 /* Historical receipts still use the original stationery. */
-.hope-j #page-views :is(#view-gift,#view-blessing,#view-giftletter,#view-orders) .j-screen {
+.hope-j #page-views :is(#view-orders) .j-screen {
   height:var(--screen);min-height:0;overflow:auto;padding-bottom:var(--inset);
 }
-.hope-j #page-views :is(#view-gift,#view-blessing,#view-giftletter,#view-orders) :is(.paper,.order-scroll) {
+.hope-j #page-views :is(#view-orders) :is(.paper,.order-scroll) {
   min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;
 }
 .hope-j #view-orders .order-scroll {display:flex;flex-direction:column;gap:8px}
-.hope-j #page-views :is(#view-gift,#view-blessing,#view-giftletter,#view-orders) .actions {
+.hope-j #page-views :is(#view-orders) .actions {
   flex:none;padding-top:8px;
 }
-.compact-input .hope-j :is(#view-gift,#view-blessing,#view-giftletter,#view-orders,#view-unlock) {
+.compact-input .hope-j :is(#view-orders,#view-unlock) {
   position:relative;top:var(--visible-top,0px);
 }
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view:is(.hg-18,.hg-24) {
@@ -185,7 +160,6 @@
 .hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-review .hg-later {padding-top:0;margin:4px 0}
 .hope-j #page-views .ff-surface[data-design="27"]>.ff-actions {max-height:38%;overflow:auto}
 .hope-j #page-views .ff-surface[data-design="27"]>.ff-actions:has(details[open]) {height:38%;flex:none}
-.hope-j #page-views .ff-surface[data-design="32"] .ff-actions .fa-report {min-height:40px}
 .hope-j #page-views .ff-surface[data-design="32"] .ff-actions {margin-inline:2cqi}
 .hope-j #page-views .ff-surface[data-design="32"] .ff-actions button.ff-link {font-size:13px}
 .hope-j #page-views .ff-surface[data-design="32"] .ff-actions .ff-main {white-space:normal}
@@ -236,14 +210,4 @@
 
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view.hg-19 .hg-parcel {margin-top:-72px}
 .compact-input .hope-j #input-sheet.hg-dialog .hg-view.hg-24 :is(.hg-pen,.hg-sprig) {visibility:hidden}
-@media (max-height:660px) {
-  .hope-j #view-blessing .j-blessing-form .paper {padding-block:14px;gap:6px}
-  .hope-j #view-blessing .j-blessing-form .paper h3 {margin-block:6px;font-size:20px}
-  .hope-j #view-blessing .j-blessing-form .paper :is(.message,.fieldline) {margin-block:4px}
-}
-.compact-input .hope-j #view-blessing .j-blessing-form .paper {padding-block:4px}
-@media (max-height:600px) {
-  .hope-j #view-blessing .j-blessing-form .paper h3 {line-height:1.15;margin-block:0}
-  .hope-j #view-blessing .j-blessing-form .paper .message {margin-bottom:0}
-  .hope-j #view-blessing .j-blessing-form .paper .fieldline {margin-top:0}
-}
+.hope-j #page-views #view-vendor .j-screen.vendor>.bar{padding-inline:18px;align-items:center}

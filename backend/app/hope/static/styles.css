@@ -98,7 +98,7 @@ h4 { font-size: 14px; margin: 0 0 6px; }
 .warn-text { color: #9a3412; font-size: 13px; margin: 0 0 8px; }
 .unbox { text-align: center; padding: 18px 10px; background: var(--accent-bg); border-radius: 12px; }
 
-/* Handheld H5 shell; scoped so the operator desktop and legacy checkout stay intact. */
+/* Handheld H5 shell; scoped so the operator desktop and checkout stay intact. */
 .mobile-app { --hand-width:36rem; overflow-wrap:anywhere; -webkit-text-size-adjust:100%; }
 .mobile-app .shell { max-width:var(--hand-width); padding:0 max(12px,env(safe-area-inset-right)) calc(88px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); }
 .mobile-app .topbar { position:sticky; top:0; z-index:2; padding:calc(8px + env(safe-area-inset-top)) 2px 8px; min-height:52px; background:var(--bg); justify-content:flex-start; }

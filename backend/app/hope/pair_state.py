@@ -1,6 +1,6 @@
 """Shared read-only boundary for a claimed V2 joint wish."""
 
-# A missing note, a revoked invitation, a legacy gift or a bound letter is not
+# A missing note, a revoked invitation, or a bound letter is not
 # evidence that the holder can no longer write. Use the same positive tombstone
 # for both admission budgeting and the editor's PAIR_UNAVAILABLE decision.
 UNAVAILABLE_PAIRS_SQL = """

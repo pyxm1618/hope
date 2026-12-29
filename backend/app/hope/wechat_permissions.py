@@ -1,9 +1,7 @@
 """Read-only PostgreSQL checks for the opted-in template transport, per actual service role."""
 _CONTENT = {
     "sealed_wishes": "experience_id owner_user_id deleted_by_owner",
-    "sealed_notes": "experience_id recipient_user_id status",
-    "gifted_wishes": "experience_id recipient_user_id author_user_id body_encrypted",
-    "shared_sentences": "experience_id target_user_id author_user_id status",
+    "sealed_notes": "experience_id recipient_user_id status attached_invite_id",
 }
 
 def ready(conn, role, *, once=False):

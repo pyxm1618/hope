@@ -303,7 +303,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
       WITH cohort AS (
         SELECT x.id, x.buyer_user_id, x.write_deadline_at, x.unlock_date, o.product_version
         FROM experiences x JOIN orders o ON o.id=x.order_id
-        WHERE o.created_at<=%(asof)s AND o.paid_at<=%(asof)s
+        WHERE o.product_version=2 AND o.created_at<=%(asof)s AND o.paid_at<=%(asof)s
           AND o.first_confirmed_at<=%(asof)s AND {ORDER_FULFILLMENT_VERIFIED}
       ), eligible AS (
         SELECT count(DISTINCT buyer_user_id)>=10 AS release FROM cohort
@@ -314,7 +314,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         GROUP BY n.experience_id,n.recipient_user_id
       ), facts AS (
         SELECT s.experience_id,s.holder_user_id,s.role,s.mode,s.status,e.product_version,w.id IS NOT NULL AS sealed,
-            e.write_deadline_at<=%(asof)s AS expired,
+            COALESCE(s.write_deadline_at,e.write_deadline_at)<=%(asof)s AS expired,
             i.id IS NOT NULL AS invited,i.claimed_at<=%(asof)s AS claimed,
             (e.product_version=2 AND i.claimed_at<=%(asof)s
                AND EXISTS(SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id
@@ -338,13 +338,10 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         ) i ON e.product_version=2
       )
       SELECT count(*) FILTER(WHERE role='BUYER') AS buyer_total,
-         count(*) FILTER(WHERE role='BUYER' AND product_version<>2) AS legacy_buyer_total,
          count(*) FILTER(WHERE role='COMPANION') AS companion_total,
-         count(*) FILTER(WHERE role='COMPANION' AND product_version<>2) AS legacy_companion_total,
          (SELECT count(*) FROM orders o WHERE {ORDER_CONFIRMED_CASH} AND o.paid_at<=%(asof)s AND coalesce(o.first_confirmed_at,o.paid_at)<=%(asof)s) AS paid_total,
          count(*) FILTER(WHERE role='BUYER' AND sealed) AS buyer_sealed,
          count(*) FILTER(WHERE role='COMPANION' AND sealed) AS invited_sealed,
-         count(*) FILTER(WHERE mode='GIFT_BY_BUYER' AND status='GIFT_SEALED') AS gifted_sealed,
          count(DISTINCT (experience_id,holder_user_id)) FILTER(WHERE due AND holder_user_id IS NOT NULL) AS due,
          count(DISTINCT (experience_id,holder_user_id)) FILTER(WHERE due AND opened AND holder_user_id IS NOT NULL) AS opened,
          count(*) FILTER(WHERE role='COMPANION' AND mode='UNASSIGNED' AND status IN ('AVAILABLE','EXPIRED')) AS empty_companion,
@@ -367,7 +364,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
 
 
 def _disclose_usage_counts(row: dict[str, int]) -> dict[str, Any]:
-    internal=("buyer_total","companion_total","paid_total","legacy_companion_total","legacy_buyer_total","claimed_sealed")
+    internal=("buyer_total","companion_total","paid_total","claimed_sealed")
     usage={key:(value if value>=10 else None) for key,value in row.items() if key not in internal}
 
     def small(count):
@@ -376,13 +373,10 @@ def _disclose_usage_counts(row: dict[str, int]) -> dict[str, Any]:
     def visible(key):
         return usage[key] is not None
 
-    pure_v2=row["legacy_companion_total"]==0
-    has_v2=row["legacy_companion_total"]<row["companion_total"]
     all_pairs=row["claimed_sealed"]==row["active_pairs"]
     if any(row[k]<10 for k in ("claimed_editing","claimed_expired","claimed_sealed")):
         usage["claimed"]=None
-    empty_legacy=row["empty_companion"]-row["available"]-row["expired_unused"]
-    if min(row["available"],row["expired_unused"])<10 or (small(empty_legacy) and not (pure_v2 and empty_legacy==0)):
+    if min(row["available"],row["expired_unused"])<10:
         usage["empty_companion"]=None
     if min(row["buyer_expired"],row["expired_unclaimed"],row["claimed_expired"])<10:
         usage["expired_incomplete"]=None
@@ -395,54 +389,45 @@ def _disclose_usage_counts(row: dict[str, int]) -> dict[str, Any]:
         if visible("buyer_sealed") and visible("buyer_expired") and small(total-row["buyer_sealed"]-row["buyer_expired"]):
             usage["buyer_expired"]=None
 
-    # Only V2 joint sealing has the structural two-direction guarantee.
-    # In a mixed cohort the all-version sealed figure must not reveal the
-    # legacy complement, even if the pair count is reconstructible from
-    # claimed minus its two unfinished partitions.
-    old_or_unpaired=row["invited_sealed"]-row["active_pairs"]
-    if has_v2 and small(old_or_unpaired) and not (pure_v2 and all_pairs and old_or_unpaired==0):
+    unpaired=row["invited_sealed"]-row["active_pairs"]
+    if small(unpaired) and not (all_pairs and unpaired==0):
         usage["invited_sealed"]=None
-    if has_v2:
-        # These are alternative descriptions of the SAME non-overlapping
-        # companion-seat partitions. Test the financial complement using each
-        # description, so hiding one alias cannot leave another derivation.
-        empty_parts=(("available","expired_unused"),("empty_companion",))
-        claimed_parts=(("claimed",),
-                       ("claimed_editing","claimed_expired","active_pairs"),
-                       ("claimed_editing","claimed_expired","invited_sealed"))
-        priority=("claimed","invited_sealed","empty_companion","active_pairs",
-                  "expired_unused","expired_unclaimed","claimed_expired","claimed_editing","pending_claim","available")
-        while True:
-            before=usage.copy()
-            for empty in empty_parts:
-                for claimed in claimed_parts:
-                    requested=empty+("pending_claim","expired_unclaimed")+claimed
-                    shown=tuple(k for k in requested if visible(k))
-                    if not shown:
-                        continue
-                    remainder=row["companion_total"]-sum(row[k] for k in shown)
-                    # A complete visible pure-V2 partition summing to the
-                    # known total has no hidden group; this zero is structural.
-                    structural=pure_v2 and all_pairs and len(shown)==len(requested) and remainder==0
-                    if small(remainder) and not structural:
-                        usage[next(k for k in priority if k in shown)]=None
-            # Aggregates must not let an intentionally hidden constituent
-            # be recovered by subtracting the other visible constituents.
-            if not all(visible(k) for k in ("available","expired_unused")):
-                usage["empty_companion"]=None
-            if not all(visible(k) for k in ("claimed_editing","claimed_expired","active_pairs")):
-                usage["claimed"]=None
-            if not visible("active_pairs") and old_or_unpaired==0:
-                usage["invited_sealed"]=None
-            if usage==before:
-                break
+    # These are alternative descriptions of the SAME non-overlapping
+    # companion-seat partitions. Test the financial complement using each
+    # description, so hiding one alias cannot leave another derivation.
+    empty_parts=(("available","expired_unused"),("empty_companion",))
+    claimed_parts=(("claimed",),
+                   ("claimed_editing","claimed_expired","active_pairs"),
+                   ("claimed_editing","claimed_expired","invited_sealed"))
+    priority=("claimed","invited_sealed","empty_companion","active_pairs",
+              "expired_unused","expired_unclaimed","claimed_expired","claimed_editing","pending_claim","available")
+    while True:
+        before=usage.copy()
+        for empty in empty_parts:
+            for claimed in claimed_parts:
+                requested=empty+("pending_claim","expired_unclaimed")+claimed
+                shown=tuple(k for k in requested if visible(k))
+                if not shown:
+                    continue
+                remainder=row["companion_total"]-sum(row[k] for k in shown)
+                # A complete visible partition summing to the
+                # known total has no hidden group; this zero is structural.
+                structural=all_pairs and len(shown)==len(requested) and remainder==0
+                if small(remainder) and not structural:
+                    usage[next(k for k in priority if k in shown)]=None
+        # Aggregates must not let an intentionally hidden constituent
+        # be recovered by subtracting the other visible constituents.
+        if not all(visible(k) for k in ("available","expired_unused")):
+            usage["empty_companion"]=None
+        if not all(visible(k) for k in ("claimed_editing","claimed_expired","active_pairs")):
+            usage["claimed"]=None
+        if not visible("active_pairs") and unpaired==0:
+            usage["invited_sealed"]=None
+        if usage==before:
+            break
     expired_parts=("buyer_expired","expired_unclaimed","claimed_expired")
-    old_expired=row["expired_incomplete"]-sum(row[k] for k in expired_parts)
-    if not all(visible(k) for k in expired_parts) or (
-        (row["legacy_buyer_total"] or row["legacy_companion_total"]) and small(old_expired)):
+    if not all(visible(k) for k in expired_parts):
         usage["expired_incomplete"]=None
-    # Retain the previous due/read protections across both versions. Never
-    # treat a small difference as a new, reportable group.
     if any(abs(row["due"]-row[k])<10 for k in ("buyer_sealed","invited_sealed") if row[k]>=10) or (
         row["buyer_sealed"]>=10 and row["active_pairs"]>=10 and
         abs(row["due"]-row["buyer_sealed"]-row["active_pairs"])<10):

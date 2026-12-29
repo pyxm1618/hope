@@ -22,27 +22,23 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.locator('.folio-gift-link').click();await begin();await step('18').waitFor();
   if(mode==='retention'){
    await text.fill(body);await next();await names();
-   await step('19').getByText('加一条只给自己看的备注',{exact:true}).click();await memo.fill('只是私密备注');
+   assert.equal(await memo.count(),0);
    await step('19').getByRole('button',{name:'返回修改祝福'}).first().click();await step('18').waitFor();assert.equal(await text.inputValue(),body);
    await text.fill('愿你每天平安');await next();await step('19').waitFor();
-   assert.deepEqual([await who.inputValue(),await signed.inputValue(),await memo.inputValue()],['阿宁','小林','只是私密备注']);
+   assert.deepEqual([await who.inputValue(),await signed.inputValue()],['阿宁','小林']);
    await next();await step('20').waitFor();
    await page.route('**/api/hope/seats/*/invite',r=>r.fulfill({status:503,json:{detail:'暂时不能制卡，请稍后重试'}}),{times:1});
    await next();await page.getByText('暂时不能制卡，请稍后重试',{exact:true}).first().waitFor();
    const before=reads.length;
    await page.locator('#sheet-cancel').click();await step('19').waitFor();await page.locator('#sheet-cancel').click();await step('18').waitFor();await page.locator('#sheet-cancel').click();await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'愿你每天平安');assert(reads.length>before,'must check original seat before reopening uncertain draft');
    assert.equal(posts.length,1);await next();await step('19').waitFor();
-   assert.deepEqual([await who.inputValue(),await signed.inputValue(),await memo.inputValue()],['阿宁','小林','只是私密备注']);
+   assert.deepEqual([await who.inputValue(),await signed.inputValue()],['阿宁','小林']);
    await next();await step('20').waitFor();
    const confirmation=page.waitForResponse(r=>r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url()));
    await next();assert((await confirmation).ok());await card().waitFor();
-   // Revocation creates a different version. The previous private body/names
-   // are not accessible from a newly available invitation.
    await page.locator('#btn-close-card').click();
-   await page.getByRole('button',{name:'撤回邀请',exact:true}).click();await step('40').waitFor();await next();
-   await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'');
-   await text.fill('新的祝福');await next();await step('19').waitFor();
-   assert.deepEqual([await who.inputValue(),await signed.inputValue()],['','']);
+   await page.locator('.invite-row-link').first().click();
+   await card().waitFor();assert.equal(await page.locator('.ui-record-menu').count(),0);
   }else if(mode==='validation'){
    await text.fill('　　');await next();assert(await step('18').isVisible());assert.equal(posts.length,0);assert.equal(await text.inputValue(),'　　');
    assert.equal(await text.evaluate(e=>e.validity.valid),false);
@@ -78,11 +74,12 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await seats.count(),1);await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'');
    await text.fill('只属于第二席');await next();await step('19').waitFor();
    assert.deepEqual([await who.inputValue(),await signed.inputValue()],['','']);await names('第二位','落款二');
-   // The same document recovered after pagehide must not retain private drafts.
+   // Drop the DOM. Reopen the verified owner's encrypted draft in a fresh view.
+   await step('19').locator('.hg-sync').filter({hasText:'已保存'}).waitFor();
    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
    assert.equal(await page.locator('#sheet-fields input').count(),0);
    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
-   await page.locator('#sent-heading .ff-main').waitFor();await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'');
+   await page.locator('#sent-heading .ff-main').waitFor();await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'只属于第二席');
    await text.fill('再写一个仅本席的草稿');await next();await names();
    // An identity change in the shared browser session triggers existing
    // revalidation and must never show prior identity's unsent fields.
@@ -97,9 +94,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await page.route('**/api/hope/seats/*/invite',async r=>{actual=(await r.fetch()).status();await r.abort();},{times:1});
    await next();await page.getByText(/未收到完整结果/).first().waitFor();assert.equal(actual,200);assert.equal(posts.length,1);
    const before=reads.length;
-   await next();await page.getByRole('button',{name:'查看邀请卡',exact:true}).waitFor();
+   await next();await page.getByRole('button',{name:/查看邀请卡/}).waitFor();
    assert(reads.length>before);assert.equal(posts.length,1);assert.equal(await step('18').count(),0);
-   await page.getByRole('button',{name:'查看邀请卡',exact:true}).click();await card().waitFor();
+   await page.getByRole('button',{name:/查看邀请卡/}).click();await card().waitFor();
    assert.equal(posts.length,1);
   }else throw Error('unknown test mode');
   assert.deepEqual(errors,[]);

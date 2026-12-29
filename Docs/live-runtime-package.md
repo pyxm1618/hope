@@ -27,3 +27,7 @@
 | 5. 外发任务 | 单独 `worker` 服务，设 `HOPE_LIVE_ALLOW_WORKER=1` | 与 API 分开，迁移齐全才启动；可以产生渠道调用或动作。未核实恢复后的在途款、退款、短信和支付许可前不启用。官方自动取账、告警值班和托管恢复仍按部署验收另启。 |
 
 实时网关、真实微信、支付通知、短信、账单、TLS、主备切换和实付退款仍须正式验证。若没有已核对的主机/域名/数据库，只能交付可配置的包和离线证据，不能说「只填 Key 就能在生产收款」。
+
+清理任务按所属订单核对记录范围。运行任务的数据库角色需要对 `orders` 表的 `id`、`product_version` 两列有读取权限，发布前会逐列核对。
+
+期限字段权限随迁移 0054 同步检查。API 需读取和写入 `experiences.claim_write_days`（SELECT、INSERT），读取及更新 `seats.write_deadline_at`。Worker 需读取 `seats.id`、`experience_id`、`write_deadline_at` 并具备 `updated_at` 更新权限用于行锁。清理失败时按订单告警。按体验重试时可用 `seat_id` 指定个人任务，未指定时优先处理一条到期失败任务，重复执行前重新核对剩余任务。

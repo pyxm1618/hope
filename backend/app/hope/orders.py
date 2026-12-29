@@ -16,12 +16,14 @@ from .clock import (
     Clock,
     anniversary,
     order_deadline,
+    claim_write_days,
     end_of_bj_day_utc,
-    is_unlock_date_valid_for_paid_at,
 )
 from .ai_capacity import commitments, current_setting, lock_capacity
 from .config import (
     AFTER_SALES_TERMS_VERSION,
+    BUYER_WRITE_DAYS,
+    CLAIM_WRITE_DAYS,
     COMMISSION_RULE_VERSION,
     FIXED_COMMISSION_FEN,
     ATTEMPTS_PER_PERSON,
@@ -79,7 +81,9 @@ def _require_frozen_channel(cfg, order, gateway=None):
 def _prepay_args(order):
     return dict(
         out_trade_no=order["out_trade_no"],
-        description=f"HOPE跨年愿望（{order['seat_count']}人份）",
+        # Historical orders must reproduce their original frozen prepay description.
+        description=("元漫科技·时光存折" if order.get("return_entry_confirmed_at") else "HOPE跨年愿望")
+                    + f"（{order['seat_count']}人份）",
         amount_fen=order["amount_fen"],
         payer_openid=order["buyer_openid"],
         profit_sharing=order["profit_sharing_enabled"],
@@ -276,7 +280,8 @@ def get_checkout_quote(
         "quote_day": now.astimezone(BJ_TZ).date().isoformat(),
         "quote_valid_until": quote_valid_until.isoformat(),
         "product_version": 2,
-        "write_window_hours": 72,
+        "write_window_hours": BUYER_WRITE_DAYS * 24,
+        "claim_write_days": CLAIM_WRITE_DAYS,
         "order_expire_minutes": cfg.order_expire_minutes,
         "entry_source": entry_source,
         "promo_status": promo_status,
@@ -284,11 +289,11 @@ def get_checkout_quote(
         "vendor_label": vendor_label,
         "duplicate_purchase_warning": duplicate_warning,
         "after_sales_notice": (
-            "本服务为定制化数字封存体验，实际付款后全员共用 72 小时，每人须与 AI 梳理自己的愿望，邀请双方须互写祝愿，封存后不可更改，不支持自助无理由退款；"
-            "逾期未填写或未送出名额不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
+            "付款后 30 天内，请写完自己的愿望，并让朋友领取礼物。每位朋友从领取起有 7 天写完愿望和回赠。每人须与 AI 梳理愿望。封存后不可更改，不支持自助无理由退款。"
+            "逾期未领取或未完成的部分失效，不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
             "可随时在订单页发起申诉，我们将逐单核实处理。"
             "保存、退出与停止服务：实际付款日次年同月同日北京时间零点免费开封（闰日对应 2 月 28 日），开封后不会在当天清空；服务存续期间可保留历史记录，"
-            "也可从「我的存折」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
+            "也可从「历史记录」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
             "如需要停止服务，将提前通知取回方式，并为未到期订单安排履约或售后。"
         ),
     }
@@ -337,7 +342,7 @@ def _require_same_checkout_qualification(
 
 def _quoted_unlock_date(order):
     # The signed-in buyer may replay the original quote after paying across midnight.
-    return anniversary(order["created_at"]) if order["product_version"] == 2 else order["unlock_date"]
+    return anniversary(order["created_at"])
 
 
 def _has_wish_capacity(conn, cfg: HopeSettings, now: datetime, new_seats: int = 0) -> bool:
@@ -350,6 +355,8 @@ def _has_wish_capacity(conn, cfg: HopeSettings, now: datetime, new_seats: int = 
 
 
 def _checkout_with_capacity(conn, row, cfg, clock):
+    if row["product_version"] != 2:
+        raise HTTPException(404, "订单不存在")
     if row["pay_status"] == "UNPAID":
         now = clock.now_utc()
         if row["order_expires_at"] <= now:
@@ -376,6 +383,7 @@ def create_order(
     confirm_duplicate_purchase: bool = False,
     quote_day: str | None = None,
     terms_version: str | None = None,
+    return_entry_saved: bool = False,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
         raise HTTPException(400, "请先阅读并确认售后与封存规则")
@@ -533,7 +541,7 @@ def create_order(
                 (buyer_user_id,counted_at,cfg.buyer_open_order_limit,
                  buyer_user_id,counted_at-timedelta(minutes=10),cfg.buyer_ten_minute_order_limit)).fetchone()
             if counts["open"] >= cfg.buyer_open_order_limit or counts["recent"] >= cfg.buyer_ten_minute_order_limit:
-                raise HTTPException(429,"新订单过多，请先到「我的订单」查看原单或稍后再试",headers={"Retry-After":"60"})
+                raise HTTPException(429,"新订单过多，请先到「订单」查看原单或稍后再试",headers={"Retry-After":"60"})
             if entry_source == "DIRECT_SCAN":
                 if not promo_entitlement_token:
                     raise HTTPException(400, "推广码资格无效，请重新扫描有效摊位码（不可自动转为自然单）")
@@ -660,7 +668,7 @@ def create_order(
                     out_trade_no, buyer_user_id, buyer_openid, checkout_intent,
                     entry_source, promo_entitlement_id, checkout_promo_entitlement_id, promo_code, distributor_id, distributor_openid,
                     receiver_snapshot_json, pricing_version, commission_rule_version,
-                    after_sales_terms_version, after_sales_agreed_at, product_version,
+                    after_sales_terms_version, after_sales_agreed_at, return_entry_confirmed_at, product_version,
                     seat_count, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
                     payment_channel, payment_appid, payment_mchid,
                     unlock_date, quote_valid_until, order_expires_at, pay_status,
@@ -670,7 +678,7 @@ def create_order(
                     %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s,
-                    %s, %s, 2,
+                    %s, %s, %s, 2,
                     %s, 1, %s, 'CNY', %s, %s,
                     'h5', %s, %s,
                     %s, %s, %s, 'UNPAID',
@@ -694,6 +702,7 @@ def create_order(
                     commission_rule,
                     AFTER_SALES_TERMS_VERSION,
                     now,
+                    now if return_entry_saved else None,
                     int(seat_count),
                     amount_fen,
                     commission_fen,
@@ -752,7 +761,7 @@ def create_order(
                 if same_params:
                     return _checkout_with_capacity(conn, winner, cfg, clock)
                 raise HTTPException(409, f"该结账请求已关联订单 {winner['out_trade_no']}")
-        raise HTTPException(409, "结账请求并发冲突，请查看我的订单后重试")
+        raise HTTPException(409, "结账请求并发冲突，请查看订单后重试")
 
     return _send_frozen_prepay(pg, pay_gw, cfg, clock, order_row)
 
@@ -805,7 +814,7 @@ def buyer_checkout_view(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, 
     """Fresh, owned payment projection. Never changes or closes the original order."""
     with pg.transaction("api") as conn:
         row = conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
-            AND buyer_openid=%s FOR UPDATE""", (out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+            AND buyer_openid=%s AND product_version=2 FOR UPDATE""", (out_trade_no,buyer_user_id,buyer_openid)).fetchone()
         if not row:
             raise HTTPException(404,"找不到该笔原订单")
         if row["pay_status"] != "UNPAID":
@@ -870,7 +879,7 @@ def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_i
     """Explicit recovery only: existing owner, frozen payment request, no new order."""
     with pg.transaction("api") as conn:
         row=conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
-                         AND buyer_openid=%s FOR UPDATE""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+                         AND buyer_openid=%s AND product_version=2 FOR UPDATE""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
         if not row:
             raise HTTPException(404,"找不到该笔原订单")
         _require_frozen_channel(cfg,row,pay_gw)
@@ -913,7 +922,7 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
                 (safe_code, clock.now_utc(), out_trade_no),
             )
         raise HTTPException(
-            502, "暂未能发起微信支付，请先查看我的订单"
+            502, "暂未能发起微信支付，请先查看订单"
         ) from None
 
     now_save = clock.now_utc()
@@ -948,6 +957,7 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked
     return {
         "order_id": int(row["id"]),
         "product_version": row["product_version"],
+        "claim_write_days": claim_write_days(row),
         "quote_valid_until": row["quote_valid_until"].isoformat(),
         "out_trade_no": row["out_trade_no"],
         "pay_status": row["pay_status"],
@@ -1079,10 +1089,6 @@ def confirm_payment_from_wx_payload(
                 verified_time = None
             if paid_at > receipt_bound + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
                 verified_time = None
-            if order["product_version"] == 1 and not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
-                anomalies.append(
-                    f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
-                )
             if now >= order_deadline(order, paid_at):
                 anomalies.append("FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM")
             elif paid_at > receipt_bound + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
@@ -1203,7 +1209,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
     out_trade_no = order["out_trade_no"]
     assert paid_at is not None
     write_deadline_at = order_deadline(order, paid_at)
-    unlock_date = anniversary(paid_at) if order["product_version"] == 2 else order["unlock_date"]
+    unlock_date = anniversary(paid_at)
     conn.execute(
         """
         UPDATE orders
@@ -1242,9 +1248,9 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
                     """
                     INSERT INTO experiences (
                         experience_no, order_id, buyer_user_id, seat_count,
-                        unlock_date, paid_at, write_deadline_at, created_at, updated_at
+                        unlock_date, paid_at, write_deadline_at, claim_write_days, created_at, updated_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
                     RETURNING id, experience_no
                     """,
@@ -1256,6 +1262,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
                         unlock_date,
                         paid_at,
                         write_deadline_at,
+                        claim_write_days(order),
                         now,
                         now,
                     ),

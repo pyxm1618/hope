@@ -151,7 +151,7 @@
       const oldField=reason.parentElement;oldField.hidden=true;
       const field=j.node('label','info j-case-message',j.node('b','','补充情况'),input);input.classList.add('j-input');
       input.setAttribute('aria-label','补充情况');
-      submit.className='primary';submit.textContent=vendor?'提交反馈':'提交申诉';submit.append(j.icon('arrow'));
+      submit.className='primary';submit.textContent=vendor?'提交反馈':'提交';submit.append(j.icon('arrow'));
       submit.setAttribute('form','submit-case');
       form.replaceChildren(oldField,j.node('div','outcomes',choices),field);
       const reference=!vendor&&ref.length>16?j.idDisclosure(ref,'订单编号','j-case-ref','订单 '+ref.slice(0,2)+'…'+ref.slice(-8)):j.label(refLabel);
@@ -160,10 +160,10 @@
         summary.replaceChildren(j.label(j.node('span','j-case-caption','订单 ',
           j.node('span','j-case-compact-no',ref.slice(0,2)+'…'+ref.slice(-8)))));
       }
-      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':'订单申诉',null,[
-        reference,j.node('h3','','发生了什么？'),form,
-        j.sub(vendor?'会附上这笔推广订单的查询编号。请勿填写密码、验证码、银行卡号或愿望内容。':'会附上当前订单编号。请勿填写密码、验证码、银行卡号或愿望内容。'),j.hint('提交后可在原订单里跟进。'),notice],
-        [submit,j.secondary(vendor?'查看处理进度':'再查一次原单',vendor?progress:backToOrder)],vendor?'records':'records j-customer-complaint',backToOrder);
+      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':'申请售后',null,[
+        reference,j.node('h3','',vendor?'发生了什么？':'选择原因'),form,
+        j.sub(vendor?'会附上这笔推广订单的查询编号。请勿填写密码、验证码、银行卡号或愿望内容。':'请勿填写密码、验证码、银行卡号或愿望内容。'),vendor&&j.hint('提交后可在原订单里跟进。'),notice],
+        [submit,vendor&&j.secondary('查看处理进度',progress)],vendor?'records':'records j-customer-complaint',backToOrder);
       cards.hidden=true;refreshButton.hidden=true;
     } else {
       // Keep the native form and button connected while switching between screens.
@@ -188,21 +188,29 @@
           ...timeline,vendor&&finance));
       }
       if(!items.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
-      const more=!vendor&&j.node('details','j-case-more',
-        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',refreshButton,authorized&&!pendingSubmission&&j.secondary('提出申诉',submitNow)));
+      const canSubmit=authorized&&!pendingSubmission;
+      const empty=!items.length&&canSubmit;
+      if(!vendor){
+        refreshButton.className=empty?'secondary':'primary';
+        refreshButton.textContent='查看进度';
+      }
+      const more=!vendor&&items.length>0&&canSubmit&&j.node('details','j-case-more',
+        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',j.secondary('提出申诉',submitNow)));
       if(more&&old?.querySelector('.j-case-more')?.open)more.open=true;
       const side=vendor?refreshButton:null;
-      screen=j.screen(vendor?36:28,vendor?'反馈进度':'申诉进度',side,
-        [vendor||!items.length?j.label(refLabel):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
-        [vendor?(authorized&&!pendingSubmission&&j.primary('新建反馈',submitNow)):j.primary('查看原单',backToOrder),
-          vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',j.secondary('我的订单',backToList),more)],
+      screen=j.screen(vendor?36:28,vendor?'反馈进度':'售后进度',side,
+        [vendor?j.label(refLabel):!items.length?j.label('订单尾号 '+ref.slice(-4)):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
+        [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary('申请售后',submitNow):refreshButton,
+          vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',
+            j.secondary('订单',backToList),empty?refreshButton:more)],
         vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);
     }
+    if(!vendor)screen.querySelector('.ui-bar .ui-back').setAttribute('aria-label','返回原单');
     // Keep all original control IDs discoverable even in the alternate state.
     const stash=j.node('div');stash.hidden=true;stash.append(back,$('scope'),$('filter-box'),$('next'));
     for(const control of [form,cards,refreshButton])if(!screen.contains(control))stash.append(control);
     screen.append(stash);
-    if(old)old.replaceWith(screen);else main.replaceChildren($('case-mock'),screen);
+    if(old)old.replaceWith(screen);else main.replaceChildren(screen);
     updateSubmitControls();
     if(focusRefresh&&!refreshButton.hidden&&!refreshButton.disabled)refreshButton.focus({preventScroll:true});
   }
@@ -377,7 +385,7 @@
     }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
-  $('scope').textContent=staff?(selectedCase?'指定工单 '+selectedCase+' · ':'项目方处理台'):vendor?'我的摊位订单反馈':'我的订单售后';
+  $('scope').textContent=staff?(selectedCase?'指定工单 '+selectedCase+' · ':'项目方处理台'):vendor?'我的摊位订单反馈':'订单售后';
   if(selectedCase){const all=text('a','查看全部工单');all.href='/h5/cases?role=admin';$('scope').append(all);}
   $('refresh').onclick=()=>{if(!csrf){location.reload();return;}refresh();};
   $('filter').onchange=()=>{offset=0; refresh();};
@@ -433,7 +441,7 @@
       else {
         const s=await request(sessionPath);
         if(generation!==sessionEpoch||document.hidden)throw stale();
-        $('case-mock').hidden=s.mock!==true;
+
         csrf=staff?s.csrf_token:s.csrf;
         if(!csrf)throw Error('无法确认会话，请刷新。');
       }

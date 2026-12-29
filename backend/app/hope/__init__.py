@@ -1,1 +1,1 @@
-"""HOPE V1 — New Year's Wish H5 platform on PostgreSQL."""
+"""HOPE — New Year's Wish H5 platform on PostgreSQL."""

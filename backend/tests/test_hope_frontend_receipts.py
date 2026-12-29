@@ -66,14 +66,13 @@ def test_folio_sms_real_receipt_not_assumed(tmp_path, mode):
         assert item["sms_reminder_status"] == ("NOT_SUBSCRIBED" if mode == "phone-change" else "ACTIVE")
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["folio", "legacy"])
-def test_real_cancel_receipt_matches_concurrent_delivery(tmp_path, legacy):
+def test_real_cancel_receipt_matches_concurrent_delivery(tmp_path):
     from tests.test_hope_m4_ai_sms_ops import _buy_paid
     p = MockSmsProvider()
     with local_browser_server(p) as (clock, run):
         s = run.app.state
         u = user(s, clock, "receipt-cancel")
-        exp = _buy_paid(s.hope_pg, s.hope_pay_gw, s.hope_cfg, clock, u, intent="receipt-cancel", legacy=legacy)["experience_id"]
+        exp = _buy_paid(s.hope_pg, s.hope_pay_gw, s.hope_cfg, clock, u, intent="receipt-cancel")["experience_id"]
         seal_test_buyer(s.hope_pg, s.hope_cfg, clock, u["id"], exp)
         phone = "13800000093"
         s.hope_sms.request_verification_code(user_id=u["id"], experience_id=exp, phone=phone)
@@ -81,7 +80,7 @@ def test_real_cancel_receipt_matches_concurrent_delivery(tmp_path, legacy):
         origin = s.hope_cfg.public_base_url
         script = Path(__file__).with_name("hope_frontend_receipts.cjs")
         with subprocess.Popen(["node", str(script)], env=os.environ|{"HOPE_BROWSER_ORIGIN":origin,
-                "HOPE_RECEIPT_MODE":"cancel-legacy" if legacy else "cancel",
+                "HOPE_RECEIPT_MODE":"cancel",
                 "HOPE_BROWSER_NOW":clock.now_bj().isoformat(), "HOPE_SYNC_DIR":str(tmp_path)}) as proc:
             deadline = monotonic()+20
             while not (tmp_path/"open").exists() and monotonic()<deadline and proc.poll() is None:
@@ -100,14 +99,14 @@ def test_real_cancel_receipt_matches_concurrent_delivery(tmp_path, legacy):
 
 
 @pytest.mark.parametrize("mode", ["reply-back", "reply-rejected", "reply-lost", "reply-restart", "reply-reload", "reply-reload-failed"])
-def test_reply_retained_in_same_studio_only(mode):
+def test_reply_autosave_and_verified_reentry(mode):
     with local_browser_server() as (clock, run):
         s = run.app.state
         _, receiver, _, seat, _, _ = pair(s, clock)
         run("hope_frontend_receipts.cjs", HOPE_RECEIPT_MODE=mode)
         with s.hope_pg.transaction("api") as conn:
             row = conn.execute("SELECT reply_version FROM wish_drafts WHERE seat_id=%s", (seat,)).fetchone()
-        assert row["reply_version"] == (1 if mode in {"reply-rejected", "reply-lost"} else 0)
+        assert row["reply_version"] >= (2 if mode in {"reply-rejected", "reply-lost"} else 1)
 
 
 @pytest.mark.parametrize("new_year", [False, True])

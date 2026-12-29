@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -24,7 +23,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 # Never import credentials or settings from a checkout .env in this isolated tool.
 os.environ["HOPE_SKIP_DOTENV"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.hope.experiences import delete_own_private_content_in_tx
 
 MAX_BYTES = 2_000_000
 ID = Annotated[int, Field(strict=True,gt=0, le=2**63-1)]
@@ -39,7 +37,7 @@ class Event(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_id: UUID
     confirmed_at: AwareDatetime
-    action: Literal["REVOKE_INVITE", "DELETE_OWN", "CANCEL_SMS","WECHAT_STOP","DELETE_EXPERIENCE"]
+    action: Literal["REVOKE_INVITE", "CANCEL_SMS","WECHAT_STOP","DELETE_EXPERIENCE"]
     wx_grant: UUID | None = None
     wx_profile: Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")] | None = None
     wx_consent: AwareDatetime | None = None
@@ -103,9 +101,6 @@ def positive_manifest(raw: bytes, signature: bytes, pem: bytes) -> Manifest:
                     raise Refusal("微信回执缺少授权实例或发送证据")
             elif not event.deletion_receipt or not event.request_created_at or not event.target_created_at<=event.request_created_at<=event.confirmed_at:
                 raise Refusal("按笔删除须绑定原申请和确认时间")
-        elif event.action=="DELETE_OWN":
-            if any(v is not None for v in target) or event.deletion_receipt is None:
-                raise Refusal("删除必须使用原确认回执")
         elif any(v is None for v in target) or event.deletion_receipt is not None or event.target_created_at>event.confirmed_at:
             raise Refusal("撤回和退订必须绑定资源版本")
         prev=event.confirmed_at
@@ -144,31 +139,6 @@ def _apply(c, doc: Manifest, e: Event, manifest_hash: str) -> str:
         outcome="absent_after_backup"
     elif (u["created_at"],u["appid"],u["env_mode"]) != (e.user_created_at,appid,env):
         raise Refusal("用户身份或所属应用不匹配")
-    elif e.action=="DELETE_OWN":
-        receipt=c.execute("SELECT user_id,scope,status FROM deletion_requests WHERE request_no=%s",(e.deletion_receipt,)).fetchone()
-        if receipt:
-            if (receipt["user_id"],receipt["scope"],receipt["status"]) != (e.user_id,"OWN_PRIVATE_CONTENT","COMPLETED"):
-                raise Refusal("原删除回执冲突")
-        else:
-            # Version 1 receipts authorize an account-wide legacy operation only.
-            # Fail closed on mixed accounts instead of erasing another contract.
-            mixed = c.execute("""SELECT 1 FROM experiences e JOIN orders o ON o.id=e.order_id
-                WHERE o.product_version IS DISTINCT FROM 1 AND (e.buyer_user_id=%s OR EXISTS (
-                    SELECT 1 FROM seats s WHERE s.experience_id=e.id AND s.holder_user_id=%s))
-                LIMIT 1""", (e.user_id, e.user_id)).fetchone()
-            if mixed:
-                raise Refusal("旧删除事件涉及新版体验，须按笔核对，拒绝整户回放")
-            newer=c.execute("""SELECT EXISTS(SELECT 1 FROM wish_drafts WHERE owner_user_id=%s AND updated_at>%s)
-                 OR EXISTS(SELECT 1 FROM sealed_wishes WHERE owner_user_id=%s AND sealed_at>%s)
-                 OR EXISTS(SELECT 1 FROM wish_openings WHERE owner_user_id=%s AND updated_at>%s)
-                 OR EXISTS(SELECT 1 FROM wish_outcomes WHERE owner_user_id=%s AND updated_at>%s)
-                 OR EXISTS(SELECT 1 FROM sms_subscriptions WHERE user_id=%s AND consented_at>%s)
-                 OR EXISTS(SELECT 1 FROM wechat_unlock_reminders WHERE user_id=%s AND status='ACTIVE' AND consent_at>%s) AS found""",
-                 (e.user_id,e.confirmed_at)*6).fetchone()["found"]
-            if newer:
-                raise Refusal("存在事件确认后产生的私密数据，拒绝扩大删除范围")
-            delete_own_private_content_in_tx(c,now=e.confirmed_at,user_id=e.user_id,req_no=e.deletion_receipt)
-            outcome="applied"
     elif e.action in ("DELETE_EXPERIENCE","WECHAT_STOP"):
         x=c.execute("SELECT created_at FROM experiences WHERE id=%s",(e.target_id,)).fetchone()
         if not x and e.target_created_at>doc.backup_at:

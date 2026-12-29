@@ -4,6 +4,9 @@ window.HopeJCheckout=(()=>{
   const $=id=>document.getElementById(id), one=s=>$('view-checkout').querySelector(s);
   const choices=[...$('tier-list').querySelectorAll('[data-scene]')];
   const order=$('j-order'), sheet=one('.folio-sheet'), box=$('pay-result');
+  const ui=window.HopeControls;
+
+  $('order-bar').outerHTML=ui.bar('order-bar','<button type="button" class="ui-back" id="j-edit-order">返回</button>');
   const fd=v=>Number.isSafeInteger(v)?(v/100).toFixed(v%100?2:0):'—';
   let party=2,scene='friend',terms=null,selectTier=null,activeDialog=null;
   let allowPurchase=false;
@@ -11,7 +14,7 @@ window.HopeJCheckout=(()=>{
     t.giftable_count>0 && t.seat_count===t.giftable_count+1 && Number.isSafeInteger(t.amount_fen)&&t.amount_fen>0)
     .sort((a,b)=>a.giftable_count-b.giftable_count);
   const isResult=()=>!box.hidden;
-  function dismiss(){if(activeDialog){window.HopeMobile.closeDialog(activeDialog);activeDialog=null;}}
+  function dismiss(){window.HopeMobile.closeDialog($('j-terms'));if(!$('j-review').hidden)review(false);if(activeDialog){window.HopeMobile.closeDialog(activeDialog);activeDialog=null;}}
   function dialog(d){
     dismiss();activeDialog=d;
     window.HopeMobile.openDialog(d);
@@ -22,17 +25,69 @@ window.HopeJCheckout=(()=>{
   function orderNotice(value){
     const notice=$('j-order-notice');notice.textContent=value;notice.hidden=!value;
   }
-  function review(open){
-    $('agree-terms').checked=$('confirm-dup').checked=false;
-    $('j-review').hidden=!open;
-    order.classList.toggle('j-reviewing',open);
-    const toggle=$('j-show-terms');
-    toggle.setAttribute('aria-expanded',String(open));
-    toggle.setAttribute('aria-controls',isResult()?'j-terms':'j-review');
-    toggle.textContent=isResult()?'服务与售后':open?'收起规则':(terms?.write_window_hours?terms.write_window_hours+' 小时内锁上礼盒':'封存规则')+' · 服务与售后';
-    redraw();
-    sheet.scrollTop=open?sheet.scrollHeight:0;
+  const gate=$('j-review'),saved=$('agree-terms');
+  let resume=null,entryTimer;
+  function ready(){
+    const image=$('entry-qr');
+    return !gate.hidden&&gate.hasAttribute('open')&&!image.hidden&&image.complete&&image.naturalWidth>0&&
+      !saved.disabled&&saved.checked;
   }
+  function loadEntry(){
+    const image=$('entry-qr'),loading=$('entry-loading'),retry=$('entry-retry');
+    saved.checked=false;saved.disabled=true;image.hidden=retry.hidden=true;loading.hidden=false;
+    clearTimeout(entryTimer);
+    image.onload=()=>{
+      clearTimeout(entryTimer);retry.hidden=true;
+      if(gate.hidden||!image.naturalWidth)return;
+      image.hidden=false;loading.hidden=true;saved.disabled=false;redraw();
+    };
+    image.onerror=()=>{
+      clearTimeout(entryTimer);loading.hidden=true;retry.hidden=false;image.hidden=true;
+      saved.checked=false;saved.disabled=true;redraw();
+    };
+    entryTimer=setTimeout(image.onerror,10000);
+    image.src='/api/hope/cards/qr.png?kind=return_entry';
+    redraw();
+  }
+  function showWindow(order){
+    const split=order.claim_write_days===7;
+    $('entry-window').textContent=split?'付款后 30 天内领取，领取后 7 天内写完':'原单付款后，所有人共用 72 小时。';
+    $('j-duration').textContent=split?'付款后 30 天内，请写完自己的愿望，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。':'付款后所有人共用 72 小时，晚领不顺延。';
+    $('after-sales-notice').textContent=split?terms.after_sales_notice:
+      '逾期未完成的部分失效，不自动退款。误扣、重复扣款或未按约交付，可从订单申请售后。开封后记录保留，可在历史记录中按笔申请删除。';
+  }
+  function review(open,original=null,resolve=null){
+    if(resume){resume(false);resume=null;}
+    saved.checked=$('confirm-dup').checked=false;
+    gate.hidden=!open;
+    if(terms)showWindow(original||terms);
+    $('j-show-terms').setAttribute('aria-expanded',String(open));
+    if(!open){
+      clearTimeout(entryTimer);
+      window.HopeMobile.closeDialog(gate);
+      $('entry-original').textContent='';
+      redraw();return;
+    }
+    resume=resolve;
+    $('entry-quote').hidden=!!original;
+    $('entry-original').hidden=!original;
+    if(original){
+      $('entry-original').textContent='原单尾号 '+original.out_trade_no.slice(-4)+' · '+original.seat_count+' 人';
+      $('entry-price').textContent=fd(original.amount_fen);
+    }
+    window.HopeMobile.openDialog(gate);
+    gate.scrollTop=0;$('entry-title').focus({preventScroll:true});
+    loadEntry();
+  }
+  function confirmOriginal(order){return new Promise(resolve=>review(true,order,resolve));}
+  function acceptOriginal(){
+    if(!resume)return false;
+    if(!ready())return true;
+    const done=resume;resume=null;review(false);done(true);return true;
+  }
+  $('entry-back').onclick=()=>review(false);
+  gate.oncancel=e=>{e.preventDefault();if(!$('checkout-controls').disabled)review(false);};
+  $('entry-retry').onclick=loadEntry;
   function subpage(next,focus=true){
     const front=$('j-front'),choosing=next!=='front';
     front.inert=choosing;
@@ -66,15 +121,15 @@ window.HopeJCheckout=(()=>{
       '<svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="59" pathLength="100"/></svg>');
   }
   warmArt();
-  function quote(q,seats,cb,mock,previousScene){
+  function quote(q,seats,cb,previousScene){
     terms=q;selectTier=cb;party=seats;
     const notice=$('j-quote-notice');
     notice.textContent=[q.spans_midnight?q.midnight_notice:'',!$('promo-banner').hidden?$('promo-banner').textContent:''].filter(Boolean).join(' ');
     notice.hidden=!notice.textContent;
     scene=previousScene||(seats===2?'friend':'choose');
-    $('j-hours').textContent=q.write_window_hours;
-    $('j-checkout-source').textContent=mock?'模拟环境':'';
-    $('j-rule').textContent='自己固定一份，也可以不送。人数和金额按本次选择确定，一次付清，不自动续费。晚领不顺延。';
+    showWindow(q);
+
+    $('j-rule').textContent='一次付清，不自动续费。';
     allowPurchase=!$('btn-pay').disabled;
     review(false);
     release(allowPurchase);
@@ -82,8 +137,7 @@ window.HopeJCheckout=(()=>{
   function release(enabled){
     allowPurchase=enabled;
     $('j-confirm').disabled=!allowPurchase||!tiers().some(t=>t.seat_count===party);
-    if(isResult())$('btn-pay').disabled=true;
-    else redraw();
+    redraw();
   }
   function restoreChoice(checked,original){
     const match=tiers().find(t=>t.seat_count===checked.seat_count&&t.amount_fen===checked.amount_fen);
@@ -116,20 +170,22 @@ window.HopeJCheckout=(()=>{
       b.setAttribute('aria-pressed',String(mode===scene));
       b.onclick=()=>{if(wanted)select(mode,wanted.seat_count);};
     }
-    $('j-back-order').disabled=$('j-edit-order').disabled=locked;
+    $('j-edit-order').disabled=locked;
     $('j-minus').disabled=locked||idx<=0;
     $('j-plus').disabled=locked||idx<0||idx>=opts.length-1;
-    $('btn-pay').disabled=locked||!tier||!allowPurchase||(!$('j-review').hidden&&
-      (!$('agree-terms').checked||terms.duplicate_purchase_warning&&!$('confirm-dup').checked));
+    $('j-show-terms').disabled=locked||!tier||!allowPurchase;
+    const hint=saved.checked?'请再次确保真的已经保存到相册':'不保存，可能找不回这份愿望';
+    if($('save-hint').textContent!==hint)$('save-hint').textContent=hint;
+    $('btn-pay').disabled=!ready()||(!resume&&($('j-show-terms').disabled||
+      terms.duplicate_purchase_warning&&!$('confirm-dup').checked));
     const count=tier?.giftable_count;
     $('j-qty').textContent=tier?'送出 '+count+' 份':'待核对';
-    const [summary,desc]=(scene==='friend'&&count===1)?['自己一份，好友一份。','明年，看看好友给你写了什么。']:
-      (scene==='parents'&&count===2)?['自己一份，爸妈各一份。','明年，收下爸妈的两份祝福。']:
+    const [summary,desc]=(scene==='friend'&&count===1)?['自己一份，好友一份。','']:
+      (scene==='parents'&&count===2)?['自己一份，爸妈各一份。','']:
       (scene==='parents'&&count===1)?['自己一份，送出一份。','这一份，送给爸爸或妈妈。']:
-      [tier?'自己一份，送出'+count+'份。':'','把一份留给每个惦记的人。'];
-    $('j-scene-summary').textContent=summary;$('j-scene-desc').textContent=desc;
-    const base=opts[0];
-    $('j-included').textContent=base?'已含自己 1 份和送人的 '+base.giftable_count+' 份':'';
+      [tier?'另有一份留给自己。':'',''];
+    $('j-scene-summary').textContent=summary;$('j-scene-desc').textContent=desc;$('j-scene-desc').hidden=!(scene==='parents'&&count===1);
+    if(!resume)$('entry-price').textContent=fd(tier?.amount_fen);
     one('[data-price]').textContent=fd(tier?.amount_fen);
     const date=$('unlock-date').value;
     one('[data-date]').textContent=date?date.replaceAll('-','.'):'待核对';
@@ -137,21 +193,27 @@ window.HopeJCheckout=(()=>{
   }
   $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
   $('agree-terms').onchange=$('confirm-dup').onchange=redraw;
-  $('j-service').onclick=()=>dialog($('j-terms'));
-  $('j-show-terms').onclick=()=>isResult()?dialog($('j-terms')):review($('j-review').hidden);
+  $('purchase-rules').onclick=()=>dialog($('j-terms'));
+  $('j-service').onclick=()=>{
+    const terms=$('j-terms');
+    window.HopeMobile.openDialog(terms);
+    terms.oncancel=event=>{event.preventDefault();window.HopeMobile.closeDialog(terms);};
+    terms.querySelector('.j-close').onclick=()=>window.HopeMobile.closeDialog(terms);
+  };
+  $('j-show-terms').onclick=()=>review(true);
   $('j-confirm').onclick=()=>{
     if(!allowPurchase||$('j-confirm').disabled||isResult())return;
     if(!$('unlock-date').value||!$('unlock-date').checkValidity()){dialog($('j-calendar'));$('unlock-date').reportValidity();return;}
     subpage('order');
   };
-  $('j-back-order').onclick=$('j-edit-order').onclick=()=>{
-    if(!$('checkout-controls').disabled&&!isResult())subpage('front');
+  $('j-edit-order').onclick=()=>{
+    if($('checkout-controls').disabled||isResult())return;
+    if(!$('j-review').hidden)review(false);else subpage('front');
   };
   order.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&!activeDialog&&!$('checkout-controls').disabled&&!isResult()){
+    if(event.key==='Escape'&&gate.hidden&&!activeDialog&&!$('checkout-controls').disabled&&!isResult()){
       event.preventDefault();
-      if(!$('j-review').hidden){review(false);$('j-show-terms').focus();}
-      else{subpage('front');$('j-confirm').focus();}
+      subpage('front');$('j-confirm').focus();
     }
   });
   $('unlock-date').addEventListener('change',()=>review(!$('j-review').hidden));
@@ -167,12 +229,12 @@ window.HopeJCheckout=(()=>{
     disclosure.append(toggle,field);
     if(Number.isSafeInteger(checked.seat_count)&&Number.isSafeInteger(checked.amount_fen)){
       const facts=document.createElement('span');
-      facts.textContent=checked.seat_count+' 人 · ¥'+fd(checked.amount_fen)+(checked.unlock_date?' · 开封日 '+checked.unlock_date:'');
+      facts.textContent=checked.seat_count+' 人 · ¥'+fd(checked.amount_fen);
       disclosure.append(facts);
     }
     return disclosure;
   }
-  function payment(checked,{original=false}={}){
+  function payment(checked,{original=false,resumable=false}={}){
     const message=box.firstElementChild,buttons=[...box.querySelectorAll('button')];
     $('j-purchase-choice').hidden=true;box.hidden=false;
     review(false);
@@ -192,6 +254,13 @@ window.HopeJCheckout=(()=>{
       const line=document.createElement('span');line.textContent=next;
       message.replaceChildren(state+'，',line);
     }
+    if(['UNPAID','DELAYED','CLOSED','REFUNDED','ANOMALY_REVIEW'].includes(checked.pay_status)){
+      const title=document.createElement('h3');
+      title.className='j-result-title';
+      title.textContent=({CLOSED:'订单已关闭',REFUNDED:'已退款',ANOMALY_REVIEW:'付款待核实'})[checked.pay_status]||
+        (resumable?'原订单未支付':'核对付款');
+      box.prepend(title);
+    }
     if(checked.seat_count&&Number.isSafeInteger(checked.amount_fen)){
       const total=document.createElement('p');total.className='j-payment-total';
       total.append('送出 '+(checked.seat_count-1)+' 份',document.createElement('i'),'¥'+fd(checked.amount_fen));
@@ -202,5 +271,5 @@ window.HopeJCheckout=(()=>{
     box.classList.toggle('has-reference',!!checked.out_trade_no);
     sheet.scrollTop=0;message.focus({preventScroll:true});
   }
-  return {reset,quote,redraw,payment,dismiss,subpage,orderNotice,review,release,restoreChoice,scene:()=>scene};
+  return {ready,confirmOriginal,acceptOriginal,reset,quote,redraw,payment,dismiss,subpage,orderNotice,review,release,restoreChoice,scene:()=>scene};
 })();

@@ -39,7 +39,7 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
             oh = _csrf(_enter(other, "/h5", "other_cases"))
             order = buyer.post("/api/hope/orders",headers=bh,json={
                 "quote_day":"2026-12-24","seat_count":2,"unlock_date":"2027-12-24",
-                "checkout_intent":"case_order","terms_version":AFTER_SALES_TERMS_VERSION, "agreed_after_sales":True}).json()["out_trade_no"]
+                "checkout_intent":"case_order","terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales":True}).json()["out_trade_no"]
             assert buyer.post(f"/api/hope/mock/pay-success/{order}",headers=bh,json={}).status_code == 200
             vref = seller.get("/api/hope/vendor/dashboard").json()["orders"][0]["case_ref"]
             assert UUID(vref).version == 4
@@ -106,7 +106,7 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
             paid_order = buyer.post("/api/hope/orders", headers=bh, json={
                 "quote_day": "2026-12-24", "seat_count": 2, "unlock_date": "2027-12-24",
                 "checkout_intent": "case_refund_closed",
-                "terms_version": AFTER_SALES_TERMS_VERSION, "agreed_after_sales": True,
+                "terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
             }).json()
             order = paid_order["out_trade_no"]
             assert buyer.post(f"/api/hope/mock/pay-success/{order}", headers=bh, json={}).status_code == 200
@@ -156,7 +156,7 @@ def test_companion_help_is_scoped_to_the_claimant_and_cannot_request_money():
             order = buyer.post("/api/hope/orders", headers=headers, json={
                 "quote_day":"2026-12-24", "seat_count":3, "unlock_date":"2027-12-24",
                 "checkout_intent":"help-scope", "terms_version":AFTER_SALES_TERMS_VERSION,
-                "agreed_after_sales":True}).json()["out_trade_no"]
+                "return_entry_saved": True, "agreed_after_sales":True}).json()["out_trade_no"]
             exp = buyer.post(f"/api/hope/mock/pay-success/{order}", headers=headers, json={}).json()["experience_id"]
             seats = buyer.get(f"/api/hope/experiences/{exp}/sent").json()["seats"]
             path = f"/api/hope/experiences/{exp}/help"
