@@ -387,19 +387,19 @@ def preview(pg, clock, *, token):
 def _binding_state(conn, c, user_id, now):
     if (c["paused_at"] or c["status"] == "DISABLED" or (c["expires_at"] and c["expires_at"] <= now)
             or reserved_pilot_code(conn, c["inventory_batch_id"], c["label"])):
-        raise HTTPException(409, "二维码已停用或失效，请联系工作人员。")
+        raise HTTPException(409, "二维码已停用或失效，请联系管理员。")
     if c["status"] == "BOUND":
         owner = conn.execute("SELECT user_id FROM distributors WHERE id=%s", (c["distributor_id"],)).fetchone()
         if owner and owner["user_id"] == user_id:
             return "BOUND"
-        raise HTTPException(409, "该摊位已绑定，请重新扫码。")
+        raise HTTPException(409, "该编号已绑定，请重新扫码。")
     pending = conn.execute("""SELECT a.user_id,a.state,a.registration_started_at FROM code_activation_invites i
         JOIN code_activation_applications a ON a.invite_id=i.id
         WHERE i.code_id=%s AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')""",
         (c["id"],)).fetchone()
     if pending:
         if pending["user_id"] != user_id:
-            raise HTTPException(409, "该摊位正在绑定中。")
+            raise HTTPException(409, "该编号正在绑定中。")
         if (pending["state"] == "REGISTERING" and pending["registration_started_at"]
                 and pending["registration_started_at"] + timedelta(minutes=2) > now):
             return "REGISTERING"
@@ -431,7 +431,7 @@ def bind_stall(pg, clock, gateway, *, code, user_id, activation_code, secret):
                   AND starts_with(token_digest,'pin:') AND expires_at>%s AND attempts<5""",
                 (c["id"], c["inventory_version"], now)).fetchone()
             if not inv:
-                raise HTTPException(400, "暂无有效激活码，请向工作人员索取。")
+                raise HTTPException(400, "激活码无效，请向管理员索要新激活码。")
             proof = _pin_digest(secret, c["id"], activation_code.upper())
             matched = hmac.compare_digest(proof, inv["token_digest"])
             if not matched:
@@ -447,11 +447,11 @@ def bind_stall(pg, clock, gateway, *, code, user_id, activation_code, secret):
                     (inv["id"], user_id, _proof(secret, inv["id"], f"consent:{user_id}"), now)).fetchone()
                 attempt = _start_registration(conn, candidate, now, actor, code, evidence, "USER")
     except UniqueViolation as exc:
-        raise HTTPException(409, "该微信已有摊位正在绑定。") from exc
+        raise HTTPException(409, "当前微信正在绑定其他编号。") from exc
     # Raise only after the failed-attempt counter commits.
     if not matched:
         if inv["attempts"] == 4:
-            raise HTTPException(400, "输错次数已达上限，请向工作人员索取新激活码。")
+            raise HTTPException(400, "输错次数已达上限，请向管理员索要新激活码。")
         raise HTTPException(400, "激活码不正确，请重新输入。")
     receipt = _finish_registration(pg, clock, gateway, candidate, attempt, code,
                                    c["inventory_version"], actor, evidence, "USER")

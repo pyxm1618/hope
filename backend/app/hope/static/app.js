@@ -2066,7 +2066,7 @@
       };
       return;
     }
-    if(!session.is_vendor){clearVendor();box.textContent='此微信尚未绑定摊位。请用微信扫描摊位二维码，输入工作人员提供的 6 位激活码。';return;}
+    if(!session.is_vendor){clearVendor();box.textContent='此微信尚未绑定应用。请扫码后输入管理员提供的激活码。';return;}
     if (!vendorPage || vendorPage.owner!==owner) {
       clearVendor();
       const status=document.createElement('p'), recovery=document.createElement('div'), live=document.createElement('div'), period=document.createElement('div');

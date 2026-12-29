@@ -25,14 +25,38 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await p.waitForTimeout(220);
     await p.screenshot({path:shots+'/'+name+'.png',mask,maskColor:'#83503f'});
   }
+  const dialogStyle=dialog=>dialog.evaluate(el=>{
+    const styles=(element,keys)=>{
+      const computed=getComputedStyle(element);
+      return keys.split(' ').map(key=>computed[key]);
+    };
+    const font='fontSize fontFamily fontWeight lineHeight color textAlign';
+    return {
+      box:styles(el,'width border borderRadius padding backgroundColor maxHeight'),
+      backdrop:getComputedStyle(el,'::backdrop').backgroundColor,
+      title:styles(el.querySelector('h2'),font),
+      subhead:styles(el.querySelector('h3'),font),
+      copy:styles(el.querySelector('p'),font),
+      scroll:styles(el.querySelector('.j-terms-body'),'overflowY maxHeight'),
+      close:styles(el.querySelector('.j-close'),font+' backgroundColor width minHeight borderRadius')
+    };
+  });
   try{
     const seller=await tab(),admin=await tab(true),buyer=await tab();
     const scan=(p,identity)=>p.goto(origin+'/q/'+code+'?mock_openid='+identity);
     await scan(seller,'binding-owner');
     assert.equal(seller.url(),origin+'/h5/bind');
     await seller.locator('#stall').getByText(/HP1-001/).waitFor();
+    assert.equal(await seller.title(),'绑定应用 · 时光存折');
+    assert.equal(await seller.locator('#binding h2').innerText(),'绑定应用');
+    assert.match(await seller.locator('#stall').innerText(),/^绑定编号\s+HP1-001$/);
+    assert.match(await seller.locator('.reward').textContent(),/顾客扫码付款，你每单能分到\s*3元\s*预计 3 分钟内转入微信零钱/);
+    assert.equal(await seller.locator('#hint').innerText(),'向管理员索要激活码');
+    assert.doesNotMatch(await seller.locator('#binding').innerText(),/摊位编号|绑定摊位|不区分大小写|数字或字母/);
+    assert.equal(await seller.locator('#terms').evaluate(el=>getComputedStyle(el,'::after').content),'none');
     assert.equal(await seller.locator('#rules').isVisible(),false);
     assert.equal(await seller.locator('#entry .digits span').count(),6);
+    let agreementStyle;
     for(const [width,height] of [[320,568],[375,667],[430,932],[390,844]]){
       const phone=width===390?seller:await tab(false,{width,height});
       if(phone!==seller)await scan(phone,'layout-'+width);
@@ -46,11 +70,25 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
       }));
       assert(layout.fits&&new Set(layout.slots).size===1);
       assert(layout.bottom<=height,'primary action is below the fold at '+width+': '+layout.bottom);
+      const link=phone.getByRole('link',{name:'《摊主推广协议》'});
+      const dialog=phone.getByRole('dialog',{name:'摊主推广协议'});
+      await link.tap();await dialog.waitFor();
+      assert(await dialog.evaluate(el=>el.matches(':modal')&&document.documentElement.classList.contains('hope-dialog-open')));
+      assert(await dialog.locator('.j-close').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      if(phone===seller){
+        agreementStyle=await dialogStyle(dialog);
+        await capture(phone,'terms');
+      }
+      const copy=dialog.locator('.j-terms-body');
+      await copy.evaluate(el=>el.scrollTop=el.scrollHeight);
+      assert(await copy.evaluate(el=>el.lastElementChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1));
+      await dialog.getByRole('button',{name:'知道了'}).tap();
+      await dialog.waitFor({state:'hidden'});
+      assert(!await phone.locator('#agree').isChecked());
+      assert(await link.evaluate(el=>document.activeElement===el&&!document.documentElement.classList.contains('hope-dialog-open')));
+      assert.equal(phone.url(),origin+'/h5/bind');
       if(phone!==seller)await phone.close();
     }
-    await seller.locator('#terms').tap();await seller.locator('#rules').waitFor();
-    await capture(seller,'terms');
-    await seller.locator('#terms').tap();await seller.locator('#rules').waitFor({state:'hidden'});
     await seller.evaluate(()=>scrollTo(0,0));
     await seller.locator('#bind').tap();
     await seller.getByText(/请输入完整/).waitFor();
@@ -71,6 +109,12 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await seller.getByText(/请先同意/).waitFor();
     assert(!writes.includes('/api/hope/vendor/bind'));
     await seller.locator('#agree').check();
+    await seller.locator('#terms').tap();
+    assert.equal(await seller.locator('#rules .j-terms-body').evaluate(el=>el.scrollTop),0);
+    await seller.keyboard.press('Escape');
+    await seller.locator('#rules').waitFor({state:'hidden'});
+    assert(await input.inputValue()===pin && await seller.locator('#agree').isChecked());
+    assert(!writes.includes('/api/hope/vendor/bind'));
     await input.fill('000000');
     await seller.locator('#bind').tap();
     await seller.getByText(/激活码不正确/).waitFor();
@@ -98,6 +142,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await buyer.locator('#daylight-skip').click();
     await buyer.waitForFunction(()=>document.querySelector('#j-confirm')?.disabled===false);
     await capture(buyer,'buyer');
+    await buyer.locator('#j-confirm').tap();
+    await buyer.locator('#j-show-terms').tap();
+    await buyer.locator('#j-service').tap();
+    const purchase=buyer.locator('#j-terms[open]');
+    await purchase.waitFor();
+    assert.deepEqual(agreementStyle,await dialogStyle(purchase));
+    await purchase.locator('.j-close').tap();
     assert.deepEqual(errors,[]);
   }finally{await browser.close();}
 })().catch(error=>{console.error(error.name,error.message.replace(/[a-zA-Z0-9]{6,}/g,'…').slice(0,350),

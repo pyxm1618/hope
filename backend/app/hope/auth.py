@@ -226,7 +226,7 @@ def issue_promo_entitlement_for_scan(
     if row["expires_at"] is not None and row["expires_at"] <= now:
         return None, "PROMO_EXPIRED", "该推广码已过期，请重新扫描有效摊位码（本次不会扣款）"
     if row["status"] == "UNBOUND":
-        return None, "PROMO_UNBOUND", "该摊位尚未绑定，请重新扫码。"
+        return None, "PROMO_UNBOUND", "尚未绑定应用，请重新扫码。"
     if row["status"] != "BOUND" or (row["inventory_batch_id"] and not row["delivered_at"]):
         return None, "PROMO_DISABLED", "该推广码已停用，请重新扫描有效摊位码（本次不会扣款）"
     if (

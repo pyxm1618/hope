@@ -179,8 +179,8 @@ body:not([data-j-customer]) #front-sound .j-sound{display:none!important}
 #view-checkout #j-review .j-agreement #j-service{padding:0!important;min-height:40px!important}
 #view-checkout .folio-sheet #j-review .entry-picture{height:auto!important}
 #view-checkout #j-review .entry-picture img {max-height:34svh!important;object-fit:contain!important}
-#view-checkout #j-terms .j-terms-body{overflow:auto;max-height:62dvh}
-#view-checkout #j-terms .j-terms-body h3{font-size:17px;color:var(--ui-red);text-align:left;margin:12px 0 0}
+:is(#view-checkout #j-terms, #rules.j-modal) .j-terms-body{overflow:auto;max-height:62dvh}
+:is(#view-checkout #j-terms, #rules.j-modal) .j-terms-body h3{font-size:17px;color:var(--ui-red);text-align:left;margin:12px 0 0}
 #view-checkout #j-terms .j-terms-body summary{margin:14px 0;text-align:left;color:var(--ui-red);cursor:pointer}
 #view-studio .ws-brand .ui-side{padding-right:9px!important}
 #j-front #front-sound .j-sound{background:transparent!important}

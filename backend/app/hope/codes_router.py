@@ -148,7 +148,7 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
 
     def scanned_code(user):
         if user["entry"] != "DIRECT_SCAN" or not user.get("promo") or user.get("promo_entitlement"):
-            raise HTTPException(403, "请用微信重新扫描摊位二维码。")
+            raise HTTPException(403, "请用微信重新扫码绑定应用。")
         return user["promo"]
 
     @app.get("/api/hope/vendor/bind")

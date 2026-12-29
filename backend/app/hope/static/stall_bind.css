@@ -19,7 +19,8 @@ main { margin:auto; max-width:438px; container-type:inline-size; }
 .ornament { gap:8px;font:600 clamp(14px,4cqi,17px)/1.55 var(--display); }
 .ornament i { width:clamp(28px,10cqi,46px); }
 #stall { display:block; }
-.reward,#entry label { color:var(--wine); font-size:clamp(20px,6cqi,26px);font-weight:600; }
+.reward,#entry label { color:var(--wine); font-size:clamp(17px,5.2cqi,23px);font-weight:600; }
+.reward .arrival { margin-top:clamp(8px,1.6svh,16px);font:400 clamp(14px,4.1cqi,17px)/1.55 var(--display);color:#704334; }
 .reward strong {
   display:block; margin-top:4px; font:600 clamp(70px,12svh,110px)/1.14 var(--display);
   font-variant-numeric:lining-nums;
@@ -43,18 +44,21 @@ main { margin:auto; max-width:438px; container-type:inline-size; }
   font-size:20px;cursor:text; padding:0; border:0;
 }
 #pin:focus + div .cursor { outline:2px solid var(--wine);outline-offset:1px;background:#fffdf7; }
-#hint { font:400 clamp(12px,3.6cqi,15px)/1.6 var(--display); color:#704334; }
 #status { min-height:24px; color:#8f1326; font:400 14px/1.6 var(--display); }
 #binding.waiting #status { margin-block:20px auto; }
 footer { padding-top:14px; }
 .consent,.consent label { display:flex;align-items:center;justify-content:center; }
 .consent { margin-bottom:6px;font-size:15px;-webkit-tap-highlight-color:transparent; }
-.consent label,.consent button { cursor:pointer;min-height:44px; }
+.consent label,.consent a { cursor:pointer;min-height:44px; }
 .consent input { width:18px;height:18px;margin-right:8px; }
-.consent button::after { content:"";width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg); }
-.consent button[aria-expanded=true]::after { transform:translateY(2px) rotate(225deg); }
-#rules { text-align:left; font:14px/1.7 var(--body);padding:0 8px 10px; }
-#rules p { margin:0 0 8px; }
+.consent a { text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px; }
+#rules { font:15px/1.65 var(--body);white-space:pre-line;overscroll-behavior:contain; }
+#rules h3 { font-size:15px; }
+#rules p span { white-space:nowrap; }
+#rules:not([open]) { display:none; }
+html.hope-dialog-open { overflow:hidden;overscroll-behavior:none; }
+.fallback-sheet[open] { display:block;z-index:12; }
+body.has-fallback-sheet::after {content:"";position:fixed;inset:0;background:#21121a80;z-index:11;}
 @media(max-height:680px){
   #binding .paper {gap:8px;padding-block:27px 19px;min-height:302px;}
   .reward strong {font-size:62px;}
