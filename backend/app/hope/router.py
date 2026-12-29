@@ -844,7 +844,7 @@ def create_hope_app(
     static_public = {"legal.css", "legal.js", "styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js",
-        "stall_bind.css", "stall_bind.js"
+        "stall_bind.css", "stall_bind.js", "desk.css", "desk.js", "desk-orders.js", "desk-stalls.js"
     }
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
                    "js": "application/javascript", "webp": "image/webp", "png": "image/png", "txt": "text/plain",
@@ -1079,11 +1079,40 @@ def create_hope_app(
                 raise HTTPException(404,"未找到此订单")
             next_before=rows[page_size-1]["out_trade_no"] if len(rows)>page_size else None
             rows=rows[:page_size]
+            refunds_by_order=merchant_refunds(conn,[r["id"] for r in rows],buyer) if rows else {}
+            consultation_replies = {}
             appeals_by_order: dict[int, list[dict[str, Any]]] = {}
             if rows:
+                if refunds_by_order:
+                    # A consultation has no financial appeal number. Only show
+                    # a public reply from its current round, under its own label.
+                    consultation_replies = {r["order_id"]:r["body"] for r in conn.execute("""
+                        SELECT DISTINCT ON (c.order_id) c.order_id,e.body
+                        FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
+                        WHERE c.order_id=ANY(%s) AND c.author_user_id=%s AND c.author_role='BUYER'
+                          AND c.appeal_no IS NULL AND e.visibility='PUBLIC'
+                          AND e.kind='MESSAGE' AND e.actor_role='ADMIN'
+                          AND NOT EXISTS (SELECT 1 FROM support_case_entries m WHERE m.case_id=c.id
+                              AND m.id>e.id AND m.kind='STATUS' AND m.body='REOPENED')
+                        ORDER BY c.order_id,e.id DESC""", (list(refunds_by_order), buyer)).fetchall()}
                 linked = conn.execute(
-                    """SELECT order_id,appeal_no,status,reason_code,resolution_note,created_at
-                       FROM after_sales_appeals WHERE order_id=ANY(%s) AND appellant_user_id=%s
+                    """SELECT a.order_id,a.appeal_no,a.status,a.reason_code,a.resolution_note,a.created_at,
+                        (SELECT e.body FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
+                         WHERE c.order_id=a.order_id AND c.author_role='BUYER'
+                           AND c.author_user_id=a.appellant_user_id AND e.visibility='PUBLIC'
+                           AND e.kind='MESSAGE' AND e.actor_role='ADMIN'
+                           -- A rejected appeal keeps its messages even if the same
+                           -- thread was reopened several times at the same timestamp.
+                           AND coalesce((SELECT CASE WHEN m.body='PRIOR_CONSULTATION' THEN ''
+                                  ELSE substr(m.body,length('PRIOR_REVIEW: ')+1) END
+                              FROM support_case_entries m WHERE m.case_id=c.id AND m.id>e.id
+                              AND m.kind='STATUS' AND m.actor_role='BUYER'
+                              AND (m.body='PRIOR_CONSULTATION' OR starts_with(m.body,'PRIOR_REVIEW: '))
+                              ORDER BY m.id LIMIT 1),
+                              c.appeal_no)=a.appeal_no
+                           ORDER BY e.id DESC LIMIT 1) AS reply
+                       FROM after_sales_appeals a WHERE order_id=ANY(%s) AND appellant_user_id=%s
+                         AND a.reason_code<>'OPERATOR_REFUND'
                        ORDER BY order_id,created_at DESC,id DESC""",
                     ([r["id"] for r in rows], int(user["uid"])),
                 ).fetchall()
@@ -1114,12 +1143,15 @@ def create_hope_app(
                         "write_deadline_at": r["write_deadline_at"].isoformat() if r["write_deadline_at"] else None,
                         "experience_id": int(r["experience_id"]) if r["experience_id"] else None,
                         "may_request_late_fulfillment": bool(r["may_request_late_fulfillment"]),
+                        "merchant_refunds": refunds_by_order.get(r["id"],[]),
+                        "consultation_reply": consultation_replies.get(r["id"]),
                         "appeals": [
                             {
                                 "appeal_no": a["appeal_no"],
                                 "status": a["status"],
                                 "reason_code": a["reason_code"],
                                 "resolution_note": a["resolution_note"],
+                                "latest_reply": a["reply"],
                                 "created_at": a["created_at"].isoformat(),
                             }
                             for a in appeals
@@ -1232,6 +1264,8 @@ def create_hope_app(
 
     @app.post("/api/hope/orders/{out_trade_no}/appeals")
     def api_submit_appeal(out_trade_no: str, req: SubmitAppealReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if req.reason_code.strip()[:40]=="OPERATOR_REFUND":
+            raise HTTPException(422,"请使用顾客售后原因")
         res = submit_after_sales_appeal(
             pg,
             app_clock,
@@ -1951,7 +1985,7 @@ def create_hope_app(
         scope = {"batch_id":batch_id,"batch":batch,"code":code,"vendor_id":vendor_id}
         return _json_no_store(get_funnel_metrics(pg,app_clock,inventory_filters=scope))
 
-    from .support_cases import register_support_cases
+    from .support_cases import merchant_refunds, register_support_cases
 
     register_support_cases(app, pg, app_clock, _current_user, _require_admin, _json_no_store, STATIC_DIR, SECURITY_HEADERS, public_ui.page)
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
@@ -1983,6 +2017,8 @@ def create_hope_app(
     from .privacy_cases import register_privacy_cases
     register_privacy_cases(app,pg,app_clock,_current_user,_require_admin)
     from .reporting import install_reports
+    from .desk import register_desk
+    register_desk(app, pg, cfg, app_clock, pay_gw, _require_admin)
     install_reports(app, pg, app_clock, _require_admin, _current_user)
 
     return app

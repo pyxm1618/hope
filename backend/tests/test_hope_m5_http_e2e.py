@@ -445,7 +445,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             assert vendor_c.get("/api/hope/vendor/reports/vendors"+dates).status_code == 403
 
             admin_html = admin_c.get("/h5/admin").text
-            assert 'id="ops-summary-query"' in admin_html and 'data-panel="ops-payments"' in admin_html
+            assert 'id="admin-workspace"' in admin_html and 'data-tab="orders"' in admin_html and 'data-tab="stalls"' in admin_html
             assert admin_c.get("/h5/static/reports.js").status_code==200
             assert "usage" not in summary
             assert "usage" not in admin_c.get(report_url+"orders",headers=admin_h).json()["summary"]

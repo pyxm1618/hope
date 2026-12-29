@@ -160,6 +160,12 @@ def test_historical_unsent_refund_proof_then_explicit_same_number_resume(fixture
         headers = _admin(client,cfg)
         post = lambda url: client.post(url, headers=headers, json={})
         assert client.post(resume_api, json={}).status_code==403
+        desk = "/api/hope/admin/desk"
+        before = client.get(desk+"/orders/"+no).json()
+        assert before["can_verify_original"] and not before["paid_verified"]
+        report = client.get("/api/hope/admin/reports/orders",params={"simple":True,"all_dates":True}).json()
+        for totals in (client.get(desk).json()["summary"], report["summary"]):
+            assert totals["gross_fen"] == 0 and totals["review_fen"] == 1000
         denied = post(resume_api)
         assert denied.status_code==409 and "实付" in denied.json()["detail"]
         monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(404,"",{"code":"ORDER_NOT_EXIST"}))
@@ -168,6 +174,10 @@ def test_historical_unsent_refund_proof_then_explicit_same_number_resume(fixture
         monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(200,"",proof))
         assert post(proof_api).json()=={"status":"VERIFIED_ORIGINAL"}
         assert facts()==(original,queued) and not sends and not refund_queries
+        current = client.get(desk+"/orders/"+no).json()
+        assert not current["can_verify_original"] and current["paid_verified"]
+        assert current["actions"][0]["out_refund_no"] == ref and current["actions"][0]["needs_original_resume"]
+        assert client.get(desk).json()["summary"]["gross_fen"] == 1000
         with pg.transaction() as c:
             c.execute("UPDATE after_sales_appeals SET approved_refund_fen=201 WHERE appeal_no=%s", (appeal["appeal_no"],))
         blocked = post(resume_api)
@@ -482,6 +492,15 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         change=admin.post(stem+("/revoke" if stop=="revoked" else "/pause"),headers=h,
                           json=({"version":attached["version"],"reason":"合成永久作废"} if stop=="revoked" else do_pause))
         assert change.status_code==200, change.text
+        if stop=="normal":
+            version=change.json()["version"]
+            for note_text in ("夜市东门","夜市东门二号"):
+                note=admin.post("/api/hope/admin/desk/stalls/"+code+"/note",headers=h,
+                                json={"version":version,"note":note_text})
+                assert note.status_code==200
+                stall=next(s for s in admin.get("/api/hope/admin/desk").json()["stalls"] if s["code"]==code)
+                assert stall["pause_scope"]=="NEW_ORDERS_ONLY" and not stall["available"]
+                version=stall["version"]
         if stop=="risk_after_normal":
             back=admin.post(stem+"/resume",headers=h,json={"version":change.json()["version"],"reason":"合成恢复"})
             assert back.status_code==200, back.text
@@ -591,6 +610,19 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
                     expected="EXPIRED" if stop=="expired" else "REVIEW_ONLY"
                     assert view["prepay_stage"]==expected
             assert len(sent)==1
+        if stop=="normal":
+            upgrade=admin.post(stem+"/pause",headers=h,json={"version":version,"pause_scope":"HOLD_EXISTING",
+                                                              "reason":"验证收款风险"})
+            assert upgrade.status_code==200
+            version=upgrade.json()["version"]
+            assert buying.post(prepare,headers=bh,json={}).status_code==409
+            assert admin.post(stem+"/pause",headers=h,json={"version":version,"pause_scope":"NEW_ORDERS_ONLY",
+                                                            "reason":"禁止直接降级"}).status_code==409
+            assert admin.post("/api/hope/admin/desk/stalls/"+code+"/note",headers=h,
+                              json={"version":version,"note":"风险暂停后再备注"}).status_code==200
+            stall=next(s for s in admin.get("/api/hope/admin/desk").json()["stalls"] if s["code"]==code)
+            assert stall["pause_scope"]=="HOLD_EXISTING" and not stall["available"]
+            assert buying.post(prepare,headers=bh,json={}).status_code==409
         if provider_paid:
             proof=_wx_paid({"out_trade_no":no,"amount_fen":frozen["amount_fen"]},cfg,buyer["openid"],clock.now_bj())
             monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(200,"",proof))

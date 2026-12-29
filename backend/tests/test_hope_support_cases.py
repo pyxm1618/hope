@@ -74,6 +74,8 @@ def test_cases_role_isolation_duplicate_reopen_and_financial_separation():
                             {"action":"NOTE","message":"内部记录仅运营"},
                             {"action":"REPLY","message":"正在核验，请等待"},
                             {"action":"STATUS","status":"CLOSED"}):
+                if payload.get("status")=="CLOSED":
+                    payload["last_public_id"]=admin.get(endpoint,headers=ah).json()["last_public_id"]
                 r = admin.post(endpoint,headers=ah,json=payload)
                 assert r.status_code == 200, r.text
             assert "内部记录仅运营" in r.text
