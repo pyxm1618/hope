@@ -31,7 +31,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await f.waitFor({state:'hidden'});return d;
   };
   const login=async()=>{
-   await p.goto(origin+'/admin');
+   await p.goto(origin+'/previous-admin');
    await el('#admin-password').fill(process.env.OPS_LOGIN);await el('#admin-login button').click();
    await el('#admin-workspace').waitFor();await el('#ops-summary-figures > a').first().waitFor();
   };
@@ -145,7 +145,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     if(value==='CLOSED')assert.equal(reply.items.length,0);else {assert.equal(reply.items[0].status,value);await p.waitForFunction(v=>document.querySelector('#cases select')?.value===v&&!document.querySelector('#cases').inert,value);}
    }
    await el('#filter').selectOption('CLOSED');await el('#cases select').first().waitFor();
-   await clickFor(el('#refresh'),'/admin/cases');await el('#back').click();await panel('cases').waitFor();
+   await clickFor(el('#refresh'),'/admin/cases');await el('#back').click();await el('[data-tab=tasks][aria-current=true]').waitFor();await el('#appeals').waitFor();
   }
   await el('#admin-logout').click();await el('#admin-password').waitFor();
   assert.deepEqual(errors,[]);

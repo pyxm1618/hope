@@ -54,6 +54,13 @@ const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_op
 assert.match(await q.locator('#invite-detail').innerText(),/领取后 7 天/);assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 assert.equal(await q.locator('#j-navigation').count(),0);
 assert.equal(await q.getByRole('button',{name:'举报邀请卡'}).count(),0);
+let claims=0;q.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/claim'))claims++});
+for(const href of ['/h5/legal/purchase-v5','/h5/privacy']){
+  await q.locator('#invite-detail [href="'+href+'"]').click();
+  await q.locator('.legal-reader .legal-copy').waitFor();
+  await q.locator('.legal-reader .j-close').click();
+}
+assert.equal(claims,0);
 await q.keyboard.press('Escape');
 const claimed=q.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/claim'));
 await q.getByRole('button',{name:'立即领取'}).click();
@@ -62,7 +69,13 @@ assert.equal(Date.parse(receipt.write_deadline_at)-Date.parse(receipt.server_now
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();
 await shot(q,'11');const evidence=async(label)=>{await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/11-'+label+'.png'})};await evidence('first-options');await q.locator('.ws-option').first().click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
-await evidence('second-options');await q.locator('.ws-option').nth(1).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
+await evidence('second-options');const answer=await q.locator('.ws-option').nth(1).textContent();
+await q.locator('.ws-option').nth(1).click();
+await q.getByRole('heading',{name:/关于想法 3/}).waitFor();
+await q.locator('[data-j-act=hand]').tap();
+await q.locator('#j-wish').fill(answer);
+assert(await q.locator('[data-j-act=resume]').isVisible());
+await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
 assert.deepEqual(await typeOf(q.locator('#sheet-note')),readNotice);
 await q.locator('#sheet-fields textarea').fill(wish);await q.locator('#sheet-fields input').fill(name);await q.locator('#sheet-submit').click();await shot(q,'25');
 const editWish=await typeOf(q.locator('.hg-pair #sheet-cancel'));

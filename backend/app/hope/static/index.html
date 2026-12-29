@@ -29,6 +29,8 @@
   <link rel="stylesheet" href="/h5/static/j/viewport.css">
   <link rel="stylesheet" href="/h5/static/j/type-pages.css">
   <link rel="stylesheet" href="/h5/static/j/typography.css">
+<link rel="stylesheet" href="/h5/static/legal.css">
+<script defer src="/h5/static/legal.js"></script>
 </head>
 <body class="mobile-app hope-j">
   <dialog data-design="01" id="daylight" aria-label="短片《折年》">
@@ -43,7 +45,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
     <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
-    <aside id="session-stop" data-design="44" class="card" hidden><div id="ff-recovery-material" aria-hidden="true"><svg class="ff-recovery-draft" viewBox="0 0 390 693" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fr-silk" x2="1" y2="1"><stop stop-color="#5e0a1a"/><stop offset=".55" stop-color="#852536"/><stop offset="1" stop-color="#480714"/></linearGradient><linearGradient id="fr-paper" x2="1" y2="1"><stop stop-color="#f1d9b8"/><stop offset=".35" stop-color="#fff0d9"/><stop offset="1" stop-color="#ecd1af"/></linearGradient><linearGradient id="fr-ribbon" x2="0" y2="1"><stop stop-color="#84182b"/><stop offset=".4" stop-color="#ac4350"/><stop offset="1" stop-color="#540916"/></linearGradient></defs><rect width="390" height="693" fill="url(#fr-silk)"/><path fill="#ccb08d" d="M24 108 366 76 389 645 42 683Z"/><path fill="#e5c7a4" d="M24 100 362 73 383 642 35 681Z"/><path fill="url(#fr-paper)" d="M6 139 357 96 384 623 10 660Q3 660 5 651Z"/><path fill="none" stroke="#dcbb91" stroke-width="1.5" d="M20 153 345 113 370 610 22 642Z"/><path fill="none" stroke="#f5e5cd" stroke-width="2" d="M22 157 341 116 367 607 24 638Z"/><path fill="url(#fr-ribbon)" d="M174 116Q257 17 312 40T390 126V159Q353 144 324 91 290 35 223 110Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M181 116Q262 25 312 45T387 133"/><path fill="url(#fr-ribbon)" d="M141 693Q215 617 269 606 339 591 390 635V668Q331 631 278 637 228 641 194 693Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M166 689Q255 601 313 609 359 613 388 643"/></svg></div><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>登录已过期</h2><i class="recovery-sep" aria-hidden="true"></i><p id="session-message"></p><a id="session-reenter" href="/h5" hidden>重新进入</a><button id="copy-public-home" type="button" hidden>复制链接</button><p role="status" id="public-home-status"></p></div></aside>
+    <aside id="session-stop" data-design="44" class="card" hidden><div id="ff-recovery-material" aria-hidden="true"><svg class="ff-recovery-draft" viewBox="0 0 390 693" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fr-silk" x2="1" y2="1"><stop stop-color="#5e0a1a"/><stop offset=".55" stop-color="#852536"/><stop offset="1" stop-color="#480714"/></linearGradient><linearGradient id="fr-paper" x2="1" y2="1"><stop stop-color="#f1d9b8"/><stop offset=".35" stop-color="#fff0d9"/><stop offset="1" stop-color="#ecd1af"/></linearGradient><linearGradient id="fr-ribbon" x2="0" y2="1"><stop stop-color="#84182b"/><stop offset=".4" stop-color="#ac4350"/><stop offset="1" stop-color="#540916"/></linearGradient></defs><rect width="390" height="693" fill="url(#fr-silk)"/><path fill="#ccb08d" d="M24 108 366 76 389 645 42 683Z"/><path fill="#e5c7a4" d="M24 100 362 73 383 642 35 681Z"/><path fill="url(#fr-paper)" d="M6 139 357 96 384 623 10 660Q3 660 5 651Z"/><path fill="none" stroke="#dcbb91" stroke-width="1.5" d="M20 153 345 113 370 610 22 642Z"/><path fill="none" stroke="#f5e5cd" stroke-width="2" d="M22 157 341 116 367 607 24 638Z"/><path fill="url(#fr-ribbon)" d="M174 116Q257 17 312 40T390 126V159Q353 144 324 91 290 35 223 110Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M181 116Q262 25 312 45T387 133"/><path fill="url(#fr-ribbon)" d="M141 693Q215 617 269 606 339 591 390 635V668Q331 631 278 637 228 641 194 693Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M166 689Q255 601 313 609 359 613 388 643"/></svg></div><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>登录已过期</h2><i class="recovery-sep" aria-hidden="true"></i><p id="session-message"></p><a id="session-reenter" href="/h5" hidden>重新进入</a><button id="copy-public-home" type="button" hidden>复制链接</button><p role="status" id="public-home-status"></p><div class="legal-row"><a href="/h5/privacy" data-legal>隐私政策</a><a href="/h5/legal/operator" data-legal>主体信息</a></div></div></aside>
     <main id="page-views">
 
     <!-- 1. Landing & Checkout -->
@@ -59,6 +61,7 @@
         <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自许愿，互写祝福，明年一起拆开。</p></div>
         <p id="j-refresh-notice" class="inline-status" role="status" hidden></p><div id="promo-banner" class="inline-status" hidden></div>
         <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button><span id="front-sound"></span></footer>
+        <div class="legal-row front-legal"><a href="/h5/legal/operator" data-legal>主体信息</a><a href="/h5/privacy" data-legal>隐私政策</a></div>
       </article>
       <article class="j-screen folio-order" id="j-order" data-j-page="02" data-design="03" aria-label="选择赠礼份数" hidden>
 
@@ -88,6 +91,7 @@
                 <button id="entry-retry" type="button" hidden>加载失败，点此重试</button>
               </div>
               <p id="entry-window"></p>
+              <p id="entry-limits">每人须用 AI 梳理，封存后不能改或提前看。<br>逾期未完成部分失效，可依法申请退款。</p>
               <p id="save-hint" aria-live="polite">不保存，可能找不回这份愿望</p>
               <label class="folio-consent" id="entry-saved"><input type="checkbox" autocomplete="off" id="agree-terms" aria-describedby="save-hint" disabled>已保存</label>
               <div id="entry-quote">
@@ -95,13 +99,19 @@
                 <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我刚买过，确认再买一份</label>
               </div>
               <p id="entry-original" hidden></p>
-              <div class="j-agreement">点击支付即同意<button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog">《购买规则》</button></div>
-              <button class="folio-primary" id="btn-pay" type="button" disabled>支付 ¥<span id="entry-price">—</span></button>
+              <div class="j-agreement">
+                <span>支付前请阅读</span>
+                <button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog" aria-controls="j-terms">用户协议</button>
+                <span class="notice-divider" aria-hidden="true">·</span>
+                <a class="folio-legal" href="/h5/privacy" data-legal aria-haspopup="dialog">隐私政策</a>
+              </div>
+              <button class="folio-primary" id="btn-pay" type="button" disabled>同意并支付 ¥<span id="entry-price">—</span></button>
             </dialog>
             <section id="pay-result" role="status" aria-live="polite" hidden></section>
             <div class="j-legal-line">
-
-              <button class="folio-legal" type="button" id="purchase-rules">购买规则</button>
+              <button class="folio-legal" type="button" id="purchase-rules" aria-haspopup="dialog" aria-controls="j-terms">用户协议</button>
+              <span class="notice-divider" aria-hidden="true">·</span>
+              <a class="folio-legal" href="/h5/privacy" data-legal aria-haspopup="dialog">隐私政策</a>
             </div>
           </div>
         </div>
@@ -110,16 +120,19 @@
         <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" readonly aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
       <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择可请朋友人数</h2>
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
-      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">购买规则</h2>
+      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">用户协议</h2>
         <div class="j-terms-body">
           <p class="j-opening">预计 <time data-date></time> 免费开封</p>
-          <h3>购买后多久写完？</h3>
-          <p><span id="j-duration"></span>付款后不能加人，锁上后不能修改或提前看。每人须和 AI 梳理愿望，送礼双方互写祝福。</p>
-          <h3>可以退款吗？</h3>
-          <p>不支持自助无理由退款，逾期未完成的部分不自动退款。误扣、重复扣款或未按约交付，可从原订单申请售后。</p>
-          <h3>什么时候打开？</h3>
+          <h3>填写与领取</h3>
+          <p><span id="j-duration"></span>付款后不能加人。每人须用 AI 梳理，送礼双方互写祝福。封存后不能自行更改或提前看。</p>
+          <h3>逾期与退款</h3>
+          <p>仅未完成部分到期失效，不自动退款。可从原订单申请售后，依法享有的退款和赔偿权利不受影响。</p>
+          <h3>免费开封</h3>
           <p>实际付款日次年同日，北京时间零点免费开封。2 月 29 日对应次年 2 月 28 日。</p>
-          <details><summary>完整条款与记录保存</summary><p id="j-rule"></p><p id="after-sales-notice"></p></details>
+          <p id="j-rule"></p>
+          <details id="purchase-full"><summary>《用户服务与购买协议》全文</summary><!-- HOPE_BUYER_TERMS --></details>
+          <div id="original-rules" hidden></div>
+          <div class="legal-row"><a href="/h5/privacy" data-legal>隐私政策</a><a href="/h5/legal/operator" data-legal>主体信息</a></div>
         </div>
         <button type="button" class="j-close">知道了</button></dialog>
       <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>

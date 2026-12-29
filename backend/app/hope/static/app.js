@@ -497,6 +497,16 @@
     location.replace('/h5/renew');
   }
 
+  function displayedBuyerTerms(){
+    const version=document.querySelector('#purchase-full .legal-copy')?.dataset.edition;
+    return version && version===document.querySelector('[name="hope-buyer-terms"]')?.content &&
+      $('j-review').querySelector('[data-legal][href="/h5/privacy"]') ? version : '';
+  }
+  function refreshPurchasePage(){
+    checkoutMessage('用户协议已更新，请刷新整个页面后重新确认。',[
+      ['刷新页面',()=>location.reload()],['订单',loadOrders]]);
+  }
+
   async function loadCheckout(options={}) {
     showView('checkout');
     $('j-refresh-notice').hidden=true; $('j-refresh-notice').textContent='';
@@ -506,6 +516,12 @@
     $('agree-terms').checked=false; $('confirm-dup').checked=false;
     $('promo-banner').hidden=true; $('front-back').hidden=true;
     quote = await api('/api/hope/checkout/quote');
+    const previous=loadCheckoutDraft();
+    if(!options.checkOrder && (!previous||options.reverifiedQuote) &&
+       (!quote.after_sales_terms_version||quote.after_sales_terms_version!==displayedBuyerTerms())){
+      $('checkout-controls').disabled=checkoutBusy;
+      return refreshPurchasePage();
+    }
     $('front-back').hidden=!quote.has_records&&mobile.parentView?.()!=='home';
     $('front-back').onclick=()=>{
       if(loadCheckoutDraft())return loadHome();
@@ -533,14 +549,12 @@
       dInput.value = quote.unlock_date_default;
     }
     $('unlock-hint').textContent = `预计 ${quote.unlock_date_default} 免费开封，以微信实际付款日为准。`;
-    $('after-sales-notice').textContent = quote.after_sales_notice;
     $('dup-warn-wrap').hidden = !quote.duplicate_purchase_warning;
     // A fresh, identity-checked quote is the only way to unlock controls after pagehide.
     $('checkout-controls').disabled=checkoutBusy;
     $('btn-pay').disabled = checkoutBusy || blocked;
     j.quote(quote,selectedSeats,seats=>{selectedSeats=seats;$('agree-terms').checked=false;updateTotal();},options.scene);
     if(options.checkOrder)return checkOriginal({out_trade_no:options.checkOrder},{original:true,allowResume:true});
-    const previous=loadCheckoutDraft();
     if(previous&&!options.reverifiedQuote){
       checkoutMessage('上次的付款结果还需核对。',[['核对上次订单',recoverCheckout],['订单',loadOrders]],undefined,true);
     }
@@ -551,13 +565,15 @@
     const selected=quote?.tiers.find(t=>t.seat_count===selectedSeats);
     const date=$('unlock-date').value;
     if(!selected || !date || date<quote.unlock_date_min || date>quote.unlock_date_max)throw Error('请重新选择有效人数和开封日。');
-    return Object.freeze({seats:selected.seat_count,amount:selected.amount_fen,date,terms:quote.after_sales_terms_version,
+    const displayedTerms=displayedBuyerTerms();
+    if(!displayedTerms||quote.after_sales_terms_version!==displayedTerms)return null;
+    return Object.freeze({seats:selected.seat_count,amount:selected.amount_fen,date,terms:quote.after_sales_terms_version,displayedTerms,
       day:quote.quote_day,entry:quote.entry_source,agreed:paymentButton===$('btn-pay')&&!paymentButton.disabled,entrySaved:window.HopeJCheckout.ready(),duplicate:$('confirm-dup').checked,
       sourceQuote:quote,owner:sessionOwner(session),epoch:viewEpoch});
   }
   function checkPurchase(snap){
     if(stopped || viewEpoch!==snap.epoch || sessionOwner(session)!==snap.owner)throw stale();
-    if(quote!==snap.sourceQuote || quote.after_sales_terms_version!==snap.terms || quote.entry_source!==snap.entry ||
+    if(quote!==snap.sourceQuote || quote.after_sales_terms_version!==snap.terms || displayedBuyerTerms()!==snap.displayedTerms || quote.entry_source!==snap.entry ||
        selectedSeats!==snap.seats || $('unlock-date').value!==snap.date || !snap.agreed ||
        !snap.entrySaved || !window.HopeJCheckout.ready() || $('confirm-dup').checked!==snap.duplicate)
       throw Error('购买选择或确认状态已变化：已停止支付，请核对本页并重新确认。');
@@ -583,7 +599,8 @@
     const outcome=await invokeWechatPay(async()=>{
       if(!current())return null;
       const fresh=await api('/api/hope/orders/'+encodeURIComponent(o.out_trade_no));
-      if(!current() || fresh.out_trade_no!==o.out_trade_no || fresh.unpaid_confirmed!==true || !usablePayOrder(fresh) ||
+      if(!current() || fresh.out_trade_no!==o.out_trade_no || fresh.purchase_edition!==o.purchase_edition ||
+         fresh.unpaid_confirmed!==true || !usablePayOrder(fresh) ||
          !sameOrderChoice(fresh,{seats:o.seat_count,amount:o.amount_fen,date:o.unlock_date,entry:o.entry_source}))return null;
       if(!await reviewDate(fresh)||!current()||!usablePayOrder(fresh))return null;
       const {timeStamp,nonceStr,package:pkg,signType,paySign}=fresh.pay_params;
@@ -611,6 +628,8 @@
     }finally{clearTimeout(timeout);}
     if(['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW'].includes(checked.pay_status))saveCheckoutDraft(null);
     if(cancelled&&checked.unpaid_confirmed===true&&usablePayOrder(checked)){
+      // A historical order must be confirmed under its own terms on every retry.
+      if(!window.HopeJCheckout.currentEdition(checked))return renderPayment(box,checked,true,true);
       // A reload retains only the intent. Restore facts from this owned, freshly checked
       // order without changing the active quote, its entry source or its opening date.
       const draft=loadCheckoutDraft();
@@ -643,7 +662,10 @@
     if (quote && quote.duplicate_purchase_warning && !$('confirm-dup').checked) {
       return toast('请先确认并非重复购买');
     }
-    const snap=capturePurchase(event.currentTarget);
+    let snap;
+    try{snap=capturePurchase(event.currentTarget);}
+    catch(error){return toast(error.message);}
+    if(!snap)return refreshPurchasePage();
     const scene=window.HopeJCheckout?.scene();
     checkoutBusy = true;
     $('checkout-controls').disabled=true;
@@ -682,7 +704,8 @@
             draft.unlockDate === chosenDate &&
             draft.entry === curEntry
           );
-          if(!sameChoice||!sameOrderChoice(prior,snap)||prior.unpaid_confirmed!==true||!usablePayOrder(prior)){
+          if(!sameChoice||!sameOrderChoice(prior,snap)||!window.HopeJCheckout.currentEdition(prior)||
+             prior.unpaid_confirmed!==true||!usablePayOrder(prior)){
             renderPayment(box,prior,true,true);
             return;
           }
@@ -740,6 +763,7 @@
         ord = await api('/api/hope/orders', 'POST', {
           quote_day: snap.day,
           terms_version: snap.terms,
+          displayed_terms_version: snap.displayedTerms,
           seat_count: draft.seatCount,
           unlock_date: draft.unlockDate,
           checkout_intent: draft.intent,
@@ -752,7 +776,8 @@
         // Some 4xx errors can happen AFTER an order was created (for example
         // upstream prepay). No error code alone may discard the key.
         saveCheckoutDraft(draft);
-        if (["CHECKOUT_QUOTE_CHANGED","CHECKOUT_TERMS_CHANGED"].includes(postErr.reason)) {
+        if(["CHECKOUT_PAGE_CHANGED","CHECKOUT_TERMS_CHANGED"].includes(postErr.reason))return refreshPurchasePage();
+        if (postErr.reason==="CHECKOUT_QUOTE_CHANGED") {
           // No row yet does not exclude an earlier in-flight POST. Refresh
           // the visible terms, but reuse this exact intent on the next POST.
           const original=await api('/api/hope/checkout/intents/'+encodeURIComponent(draft.intent));
@@ -774,6 +799,8 @@
 
       checkPurchase(snap);
       if(!sameOrderChoice(ord,snap))throw Error('原订单与本次确认的人数、金额、日期或来源不一致，不会唤起支付。');
+      // Another request may have won this intent after our lookup.
+      if(!window.HopeJCheckout.currentEdition(ord))return await checkOriginal(ord,{original:true,allowResume:true});
       if(ord.pay_status==='UNPAID'&&!ord.pay_params){renderPayment(box,ord);return;}
       const cancelled=await payOriginal(ord,()=>checkPurchase(snap));
       await checkOriginal(ord,{cancelled});
@@ -844,7 +871,7 @@
         resume?'已核实原单尚未付款。':delayedPayment;
       if(!resume)action('查询结果',()=>checkOriginal(checked,{original:recovered,allowResume:true}));
       const description='订单尾号　'+checked.out_trade_no.slice(-4)+'\n人数　'+checked.seat_count+' 人\n金额　'+fenToYuan(checked.amount_fen)+'\n只继续本单，不创建新订单。';
-      const sameOriginal=res=>res.out_trade_no===checked.out_trade_no&&sameOrderChoice(res,{
+      const sameOriginal=res=>res.out_trade_no===checked.out_trade_no&&res.purchase_edition===checked.purchase_edition&&sameOrderChoice(res,{
         seats:checked.seat_count,amount:checked.amount_fen,date:checked.unlock_date,entry:checked.entry_source});
       if(unpaid&&checked.prepay_retry_available===true)action('重新准备这笔原单',async()=>{
         const res=await api('/api/hope/orders/'+encodeURIComponent(checked.out_trade_no)+'/prepare','POST',{},undefined,'inline');
@@ -1099,6 +1126,7 @@
     const shareLink=j.node('p','explain');shareLink.setAttribute('role','status');
     const extra=j.node('details','j-privacy',j.node('summary','','其他服务'),
       j.node('div','j-archive-menu',
+        j.legalLinks('purchase-v5'),
         j.button('分享介绍',()=>shareIntroduction(shareLink),'secondary'),shareLink));
     // Keep the reader's tab for this pagination chain only. Entering the
     // archive anew (including after a change of identity) uses its own default.
@@ -1222,7 +1250,9 @@
       const path='/api/hope/seats/'+seat;
       if(textSize(edit.text)>500)throw Error('请缩短到 500 字以内');
       if(edit.stage==='ready'){
-        if(!edit.text||(!previous&&edit.text===seenText))return;
+        // Clearing a handwritten wish is an edit too. Do not restore the old
+        // text when the writer returns to the question or reopens the page.
+        if(!previous&&edit.text===seenText)return;
         const version=seenVersion;
         const result=await persistEdit(path+'/draft',{wish_text:edit.text,expected_draft_version:version,
           mode:'HANDWRITTEN',previous_text:previous?.stage==='ready'?previous.text:undefined},path+'/draft',
@@ -1272,8 +1302,14 @@
       const editor=root.querySelector('#j-wish');
       if(editor)jStudio.wish=editor.value;
     };
-    const advance=root=>{
+    const advance=(root,event,button)=>{
       capture(root);
+      const choice=button?.dataset?.choice;
+      if(choice!==undefined){
+        current.choice=current.options[Number(choice)];
+        return sendAi(current.choice);
+      }
+      current.choice=null;
       const consent=root.querySelector('#folio-consent');
       if(consent&&!current.consented){
         if(!current.input.trim()){root.querySelector('#j-idea').focus();return;}
@@ -1284,10 +1320,13 @@
     const show=next=>{current.stage=next;renderJStudio(next);};
     const hand=root=>{
       capture(root);
-      const text=current.input.trim();
-      if(text||!current.wish.trim())current.wish=text||current.previous;
-      current.input='';current.message='';
-      show('ready');$('j-wish')?.focus();
+      // The unsent answer belongs to this question, never to the wish editor.
+      if(current.failure?.canResume){
+        current.choice=null;
+        current.failure=null;
+      }
+      current.message='';
+      show('ready');
     };
     if(stage==='ready')window.HopeParcel?.preload();
     const needsGuide=!current.guideReceived&&!current.exhausted;
@@ -1296,8 +1335,15 @@
     const h={
       mine:()=>loadHome(),
       invite:current.gifts>0?()=>loadSentSeats(activeExpId):null,
-      earlier:stage==='questioning'&&current.followups>1&&!guideBusy?async()=>{
+      resume:stage==='ready'&&canGuide&&!current.exhausted&&current.question&&!current.failure?root=>{
+        capture(root);
+        show('questioning');
+      }:null,
+      earlier:stage==='questioning'&&current.followups>1&&!guideBusy?async root=>{
         const seat=activeSeatId,exp=activeExpId;
+        capture(root);
+        if(textTrim(current.input)&&!await decide('返回上一题？','这道题还没发送的回答将被替换，手写愿望会保留。','返回上一题'))return;
+        if(!isCurrent())return;
         await api('/api/hope/seats/'+seat+'/ai/previous','POST',{
           expected_step:guideStep,expected_draft_version:seenVersion,revision:current.unsentRevision
         },undefined,'inline');
@@ -1323,7 +1369,7 @@
     };
     if(!guideBusy){
       // Synchronize the visible version before changing screens or handing text to AI.
-      for(const key of ['invite','earlier','back','ask','hand','seal','mine']){
+      for(const key of ['invite','earlier','back','ask','hand','resume','seal','mine']){
         const run=h[key];
         if(run)h[key]=async(...args)=>{
           if(current.sending)return;
@@ -1342,8 +1388,8 @@
     }
     const root=window.HopeFolioStudio[stage]({
       gifts:current.gifts,needsReply:!!current.inviteId,date:seenDate,when:nextYear(seenDate)?'明年':'到开封那天',
-      input:current.input,previous:current.previous,question:current.question,options:current.options,
-      wish:current.wish,deadline:current.deadline,serverNow:current.serverNow,status,busy:guideBusy,
+      input:current.input,previous:current.previous,question:current.question,options:current.options,choice:current.choice,
+      wish:current.wish,aiDraft:!!current.candidate&&current.wish===current.candidate,deadline:current.deadline,serverNow:current.serverNow,status,busy:guideBusy,
     },h);
     if(root&&!guideBusy){
       const field=root.querySelector('#j-wish,#j-idea,#j-followup');
@@ -1458,7 +1504,8 @@
       unsentRevision:d.unsent_revision,
     };
     jStudio.saveQueue=studioQueue(jStudio);
-    if(d.unsent?.text&&!d.guide_exhausted&&d.unsent.stage===jStudio.stage)jStudio.input=d.unsent.text;
+    if(d.unsent?.text&&!d.guide_exhausted&&
+       (d.unsent.stage===jStudio.stage||d.unsent.stage==='questioning'&&d.pending_question))jStudio.input=d.unsent.text;
     jStudio.persistedInput=jStudio.input;
     if(retainedReply&&retainedReply.owner===sessionOwner(session)&&
        retainedReply.seat===seatId&&retainedReply.exp===expId&&retainedReply.inviteId===d.invite_id&&
@@ -1514,7 +1561,7 @@
     try{
       const res=await api('/api/hope/seats/'+mySeat+'/ai/turn','POST',{
         processing_provider:"deepseek",processing_consent:!!current?.consented,request_id:aiIntent.id,expected_draft_version:requestVersion,expected_step:requestStep,
-        user_input:text,finish_now:false,editor_feedback:editorFeedback,
+        user_input:text,question_only:true,finish_now:false,editor_feedback:editorFeedback,
       },undefined,'inline');
       if(!valid())return;
       aiIntent=null;
@@ -1522,7 +1569,7 @@
       const inputEl=document.querySelector('#j-idea, .j-other-answer:not([hidden]) textarea');
       // A retry uses the same request. Preserve edits made while its first
       // attempt was in flight, even though the paused view is read-only.
-      const latestInput=inputEl?.value??(current?.stage==='paused'?current.input:'');
+      const latestInput=current.choice?text:inputEl?.value??(current.stage==='paused'?current.input:'');
       const newerInput=latestInput.trim()!==text?latestInput:'';
       const liveEditor=document.querySelector('#j-wish');
       if(liveEditor)jStudio.wish=liveEditor.value;
@@ -1532,16 +1579,17 @@
       seenVersion=res.draft_version;
       seenText=res.type==='draft'?res.candidate_wish:(res.current_wish??seenText);
       if(!localEdit)jStudio.wish=seenText;
-      if(res.type==='ask'||res.type==='draft'||res.preserved_input===text)current.persistedInput=text;
+      if(res.type==='ask'||res.type==='draft')current.persistedInput='';
+      else if(res.preserved_input===text)current.persistedInput=text;
       guideStatus('');
       if(current){current.exhausted=res.guide_exhausted===true;if(['ask','draft'].includes(res.type))current.revisingPrevious=false;}
       if(current&&['ask','draft'].includes(res.type))current.guideReceived=true;
       if(res.type==='ask'){
-          Object.assign(current,{stage:'questioning',followups:res.followup_count,selectedAnswer:null,question:res.question,options:res.options||[],
+          Object.assign(current,{stage:'questioning',followups:res.followup_count,choice:null,question:res.question,options:res.options||[],
             previous:text||current.previous,echoLabel:'你刚才说',input:newerInput,failure:null});
       }else if(res.type==='draft'){
         if(newerInput)current.wish=newerInput;
-        Object.assign(current,{stage:'ready',candidate:res.candidate_wish,
+        Object.assign(current,{stage:'ready',question:'',options:[],candidate:res.candidate_wish,
           analysis:localEdit?'':res.analysis||'',revisitValid:res.revisit_question_turn_id!=null,unsavedOriginal:localEdit,input:newerInput,failure:null});
         if(localEdit||newerInput)guideStatus('你的新输入还在，试写没有覆盖它。');
       }else{
@@ -1552,8 +1600,9 @@
         if(current){
           if(code==='AI_DAILY_BUDGET'){guideAvailable=false;}
           const retry=res.retryable===true&&guideAvailable;
-          Object.assign(current,{stage:'paused',input:newerInput||text||res.preserved_input||current.input,
+          Object.assign(current,{stage:'paused',input:current.choice?current.input:newerInput||text||res.preserved_input||current.input,
             failure:{message,retry,input:text,requestId:res.retry_new_request?null:requestId,editorFeedback,
+              canResume:res.guide_step===displayStep&&!!current.question&&guideAvailable,
               requestVersion:res.retry_original_request===false?seenVersion:requestVersion,
               requestStep:res.retry_original_request===false?guideStep:requestStep},needsReload:false});
         }
@@ -1576,7 +1625,7 @@
       guideStatus(e.message);
       if(current){
         const latest=document.querySelector('#j-idea, .j-other-answer:not([hidden]) textarea')?.value;
-        current.input=latest||(current.stage==='paused'&&current.input)||text||current.input;
+        if(!current.choice)current.input=latest||(current.stage==='paused'&&current.input)||text||current.input;
         current.stage='paused';
         current.needsReload=e.status===409;
         current.failure={message:e.message,retry:uncertain,input:text,requestId,editorFeedback,requestVersion,requestStep};
@@ -1966,7 +2015,8 @@
         await withPending('claim:'+epoch,'正在确认领取…',async()=>{
           await verifyIdentity();
           if(!current())return;
-          const reply=await api(path+'/claim','POST',{claimer_display_name:info.recipient_label});
+          const reply=await api(path+'/claim','POST',{claimer_display_name:info.recipient_label,
+            terms_version:document.querySelector('[name="hope-buyer-terms"]').content});
           if(!current())return;
           if(![reply?.seat_id,reply?.experience_id].every(v=>Number.isSafeInteger(v)&&v>0))throw Error('暂时无法核实领取结果，请重新打开邀请卡。');
           return openStudio(reply.seat_id,reply.experience_id);

@@ -49,6 +49,7 @@ def test_prepay_records_only_allowlisted_provider_code(monkeypatch):
                 result = buyer.post("/api/hope/orders", headers=_csrf(sess), json={
                     "quote_day":"2026-12-24","seat_count":2,"unlock_date":"2027-12-24",
                     "checkout_intent":"ci_provider_fixture","terms_version":AFTER_SALES_TERMS_VERSION,
+                    "displayed_terms_version": AFTER_SALES_TERMS_VERSION,
                     "return_entry_saved": True, "agreed_after_sales":True,
                 })
             assert result.status_code == 502
@@ -105,7 +106,8 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             r_bad_ord = xiaolin_c.post(
                 "/api/hope/orders",
                 headers=_csrf(bad_scan),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_blocked", "terms_version":AFTER_SALES_TERMS_VERSION,
+                    "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             )
             assert r_bad_ord.status_code == 400
 
@@ -135,29 +137,34 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             lin_sess = _enter(xiaolin_c, f"/q/{promo_code}", "wx_xiaolin")
             assert lin_sess["has_promo_entitlement"] is True
             # Missing CSRF rejected
-            assert xiaolin_c.post("/api/hope/orders", json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True}).status_code == 403
+            assert xiaolin_c.post("/api/hope/orders", json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_nocsrf", "terms_version":AFTER_SALES_TERMS_VERSION,
+                "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True}).status_code == 403
 
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
             assert q["write_window_hours"] == 720 and q["claim_write_days"] == 7
-            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V4_2026"
+            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V5_2026"
             assert all(term in q["after_sales_notice"] for term in ("30 天", "7 天", "提前通知"))
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
+                "displayed_terms_version": AFTER_SALES_TERMS_VERSION,
                 "return_entry_saved": True, "agreed_after_sales":True,"terms_version":"old"})
             assert prev.status_code == 409
             missing = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_no_terms",
+                "displayed_terms_version": AFTER_SALES_TERMS_VERSION,
                 "return_entry_saved": True, "agreed_after_sales":True})
             assert missing.status_code == 409
             stale = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess), json={
                 "quote_day":"2026-12-23", "seat_count":3, "unlock_date":"2027-12-24",
-                "checkout_intent":"ci_stale_day", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales":True})
+                "checkout_intent":"ci_stale_day", "terms_version":AFTER_SALES_TERMS_VERSION,
+                "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales":True})
             assert stale.status_code == 409 and "报价日期" in stale.text
             ord_res = xiaolin_c.post(
                 "/api/hope/orders",
                 headers=_csrf(lin_sess),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 3, "unlock_date": "2027-12-24", "checkout_intent": "ci_lin_15", "terms_version":AFTER_SALES_TERMS_VERSION,
+                    "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
             assert ord_res["amount_fen"] == 1500
             assert ord_res["commission_fen"] == 300
@@ -243,16 +250,21 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             clock.set(datetime(2026, 12, 25, 12, 0, 0, tzinfo=BJ_TZ))
             ning_sess = _enter(aning_c, f"/h5/c/{inv['token']}", "wx_aning")
             assert aning_c.get(f"/api/hope/invites/{inv['token']}").json()["status"] == "CLAIMABLE"
+            for stale in ("", "previous"):
+                denied = aning_c.post(f"/api/hope/invites/{inv['token']}/claim",
+                                      headers=_csrf(ning_sess), json={"terms_version":stale})
+                assert denied.status_code == 409
+            assert aning_c.get(f"/api/hope/invites/{inv['token']}").json()["status"] == "CLAIMABLE"
             claim = aning_c.post(
                 f"/api/hope/invites/{inv['token']}/claim",
                 headers=_csrf(ning_sess),
-                json={},
+                json={"terms_version":AFTER_SALES_TERMS_VERSION},
             ).json()
             assert claim["seat_id"] == sent[0]["seat_id"]
             assert claim["claim_write_days"] == 7
             assert datetime.fromisoformat(claim["write_deadline_at"]) == clock.now_utc() + timedelta(days=7)
             assert aning_c.post(f"/api/hope/invites/{inv['token']}/claim",
-                                headers=_csrf(ning_sess), json={}).json()["idempotent"]
+                                headers=_csrf(ning_sess), json={"terms_version":AFTER_SALES_TERMS_VERSION}).json()["idempotent"]
             draft_url = f"/api/hope/seats/{claim['seat_id']}/draft"
             old = aning_c.get(draft_url).json()["draft_version"]
             assert aning_c.put(draft_url, headers=_csrf(ning_sess),
@@ -433,7 +445,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             assert vendor_c.get("/api/hope/vendor/reports/vendors"+dates).status_code == 403
 
             admin_html = admin_c.get("/h5/admin").text
-            assert 'id="ops-summary-query"' in admin_html and 'data-panel="ops-payments"' in admin_html
+            assert 'id="admin-workspace"' in admin_html and 'data-tab="orders"' in admin_html and 'data-tab="stalls"' in admin_html
             assert admin_c.get("/h5/static/reports.js").status_code==200
             assert "usage" not in summary
             assert "usage" not in admin_c.get(report_url+"orders",headers=admin_h).json()["summary"]
@@ -590,14 +602,16 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             o1 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_vendor_a),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_a_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_a_ord", "terms_version":AFTER_SALES_TERMS_VERSION,
+                    "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
 
             b_vendor_b = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
             o2 = buyer_c.post(
                 "/api/hope/orders",
                 headers=_csrf(b_vendor_b),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_b_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_b_ord", "terms_version":AFTER_SALES_TERMS_VERSION,
+                    "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
 
             # The currency does not match the order. Keep the original vendor for review.
@@ -709,6 +723,7 @@ def test_payment_recheck_requires_provider_confirmation_before_retry(monkeypatch
             created = buyer.post("/api/hope/orders", headers=_csrf(session), json={
                 "quote_day": "2026-12-24", "seat_count": 2, "unlock_date": "2027-12-24",
                 "checkout_intent": "pending_no_second_charge", "terms_version": AFTER_SALES_TERMS_VERSION,
+                "displayed_terms_version": AFTER_SALES_TERMS_VERSION,
                 "return_entry_saved": True, "agreed_after_sales": True,
             })
             assert created.status_code == 200

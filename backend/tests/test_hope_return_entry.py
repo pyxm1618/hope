@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.experiences import cleanup_expired_experience
 from app.hope.orders import _prepay_args
+from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.router import create_hope_app
 from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 from tests.test_hope_m5_http_e2e import _csrf, _enter
@@ -21,6 +22,7 @@ def test_require_confirmation_and_keep_unsent_drafts_private():
             headers = _csrf(session)
             quote = client.get("/api/hope/checkout/quote").json()
             req = dict(quote_day=quote["quote_day"], terms_version=quote["after_sales_terms_version"],
+                       displayed_terms_version=AFTER_SALES_TERMS_VERSION,
                        checkout_intent="save_entry", seat_count=2, agreed_after_sales=True,
                        unlock_date=quote["unlock_date_default"])
             qr = client.get("/api/hope/cards/qr.png?kind=return_entry")

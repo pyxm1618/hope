@@ -7,7 +7,10 @@ try{
  const admin=await br.newContext();
  const login=await admin.request.post(base+'/api/hope/admin/login',{headers:{Origin:base},data:{password:env.OPS_LOGIN}});assert(login.ok());
  const adminHeaders={Origin:base,'X-CSRF-Token':(await login.json()).csrf_token};
- const close=async no=>{const r=await admin.request.post(base+'/api/hope/admin/cases/'+no,{headers:adminHeaders,data:{action:'STATUS',status:'CLOSED'}});assert(r.ok());return r.json()};
+ const close=async no=>{
+  const read=await admin.request.get(base+'/api/hope/admin/cases/'+no,{headers:adminHeaders});
+  assert(read.ok());const {last_public_id}=await read.json();
+  const r=await admin.request.post(base+'/api/hope/admin/cases/'+no,{headers:adminHeaders,data:{action:'STATUS',status:'CLOSED',last_public_id}});assert(r.ok());return r.json()};
  const configs=env.COMPANION?[['companion','mock-support-friend',env.EID,'EXPERIENCE_HELP']]:
   [['buyer','test_buyer_a2',env.BUY,'DELIVERY'],['vendor','test_seller_a',env.SELL,'NOT_RECEIVED']];
  for(const [role,identity,ref,reason] of configs){

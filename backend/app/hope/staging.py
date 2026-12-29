@@ -271,7 +271,8 @@ def _smoke(cfg: HopeSettings) -> None:
         unlock = anniversary(now)
         order = response(client.post("/api/hope/orders", headers=headers, json={
             "quote_day": quote_day.isoformat(), "seat_count": 2, "unlock_date": unlock.isoformat(),
-            "checkout_intent": ref, "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
+            "checkout_intent": ref, "terms_version":AFTER_SALES_TERMS_VERSION,
+            "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True,
         }), "synthetic checkout").json()
         pay_path = "/api/hope/mock/pay-success/" + order["out_trade_no"]
         a = response(client.post(pay_path, headers=headers, json={}), "first mock confirmation").json()

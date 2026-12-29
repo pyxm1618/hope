@@ -285,17 +285,18 @@ def get_daily_reconciliation(pg: PgDatabase, *, operator_id: str, clock: Clock, 
 
 def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date | None = None,
                                end: date | None = None, vendor_id: int | None = None,
-                               reason: str | None = None) -> dict[str, Any]:
+                               reason: str | None = None, desk: bool = False, order_no: str | None = None) -> dict[str, Any]:
     """Actionable reconciliation inbox; no OpenID, phone or wish content is returned."""
     if (start and end and start>end) or end==date.max:
         raise HTTPException(422,"待处理日期区间无效")
     p={"mch":cfg.wxpay_mchid,"app":cfg.wx_appid,"vendor":vendor_id,"reason":reason,
+       "order_no": order_no, "ceiling": None if desk else 101,
        "start":datetime.combine(start,time.min,tzinfo=BJ_TZ) if start else None,
        "end":datetime.combine(end+timedelta(days=1),time.min,tzinfo=BJ_TZ) if end else None}
-    shared = """ AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s
+    shared = """ AND (%(order_no)s::text IS NULL OR o.out_trade_no=%(order_no)s) AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s
                  AND (%(vendor)s::bigint IS NULL OR o.distributor_id=%(vendor)s) """
     with pg.transaction("api") as conn:
-        overview = conn.execute("""WITH order_scope AS (
+        overview = [] if order_no else conn.execute("""WITH order_scope AS (
             SELECT id,out_trade_no,distributor_id FROM orders WHERE payment_mchid=%(mch)s AND payment_appid=%(app)s
         ), tasks AS (
             SELECT 'CASE:'||c.case_no AS key,CASE WHEN c.author_role='VENDOR' THEN 'VENDOR_CASE' ELSE 'BUYER_CASE' END AS reason,
@@ -319,7 +320,12 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             WHERE p.unfreeze_out_order_no IS NOT NULL AND NOT p.unfreeze_executed
             AND j.job_type='PROFIT_SHARE_UNFREEZE' AND (p.unfreeze_channel_closed_at IS NOT NULL OR j.status='FAILED')
             UNION ALL
-            SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,r.status,'#admin-refunds'
+            SELECT 'REFUND:'||r.out_refund_no,'REFUND',o.out_trade_no,o.distributor_id,r.created_at,
+                CASE WHEN r.channel='MANUAL_OFFLINE' THEN 'MANUAL_CHANNEL_REQUIRED'
+                     WHEN r.rejected_request IS NOT NULL AND NOT r.rejection_recovery_authorized THEN 'CHANNEL_REJECTED'
+                     WHEN EXISTS(SELECT 1 FROM background_jobs j WHERE j.dedupe_key='refund:'||r.out_refund_no
+                       AND j.job_type='REFUND_EXECUTE' AND j.status='FAILED') THEN 'NEEDS_REVIEW'
+                     ELSE r.status END,'#admin-refunds'
             FROM refunds r JOIN order_scope o ON o.id=r.order_id WHERE r.status NOT IN ('SUCCESS','MANUAL_COMPLETED')
             UNION ALL
             SELECT 'CLOCK:'||o.out_trade_no,'PAYMENT_REVIEW',o.out_trade_no,o.distributor_id,live.first_confirmed_at,
@@ -341,12 +347,17 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
             FROM hope_bill_differences d JOIN hope_bill_imports b ON b.id=d.bill_id
             LEFT JOIN order_scope o ON o.out_trade_no=d.evidence->>'order_ref'
             WHERE b.mchid=%(mch)s AND d.present AND d.status<>'RESOLVED'
-        ) SELECT key,reason,out_trade_no,distributor_id,seen,status,target FROM tasks WHERE
+        ) SELECT key,reason,out_trade_no,distributor_id,seen,status,target,
+             (SELECT x.amount_fen FROM orders x WHERE x.out_trade_no=tasks.out_trade_no) AS order_fen,
+             (SELECT x.commission_fen FROM orders x WHERE x.out_trade_no=tasks.out_trade_no) AS commission_fen
+             FROM tasks WHERE
               (%(start)s::timestamptz IS NULL OR seen >= %(start)s)
           AND (%(end)s::timestamptz IS NULL OR seen < %(end)s)
           AND (%(vendor)s::bigint IS NULL OR distributor_id = %(vendor)s)
           AND (%(reason)s::text IS NULL OR reason = %(reason)s)
-        ORDER BY seen DESC,key DESC LIMIT 101""",p).fetchall()
+        ORDER BY seen DESC,key DESC LIMIT %(ceiling)s""",p).fetchall()
+        if desk and not order_no:
+            return {"items":[dict(row,seen=row["seen"].isoformat() if row["seen"] else None) for row in overview]}
         refunds = conn.execute(
             """
             SELECT r.out_refund_no,r.closed_manual_authorized_at, r.channel, r.requested_fen, r.actual_refund_fen,
@@ -370,7 +381,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
               AND (%(start)s::timestamptz IS NULL OR r.created_at>=%(start)s)
               AND (%(end)s::timestamptz IS NULL OR r.created_at<%(end)s)
               AND (%(reason)s::text IS NULL OR %(reason)s='REFUND')
-            ORDER BY r.created_at ASC, r.id ASC LIMIT 100
+            ORDER BY r.created_at ASC, r.id ASC LIMIT (%(ceiling)s-1)
             """,p
         ).fetchall()
         appeals = conn.execute(
@@ -383,7 +394,7 @@ def get_financial_review_queue(pg: PgDatabase, cfg: HopeSettings, *, start: date
               AND (%(start)s::timestamptz IS NULL OR ap.created_at>=%(start)s)
               AND (%(end)s::timestamptz IS NULL OR ap.created_at<%(end)s)
               AND (%(reason)s::text IS NULL OR %(reason)s IN ('APPEAL','BUYER_CASE'))
-            ORDER BY ap.created_at ASC, ap.id ASC LIMIT 100
+            ORDER BY ap.created_at ASC, ap.id ASC LIMIT (%(ceiling)s-1)
             """,p
         ).fetchall()
         return {

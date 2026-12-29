@@ -5,8 +5,17 @@ const assert = require('node:assert/strict');
 module.exports = async function checkViewport(page, design) {
   const original = page.viewportSize();
   try {
-    for (const size of [{width:375,height:620}, {width:320,height:568}, original]) {
-      await page.setViewportSize(size);
+    for (const [index,size] of [original, {width:375,height:620}, {width:320,height:568}, original].entries()) {
+      if(index)await page.setViewportSize(size);
+      // Measure the initial layout and each resize only after mobile.js has
+      // applied the new visual viewport. Never wait for the bounds check to pass.
+      await page.waitForFunction(({width,height})=>{
+        const view=window.visualViewport;
+        if(!view)return innerWidth===width&&innerHeight===height;
+        const applied=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--visible-height'));
+        return Math.abs(view.width-width)<=1 && Math.abs(view.height-height)<=1 &&
+          Math.abs(applied-view.height)<=1;
+      },size,{polling:'raf',timeout:2000});
       const problems = await page.evaluate(async id => {
         await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
         const host = [...document.querySelectorAll('[data-design="'+id+'"]')]

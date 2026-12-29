@@ -78,6 +78,7 @@ def build_oauth_redirect(
     promo_code: str = "",
     return_to: str = "/h5/app",
     mock_openid: str = "",
+    activation_terms_version: str = "",
 ) -> tuple[str, str]:
     if entry not in ALLOWED_ENTRIES:
         raise HTTPException(400, "无效的入口来源")
@@ -95,6 +96,8 @@ def build_oauth_redirect(
         "promo": normalized_code,
         "return_to": safe_return,
     }
+    if activation_terms_version:
+        flow_payload["activation_terms_version"] = activation_terms_version
     if cfg.mock_mode and mock_openid:
         flow_payload["mock_openid"] = mock_openid.strip()
     flow_cookie = issue_token(flow_payload, cfg.app_secret, ttl_seconds=300)

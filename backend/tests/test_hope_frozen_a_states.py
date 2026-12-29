@@ -9,14 +9,15 @@ from tests.test_hope_wechat_once import attach
 
 class ExactReferenceProvider(MockAIGuideProvider):
     """Freeze representative synthetic *responses*, not application DOM or code."""
-    def next_step(self, *, turns, slots, followup_count, force_draft):
+    def next_step(self, *, turns, slots, followup_count, force_draft, question_only=False):
         questions = [
-            ('最近哪一刻，你特别想辞职？', ['周末又被叫去加班了', '工作越来越没意思了', '付出和回报不成正比']),
+            ('最近，是什么让你特别想换工作？', ['周末又被叫去加班了', '工作越来越没意思了', '付出和回报不成正比']),
             ('如果周末不用加班，你还想换工作吗？', ['那我倒愿意留下', '还是想换，还有别的原因', '我也说不准']),
-            ('如果周末能自己安排，你最想做什么？', []),
+            ('如果周末能自己安排，你最想做什么？', ['陪妈妈出去走走', '睡到自然醒', '去见老朋友']),
+            ('你最想和妈妈去哪儿？', ['去海边', '回老家', '去山里走走']),
         ]
         if force_draft or followup_count >= len(questions):
-            return super().next_step(turns=turns, slots=slots, followup_count=followup_count, force_draft=force_draft)
+            return super().next_step(turns=turns, slots=slots, followup_count=followup_count, force_draft=force_draft, question_only=question_only)
         self.call_count += 1
         question, options = questions[followup_count]
         return AIProviderResult({'type':'ask','question':question,'options':options,'slots':{}}, 'mock', 'audit-reference-fixture', 600, 120, 15)

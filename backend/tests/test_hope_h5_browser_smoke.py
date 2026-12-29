@@ -33,6 +33,24 @@ def local_browser_server(provider=None, **settings):
         cfg = make_test_hope_settings(dsn, base_overrides={"public_base_url": origin}, **settings)
         clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
         app = create_hope_app(cfg, clock=clock, sms_provider=provider)
+        # Exercise the previous deployed client against the new API on its own
+        # test-only URL. /admin and /h5/admin always serve the actual new client.
+        from fastapi.responses import HTMLResponse
+        @app.get("/previous-admin", response_class=HTMLResponse)
+        def previous_admin():
+            html = (Path(__file__).parent/"fixtures"/"previous-admin.html").read_text()
+            return html.replace("/h5/static/ops-dialog.js","/previous/dialog.js").replace(
+                "/h5/static/j/asset-map.js","/previous/map.js")
+
+        from fastapi.responses import FileResponse
+        @app.get("/previous/dialog.js")
+        def previous_dialog():
+            return FileResponse(Path(__file__).parents[1]/"app/hope/static/ops-dialog.js")
+
+        @app.get("/previous/map.js")
+        def previous_map():
+            return FileResponse(Path(__file__).parents[1]/"app/hope/static/j/asset-map.js")
+
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
         worker = Thread(target=server.run, kwargs={"sockets":[listener]}, daemon=True)
         worker.start()
@@ -53,8 +71,16 @@ def local_browser_server(provider=None, **settings):
             worker.join(timeout=10)
 
 def test_browser_session_privacy_fixture():
+    from app.hope import agreements
+    from app.hope.config import AFTER_SALES_TERMS_VERSION
+
+    static = Path(__file__).parents[1] / "app/hope/static"
+    pages = {name: (static / name).read_text(encoding="utf-8")
+             for name in ("index.html", "stall_bind.html", "code_activation.html")}
+    agreements.attach_to_pages(pages)
     script = Path(__file__).with_name("hope_browser_session_privacy.cjs")
-    run = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=45, check=False)
+    run = subprocess.run(["node", str(script), AFTER_SALES_TERMS_VERSION], input=pages["index.html"],
+                         capture_output=True, text=True, timeout=45, check=False)
     assert run.returncode == 0, run.stdout + run.stderr
 
 

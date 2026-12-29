@@ -52,7 +52,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   const quote=await (await req.get(origin+'/api/hope/checkout/quote')).json();
   const create=await req.post(origin+'/api/hope/orders',{headers:{Origin:origin,'X-Hope-CSRF':original.csrf},data:{seat_count:2,
    quote_day:quote.quote_day,unlock_date:quote.unlock_date_default,checkout_intent:'synthetic-pending-original',
-   return_entry_saved:true,agreed_after_sales:true,terms_version:quote.after_sales_terms_version}});
+   return_entry_saved:true,agreed_after_sales:true,terms_version:quote.after_sales_terms_version,
+   displayed_terms_version:await p.locator('#purchase-full .legal-copy').getAttribute('data-edition')}});
   assert(create.ok());const no=(await create.json()).out_trade_no;
   await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=test-organic-pending');
   await p.locator('.book-pending').getByRole('button',{name:'查原单'}).waitFor();

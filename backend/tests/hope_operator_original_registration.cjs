@@ -11,7 +11,7 @@ assert.equal(local.protocol, 'http:'); assert.equal(local.hostname, '127.0.0.1')
     const page = await browser.newPage({viewport:{width:1440,height:1000},locale:'zh-CN'});
     page.setDefaultTimeout(10000);
     await page.route('**/*', r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-    await page.goto(origin+'/h5/admin#ops-codes');
+    await page.goto(origin+'/previous-admin#ops-codes');
     await page.locator('#admin-password').fill(process.env.HOPE_OPS_PASS);
     await page.locator('#admin-login button').click();
     const action = page.getByRole('button',{name:'核对已发出的原登记',exact:true});

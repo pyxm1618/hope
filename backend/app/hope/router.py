@@ -81,6 +81,7 @@ from .experiences import (
     save_reply,
     submit_content_report,
 )
+from . import agreements
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
 from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
@@ -104,6 +105,7 @@ MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 # ---------------- Pydantic Request Models ----------------
 
 class ActivationHandoffReq(BaseModel):
+    terms_version: str = ""
     agreed: bool = Field(default=False, strict=True)
     token: str = Field(min_length=8, max_length=96)
 
@@ -116,6 +118,7 @@ class WechatReminderChoice(BaseModel):
 class CreateOrderReq(BaseModel):
     quote_day: str = ""
     terms_version: str | None = None
+    displayed_terms_version: str | None = None
     seat_count: int = Field(ge=2, le=6)
     unlock_date: str
     checkout_intent: str = Field(min_length=4, max_length=64)
@@ -160,6 +163,7 @@ class CreateInviteReq(BaseModel):
 
 
 class ClaimInviteReq(BaseModel):
+    terms_version: str = ""
     claimer_display_name: str = ""
 
 
@@ -216,6 +220,7 @@ class AITurnReq(BaseModel):
     request_id: str = Field(min_length=2, max_length=64)
     user_input: str = ""
     finish_now: bool = False
+    question_only: bool = Field(default=False, strict=True)
     editor_text: str | None = Field(default=None, max_length=500)
     editor_feedback: bool = False
 
@@ -603,9 +608,14 @@ def create_hope_app(
         check_activation_origin(request, req)
         target = f"/h5/activate?token={req.token}"
         if req.agreed:
+            if req.terms_version != agreements.VENDOR_VERSION:
+                raise HTTPException(409, "协议已更新，请重新核对后登记")
             codes_ops.preview(pg, app_clock, token=req.token)
             target += "&agreed=1"
-        redirect, flow_cookie = build_oauth_redirect(cfg, entry="ORGANIC", return_to=target)
+        redirect, flow_cookie = build_oauth_redirect(
+            cfg, entry="ORGANIC", return_to=target,
+            activation_terms_version=req.terms_version if req.agreed else "",
+        )
         response = _json_no_store({"authorization_url": redirect})
         set_secure_cookie(response, h5_oauth_cookie_name(cfg), flow_cookie, max_age=300, cfg=cfg)
         return response
@@ -761,7 +771,9 @@ def create_hope_app(
             target = f"/h5/activate#{activation_target.group(1)}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         if activation_target and activation_target.group(2):
-            remember_activation(resp, cfg, sid=sid, token=activation_target.group(1), state=state, code=code)
+            # An older flow can still return to the invitation, but never inherit new terms.
+            remember_activation(resp, cfg, sid=sid, token=activation_target.group(1), state=state, code=code,
+                                terms_version=flow.get("activation_terms_version"))
         resp.delete_cookie(h5_oauth_cookie_name(cfg), path="/", secure=not cfg.mock_mode or cfg.public_base_url.startswith("https://"), httponly=True, samesite="lax")
         set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
         return resp
@@ -867,10 +879,10 @@ def create_hope_app(
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
         }
-    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
+    static_public = {"legal.css", "legal.js", "styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js",
-        "stall_bind.css", "stall_bind.js"
+        "stall_bind.css", "stall_bind.js", "desk.css", "desk.js", "desk-orders.js", "desk-stalls.js"
     }
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
                    "js": "application/javascript", "webp": "image/webp", "png": "image/png", "txt": "text/plain",
@@ -882,6 +894,8 @@ def create_hope_app(
              ("index.html", "admin.html", "bills.html", "cases.html", "code_activation.html", "stall_bind.html")}
     pages["index.html"] = pages["index.html"].replace("<!-- HOPE_WECHAT_SDK -->", sdk).replace(
         "{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
+    agreements.attach_to_pages(pages)
+    agreements.register_pages(app)
     public_ui = PublicUi(STATIC_DIR, all_ui, media_types, SECURITY_HEADERS, pages=pages)
     app.include_router(create_bill_router(pg, cfg, app_clock, _require_admin, ui_page=public_ui.page))
 
@@ -1042,6 +1056,7 @@ def create_hope_app(
             confirm_duplicate_purchase=req.confirm_duplicate_purchase,
             quote_day=req.quote_day,
             terms_version=req.terms_version or "",
+            displayed_terms_version=req.displayed_terms_version or "",
         )
         return _prepay_response(data,user)
 
@@ -1104,11 +1119,40 @@ def create_hope_app(
                 raise HTTPException(404,"未找到此订单")
             next_before=rows[page_size-1]["out_trade_no"] if len(rows)>page_size else None
             rows=rows[:page_size]
+            refunds_by_order=merchant_refunds(conn,[r["id"] for r in rows],buyer) if rows else {}
+            consultation_replies = {}
             appeals_by_order: dict[int, list[dict[str, Any]]] = {}
             if rows:
+                if refunds_by_order:
+                    # A consultation has no financial appeal number. Only show
+                    # a public reply from its current round, under its own label.
+                    consultation_replies = {r["order_id"]:r["body"] for r in conn.execute("""
+                        SELECT DISTINCT ON (c.order_id) c.order_id,e.body
+                        FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
+                        WHERE c.order_id=ANY(%s) AND c.author_user_id=%s AND c.author_role='BUYER'
+                          AND c.appeal_no IS NULL AND e.visibility='PUBLIC'
+                          AND e.kind='MESSAGE' AND e.actor_role='ADMIN'
+                          AND NOT EXISTS (SELECT 1 FROM support_case_entries m WHERE m.case_id=c.id
+                              AND m.id>e.id AND m.kind='STATUS' AND m.body='REOPENED')
+                        ORDER BY c.order_id,e.id DESC""", (list(refunds_by_order), buyer)).fetchall()}
                 linked = conn.execute(
-                    """SELECT order_id,appeal_no,status,reason_code,resolution_note,created_at
-                       FROM after_sales_appeals WHERE order_id=ANY(%s) AND appellant_user_id=%s
+                    """SELECT a.order_id,a.appeal_no,a.status,a.reason_code,a.resolution_note,a.created_at,
+                        (SELECT e.body FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
+                         WHERE c.order_id=a.order_id AND c.author_role='BUYER'
+                           AND c.author_user_id=a.appellant_user_id AND e.visibility='PUBLIC'
+                           AND e.kind='MESSAGE' AND e.actor_role='ADMIN'
+                           -- A rejected appeal keeps its messages even if the same
+                           -- thread was reopened several times at the same timestamp.
+                           AND coalesce((SELECT CASE WHEN m.body='PRIOR_CONSULTATION' THEN ''
+                                  ELSE substr(m.body,length('PRIOR_REVIEW: ')+1) END
+                              FROM support_case_entries m WHERE m.case_id=c.id AND m.id>e.id
+                              AND m.kind='STATUS' AND m.actor_role='BUYER'
+                              AND (m.body='PRIOR_CONSULTATION' OR starts_with(m.body,'PRIOR_REVIEW: '))
+                              ORDER BY m.id LIMIT 1),
+                              c.appeal_no)=a.appeal_no
+                           ORDER BY e.id DESC LIMIT 1) AS reply
+                       FROM after_sales_appeals a WHERE order_id=ANY(%s) AND appellant_user_id=%s
+                         AND a.reason_code<>'OPERATOR_REFUND'
                        ORDER BY order_id,created_at DESC,id DESC""",
                     ([r["id"] for r in rows], int(user["uid"])),
                 ).fetchall()
@@ -1124,6 +1168,7 @@ def create_hope_app(
                         "out_trade_no": r["out_trade_no"],
                         "product_version": r["product_version"],
                         "claim_write_days": claim_write_days(r),
+                        "purchase_edition": agreements.PURCHASE_EDITION.get(r["after_sales_terms_version"]),
                         "seat_count": int(r["seat_count"]),
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
@@ -1138,12 +1183,15 @@ def create_hope_app(
                         "write_deadline_at": r["write_deadline_at"].isoformat() if r["write_deadline_at"] else None,
                         "experience_id": int(r["experience_id"]) if r["experience_id"] else None,
                         "may_request_late_fulfillment": bool(r["may_request_late_fulfillment"]),
+                        "merchant_refunds": refunds_by_order.get(r["id"],[]),
+                        "consultation_reply": consultation_replies.get(r["id"]),
                         "appeals": [
                             {
                                 "appeal_no": a["appeal_no"],
                                 "status": a["status"],
                                 "reason_code": a["reason_code"],
                                 "resolution_note": a["resolution_note"],
+                                "latest_reply": a["reply"],
                                 "created_at": a["created_at"].isoformat(),
                             }
                             for a in appeals
@@ -1256,6 +1304,8 @@ def create_hope_app(
 
     @app.post("/api/hope/orders/{out_trade_no}/appeals")
     def api_submit_appeal(out_trade_no: str, req: SubmitAppealReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if req.reason_code.strip()[:40]=="OPERATOR_REFUND":
+            raise HTTPException(422,"请使用顾客售后原因")
         res = submit_after_sales_appeal(
             pg,
             app_clock,
@@ -1320,6 +1370,8 @@ def create_hope_app(
 
     @app.post("/api/hope/invites/{token}/claim")
     def api_claim_invite(token: str, req: ClaimInviteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if req.terms_version != agreements.AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "领取规则已更新，请重新打开邀请并核对")
         return _json_no_store(
             confirm_claim_invite(
                 pg,
@@ -1328,6 +1380,7 @@ def create_hope_app(
                 token=token,
                 claimer_user_id=int(user["uid"]),
                 claimer_display_name=req.claimer_display_name,
+                accepted_terms=req.terms_version,
             )
         )
 
@@ -1405,6 +1458,7 @@ def create_hope_app(
                 request_id=req.request_id,
                 user_input=req.user_input,
                 finish_now=req.finish_now,
+                question_only=req.question_only,
                 editor_text=req.editor_text,
                 editor_feedback=req.editor_feedback,
                 observed_step=req.expected_step,
@@ -1985,7 +2039,7 @@ def create_hope_app(
         scope = {"batch_id":batch_id,"batch":batch,"code":code,"vendor_id":vendor_id}
         return _json_no_store(get_funnel_metrics(pg,app_clock,inventory_filters=scope))
 
-    from .support_cases import register_support_cases
+    from .support_cases import merchant_refunds, register_support_cases
 
     register_support_cases(app, pg, app_clock, _current_user, _require_admin, _json_no_store, STATIC_DIR, SECURITY_HEADERS, public_ui.page)
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
@@ -2017,6 +2071,8 @@ def create_hope_app(
     from .privacy_cases import register_privacy_cases
     register_privacy_cases(app,pg,app_clock,_current_user,_require_admin)
     from .reporting import install_reports
+    from .desk import register_desk
+    register_desk(app, pg, cfg, app_clock, pay_gw, _require_admin)
     install_reports(app, pg, app_clock, _require_admin, _current_user)
 
     return app

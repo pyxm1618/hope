@@ -67,6 +67,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await button(p,'继续写').click();
     assert.equal(await p.locator('#j-idea').inputValue(),opening);
     await button(p,'帮我理一理').click();
+    await p.locator('[data-j-act=hand]').click();
     await p.locator('#j-wish').waitFor();
     assert.equal(turns,1);
     assert.equal(await p.locator('#j-navigation,#mock-mark').count(),0);

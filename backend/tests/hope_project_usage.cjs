@@ -8,7 +8,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   try{
     const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN'});
     await page.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
-    await page.goto(base+'/h5/admin#ops-usage');
+    await page.goto(base+'/previous-admin#ops-usage');
     await page.locator('#admin-password').fill(process.env.HOPE_OPS_PASS);
     const network=page.waitForResponse(r=>r.ok()&&new URL(r.url()).pathname==='/api/hope/admin/reports/usage');
     await page.locator('#admin-login button').click();

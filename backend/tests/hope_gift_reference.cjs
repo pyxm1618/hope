@@ -182,7 +182,9 @@ await q.getByRole('button',{name:'立即领取'}).click();await q.locator('#j-id
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();
 await q.locator('.ws-option').first().click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
-await q.locator('.ws-option').nth(1).click();await q.locator('#j-wish').waitFor();await q.locator('#j-wish').fill(privateWish);await q.locator('[data-j-act=seal]:visible').click();
+await q.locator('.ws-option').nth(1).click();
+await q.getByRole('heading',{name:/关于想法 3/}).waitFor();
+await q.locator('[data-j-act=hand]').tap();await q.locator('#j-wish').waitFor();await q.locator('#j-wish').fill(privateWish);await q.locator('[data-j-act=seal]:visible').click();
 assert.equal(await q.locator('#sheet-fields input').inputValue(),name);
 await q.locator('#sheet-fields textarea').fill(reply);await q.locator('#sheet-fields input').fill(name);await shot(q,'24');await q.locator('#sheet-submit').click();await shot(q,'25');
 assert.equal(await q.locator('.hg-pair h3').nth(1).textContent(),'写给'+sender);
