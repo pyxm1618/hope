@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from app.hope.auth import h5_oauth_cookie_name
+from app.hope.auth import build_oauth_redirect, h5_oauth_cookie_name
 from app.hope.public_ui import PublicUi
 from app.hope.router import create_hope_app
 from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
@@ -219,7 +219,11 @@ def test_activation_consent_is_bound_to_invite_session_and_exact_callback():
             assert brief.json()["label"] == batch["items"][0]["label"]
             assert c.post("/api/hope/vendor/activation/apply", json={"token": first,"agreed":True}).status_code == 401
 
-            handoff = c.post(path+"/login", headers=origin, json={"token": first, "agreed":True})
+            previous = {"token": first, "agreed": True}
+            assert c.post(path+"/login", headers=origin, json=previous).status_code == 409
+            accepted = {**previous, "terms_version": "HOPE_VENDOR_V1_2026"}
+            handoff = c.post(path+"/login", headers=origin, json=accepted)
+            assert handoff.status_code == 200
             callback = handoff.json()["authorization_url"]
             assert first not in callback
             landing = c.get(callback, follow_redirects=False)
@@ -232,16 +236,30 @@ def test_activation_consent_is_bound_to_invite_session_and_exact_callback():
             with pg.transaction() as db:
                 assert db.execute("SELECT count(*) AS n FROM hope_h5_sessions").fetchone()["n"] == 1
                 assert db.execute("SELECT count(*) AS n FROM code_activation_applications").fetchone()["n"] == 0
-            def preview(token):
+            def preview(token, version=accepted["terms_version"]):
                 csrf = c.get("/api/hope/session").json()["csrf"]
                 return c.post("/api/hope/vendor/activation/preview", headers={"X-Hope-CSRF": csrf},
-                              json={"token": token, "agreed": False})
-            assert preview(first).json()["resume"] is True
+                              json={"token": token, "agreed": False, "terms_version": version})
+            resumed = preview(first).json()
+            assert resumed["resume"] is True and resumed["resume_terms_version"] == accepted["terms_version"]
+            assert preview(first, "").json()["resume"] is False
+            assert preview(first, "older").json()["resume"] is False
             assert preview(second).json()["resume"] is False
             c.get("/h5?mock_openid=other-synthetic-user")
             assert c.get(callback, follow_redirects=False).status_code == 400
             assert preview(first).json()["resume"] is False
+            # A previous release signed the invitation before the browser returned.
+            for version in ("", "HOPE_VENDOR_OLD"):
+                target, cookie = build_oauth_redirect(
+                    cfg, entry="ORGANIC", return_to=f"{path}?token={first}&agreed=1",
+                    activation_terms_version=version,
+                )
+                c.cookies.set(h5_oauth_cookie_name(cfg), cookie)
+                landing = c.get(target, follow_redirects=False)
+                assert landing.status_code == 303 and landing.headers["location"] == path+"#"+first
+                pending = preview(first).json()
+                assert pending["resume"] is False and "resume_terms_version" not in pending
             clock.advance(minutes=16)
             assert c.post(path, headers=origin, json={"token": first}).status_code == 404
-            assert c.post(path+"/login", headers=origin, json={"token": first,"agreed":True}).status_code == 404
+            assert c.post(path+"/login", headers=origin, json=accepted).status_code == 404
             assert preview(first).status_code == 404

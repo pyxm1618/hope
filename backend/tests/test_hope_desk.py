@@ -7,6 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 import pytest
 
+from app.hope.agreements import VENDOR_VERSION
 from app.hope.auth import issue_promo_entitlement_for_scan
 from app.hope.jobs import claim_due_jobs
 from app.hope.orders import confirm_payment_from_wx_payload
@@ -146,7 +147,7 @@ def test_adding_note_preserves_only_the_current_activation(stall):
         client.get("/q/"+number,params={"mock_openid":"test-stall-"+number[:7]})
         csrf=client.get("/api/hope/vendor/bind").json()["csrf"]
         bound=client.post("/api/hope/vendor/bind",headers={"X-Hope-CSRF":csrf},json={
-            "activation_code":issue.json()["activation_code"].lower(),"agreed":True})
+            "activation_code":issue.json()["activation_code"].lower(),"agreed":True,"terms_version":VENDOR_VERSION})
         if number==code:
             assert bound.status_code==200 and bound.json()["state"]=="BOUND"
         else:

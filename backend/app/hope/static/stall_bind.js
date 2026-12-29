@@ -108,7 +108,7 @@
     try{
       const r=await fetch(endpoint,{method:'POST',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},
-        body:JSON.stringify({activation_code:pin.value,agreed:true})});
+        body:JSON.stringify({activation_code:pin.value,agreed:true,terms_version:document.querySelector('[name="hope-vendor-terms"]').content})});
       const d=await r.json();
       if(!live(id))return;
       erase();

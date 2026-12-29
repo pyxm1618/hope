@@ -49,18 +49,36 @@ window.HopeJCheckout=(()=>{
     image.src='/api/hope/cards/qr.png?kind=return_entry';
     redraw();
   }
+  const currentEdition=order=>order.purchase_edition==='purchase-v5';
+  let paymentOrder=null;
   function showWindow(order){
-    const split=order.claim_write_days===7;
-    $('entry-window').textContent=split?'付款后 30 天内领取，领取后 7 天内写完':'原单付款后，所有人共用 72 小时。';
-    $('j-duration').textContent=split?'付款后 30 天内，请写完自己的愿望，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。':'付款后所有人共用 72 小时，晚领不顺延。';
-    $('after-sales-notice').textContent=split?terms.after_sales_notice:
-      '逾期未完成的部分失效，不自动退款。误扣、重复扣款或未按约交付，可从订单申请售后。开封后记录保留，可在历史记录中按笔申请删除。';
+    if(order.claim_write_days===7){
+      $('entry-window').textContent='付款后 30 天内写完，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。';
+      $('j-duration').textContent='付款后 30 天内，请写完自己的愿望，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。';
+    }else if(order.claim_write_days===null){
+      $('entry-window').textContent='原单付款后，所有人共用 72 小时。';
+      $('j-duration').textContent='付款后所有人共用 72 小时，晚领不顺延。';
+    }else{
+      $('entry-window').textContent=$('j-duration').textContent='原单填写和领取期限待核对。';
+    }
+    const original=order!==terms;
+    const current=!original||currentEdition(order);
+    const full=$('purchase-full'),previous=$('original-rules');
+    full.open=false;full.hidden=!current;previous.hidden=current;previous.replaceChildren();
+    if(!current){
+      const edition=order.purchase_edition;
+      if(['purchase-v3','purchase-v4'].includes(edition)){
+        const link=document.createElement('a');
+        link.dataset.legal='';link.href='/h5/legal/'+edition;link.textContent='查看原单用户协议';
+        previous.append(link);
+      }else previous.textContent='此单沿用原约定，可联系运营方核对原条款。';
+    }
   }
   function review(open,original=null,resolve=null){
     if(resume){resume(false);resume=null;}
     saved.checked=$('confirm-dup').checked=false;
     gate.hidden=!open;
-    if(terms)showWindow(original||terms);
+    if(terms)showWindow(original||paymentOrder||terms);
     $('j-show-terms').setAttribute('aria-expanded',String(open));
     if(!open){
       clearTimeout(entryTimer);
@@ -72,7 +90,8 @@ window.HopeJCheckout=(()=>{
     $('entry-quote').hidden=!!original;
     $('entry-original').hidden=!original;
     if(original){
-      $('entry-original').textContent='原单尾号 '+original.out_trade_no.slice(-4)+' · '+original.seat_count+' 人';
+      $('entry-original').textContent='原单尾号 '+original.out_trade_no.slice(-4)+' · '+original.seat_count+' 人'+
+        (currentEdition(original)?'':' · 沿用原协议');
       $('entry-price').textContent=fd(original.amount_fen);
     }
     window.HopeMobile.openDialog(gate);
@@ -95,6 +114,7 @@ window.HopeJCheckout=(()=>{
     order.hidden=!choosing;
     $('view-checkout').classList.toggle('folio-choosing',choosing);
     if(next!=='payment'){
+      paymentOrder=null;
       delete order.dataset.paymentState;
       box.hidden=true;box.replaceChildren();$('j-purchase-choice').hidden=false;
       orderNotice('');review(false);
@@ -193,10 +213,14 @@ window.HopeJCheckout=(()=>{
   }
   $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
   $('agree-terms').onchange=$('confirm-dup').onchange=redraw;
-  $('purchase-rules').onclick=()=>dialog($('j-terms'));
+  function resetRules(){
+    $('j-terms').querySelector('.j-terms-body').scrollTop=0;
+    $('purchase-full').open=false;
+  }
+  $('purchase-rules').onclick=()=>{dialog($('j-terms'));resetRules();};
   $('j-service').onclick=()=>{
     const terms=$('j-terms');
-    window.HopeMobile.openDialog(terms);
+    window.HopeMobile.openDialog(terms);resetRules();
     terms.oncancel=event=>{event.preventDefault();window.HopeMobile.closeDialog(terms);};
     terms.querySelector('.j-close').onclick=()=>window.HopeMobile.closeDialog(terms);
   };
@@ -237,6 +261,7 @@ window.HopeJCheckout=(()=>{
   function payment(checked,{original=false,resumable=false}={}){
     const message=box.firstElementChild,buttons=[...box.querySelectorAll('button')];
     $('j-purchase-choice').hidden=true;box.hidden=false;
+    paymentOrder=checked.out_trade_no?{purchase_edition:checked.purchase_edition,claim_write_days:checked.claim_write_days}:null;
     review(false);
     order.dataset.paymentState=checked.pay_status;
     subpage('payment',false);
@@ -271,5 +296,5 @@ window.HopeJCheckout=(()=>{
     box.classList.toggle('has-reference',!!checked.out_trade_no);
     sheet.scrollTop=0;message.focus({preventScroll:true});
   }
-  return {ready,confirmOriginal,acceptOriginal,reset,quote,redraw,payment,dismiss,subpage,orderNotice,review,release,restoreChoice,scene:()=>scene};
+  return {ready,currentEdition,confirmOriginal,acceptOriginal,reset,quote,redraw,payment,dismiss,subpage,orderNotice,review,release,restoreChoice,scene:()=>scene};
 })();

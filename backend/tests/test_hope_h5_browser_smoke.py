@@ -71,8 +71,16 @@ def local_browser_server(provider=None, **settings):
             worker.join(timeout=10)
 
 def test_browser_session_privacy_fixture():
+    from app.hope import agreements
+    from app.hope.config import AFTER_SALES_TERMS_VERSION
+
+    static = Path(__file__).parents[1] / "app/hope/static"
+    pages = {name: (static / name).read_text(encoding="utf-8")
+             for name in ("index.html", "stall_bind.html", "code_activation.html")}
+    agreements.attach_to_pages(pages)
     script = Path(__file__).with_name("hope_browser_session_privacy.cjs")
-    run = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=45, check=False)
+    run = subprocess.run(["node", str(script), AFTER_SALES_TERMS_VERSION], input=pages["index.html"],
+                         capture_output=True, text=True, timeout=45, check=False)
     assert run.returncode == 0, run.stdout + run.stderr
 
 

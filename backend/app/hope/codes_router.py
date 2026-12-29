@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StrictBool
 from ..qr_gen import build_qr_zip
 from ..wechat_auth import AuthError, issue_token, verify_token
 from .auth import set_secure_cookie
-from . import codes_ops
+from . import agreements, codes_ops
 from .cards import render_share_card_qr_png
 
 
@@ -18,10 +18,10 @@ def _resume_cookie(cfg):
     return "hope_activation_return" if cfg.mock_mode else "__Host-hope_activation_return"
 
 
-def remember_activation(response, cfg, *, sid, token, state, code):
-    # Only a signed, explicitly consented login may resume a particular invitation.
+def remember_activation(response, cfg, *, sid, token, state, code, terms_version):
+    # Keep the signed edition from before OAuth, including its absence on old invitations.
     import hashlib
-    payload = {"role": "activation_return", "sid": sid, "token": token,
+    payload = {"role": "activation_return", "sid": sid, "token": token, "terms_version": terms_version,
                "callback": hashlib.sha256((state + ":" + code).encode()).hexdigest()}
     value = issue_token(payload, cfg.app_secret, ttl_seconds=120)
     set_secure_cookie(response, _resume_cookie(cfg), value, max_age=120, cfg=cfg)
@@ -55,11 +55,13 @@ class Change(BaseModel):
 
 
 class Apply(BaseModel):
+    terms_version: str = ""
     token: str = Field(min_length=32,max_length=100)
-    agreed: bool
+    agreed: StrictBool
 
 
 class BindStall(BaseModel):
+    terms_version: str = ""
     activation_code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9A-Za-z]{6}$")
     agreed: StrictBool
 
@@ -160,6 +162,8 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def bind_stall(req: BindStall, user=Depends(user_dep)):
         if not req.agreed:
             raise HTTPException(400, "请先同意《摊主推广协议》。")
+        if req.terms_version != agreements.VENDOR_VERSION:
+            raise HTTPException(409, "摊主推广协议已更新，请重新打开并核对")
         return result(codes_ops.bind_stall(pg,clock,gateway,code=scanned_code(user),user_id=int(user["uid"]),
                                            activation_code=req.activation_code,secret=cfg.app_secret))
 
@@ -168,6 +172,8 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def application(req: Apply, user=Depends(user_dep)):
         if not req.agreed:
             raise HTTPException(400,"请先确认推广与收款规则")
+        if req.terms_version != agreements.VENDOR_VERSION:
+            raise HTTPException(409, "摊主推广协议已更新，请重新打开并核对")
         return result(codes_ops.apply(pg,clock,token=req.token,user_id=int(user["uid"]),secret=cfg.app_secret))
 
     @app.post("/api/hope/vendor/activation/status")
@@ -179,5 +185,9 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def application_preview(request: Request, req: Apply, user=Depends(user_dep)):
         info = codes_ops.preview(pg,clock,token=req.token)
         info.pop("label")
-        info["resume"] = activation_return(request, cfg, user).get("token") == req.token
+        previous = activation_return(request, cfg, user)
+        info["resume"] = (previous.get("token") == req.token
+                          and previous.get("terms_version") == req.terms_version == agreements.VENDOR_VERSION)
+        if info["resume"]:
+            info["resume_terms_version"] = previous["terms_version"]
         return result(info)

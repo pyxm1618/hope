@@ -10,6 +10,7 @@ import psycopg
 from fastapi import HTTPException
 
 from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway
+from . import agreements
 from .auth import reserved_pilot_code
 from .code_inventory_facts import NORMAL_PAUSE_SQL
 from .clock import (
@@ -289,14 +290,7 @@ def get_checkout_quote(
         "promo_message": promo_message,
         "vendor_label": vendor_label,
         "duplicate_purchase_warning": duplicate_warning,
-        "after_sales_notice": (
-            "付款后 30 天内，请写完自己的愿望，并让朋友领取礼物。每位朋友从领取起有 7 天写完愿望和回赠。每人须与 AI 梳理愿望。封存后不可更改，不支持自助无理由退款。"
-            "逾期未领取或未完成的部分失效，不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
-            "可随时在订单页发起申诉，我们将逐单核实处理。"
-            "保存、退出与停止服务：实际付款日次年同月同日北京时间零点免费开封（闰日对应 2 月 28 日），开封后不会在当天清空；服务存续期间可保留历史记录，"
-            "也可从「历史记录」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
-            "如需要停止服务，将提前通知取回方式，并为未到期订单安排履约或售后。"
-        ),
+        "after_sales_notice": agreements.SUMMARY,
     }
 
 
@@ -384,6 +378,7 @@ def create_order(
     confirm_duplicate_purchase: bool = False,
     quote_day: str | None = None,
     terms_version: str | None = None,
+    displayed_terms_version: str | None = None,
     return_entry_saved: bool = False,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
@@ -445,8 +440,14 @@ def create_order(
     def check_quote(at: datetime) -> None:
         # Existing settled/prepay recovery returns above. Every HTTP creation,
         # including commits after lock contention, requires current disclosure.
+        # Older pages echo the latest quote even though their embedded terms
+        # never change. Require the independent edition from the rendered page.
+        if terms_version is not None and displayed_terms_version != AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "用户协议已更新，请刷新整个页面后重新确认。",
+                                headers={"X-Hope-Error": "CHECKOUT_PAGE_CHANGED"})
         if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
-            raise HTTPException(409, "保存及退出说明已更新，请重新确认",headers={"X-Hope-Error":"CHECKOUT_TERMS_CHANGED"})
+            raise HTTPException(409, "用户协议已更新，请刷新整个页面后重新确认。",
+                                headers={"X-Hope-Error": "CHECKOUT_TERMS_CHANGED"})
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
             raise HTTPException(409, "报价日期已变更，请重新确认日期及售价",headers={"X-Hope-Error":"CHECKOUT_QUOTE_CHANGED"})
         if unlock_date != anniversary(at):
@@ -724,6 +725,8 @@ def create_order(
                 (_prepay_contract(order_row,cfg.base),order_row["id"]),
             ).fetchone()
             order_id = int(order_row["id"])
+            if terms_version == AFTER_SALES_TERMS_VERSION:
+                agreements.record_acceptance(conn, now, buyer_user_id, "purchase-v5", "ORDER", order_id, "checkout")
 
             if entitlement_id is not None:
                 conn.execute(
@@ -954,6 +957,7 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked
         "order_id": int(row["id"]),
         "product_version": row["product_version"],
         "claim_write_days": claim_write_days(row),
+        "purchase_edition": agreements.PURCHASE_EDITION.get(row["after_sales_terms_version"]),
         "quote_valid_until": row["quote_valid_until"].isoformat(),
         "out_trade_no": row["out_trade_no"],
         "pay_status": row["pay_status"],

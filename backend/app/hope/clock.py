@@ -4,7 +4,7 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .config import BUYER_WRITE_DAYS, CLAIM_WRITE_DAYS, CLAIM_WINDOW_TERMS_VERSION
+from .config import BUYER_WRITE_DAYS, CLAIM_WRITE_DAYS, CLAIM_WINDOW_TERMS_VERSIONS
 
 BJ_TZ = ZoneInfo("Asia/Shanghai")
 UTC = timezone.utc
@@ -89,7 +89,7 @@ def is_unlocked(unlock_date: date, now_utc: datetime) -> bool:
 
 def claim_write_days(order: dict) -> int | None:
     # A pending checkout keeps the terms accepted at creation, even on delayed payment.
-    return CLAIM_WRITE_DAYS if order["after_sales_terms_version"] == CLAIM_WINDOW_TERMS_VERSION else None
+    return CLAIM_WRITE_DAYS if order["after_sales_terms_version"] in CLAIM_WINDOW_TERMS_VERSIONS else None
 
 
 def order_deadline(order: dict, paid_at: datetime) -> datetime:

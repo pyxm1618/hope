@@ -461,7 +461,7 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         assert issued.status_code==200
         _, sh=login_h5(seller,"test-seller-pause-validated",f"/q/{code}")
         binding=seller.post("/api/hope/vendor/bind",headers=sh,json={
-            "activation_code":issued.json()["activation_code"],"agreed":True})
+            "activation_code":issued.json()["activation_code"],"agreed":True, "terms_version":"HOPE_VENDOR_V1_2026"})
         assert binding.status_code==200 and binding.json()["state"]=="BOUND"
         attached=admin.get("/api/hope/admin/codes",params={"code":code},headers=h).json()["items"][0]
         assert attached["available"] and attached["delivery_name"]=="已核验测试摊主"
@@ -470,7 +470,8 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         assert session["has_promo_entitlement"]
         request_date=clock.today_bj().isoformat()
         choices={"quote_day":request_date,"seat_count":2,"unlock_date":"2027-12-24","checkout_intent":"same-frozen-locked",
-                 "terms_version":AFTER_SALES_TERMS_VERSION,"return_entry_saved": True, "agreed_after_sales":True}
+                 "terms_version":AFTER_SALES_TERMS_VERSION,
+                 "displayed_terms_version": AFTER_SALES_TERMS_VERSION,"return_entry_saved": True, "agreed_after_sales":True}
         first=buying.post("/api/hope/orders",headers=bh,json=choices)
         assert first.status_code==(200 if already_ready else 502) and len(sent)==1, first.text
         first_params=first.json().get("pay_params")
