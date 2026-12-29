@@ -11,7 +11,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 // current screen's handlers without requiring a browser or a live account.
 async function fixture({guided=true,sessionStorage}={}) {
   const nodes=new Map(),requests=[],pending=new Map(),dialogs=[],seats=new Map();
-  let editor;
+  let editor,pagehide;
   function node(){
     const events=new Map();
     return {
@@ -36,7 +36,7 @@ async function fixture({guided=true,sessionStorage}={}) {
   const reply=(data,status=200)=>({ok:status===200,status,headers:{get(){return null;}},json:async()=>data});
   async function fetch(url,options){
     const body=options.body&&JSON.parse(options.body);
-    requests.push({url,method:options.method,body});
+    requests.push({url,method:options.method,body,...(options.method==='PUT'?{keepalive:options.keepalive}:{})});
     if(url.endsWith('/session'))return reply({entry:sessionStorage?'SHARE':'ORGANIC',appid:'app',user_id:5});
     if(url.endsWith('/checkout/quote'))return reply({tiers:[{seat_count:2,amount_fen:1000}],unlock_date_default:'2027-12-24'});
     if(url.split('?')[0].endsWith('/wishes/mine'))return reply({items});
@@ -46,6 +46,9 @@ async function fixture({guided=true,sessionStorage}={}) {
       guide_received:guided,guide_step:guided?2:0,unsent_revision:3,unlock_date:'2027-12-24',
     });
     assert.notEqual(options.method,'GET','Unexpected read '+url);
+    if(pending.has(url)&&options.keepalive&&(body.previous||body.previous_text)){
+      return reply({detail:'page hidden'},409);
+    }
     assert(!pending.has(url),'Duplicate mutation '+url);
     return new Promise(resolve=>pending.set(url,(data,status)=>{
       pending.delete(url);resolve(reply(data,status));
@@ -63,8 +66,8 @@ async function fixture({guided=true,sessionStorage}={}) {
     };
   }
   const window={
-    addEventListener(){},
-    HopeMobile:{enter(){},closeDialog(){},wait(){},failure(e){throw e;},
+    addEventListener(name,fn){if(name==='pagehide')pagehide=fn;},
+    HopeMobile:{enter(){},closeSheet(){},closeDialog(){},wait(){},failure(e){throw e;},
       async form(title,fields,submit,note){dialogs.push({title,note});return [];}},
     HopeFolio:{nextYear:()=>true,letterProgress:()=>null},
     HopeAlbum:{archive:()=>node(),archiveCard(item,state,when,info,main){seats.set(item.my_seat_id,main.onclick);return node();}},
@@ -79,7 +82,7 @@ async function fixture({guided=true,sessionStorage}={}) {
   await tick();
   return {
     get,requests,dialogs,open:id=>seats.get(id)(),screen:()=>editor,
-    flush:()=>window.HopeAutosave.flush(),
+    flush:()=>window.HopeAutosave.flush(),hide:()=>pagehide(),
     finish:(url,data,status)=>{assert(pending.has(url),'No pending request for '+url);pending.get(url)(data,status);},
   };
 }
@@ -118,6 +121,30 @@ test('seal waits for the last queued draft and uses its acknowledged version onl
   app.finish('/api/hope/seats/22/draft',{draft_version:23});
   await tick();
 });
+
+for(const guided of [true,false]){
+  test('pagehide dispatches the last queued '+(guided?'wish':'unsent input')+' before teardown',async()=>{
+    const app=await fixture({guided});
+    await app.open(11);
+    const {input}=app.screen();
+    input.input('first');
+    app.flush();
+    input.input('second');
+    input.input(guided?'wish-11':'last');
+    app.hide();
+    const writes=app.requests.filter(r=>r.method==='PUT');
+    assert.equal(writes.length,2);
+    assert.equal(writes[1].url,writes[0].url);
+    assert.equal(writes[1].keepalive,true);
+    assert.deepEqual(writes[1].body,guided?
+      {wish_text:'wish-11',expected_draft_version:11,mode:'HANDWRITTEN',previous_text:'first'}:
+      {stage:'opening',text:'last',revision:3,expected_draft_version:11,expected_step:0,
+        previous:{stage:'opening',text:'first'}});
+    app.finish(writes[0].url,{draft_version:12,revision:4});
+    await tick();
+    assert.equal(app.requests.at(-1),writes[1]);
+  });
+}
 
 test('a late autosave cannot seal a seat after navigation',async()=>{
   const app=await fixture();

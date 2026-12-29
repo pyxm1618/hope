@@ -1213,13 +1213,14 @@
   function studioQueue(state){
     const seat=activeSeatId,epoch=studioEpoch;
     const current=()=>state===jStudio&&epoch===studioEpoch&&seat===activeSeatId&&!studioSealed;
-    return window.HopeAutosave.create(current,async edit=>{
+    return window.HopeAutosave.create(current,async (edit,previous)=>{
       const path='/api/hope/seats/'+seat;
       if(textSize(edit.text)>500)throw Error('请缩短到 500 字以内');
       if(edit.stage==='ready'){
-        if(!edit.text||edit.text===seenText)return;
+        if(!edit.text||(!previous&&edit.text===seenText))return;
         const version=seenVersion;
-        const result=await persistEdit(path+'/draft',{wish_text:edit.text,expected_draft_version:version,mode:'HANDWRITTEN'},path+'/draft',
+        const result=await persistEdit(path+'/draft',{wish_text:edit.text,expected_draft_version:version,
+          mode:'HANDWRITTEN',previous_text:previous?.stage==='ready'?previous.text:undefined},path+'/draft',
           d=>d.status==='EDITING'&&d.draft_version===version+1&&d.current_wish===edit.text?d:null);
         if(!current())throw stale();
         seenVersion=result.draft_version;seenText=edit.text;
@@ -1228,7 +1229,7 @@
         state.unsavedOriginal=!result.analysis_valid&&state.candidate!==edit.text;
       }else{
         const revision=state.unsentRevision;
-        const result=await persistEdit(path+'/unsent',{...edit,revision,
+        const result=await persistEdit(path+'/unsent',{...edit,revision,previous:previous?.stage==='ready'?undefined:previous,
           expected_draft_version:seenVersion,expected_step:guideStep},path+'/draft',
           d=>d.status==='EDITING'&&d.unsent_revision===revision+1&&d.guide_step===guideStep&&
             d.draft_version===seenVersion&&(d.unsent?.text||'')===edit.text?{revision:d.unsent_revision}:null);
@@ -1617,10 +1618,10 @@
             field('回赠（仅邀请人'+future+'可读）',{long:true,max:120,required:true,value:edit.body}),
             field('我的落款',{max:12,required:true,value:edit.signature??state.claimSignature})],
             '核对愿望和祝福',future+'，只有对方能读到这句祝福。',{inviter:state.inviter,draft:{...edit},opening:seenDate,back:'返回愿望',onBack:retainReply,
-              saveDraft:async fields=>{
+              saveDraft:async (fields,previous)=>{
                 if(!valid())throw stale();
                 const version=state.replyVersion,path='/api/hope/seats/'+mySeat;
-                const saved=await persistEdit(path+'/reply',{...fields,partial:true,invite_id:state.inviteId,
+                const saved=await persistEdit(path+'/reply',{...fields,previous,partial:true,invite_id:state.inviteId,
                   expected_draft_version:seenVersion,expected_reply_version:version},path+'/draft',
                   d=>d.status==='EDITING'&&d.invite_id===state.inviteId&&d.reply_version===version+1&&
                     d.reply?.body===fields.body&&d.reply?.signature===fields.signature?d:null);
@@ -1816,9 +1817,9 @@
             // Every ambiguous response is resolved against the same authorized
             // original seat before reopening an editor. No automatic POST retry.
             const draft=edit;
-            const saveInvitation=async fields=>{
+            const saveInvitation=async (fields,previous)=>{
               const {revision,version}=edit,path='/api/hope/seats/'+s.seat_id+'/invitation-draft';
-              const result=await persistEdit(path,{...fields,revision,version},path,
+              const result=await persistEdit(path,{...fields,previous,revision,version},path,
                 r=>r.version===version&&r.revision===revision+1&&
                   Object.keys(fields).every(key=>(r.draft[key]||'')===fields[key])?r:null);
               if(!current())throw stale();
@@ -2233,7 +2234,7 @@
 
   });
   window.addEventListener('pagehide', () => {
-    window.HopeAutosave?.flush();
+    window.HopeAutosave?.pagehide();
     nativeShare?.suspend();
     parked=true;++pageLifetime;
     document.body.setAttribute('data-checking-identity','');

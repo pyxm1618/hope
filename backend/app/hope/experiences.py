@@ -470,8 +470,16 @@ def _may_finish_wish(conn, seat_id):
     ).fetchone())
 
 
+def _matches_autosave(actual, expected, previous, read_saved):
+    # Under the row lock, pagehide can arrive before its outstanding PUT or
+    # immediately after that exact edit. Never skip an unrelated revision.
+    return actual == expected or (
+        previous is not None and actual == expected + 1 and read_saved() == previous
+    )
+
+
 def save_reply(pg, cipher, clock, *, seat_id, user_id, invite_id, expected_reply_version,
-               expected_draft_version, body, signature, partial=False):
+               expected_draft_version, body, signature, partial=False, previous=None):
     body, signature = body.strip(), signature.strip()
     if len(body)>120 or len(signature)>12 or (not partial and (not body or not signature)):
         raise HTTPException(400, "回赠须为 1–120 字，署名须为 1–12 字")
@@ -488,13 +496,16 @@ def save_reply(pg, cipher, clock, *, seat_id, user_id, invite_id, expected_reply
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id=%s FOR UPDATE", (seat_id,)).fetchone()
         now = clock.now_utc()
         _check_write_window(exp, now)
-        if not draft or draft["status"] != "EDITING" or not draft["current_wish_encrypted"] or (
-                draft["draft_version"], draft["reply_version"]) != (expected_draft_version, expected_reply_version):
+        if (not draft or draft["status"] != "EDITING" or not draft["current_wish_encrypted"]
+                or draft["draft_version"] != expected_draft_version
+                or not _matches_autosave(draft["reply_version"], expected_reply_version,
+                    previous if partial else None, lambda: cipher.decrypt_json(
+                        draft["reply_encrypted"], aad=_draft_aad(seat_id, "reply")))):
             raise HTTPException(409, "请重新核对愿望与回赠")
         enc = cipher.encrypt_json({"body": body, "signature": signature}, aad=_draft_aad(seat_id, "reply"))
         conn.execute("""UPDATE wish_drafts SET reply_encrypted=%s,reply_version=reply_version+1,
             updated_at=%s WHERE id=%s""", (enc, now, draft["id"]))
-        return {"reply_version": expected_reply_version + 1}
+        return {"reply_version": draft["reply_version"] + 1}
 
 
 def _activate_letters(conn, cipher, seat, exp, draft, invite_id, reply_version, now):
@@ -774,15 +785,20 @@ def save_unsent_input(pg, cipher, clock, seat_id, uid, req):
         now = clock.now_utc()
         _check_write_window(exp, now)
         step = conn.execute("SELECT coalesce(max(step_no),0) AS n FROM ai_turns WHERE seat_id=%s", (seat_id,)).fetchone()["n"]
-        if (not draft or draft["status"] != "EDITING" or
-                (step, draft["draft_version"], draft["unsent_revision"]) !=
-                (req.expected_step, req.expected_draft_version, req.revision)):
+        previous = None
+        if req.previous is not None:
+            previous = ({"step": step, "version": req.expected_draft_version, **req.previous.model_dump()}
+                        if req.previous.text else {})
+        if (not draft or draft["status"] != "EDITING" or step != req.expected_step
+                or draft["draft_version"] != req.expected_draft_version
+                or not _matches_autosave(draft["unsent_revision"], req.revision, previous,
+                    lambda: cipher.decrypt_json(draft["unsent_encrypted"], default={}, aad=_draft_aad(seat_id, "unsent")))):
             raise HTTPException(409, "对话已更新，请重新打开核对")
         value = cipher.encrypt_json({"step": step, "version": draft["draft_version"],
             "stage": req.stage, "text": req.text}, aad=_draft_aad(seat_id, "unsent")) if req.text else ""
         conn.execute("""UPDATE wish_drafts SET unsent_encrypted=%s,unsent_revision=unsent_revision+1,
                      updated_at=%s WHERE id=%s""", (value, now, draft["id"]))
-        return {"revision": req.revision + 1}
+        return {"revision": draft["unsent_revision"] + 1}
 
 
 def edit_invitation_draft(pg, cipher, clock, seat_id, uid, req=None):
@@ -805,7 +821,11 @@ def edit_invitation_draft(pg, cipher, clock, seat_id, uid, req=None):
         if req is None:
             draft = cipher.decrypt_json(seat["invitation_draft_encrypted"], default={}, aad=aad)
             return {"revision": revision, "version": version, "draft": draft}
-        if (req.version, req.revision) != (version, revision):
+        previous = req.previous.model_dump() if req.previous is not None else None
+        if previous and not any(previous.values()):
+            previous = {}
+        if req.version != version or not _matches_autosave(revision, req.revision, previous,
+                lambda: cipher.decrypt_json(seat["invitation_draft_encrypted"], default={}, aad=aad)):
             raise HTTPException(409, "邀请草稿已更新，请重新打开核对")
         draft = {"body": req.body, "recipient": req.recipient, "sender": req.sender}
         value = cipher.encrypt_json(draft, aad=aad) if any(draft.values()) else ""
@@ -826,6 +846,7 @@ def save_wish_draft(
     original_input: str | None = None,
     mode: str | None = None,
     adopt_tone_step: int | None = None,
+    previous_text: str | None = None,
 ) -> dict[str, Any]:
     wish_text = wish_text.strip()
     if len(wish_text) > 500:
@@ -855,7 +876,12 @@ def save_wish_draft(
         draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id = %s FOR UPDATE", (seat_id,)).fetchone()
         now = clock.now_utc()
         _check_write_window(exp, now)
-        if expected_draft_version is not None and expected_draft_version != (int(draft["draft_version"]) if draft else 1):
+        if previous_text is not None and (not draft or mode != "HANDWRITTEN" or
+                original_input is not None or adopt_tone_step is not None or expected_draft_version is None):
+            raise HTTPException(409, "请重新打开草稿核对")
+        if expected_draft_version is not None and not _matches_autosave(
+                draft["draft_version"] if draft else 1, expected_draft_version, previous_text,
+                lambda: cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish"))):
             raise HTTPException(409, "草稿已在其他页面更新，请重新打开核对；未覆盖新稿")
         if adopt_tone_step is not None:
             turn = conn.execute("SELECT request_id,metadata_encrypted FROM ai_turns WHERE seat_id=%s AND step_no=%s AND role='AI_TONE_REWRITE'",(seat_id,adopt_tone_step)).fetchone()
@@ -887,7 +913,8 @@ def save_wish_draft(
         old_wish = cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish"))
         changed = old_wish != wish_text
         changed_meaning = changed and _without_punctuation(old_wish) != _without_punctuation(wish_text)
-        new_version = int(draft["draft_version"]) + (1 if changed else 0)
+        # Even undoing to the original text must fence out a late first PUT.
+        new_version = int(draft["draft_version"]) + (1 if changed or previous_text is not None else 0)
         new_mode = mode if mode in ("HANDWRITTEN", "AI_GUIDED") else draft["mode"]
         enc_wish = cipher.encrypt_text(wish_text, aad=_draft_aad(seat_id, "current_wish"))
         if original_input is not None:

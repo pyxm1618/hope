@@ -51,6 +51,9 @@ def test_require_confirmation_and_keep_unsent_drafts_private():
             url = f"/api/hope/seats/{seat}/unsent"
             assert client.put(url, json=unsent, headers=headers).status_code == 200
             assert client.put(url, json=unsent, headers=headers).status_code == 409
+            unsent["previous"] = {"stage": unsent["stage"], "text": unsent["text"]}
+            unsent["text"] += "，最后一句"
+            assert client.put(url, json=unsent, headers=headers).json()["revision"] == 2
             sent = f"/api/hope/experiences/{eid}/sent"
             gift = client.get(sent).json()["seats"][0]
             invitation = f"/api/hope/seats/{gift['seat_id']}/invitation-draft"
@@ -58,6 +61,9 @@ def test_require_confirmation_and_keep_unsent_drafts_private():
                         version=gift["seat_version"], revision=0)
             assert client.put(invitation, json=body, headers=headers).status_code == 200
             assert client.put(invitation, json=body, headers=headers).status_code == 409
+            body["previous"] = {k: body[k] for k in ("body", "sender", "recipient")}
+            body["body"] += "，最后一句"
+            assert client.put(invitation, json=body, headers=headers).json()["revision"] == 2
             assert body["body"] not in client.get(sent).text
             assert client.get(sent).json()["seats"][0]["available"]
             other = _enter(client, "/h5", "return-different-person")
@@ -93,3 +99,37 @@ def test_closed_webview_recovers_payment_and_autosaves():
         pytest.skip("requires loopback Chromium")
     with local_browser_server() as (_, run):
         run("hope_return_entry.cjs")
+
+
+def test_pagehide_only_supersedes_the_exact_pending_edit():
+    from tests.test_hope_frontend_receipts import pair
+
+    with isolated_test_schema() as dsn:
+        clock = Clock(datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ))
+        cfg = make_test_hope_settings(dsn)
+        app = create_hope_app(cfg, clock=clock)
+        with TestClient(app, base_url=cfg.public_base_url) as client:
+            _, receiver, _, seat, invite, version = pair(app.state, clock)
+            session = _enter(client, "/h5", receiver["openid"])
+            headers = _csrf(session)
+            path = f"/api/hope/seats/{seat}"
+            url = path + "/draft"
+            base = dict(expected_draft_version=version, mode="HANDWRITTEN")
+            first = dict(base, wish_text="写到一半")
+            last = dict(base, wish_text="写完了", previous_text="写到一半")
+            assert client.put(url, json=first, headers=headers).status_code == 200
+            assert client.put(url, json=dict(last, previous_text="另一页"), headers=headers).status_code == 409
+            assert client.put(url, json=last, headers=headers).json()["draft_version"] == version + 2
+            assert client.put(url, json=dict(last, previous_text="写完了"), headers=headers).status_code == 409
+            # Reversed arrival: undo back to the original must still block the older PUT.
+            first["expected_draft_version"] = last["expected_draft_version"] = version + 2
+            assert client.put(url, json=last, headers=headers).json()["draft_version"] == version + 3
+            assert client.put(url, json=first, headers=headers).status_code == 409
+            assert client.get(url).json()["current_wish"] == "写完了"
+            reply = dict(partial=True, invite_id=invite, expected_draft_version=version + 3,
+                         expected_reply_version=0, body="回赠", signature="小林")
+            previous = {"body": "回赠", "signature": "小林"}
+            assert client.put(path + "/reply", json=reply, headers=headers).json()["reply_version"] == 1
+            final = dict(reply, body="回赠的最后一句", previous=previous)
+            assert client.put(path + "/reply", json=final, headers=headers).json()["reply_version"] == 2
+            assert client.get(url).json()["reply"]["body"] == final["body"]

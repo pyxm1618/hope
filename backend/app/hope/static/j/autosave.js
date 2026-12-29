@@ -3,7 +3,7 @@
 window.HopeAutosave=(()=>{
   const active=new Set();
   function create(current,write,report){
-    let timer,queued,running,closed=false;
+    let timer,queued,running,inFlight,closed=false;
     const live=()=>!closed&&current();
     function change(value){
       if(!live())return;
@@ -12,10 +12,11 @@ window.HopeAutosave=(()=>{
       clearTimeout(timer);
       timer=setTimeout(flush,550);
     }
-    async function drain(){
+    async function drain(previous){
       while(queued&&live()){
         const edit=queued;queued=null;
-        try{await write(edit);}
+        inFlight=edit;
+        try{await write(edit,previous);}
         catch(error){
           if(!live())return false;
           queued=queued||edit;
@@ -23,7 +24,7 @@ window.HopeAutosave=(()=>{
           if(error.status===409)report('版本已变');
           else report(error.message.startsWith('请缩短')?error.message:'未保存',flush);
           return false;
-        }
+        }finally{inFlight=null;}
       }
       if(live())report('已保存');
       return live();
@@ -35,6 +36,11 @@ window.HopeAutosave=(()=>{
       running=drain().finally(()=>{running=null;});
       return running;
     }
+    function onHide(){
+      // pagehide cannot wait for a receipt. Dispatch before stop() clears the editor.
+      clearTimeout(timer);
+      if(queued&&live())return drain(inFlight);
+    }
     function bind(fields,read){
       for(const el of fields){
         let composing=false;
@@ -44,10 +50,12 @@ window.HopeAutosave=(()=>{
         el.addEventListener('blur',()=>{if(!composing)flush();});
       }
     }
-    active.add(flush);
+    const editor={flush,onHide};
+    active.add(editor);
     return {change,flush,bind,dirty:()=>!!(queued||running),stop:()=>{
-      closed=true;clearTimeout(timer);queued=null;active.delete(flush);
+      closed=true;clearTimeout(timer);queued=null;active.delete(editor);
     }};
   }
-  return {create,flush:()=>{for(const save of active)save();}};
+  return {create,flush:()=>{for(const editor of active)editor.flush();},
+    pagehide:()=>{for(const editor of active)editor.onHide();}};
 })();

@@ -161,23 +161,32 @@ class ClaimInviteReq(BaseModel):
     claimer_display_name: str = ""
 
 
-class UnsentInputReq(BaseModel):
+class UnsentInput(BaseModel):
     stage: Literal["opening", "questioning", "feedback"]
     text: str = Field(max_length=500)
+
+
+class UnsentInputReq(UnsentInput):
+    previous: UnsentInput | None = None
     expected_draft_version: int = Field(ge=1)
     expected_step: int = Field(ge=0)
     revision: int = Field(ge=0)
 
 
-class InvitationDraftReq(BaseModel):
-    version: int = Field(ge=0)
-    revision: int = Field(ge=0)
+class InvitationFields(BaseModel):
     body: str = Field(max_length=120)
     recipient: str = Field(max_length=12)
     sender: str = Field(max_length=12)
 
 
+class InvitationDraftReq(InvitationFields):
+    previous: InvitationFields | None = None
+    version: int = Field(ge=0)
+    revision: int = Field(ge=0)
+
+
 class SaveDraftReq(BaseModel):
+    previous_text: str | None = Field(default=None, max_length=500)
     expected_draft_version: int = Field(ge=1)
     adopt_tone_step: int | None = Field(default=None,ge=1)
     wish_text: str = Field(max_length=500)
@@ -216,13 +225,17 @@ class AIToneReq(BaseModel):
     target_tone: str
 
 
-class ReplyReq(BaseModel):
+class ReplyFields(BaseModel):
+    body: str = Field(max_length=120)
+    signature: str = Field(max_length=12)
+
+
+class ReplyReq(ReplyFields):
+    previous: ReplyFields | None = None
     partial: bool = Field(default=False,strict=True)
     invite_id: int = Field(gt=0)
     expected_draft_version: int = Field(gt=0)
     expected_reply_version: int = Field(ge=0)
-    body: str = Field(max_length=120)
-    signature: str = Field(max_length=12)
 
 
 class ConfirmSealReq(BaseModel):
@@ -1268,6 +1281,7 @@ def create_hope_app(
                 seat_id=seat_id,
                 expected_draft_version=req.expected_draft_version,
                 wish_text=req.wish_text,
+                previous_text=req.previous_text,
                 original_input=req.original_input,
                 mode=req.mode,
                 adopt_tone_step=req.adopt_tone_step,
