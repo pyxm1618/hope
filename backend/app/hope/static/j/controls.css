@@ -28,6 +28,13 @@
   mask:url(assets/folio/mark.webp) center/contain no-repeat!important;
   -webkit-mask:url(assets/folio/mark.webp) center/contain no-repeat!important;
 }
+#front-back[hidden]{display:none!important}
+.ui-bar .book-renew{
+  grid-area:1/1!important;display:flex!important;align-items:center;justify-content:center;
+  min-height:44px;margin-left:8px;padding:0!important;white-space:nowrap;letter-spacing:0!important;
+  background:none!important;color:var(--ui-red)!important;font:400 14px/1.4 var(--ui-font)!important;
+}
+.ui-bar .book-renew::before{content:"＋";margin-right:1px}
 .ui-bar .ui-back,.bar .back {
   pointer-events:auto!important;grid-area:1/1!important;position:static!important;display:inline-flex!important;
   align-items:center!important;justify-content:center!important;
@@ -72,9 +79,7 @@
 :is(.hg-view,.wish-studio,.ff-surface,.folio-front,.folio-order,.journal-page,.j-screen) :is(.ff-main,.folio-primary,.ws-primary,.hg-share,#sheet-submit,#save,.primary) {
  min-height:var(--ui-height)!important;border-radius:999px!important;
 }
-:is(.hg-view,.ff-surface,.wish-studio) :is(.ff-link,.hg-more,.ff-record-action,.hg-edit,.hg-save,#btn-copy-card,#sheet-cancel,.ws-phrases summary) {min-height:var(--ui-hit)!important}
-.hg-20 .hg-more {min-height:26px!important}
-.hg-more::before {content:"";position:absolute;inset:-9px 0}
+:is(.hg-view,.ff-surface,.wish-studio) :is(.ff-link,.ff-record-action,.hg-edit,#btn-copy-card,#sheet-cancel,.ws-phrases summary) {min-height:var(--ui-hit)!important}
 :is(.hg-view,.wish-studio,.ff-surface) button:disabled {cursor:default}
 dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!important;max-height:100dvh!important;
  width:min(100%,460px)!important;border-radius:0!important;padding-top:0!important;overflow-y:auto!important}
@@ -146,8 +151,6 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
 #front-sound .j-sound{display:grid!important;place-items:center!important;background:none!important;color:var(--ui-red)!important;width:44px!important;height:44px!important}
 #front-sound .j-sound svg{width:20px!important;height:20px!important}
 #front-sound .j-sound span{display:none!important}
-#front-bar .ui-side{padding-right:10px!important}
-#front-bar [data-nav=home]{font-size:14px!important;white-space:nowrap!important}
 #view-checkout #j-order .folio-sheet{height:auto!important;border-radius:24px 24px 0 0!important;padding-bottom:var(--hope-safe-bottom)!important}
 #view-checkout #j-order .order-bar{background:#fff8ef!important;border-radius:24px 24px 0 0!important}
 #view-checkout #j-order :is(.j-legal-line,.j-agreement){

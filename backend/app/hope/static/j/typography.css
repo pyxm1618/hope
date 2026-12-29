@@ -73,7 +73,7 @@
   font-size: var(--letter-size) !important;
   font-weight: 400 !important;
 }
-.hope-j :is(.hg-pair.hg-lengthy p,.fa-letter-page.verbose p,.hg-letter p) {
+.hope-j :is(.hg-pair.hg-lengthy p,.fa-letter-page.verbose p) {
   font-size: clamp(17px, 5.13vw, 20px) !important;
 }
 .hope-j .ws-writing textarea { -webkit-text-stroke: 0 !important; }

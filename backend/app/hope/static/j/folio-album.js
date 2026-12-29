@@ -107,14 +107,18 @@ window.HopeAlbum=(()=>{
   return card;
  }
  function archive(cards,h){
-  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'历史记录')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>');
+  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'我的愿望')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>');
   p.classList.add('passbook');
   p.querySelector('.ff-actions').remove();
-  if(h.back)window.HopeControls.back(p.querySelector('.ff-bar'),h.back,h.scoped?h.backLabel:'返回');
-  const top=p.querySelector('.ff-bar span');
-  if(!h.back&&h.homepage){
+  const header=p.querySelector('.ff-bar'),top=header.querySelector('.ui-side');
+  if(h.back)window.HopeControls.back(header,h.back,h.scoped?h.backLabel:'返回');
+  if(h.renew){
+    const renew=action('再许愿',h.renew);
+    renew.classList.add('book-renew');renew.setAttribute('aria-label','再许愿');
+    header.prepend(renew);
+  }else if(!h.back&&h.homepage){
     const home=action('首页',h.homepage);
-    home.classList.add('book-home');p.querySelector('.ff-bar').prepend(home);
+    home.classList.add('book-home');header.prepend(home);
   }
   if(!h.scoped)top.append(action('订单',h.orders));
   const list=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');

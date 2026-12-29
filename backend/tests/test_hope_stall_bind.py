@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Event
 
+import psycopg
 import pytest
 
 from fastapi import HTTPException
@@ -18,7 +19,7 @@ from app.hope.clock import BJ_TZ, Clock
 from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.router import create_hope_app
 from app.wechat_pay import PayResult
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import invite_test_friend, isolated_test_schema, make_test_hope_settings
 from tests.test_hope_h5_browser_smoke import local_browser_server
 
 
@@ -214,6 +215,87 @@ def _place_order(client, session, quote, intent):
             "agreed_after_sales": True,
         },
     )
+
+
+def test_scan_lands_on_the_authenticated_customers_existing_wishes(stall):
+    client, app, clock, code, unbound = stall
+    pin = _issue(client, code, _login_admin(client, app.hope_cfg))
+    assert _submit(client, _scan(client, code, "seller"), pin).json()["state"] == "BOUND"
+
+    def scan(who):
+        page = client.get("/q/" + code, params={"mock_openid": who})
+        assert page.status_code == 200
+        return page.url.params["view"]
+
+    assert scan("buyer") == "checkout"
+    session = client.get("/api/hope/session").json()
+    quote = client.get("/api/hope/checkout/quote").json()
+    assert not quote["has_records"] and not quote["has_paid_order"]
+    order = _place_order(client, session, quote, "scan-return-test").json()
+    assert scan("buyer") == "home"
+    pending = client.get("/api/hope/wishes/mine?purchase=all").json()["pending_orders"]
+    assert [row["out_trade_no"] for row in pending] == [order["out_trade_no"]]
+    for query in ("purchase=gift", "purchase=all&offset=40"):
+        filtered = client.get("/api/hope/wishes/mine?" + query).json()
+        assert filtered["has_pending_order"] and filtered["has_records"]
+        assert not filtered["pending_orders"] and not filtered["items"]
+    paid = client.post(
+        "/api/hope/mock/pay-success/" + order["out_trade_no"], json={},
+        headers={"X-Hope-CSRF": client.get("/api/hope/session").json()["csrf"]},
+    ).json()
+    assert paid["pay_status"] == "PAID"
+    assert scan("buyer") == "home"
+    assert client.get("/api/hope/checkout/quote").json()["has_paid_order"]
+    gifts = client.get("/api/hope/wishes/mine?purchase=gift").json()
+    assert gifts["has_records"] and not gifts["has_pending_order"] and not gifts["items"]
+    assert client.get("/h5/renew").url.params["view"] == "checkout"
+    assert client.get("/q/" + unbound).url.path == "/h5/bind"
+
+    invite = invite_test_friend(app.hope_pg, app.hope_cfg, clock, session["user_id"], paid["experience_id"])
+    client.get("/h5/c/" + invite["token"], params={"mock_openid": "friend"})
+    claim_url = "/api/hope/invites/" + invite["token"] + "/claim"
+    headers = {"X-Hope-CSRF": client.get("/api/hope/session").json()["csrf"]}
+    assert client.post(claim_url, json={}, headers=headers).status_code == 409
+    claim = client.post(claim_url, json={"terms_version": AFTER_SALES_TERMS_VERSION}, headers=headers)
+    assert claim.status_code == 200
+    assert scan("friend") == "home"
+    quote = client.get("/api/hope/checkout/quote").json()
+    assert quote["has_records"] and not quote["has_paid_order"]
+    own = client.get("/api/hope/wishes/mine?purchase=own").json()
+    assert own["has_records"] and not own["has_pending_order"] and not own["items"]
+    assert scan("new-customer") == "checkout"
+    empty = client.get("/api/hope/wishes/mine?purchase=gift").json()
+    assert not empty["has_records"] and not empty["has_pending_order"]
+    assert scan("seller") == "vendor"
+    with app.hope_pg.transaction() as conn:
+        assert conn.execute("SELECT out_trade_no,commission_fen FROM orders").fetchall() == [
+            {"out_trade_no": order["out_trade_no"], "commission_fen": order["commission_fen"]}
+        ]
+
+
+def test_scan_history_timeout_keeps_a_retryable_archive_and_the_original_order(stall, monkeypatch):
+    client, app, _, code, _ = stall
+    pin = _issue(client, code, _login_admin(client, app.hope_cfg))
+    assert _submit(client, _scan(client, code, "seller"), pin).json()["state"] == "BOUND"
+    client.get("/q/" + code, params={"mock_openid": "buyer"})
+    session = client.get("/api/hope/session").json()
+    quote = client.get("/api/hope/checkout/quote").json()
+    order = _place_order(client, session, quote, "scan-retry-original").json()
+
+    execute = psycopg.Connection.execute
+    def timeout_history(conn, query, *args, **kwargs):
+        if "AS has_paid_order" in str(query):
+            raise psycopg.errors.QueryCanceled("simulated history timeout")
+        return execute(conn, query, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(psycopg.Connection, "execute", timeout_history)
+        page = client.get("/q/" + code, params={"mock_openid": "buyer"})
+        assert page.status_code == 200 and page.url.params["view"] == "home"
+    resumed = client.get("/api/hope/session").json()
+    assert resumed["user_id"] == session["user_id"] and resumed["has_promo_entitlement"]
+    home = client.get("/api/hope/wishes/mine?purchase=all").json()
+    assert [row["out_trade_no"] for row in home["pending_orders"]] == [order["out_trade_no"]]
 
 
 @pytest.mark.parametrize("reopen", ["bound", "rescan", "vendor"])

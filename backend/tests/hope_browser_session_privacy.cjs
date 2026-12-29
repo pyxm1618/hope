@@ -111,7 +111,7 @@ const handoff='fixtureInvite001';
         await f.page.goto(origin+'/h5/app?view=home');
         const archive=f.page.locator('[data-j-page="21"]:visible');
         await archive.waitFor();
-        assert.equal(await f.page.title(),'历史记录 · 时光存折');
+        assert.equal(await f.page.title(),'我的愿望 · 时光存折');
         for(const width of [320,390,430]){
           await f.page.setViewportSize({width,height:780});
           assert(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

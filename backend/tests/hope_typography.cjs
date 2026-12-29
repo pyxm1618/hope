@@ -107,8 +107,8 @@ assert.match(origin, /^http:\/\/127[.]0[.]0[.]1:\d+$/);
       assert(fonts.length && fonts.every(f => !f.isCustomFont), selector);
     }
 
-    // Losing the optional type helper must not break the three existing
-    // canvas painters. Use the isolated service’s real public QR bitmap.
+    // A card now requires a QR. The two print paths still work without
+    // the optional font helper. Use the isolated service’s real public QR bitmap.
     await page.route('**/j/typography.js', route => route.abort());
     await page.reload();
     await page.locator('#j-confirm:enabled').waitFor();
@@ -123,15 +123,14 @@ assert.match(origin, /^http:\/\/127[.]0[.]0[.]1:\d+$/);
       const fonts = new Set();
       const ctx = canvas.getContext('2d'), paint = ctx.fillText.bind(ctx);
       ctx.fillText = (...args) => { fonts.add(ctx.font); paint(...args); };
-      await gift.readyArt('20');
-      const preview = gift.invitePrint(canvas, meta, null);
       await gift.readyArt('21');
+      const preview = gift.invitePrint(canvas, meta, null);
       const invite = gift.invitePrint(canvas, meta, qr);
       await gift.readyArt('42');
       const intro = gift.introPrint(canvas, qr);
       return [preview, invite, intro, fonts.size > 0 && [...fonts].every(f => f.includes('system-ui'))];
     });
-    assert.deepEqual(paintings, [true, true, true, true]);
+    assert.deepEqual(paintings, [false, true, true, true]);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

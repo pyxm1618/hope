@@ -54,14 +54,6 @@
 .hope-j #input-sheet.hg-dialog .hg-view.hg-19 .hg-parcel {
   --g:min(.25641vw,1.1282px,max(.72px,calc((var(--screen) - 266px)/392)));
 }
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-review {
-  width:100%;display:flex;flex:1;min-height:0;flex-direction:column;align-items:center;
-  overflow:auto;overscroll-behavior:contain;padding-bottom:6px;
-}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-review>* {flex-shrink:0}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .ff-upper {padding-top:21px}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-note {margin-bottom:4px}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-submit {flex:none}
 .hope-j #view-sent article.hg-view[data-design="26"] {
   height:var(--screen);min-height:0;padding-bottom:var(--inset);
 }
@@ -154,10 +146,6 @@
 }
 .hope-j #view-sent article.hg-view[data-design="26"] #sent-heading:not(.hg-all-sent) h2 {font-size:min(8cqi,4.7dvh)}
 .hope-j #view-sent article.hg-view[data-design="26"] #sent-heading .hg-sep {margin-block:4px}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-review .hg-envelope:not(.hg-expanded) {min-height:96px}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-review .hg-terms {margin-top:5px}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-note {flex:none}
-.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-review .hg-later {padding-top:0;margin:4px 0}
 .hope-j #page-views .ff-surface[data-design="27"]>.ff-actions {max-height:38%;overflow:auto}
 .hope-j #page-views .ff-surface[data-design="27"]>.ff-actions:has(details[open]) {height:38%;flex:none}
 .hope-j #page-views .ff-surface[data-design="32"] .ff-actions {margin-inline:2cqi}

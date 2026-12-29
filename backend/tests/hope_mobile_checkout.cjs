@@ -27,7 +27,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    if(area==='home'){
      if(await p.locator('#checkout-controls').evaluate(el=>el.disabled))return p.goBack();
      if(await p.locator('#j-edit-order').isVisible())await p.locator('#j-edit-order').tap();
-     return p.locator('#front-bar [data-nav=home]').tap();
+     return p.locator('#front-back').tap();
    }
    await p.goto(origin+'/h5/app?view='+area);
  }

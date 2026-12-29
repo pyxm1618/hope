@@ -167,6 +167,8 @@ def test_headers_via_live_shaped_asgi_without_real_clients(shape, monkeypatch):
             assert "unsafe-" not in policy and "*" not in policy
             assert response.headers["Referrer-Policy"] == "no-referrer"
             assert (WECHAT_SDK in policy) == url.startswith("/h5/app?")
+            assert ("img-src 'self' blob:;" in policy) == url.startswith("/h5/app?")
+            assert "blob:" not in policy.replace("img-src 'self' blob:;", "")
             if url.startswith("/h5/app?"):
                 assert f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">' in response.text
                 assert f'src="{WECHAT_SDK}"' not in response.text

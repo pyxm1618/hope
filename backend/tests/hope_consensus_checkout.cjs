@@ -8,8 +8,12 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
   await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin)return route.abort();return route.continue();});
   page.on('response',r=>{const path=new URL(r.url()).pathname;if(path==='/api/hope/orders' && r.request().method()==='POST')posts.push([r.status(),r.request().postDataJSON().checkout_intent]);if(path.startsWith('/api/hope/checkout/intents/'))checks.push(path);if(path.includes('/mock/pay-success/'))pay.push(path);});
   await page.goto(origin+'/h5?mock_openid=clock-quote-test');await page.locator('#view-home').waitFor();
-  await page.goto(origin+'/h5/app?view=checkout');await page.locator('#j-confirm:enabled').click();
-  await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();
+  await page.goto(origin+'/h5/app?view=checkout');await page.locator('#j-confirm:enabled').waitFor();
+  assert.doesNotMatch(await page.locator('#j-front').innerText(),/跨日|实际付款日|开封日/);
+  await page.locator('#j-confirm').click();await page.locator('#j-show-terms').click();
+  await page.locator('#j-quote-notice:visible').waitFor();
+  assert.match(await page.locator('#j-quote-notice').innerText(),/跨日付款/);
+  await page.locator('#agree-terms').check();
   fs.writeFileSync(signal+'.ready','1');
   for(let i=0;i<250&&!fs.existsSync(signal+'.advanced');i++)await new Promise(r=>setTimeout(r,20));
   assert(fs.existsSync(signal+'.advanced'));

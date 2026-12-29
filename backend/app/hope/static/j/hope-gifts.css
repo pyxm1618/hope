@@ -40,7 +40,7 @@
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast strong{display:flex;align-items:center;gap:calc(5*var(--g));letter-spacing:.105em;font-size:calc(16*var(--g));font-weight:600}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast i{display:block;mask:url(assets/folio/mark.webp) center/contain no-repeat;background:currentColor;width:calc(36*var(--g));height:calc(28*var(--g))}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-mast button{min-height:40px;color:inherit}
-.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-submit,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-main,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-share,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-sharing-help summary{display:flex;align-items:center;justify-content:center;
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #sheet-submit,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .ff-main,.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-share{display:flex;align-items:center;justify-content:center;
   flex-shrink:0;z-index:2;width:calc(338*var(--g));min-height:max(42px,calc(51*var(--g)));border-radius:calc(80*var(--g));letter-spacing:.08em;
   font:600 calc(21*var(--g))/1.25 var(--sf);background:linear-gradient(172deg,#9b142b,#780419 59%,#6d0016);color:#fff2d9;
   box-shadow:0 calc(3*var(--g)) calc(8*var(--g)) #62051426,inset 0 1px #ffcd9a70,inset 0 -1px #3b050b4d;text-shadow:0 1px 2px #72121080}
@@ -88,7 +88,7 @@
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24) #sheet-note{margin:calc(24*var(--g)) 0 calc(14*var(--g));color:#512218;font-size:max(14px,calc(15.5*var(--g)));letter-spacing:.04em;font-weight:600}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-curl{width:100%;height:100%;position:absolute;inset:0;pointer-events:none;z-index:5}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-banner{position:absolute;top:0;left:0;width:100%;height:calc(calc(151*var(--g)) + var(--top));z-index:-1;background:url(assets/folio-b/ribbon-edge.webp) center/100% 100% no-repeat, var(--cloth);clip-path:polygon(0 0,100% 0,100% 89%,86% 84%,78% 83%,67% 84%,57% 87%,38% 93%,26% 95%,17% 94%,7% 90%,0 82%)}
-.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-19,.hg-20) #sheet-title{color:#fff2df;align-self:start;font-size:calc(26*var(--g));margin:calc(83*var(--g)) 0 0 calc(22*var(--g))}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view.hg-19 #sheet-title{color:#fff2df;align-self:start;font-size:calc(26*var(--g));margin:calc(83*var(--g)) 0 0 calc(22*var(--g))}
 .hope-j #input-sheet .hg-view.hg-19{background:linear-gradient(126deg,#fff6ea26 32%,#c2814130 63%,#fff0dd70),var(--stock) 0 0/calc(122*var(--g));height:auto;min-height:max(100svh,calc(693*var(--g)))}
 .hope-j #input-sheet .hg-view.hg-19 #sheet-note{margin-top:calc(36*var(--g));font-size:max(14px,calc(15*var(--g)));letter-spacing:.055em}
 .hope-j #input-sheet .hg-view.hg-19 #sheet-fields{display:flex;flex-direction:column;flex:1;align-items:center;width:100%;gap:0}
@@ -115,53 +115,91 @@
 .hope-j #input-sheet .hg-view.hg-19 .hg-from span{color:#78411f}
 .hope-j #input-sheet .hg-view.hg-19 .hg-from svg{right:calc(-10*var(--g));bottom:calc(10*var(--g));width:calc(14*var(--g))}
 /* Review, receipt and the last editable view before a joint seal. */
-.hope-j #input-sheet .hg-view.hg-20{height:auto;min-height:max(100svh,calc(692*var(--g)));padding-bottom:max(calc(20*var(--g)),var(--safe))}
-.hope-j #input-sheet .hg-view.hg-20 #sheet-title{font-size:calc(25*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .ff-upper{display:flex;align-items:center;text-align:left;gap:calc(16*var(--g));width:calc(350*var(--g));margin:auto 0 0;padding-top:calc(32*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-proof{width:calc(146*var(--g));flex:none;height:auto;border-radius:calc(7*var(--g));transform:rotate(-4deg);filter:drop-shadow(0 calc(4*var(--g)) calc(5*var(--g)) #5e280c40);position:relative}
-.hope-j #input-sheet .hg-view.hg-20 .hg-proof:after{content:'＋';width:calc(23*var(--g));height:calc(23*var(--g));position:absolute;right:calc(-3*var(--g));bottom:calc(-5*var(--g));line-height:calc(22*var(--g));border:1px solid #ebc18e;border-radius:100%;background:#861027;color:#fff1ce;text-align:center}
-.hope-j #input-sheet .hg-view.hg-20 .hg-proof.hg-large{position:absolute;width:91%;inset:10% auto auto 4.5%;z-index:4;transform:none}
-.hope-j #input-sheet .hg-view.hg-20 .hg-proof.hg-large:after{content:'－'}
-.hope-j #input-sheet .hg-view.hg-20 canvas{display:block;width:100%;height:auto}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts{width:calc(188*var(--g));font-size:max(12px,calc(13.4*var(--g)));line-height:1.53}
-.hope-j #input-sheet .hg-view.hg-20 h3{font-size:calc(19*var(--g));letter-spacing:.01em}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts h3{margin-bottom:calc(6*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts b{font-size:calc(15.5*var(--g));color:var(--ox);overflow-wrap:anywhere}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts>div:first-of-type{font:400 calc(21*var(--g))/1.24 var(--hand);text-align:right;overflow-wrap:anywhere}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts .hg-sep{height:calc(12*var(--g));background-size:calc(11*var(--g));margin:calc(3*var(--g)) auto;width:100%}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts .ff-dates{font-size:max(11.5px,calc(12.5*var(--g)));letter-spacing:0;line-height:1.5;color:#79331e;margin-top:calc(4*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-facts.hg-long>div:first-of-type{font-size:calc(13*var(--g));white-space:nowrap}
-.hope-j #input-sheet .hg-view.hg-20 .hg-later{display:flex;align-items:center;gap:calc(8*var(--g));text-align:left;width:calc(343*var(--g));margin:calc(5*var(--g)) 0 calc(7*var(--g));padding-top:calc(9*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-lock{width:calc(16*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-later:after{content:"";height:1px;flex:1;background:linear-gradient(90deg,#b57535bb,transparent)}
-.hope-j #input-sheet .hg-view.hg-20 .hg-envelope{position:relative;width:calc(346*var(--g));flex:1;max-height:calc(166*var(--g));min-height:calc(105*var(--g));perspective:calc(760*var(--g));filter:drop-shadow(0 calc(5*var(--g)) calc(6*var(--g)) #61210f30);margin-bottom:auto;isolation:isolate}
-.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view :is(.hg-inside,.hg-pocket,.hg-lid,.hg-sheath){position:absolute;left:0;bottom:0;width:100%;height:72%;border-radius:calc(4*var(--g));background:linear-gradient(116deg,#7d0b21dd,#b41b2cbf 63%,#75091fcc),var(--velour) center/calc(142*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-inside{background:linear-gradient(175deg,#53000aaa,#a61022b0),var(--velour) center/calc(152*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-letter{position:absolute;left:4%;top:0;width:92%;height:91%;background:linear-gradient(70deg,#ffddab22,#fffefa77),var(--stock) center/calc(100*var(--g));border:1px solid #d5ae7c9c;
-  outline:1px solid #cb9a5b91;outline-offset:calc(-5*var(--g));box-shadow:0 calc(3*var(--g)) calc(8*var(--g)) #460a0733;transform-origin:bottom;border-radius:calc(4*var(--g));display:flex;align-items:center;padding:calc(10*var(--g)) calc(15*var(--g)) calc(18*var(--g));text-align:left}
-.hope-j #input-sheet .hg-view.hg-20 .hg-letter p{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:100%;font:400 calc(21*var(--g))/1.33 var(--hand);width:100%;scrollbar-width:thin}
-.hope-j #input-sheet .hg-view.hg-20 .hg-pocket{clip-path:polygon(0 0,13% 62%,50% 90%,87% 62%,100% 0,100% 100%,0 100%);pointer-events:none}
-.hope-j #input-sheet .hg-view.hg-20 .hg-pocket:after,.hope-j #share-card-modal .hg-view.hg-21 .hg-sheath:after{content:"";position:absolute;inset:0;background:linear-gradient(15deg,#68051266,transparent 45%),linear-gradient(153deg,#a61828,#7f061b);clip-path:polygon(0 100%,50% 66%,100% 100%)}
-.hope-j #input-sheet .hg-view.hg-20 .hg-more{position:absolute;right:calc(14*var(--g));bottom:0;border-radius:calc(24*var(--g));color:#ffeadb;background:#830c1d;padding:4px 8px;font-size:12px}
-.hope-j #input-sheet .hg-view.hg-20 .hg-expanded{flex:none;max-height:none;min-height:0;padding-bottom:calc(26*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-expanded .hg-letter{position:relative;height:auto;min-height:calc(125*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 .hg-expanded .hg-letter p{max-height:none;overflow:visible}
-.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-lid{opacity:1;transform:none}
-.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-letter{opacity:0}
-.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-seal{opacity:1}
-.hope-j #input-sheet .hg-view.hg-20.hg-closing .hg-pocket{clip-path:polygon(0 0,13% 13%,50% 38%,87% 13%,100% 0,100% 100%,0 100%)}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-expanded{max-height:none}
-.hope-j #input-sheet .hg-view.hg-20 .hg-lid{clip-path:polygon(0 0,100% 0,50% 75%);transform:rotateX(182deg);transform-origin:50% top;opacity:0;background:linear-gradient(#8a0a1dd9,#ce293acc),var(--velour) center/calc(124*var(--g));pointer-events:none}
-.hope-j #input-sheet .hg-view.hg-20 .hg-seal{position:absolute;width:calc(50*var(--g));left:calc(50% - calc(25*var(--g)));bottom:calc(27% - calc(25*var(--g)));opacity:0}
-.hope-j #input-sheet .hg-view.hg-20 :is(.hg-terms,#sheet-note){font-size:max(12px,calc(13*var(--g)));width:calc(342*var(--g));line-height:1.55;text-align:left;margin:calc(16*var(--g)) 0 0}
-.hope-j #input-sheet .hg-view.hg-20 #sheet-note{margin:calc(4*var(--g)) 0 calc(19*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20 #sheet-submit{font-size:calc(19*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-envelope{min-height:calc(160*var(--g));max-height:calc(215*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-letter{height:95%;padding-block:calc(8*var(--g)) calc(9*var(--g))}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-letter p{font:400 max(13px,calc(15.2*var(--g)))/1.28 var(--hand)}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-pocket{clip-path:polygon(0 0,8% 89%,50% 96%,92% 89%,100% 0,100% 100%,0 100%)}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts{line-height:1.36}
-.hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-terms{margin-top:calc(9*var(--g))}
+/* The confirmation shows only the sender's letter. The lower folds stay
+   in front of the paper while it moves into the open envelope. */
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20{
+  --sheet-size:calc(32*var(--g));--wax:calc(57*var(--g));
+  padding-bottom:max(calc(23*var(--g)),var(--safe));min-height:430px
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-heading{
+  position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;width:100%;height:clamp(148px,27%,224px);flex:none;padding:40px 5% 8px
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-banner{
+  top:calc(-1*var(--top));height:calc(100% + var(--top));
+  clip-path:polygon(0 0,100% 0,100% 89%,90% 86%,80% 85%,70% 86%,60% 88%,40% 93%,30% 95%,20% 96%,10% 94%,0 91%)
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-title{color:#fff2df;line-height:1.25;letter-spacing:.04em;text-wrap:balance;overflow-wrap:anywhere}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20.hg-long{--sheet-size:calc(23*var(--g))}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-heading p{
+  display:flex;align-items:center;gap:9px;margin-top:calc(9*var(--g));color:#f5d69c;
+  font:600 max(14px,calc(17*var(--g)))/1.4 var(--sf);letter-spacing:.05em
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-lock{width:calc(16*var(--g));filter:brightness(1.45)}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-envelope{
+  position:relative;isolation:isolate;perspective:800px;overflow:hidden;flex:1;
+  width:92%;min-height:0;max-height:calc(445*var(--g));margin-block:clamp(14px,4.7dvh,47px);
+  border-radius:calc(6*var(--g));filter:drop-shadow(0 7px 7px #61210f38)
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-envelope>:is(.hg-inside,.hg-pocket,.hg-lid){position:absolute;bottom:0;left:0;width:100%;height:50%;border-radius:inherit}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-inside{
+  background:linear-gradient(160deg,#570519dd,#a10a25af),var(--velour) center/150px;
+  clip-path:polygon(0 10%,5% 0,95% 0,100% 10%,100% 100%,0 100%)
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-envelope .hg-letter{
+  position:absolute;inset:0 3.5% auto;width:93%;height:88%;padding:clamp(14px,4.4dvh,46px) 9% 0;
+  border-radius:calc(11*var(--g));border:2px solid #f8e1bc;
+  box-shadow:inset 0 0 0 3px #fff5e5,inset 0 0 0 4px #bd8b43,inset 0 0 0 6px #ffefd5,inset 0 0 0 7px #deb579;
+  background:linear-gradient(120deg,#faf0d866,#fffdf99c),var(--stock) center/126px,#fff5e9;
+  display:flex;flex-direction:column;align-items:stretch
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-letter p{
+  min-height:0;max-height:54%;max-height:max(1lh,round(down,54%,1lh));white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  font:400 min(calc(26*var(--g)),3.7dvh)/1.5 var(--hand);color:#512610;text-wrap:balance
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20.hg-has-more:not(.hg-closing) .hg-letter:after{
+  content:"";position:absolute;right:5%;top:28%;width:7px;height:7px;
+  border:solid #ad762c;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-autograph{
+  text-align:right;font:400 calc(25*var(--g))/1.25 var(--hand);
+  margin-top:clamp(6px,1.8dvh,18px);white-space:nowrap
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-autograph.hg-long{font-size:calc(17*var(--g))}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20.hg-lengthy .hg-letter p{
+  font-size:max(16px,calc(18*var(--g)));line-height:1.48;text-wrap:wrap
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-pocket,.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-lid{
+  background:linear-gradient(126deg,#ad1731c9,#7907207a),var(--velour) center/145px;pointer-events:none;
+  clip-path:polygon(0 10%,14% 40%,50% 64%,86% 40%,100% 10%,100% 100%,0 100%)
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-pocket:after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(151deg,#c01833ad,#710116b8),var(--velour) center/150px;
+  clip-path:polygon(0 100%,50% 61%,100% 100%)
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-lid{
+  clip-path:polygon(0 0,100% 0,100% 11%,86% 41%,50% 67%,14% 41%,0 11%);
+  transform-origin:50% top;opacity:0;background:linear-gradient(#ac0c1d94,#720b21be),var(--velour) center/139px
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-seal{
+  position:absolute;width:var(--wax);height:var(--wax);left:calc(50% - var(--wax)/2);bottom:calc(19% - var(--wax)/2);
+  display:grid;place-items:center;border-radius:48% 52% 50% 48%;background:radial-gradient(ellipse at 40% 28%,#a21128,#760217 70%);
+  border:2px solid #700415;box-shadow:0 3px 5px #39000b99,inset 0 2px 2px #ff9c89,inset 0 -2px 3px #460311
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-seal:before{
+  content:"";position:absolute;inset:9%;border-radius:50%;box-shadow:inset 0 2px 4px #39000b99,0 1px 1px #f8796e
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 .hg-seal:after{
+  content:"";width:55%;height:50%;background:linear-gradient(135deg,#e4a44a,#ffe4a1,#d29847);
+  -webkit-mask:url(assets/folio/mark.webp) center/contain no-repeat;mask:url(assets/folio/mark.webp) center/contain no-repeat
+}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20.hg-closing .hg-letter{opacity:0}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20.hg-closing .hg-lid{opacity:1}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-note:empty{display:none}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-note{flex:none;width:88%;color:var(--ox);font-size:14px;margin-bottom:8px}
+.hope-j #input-sheet.hg-dialog .hg-view.hg-20 #sheet-submit{flex:none;width:88%;min-height:max(44px,calc(52*var(--g)))}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-pen{position:absolute;z-index:8;left:0;top:0;width:calc(322*var(--g));pointer-events:none;transform-origin:0 center;opacity:0;filter:drop-shadow(calc(4*var(--g)) calc(6*var(--g)) calc(4*var(--g)) #43020a60)}
 .hope-j #input-sheet .hg-view.hg-24 .hg-pen{opacity:1;transform:translate(calc(288*var(--g)),calc(82*var(--g))) rotate(-39deg)}
 .hope-j #input-sheet .hg-view.hg-24 #sheet-title{font-size:calc(26.5*var(--g));margin-bottom:calc(22*var(--g))}
@@ -234,24 +272,55 @@
 .hope-j #view-sent article.hg-view[data-design="26"] [data-claimed=false] strong{padding:calc(2*var(--g)) calc(14*var(--g));border:1px solid #981b30;border-radius:calc(30*var(--g));margin-top:calc(5*var(--g))}
 /* Personal and public prints */
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-21,.hg-42){padding:calc(calc(24*var(--g)) + var(--top)) 0 max(calc(12*var(--g)),var(--safe));perspective:calc(1100*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21{padding:calc(calc(51*var(--g)) + var(--top)) 0 max(calc(6*var(--g)),var(--safe))}
-.hope-j #share-card-modal .hg-view.hg-21 .hg-mast{justify-content:center;padding-right:calc(32*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21 .hg-mast strong{font-size:calc(14*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21 .hg-quill{width:calc(148*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21 h2,.hope-j #share-card-modal .hg-view.hg-21 h2+p{align-self:start;margin-left:calc(36*var(--g));color:#fff1db}
-.hope-j #share-card-modal .hg-view.hg-21 h2{font-size:calc(26*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21 h2+p{font-size:calc(14*var(--g))}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21{padding:calc(48px + var(--top)) 0 max(var(--safe),calc(14*var(--g)));min-height:460px}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-quill{width:calc(106*var(--g));top:calc(-22*var(--g))}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 h2{
+  color:#fff3de;align-self:flex-start;width:80%;margin:calc(6*var(--g)) 0 0 10%;
+  font:600 calc(30*var(--g))/1.3 var(--sf);letter-spacing:.018em;text-align:left;overflow-wrap:anywhere;text-wrap:balance
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21.hg-long h2{font-size:calc(23*var(--g))}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 h2 + small,
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 #share-card-wechat-tip{
+  position:relative;align-self:flex-start;margin:calc(5*var(--g)) 0 0 10%;
+  font:400 max(12px,calc(15*var(--g)))/1.5 var(--sf);color:#ffeacf
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 #share-card-wechat-tip svg{position:absolute;left:100%;width:calc(45*var(--g));bottom:17%;color:#f5ce7b}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-display{position:relative;display:flex;align-items:center;justify-content:center;flex:1;min-height:0;width:100%;filter:drop-shadow(0 calc(9*var(--g)) calc(11*var(--g)) #21000680)}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-print{height:100%;display:block;max-width:90%;position:relative;aspect-ratio:354/520}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-print canvas{display:block;width:100%;height:100%;object-fit:contain}
-.hope-j #share-card-modal .hg-view.hg-21 .hg-display{margin:calc(9*var(--g)) 0 calc(6*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21 .hg-print{max-width:calc(328*var(--g));aspect-ratio:350/460}
-.hope-j #share-card-modal .hg-view.hg-21 .hg-sheath{width:92%;height:58%;left:4%;border:1px solid #ecb7866b;clip-path:polygon(0 0,50% 38%,100% 0,100% 100%,0 100%);background:linear-gradient(127deg,#c2263ae6,#800a26b8),var(--velour) center/calc(150*var(--g));opacity:0;pointer-events:none}
-.hope-j #share-card-modal .hg-view.hg-21 .ff-private-notice{font-size:max(12px,calc(13*var(--g)));line-height:1.47;text-align:center;margin:calc(3*var(--g)) 0 calc(11*var(--g));color:var(--sand);display:block;width:auto}
-.hope-j #share-card-modal .hg-view.hg-21 .ff-sharing-help summary{background:linear-gradient(#fff4e5,#ffe8cc);color:#690a1b;box-shadow:0 4px 14px #27000899;text-shadow:none;min-height:max(40px,calc(44*var(--g)));font-size:calc(19*var(--g));width:calc(320*var(--g))}
-.hope-j #share-card-modal .hg-view.hg-21 .ff-sharing-help p{font-size:14px;width:calc(320*var(--g));margin:calc(8*var(--g)) auto}
+.hope-j #share-card-modal .hg-view.hg-21 .hg-sheath{position:absolute;bottom:0;width:92%;height:58%;left:4%;border:1px solid #ecb7866b;clip-path:polygon(0 0,50% 38%,100% 0,100% 100%,0 100%);background:linear-gradient(127deg,#c2263ae6,#800a26b8),var(--velour) center/calc(150*var(--g));opacity:0;pointer-events:none}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-links{display:flex;align-items:center;justify-content:space-evenly;width:100%;font-size:max(13px,calc(14*var(--g)))}
-.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-links :is(#btn-copy-card,.hg-save){min-height:calc(42*var(--g));display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:calc(4*var(--g));text-decoration-color:#e9b37690;background:none;color:var(--sand);font:600 max(14px,calc(15*var(--g)))/1.35 var(--sf)}
+.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-links #btn-copy-card{min-height:calc(42*var(--g));display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:calc(4*var(--g));text-decoration-color:#e9b37690;background:none;color:var(--sand);font:600 max(14px,calc(15*var(--g)))/1.35 var(--sf)}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-display{overflow:hidden;overflow:clip;margin:clamp(8px,2.1dvh,26px) 0 clamp(12px,3dvh,30px)}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-print{max-width:85%;max-height:calc(436*var(--g));aspect-ratio:350/460}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-print img{
+  display:block;width:100%;height:100%;object-fit:contain;pointer-events:auto;
+  -webkit-touch-callout:default;user-select:auto;-webkit-user-select:auto
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-links{flex:none}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-links #btn-copy-card{
+  display:flex;align-items:center;justify-content:center;gap:calc(13*var(--g));
+  color:#74071a;letter-spacing:.06em;font:600 max(18px,calc(21*var(--g)))/1.25 var(--sf);
+  background:linear-gradient(#fff6e9,#ffe7c9);border-radius:99px;box-shadow:0 4px 12px #25010a66;
+  text-decoration:none;width:84%;height:max(44px,calc(46*var(--g)))
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 #btn-copy-card:before{
+  content:"";width:.74em;height:.74em;border-radius:.17em;border:.09em solid;
+  box-shadow:.2em -.2em 0 -.09em #ffefda,.2em -.2em 0 0 currentColor;transform:translate(-.08em,.09em)
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-save,.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-copy-error{
+  font:400 max(13px,calc(14*var(--g)))/1.5 var(--sf);color:#ffe6c9;
+  margin-top:calc(10*var(--g));letter-spacing:.04em
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-save[hidden]{
+  display:block!important;visibility:hidden
+}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 #share-card-url{max-height:4.3em;overflow:auto;margin:4px 0}
+@media(max-height:620px){
+  .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 h2{margin-top:0}
+  .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-display{margin-block:7px 12px}
+  .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-save{margin-top:6px}
+}
 .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view #btn-close-card{position:absolute;display:flex;align-items:center;justify-content:center;min-height:40px;min-width:48px;top:var(--top);left:calc(16*var(--g));background:none;font:400 14px var(--sf);color:var(--sand);z-index:4}
 .hope-j #share-card-modal .hg-view.hg-42 #btn-close-card{left:auto;right:0;border-radius:0 0 0 calc(22*var(--g));background:#550919;font-size:0}
 .hope-j #share-card-modal .hg-view.hg-42 #btn-close-card:after{content:"";width:9px;height:9px;border:1.5px solid;border-width:0 0 1.5px 1.5px;transform:rotate(-45deg)}
@@ -286,7 +355,7 @@
 .hope-j #invite-detail .hg-view.hg-41 footer{position:absolute;bottom:calc(calc(25*var(--g)) + var(--safe));left:0;width:100%;gap:calc(6*var(--g))}
 .hope-j #invite-detail .hg-view.hg-41 .ff-link{color:#70402b;text-decoration:underline;text-underline-offset:calc(6*var(--g))}
 @media(max-aspect-ratio:3/5) and (min-height:720px){
-  .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-19,.hg-20) #sheet-title{margin-top:calc(103*var(--g))}
+  .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view.hg-19 #sheet-title{margin-top:calc(103*var(--g))}
   .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view .hg-banner{height:calc(var(--top) + calc(177*var(--g)))}
   .hope-j #input-sheet .hg-view.hg-19 #sheet-note{margin-top:calc(53*var(--g))}
   .hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view:is(.hg-18,.hg-24){padding-top:calc(calc(107*var(--g)) + var(--top))}
@@ -300,20 +369,6 @@
   .hope-j #invite-detail .hg-view.hg-41 footer{bottom:calc(calc(52*var(--g)) + var(--safe));gap:calc(11*var(--g))}
   .hope-j #invite-detail .hg-view.hg-41 svg{margin-block:calc(13*var(--g)) calc(22*var(--g))}
   .hope-j #share-card-modal .hg-view.hg-42{padding:calc(var(--top) + calc(48*var(--g))) 0 max(var(--safe),calc(39*var(--g)))}
-}
-@media(max-height:610px){
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy{padding-bottom:calc(10*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .ff-upper{padding-top:calc(26*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts{line-height:1.27}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .ff-dates{line-height:1.32}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-proof:not(.hg-large){width:calc(130*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts{width:calc(202*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-later{margin:calc(4*var(--g)) 0;padding-top:calc(2*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-envelope{min-height:calc(135*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy :is(.hg-terms,#sheet-note){font-size:12px;line-height:1.34}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy #sheet-note{margin:calc(1*var(--g)) 0 calc(8*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-terms{margin-top:calc(7*var(--g))}
- .hope-j #input-sheet .hg-view.hg-20.hg-lengthy .hg-facts .hg-sep{margin-block:calc(1*var(--g))}
 }
 @media(prefers-reduced-motion:reduce){.hope-j :is(#input-sheet,#share-card-modal,#invite-detail,#view-sent) .hg-view *{transition:none;animation:none}}
 

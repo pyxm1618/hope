@@ -44,8 +44,10 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     window.calls=0;
     window.WeixinJSBridge={invoke(name,params,done){window.calls++;done({err_msg:'get_brand_wcpay_request:cancel'});}};
   },intent);
-  await button('首页').tap();await page.locator('#j-confirm:enabled').tap();await page.locator('#j-show-terms').tap();
-  await page.locator('#agree-terms').check();await page.locator('#btn-pay').tap();
+  // An outstanding payment must be recovered from the archive, without starting a new checkout.
+  assert.equal(await button('首页').count(),0);
+  assert.equal(await button('再许愿').count(),0);
+  await button('查原单').tap();
   for(let attempt=0;attempt<2;attempt++){
     await button('核对原单').waitFor();
     assert.equal(await page.evaluate(()=>window.calls),attempt);
