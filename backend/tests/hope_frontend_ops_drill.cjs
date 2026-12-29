@@ -11,7 +11,7 @@ try{
  await p.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();
   const key=u.pathname.split('/').at(-1);if(outage[key])return r.fulfill({status:outage[key],contentType:'application/json',body:'{"detail":"合成临时失败"}'});return r.continue();
  });
- await p.goto(base+'/h5/admin');await p.locator('#admin-password').fill(process.env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
+ await p.goto(base+'/previous-admin');await p.locator('#admin-password').fill(process.env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
  const panel=k=>p.locator('[data-panel=ops-'+k+']'),btn=(host,name)=>host.getByRole('button',{name,exact:true});
  const go=async key=>{await p.locator('#operations aside nav a[href="#ops-'+key+'"]').click();await panel(key).waitFor();};
  const resp=(name,pred=()=>true)=>p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/'+name)&&pred(new URL(r.url()).searchParams));

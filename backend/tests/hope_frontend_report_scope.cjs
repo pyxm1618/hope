@@ -11,7 +11,7 @@ try{
    if(k&&outages[k])return r.fulfill({status:outages[k],contentType:'application/json',body:'{"detail":"合成短暂读取失败"}'});
    return r.continue();
  });
- await p.goto(origin+'/h5/admin');await p.locator('#admin-password').fill(process.env.OPS_TEST_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
+ await p.goto(origin+'/previous-admin');await p.locator('#admin-password').fill(process.env.OPS_TEST_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
  const panel=k=>p.locator('[data-panel=ops-'+k+']'),btn=(host,name)=>host.getByRole('button',{name,exact:true});
  const response=(view,predicate=()=>true)=>p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/admin/reports/'+view&&predicate(new URL(r.url()).searchParams));
  const show=async key=>{await p.locator('#operations aside nav a[href="#ops-'+key+'"]').click();await panel(key).waitFor();};

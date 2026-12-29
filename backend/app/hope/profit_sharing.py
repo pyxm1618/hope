@@ -1805,6 +1805,7 @@ def review_appeal_and_decide(
     decision: str,  # APPROVE_REFUND | REJECT
     approved_refund_fen: int | None = None,
     resolution_note: str = "",
+    existing_conn: Any = None,
 ) -> dict[str, Any]:
     """
     Fixes C04, R02, R03, I07:
@@ -1821,7 +1822,7 @@ def review_appeal_and_decide(
         return _approve_original_delivery(pg,cfg,clock,appeal_no,reviewer_id,resolution_note)
 
     need_query_snap: dict[str, Any] | None = None
-    with pg.transaction("api") as conn:
+    with (nullcontext(existing_conn) if existing_conn is not None else pg.transaction("api")) as conn:
         ap_meta = conn.execute("SELECT id, order_id FROM after_sales_appeals WHERE appeal_no = %s", (appeal_no,)).fetchone()
         if ap_meta is None:
             raise HTTPException(404, "申诉单不存在")
@@ -1865,6 +1866,9 @@ def review_appeal_and_decide(
             }
 
     if need_query_snap is not None:
+        if existing_conn is not None:
+            # Never contact a provider while the operator's original-order lock is held.
+            raise HTTPException(409, "原分账仍在核实，请先查清结果再退款")
         try:
             q_res = pay_gw.query_profitsharing(
                 transaction_id=need_query_snap["transaction_id"],
@@ -1908,7 +1912,7 @@ def review_appeal_and_decide(
             raise HTTPException(409, f"该订单分账仍在途或结果未核清（{outcome}: {reason}），禁止按未出款核准退款")
 
     now2 = clock.now_utc()
-    with pg.transaction("api") as conn:
+    with (nullcontext(existing_conn) if existing_conn is not None else pg.transaction("api")) as conn:
         order = conn.execute("SELECT * FROM orders WHERE id = %s FOR UPDATE", (order_id_ref,)).fetchone()
         intent = conn.execute(
             "SELECT * FROM profit_sharing_intents WHERE order_id = %s FOR UPDATE",

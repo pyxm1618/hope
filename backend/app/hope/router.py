@@ -816,7 +816,7 @@ def create_hope_app(
     static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js",
-        "stall_bind.css", "stall_bind.js"
+        "stall_bind.css", "stall_bind.js", "desk.css", "desk.js", "desk-orders.js", "desk-stalls.js"
     }
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
                    "js": "application/javascript", "webp": "image/webp", "png": "image/png", "txt": "text/plain",
@@ -1948,6 +1948,8 @@ def create_hope_app(
     from .privacy_cases import register_privacy_cases
     register_privacy_cases(app,pg,app_clock,_current_user,_require_admin)
     from .reporting import install_reports
+    from .desk import register_desk
+    register_desk(app, pg, cfg, app_clock, pay_gw, _require_admin)
     install_reports(app, pg, app_clock, _require_admin, _current_user)
 
     return app
