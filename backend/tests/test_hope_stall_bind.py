@@ -15,6 +15,7 @@ from app.hope import codes_ops
 from app.hope.admin import create_promo_batch
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ, Clock
+from app.hope.config import AFTER_SALES_TERMS_VERSION
 from app.hope.router import create_hope_app
 from app.wechat_pay import PayResult
 from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
@@ -208,6 +209,7 @@ def _place_order(client, session, quote, intent):
             "unlock_date": quote["unlock_date_default"],
             "checkout_intent": intent,
             "terms_version": quote["after_sales_terms_version"],
+            "displayed_terms_version": AFTER_SALES_TERMS_VERSION,
             "return_entry_saved": True,
             "agreed_after_sales": True,
         },

@@ -6,6 +6,17 @@ window.HopeJMine = (() => {
   const icon=n=>{const i=node('i');i.dataset.icon=n;i.setAttribute('aria-hidden','true');return i;};
   const button=(t,f,c='',i)=>{const b=window.HopeControls.button(t,f,c);if(i)b.append(icon(i));return b;};
   const link=(t,u,c='',i)=>{const e=node('a',c,t,i&&icon(i));e.href=u;return e;};
+  // These pages and their native links must work even when the reader fails to load.
+  function legalLinks(edition){
+    const labels={'purchase-v5':'用户协议','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v1':'摊主推广协议'};
+    const row=div('legal-row');
+    function add(title,url){
+      const item=link(title,url);item.dataset.legal='';row.append(item);
+    }
+    if(Object.prototype.hasOwnProperty.call(labels,edition))add(labels[edition],'/h5/legal/'+edition);
+    add('隐私政策','/h5/privacy');add('主体信息','/h5/legal/operator');
+    return row;
+  }
   const primary=(t,f)=>button(t,f,'primary','arrow'),secondary=(t,f)=>button(t,f,'secondary','right'),aside=(t,f)=>button(t,f,'','right');
   const tag=t=>node('span','tag',t),label=t=>div('ornament',t),sub=t=>node('p','explain',t);
   const line=(a,b)=>div('fieldline',node('span','',a),node('b','',b));
@@ -91,7 +102,7 @@ window.HopeJMine = (() => {
       line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
       o.write_deadline_at&&line(o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
-      window.HopeLegal.links(o.purchase_edition),
+      legalLinks(o.purchase_edition),
       manage&&button('管理礼物',manage,'j-manage-order','right'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
       ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')))
@@ -135,7 +146,7 @@ window.HopeJMine = (() => {
         div('twins',metric('处理中',money(s.processing_commission_fen)),metric('待核实',money(s.pending_verify_fen)),metric('本期实际到账',money(s.arrived_in_period_fen)))),
       slip(div('twins',metric('成交',s.eligible_orders+' 笔'),s.order_total_fen==null?null:metric('订单金额',money(s.order_total_fen))),
         aside('看明细',showOrders)),
-      ...tiles,vendorUpdated(d),window.HopeLegal.links('vendor-v1')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
+      ...tiles,vendorUpdated(d),legalLinks('vendor-v1')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
   }
   function vendorOrders(d,{back,problem,selectPeriod,selectPayout,dates,next,prev}) {
     const filters=node('select','j-period-filter',node('option','','筛选'));
@@ -194,6 +205,6 @@ window.HopeJMine = (() => {
       line('反馈原因',tag(pending?'到账待确认':'工单')),vendorUpdated(d)],
       [link('反馈或查看工单','/h5/cases?role=vendor&ref='+encodeURIComponent(o.case_ref),'primary','arrow')],'vendor records',back);
   }
-  return {node,icon,button,link,primary,secondary,screen,label,sub,line,block,hint,seam,total,dateTime,
+  return {node,icon,button,link,legalLinks,primary,secondary,screen,label,sub,line,block,hint,seam,total,dateTime,
     archiveCard,orders,order,idDisclosure,vendorDashboard,vendorOrders,vendorProblem};
 })();

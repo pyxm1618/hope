@@ -460,7 +460,8 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         assert session["has_promo_entitlement"]
         request_date=clock.today_bj().isoformat()
         choices={"quote_day":request_date,"seat_count":2,"unlock_date":"2027-12-24","checkout_intent":"same-frozen-locked",
-                 "terms_version":AFTER_SALES_TERMS_VERSION,"return_entry_saved": True, "agreed_after_sales":True}
+                 "terms_version":AFTER_SALES_TERMS_VERSION,
+                 "displayed_terms_version": AFTER_SALES_TERMS_VERSION,"return_entry_saved": True, "agreed_after_sales":True}
         first=buying.post("/api/hope/orders",headers=bh,json=choices)
         assert first.status_code==(200 if already_ready else 502) and len(sent)==1, first.text
         first_params=first.json().get("pay_params")

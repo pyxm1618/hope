@@ -18,10 +18,10 @@ def _resume_cookie(cfg):
     return "hope_activation_return" if cfg.mock_mode else "__Host-hope_activation_return"
 
 
-def remember_activation(response, cfg, *, sid, token, state, code):
-    # Only a signed, explicitly consented login may resume a particular invitation.
+def remember_activation(response, cfg, *, sid, token, state, code, terms_version):
+    # Keep the signed edition from before OAuth, including its absence on old invitations.
     import hashlib
-    payload = {"role": "activation_return", "sid": sid, "token": token,
+    payload = {"role": "activation_return", "sid": sid, "token": token, "terms_version": terms_version,
                "callback": hashlib.sha256((state + ":" + code).encode()).hexdigest()}
     value = issue_token(payload, cfg.app_secret, ttl_seconds=120)
     set_secure_cookie(response, _resume_cookie(cfg), value, max_age=120, cfg=cfg)
@@ -185,5 +185,9 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def application_preview(request: Request, req: Apply, user=Depends(user_dep)):
         info = codes_ops.preview(pg,clock,token=req.token)
         info.pop("label")
-        info["resume"] = activation_return(request, cfg, user).get("token") == req.token
+        previous = activation_return(request, cfg, user)
+        info["resume"] = (previous.get("token") == req.token
+                          and previous.get("terms_version") == req.terms_version == agreements.VENDOR_VERSION)
+        if info["resume"]:
+            info["resume_terms_version"] = previous["terms_version"]
         return result(info)

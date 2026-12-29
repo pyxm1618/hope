@@ -1,23 +1,32 @@
 'use strict';
 // Read the same public HTML in place. Do not navigate away from an order, draft or invitation.
 (() => {
-  function legalLinks(edition){
-    const choices={'purchase-v5':'用户协议','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v1':'摊主推广协议'};
-    const links=document.createElement('div');links.className='legal-row';
-    function add(text,url){
-      const item=document.createElement('a');item.href=url;item.textContent=text;
-      item.dataset.legal='';links.append(item);
-    }
-    if(Object.prototype.hasOwnProperty.call(choices,edition))add(choices[edition],'/h5/legal/'+edition);
-    add('隐私政策','/h5/privacy');add('主体信息','/h5/legal/operator');
-    return links;
-  }
-  window.HopeLegal=Object.freeze({links:legalLinks});
   const active=new Set();
-  function dismissAll(){for(const d of [...active].reverse())d.closeReading();}
-  window.addEventListener('pagehide',dismissAll);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)dismissAll();});
-  document.addEventListener('click',async event=>{
+  function dismissTo(depth){
+    for(const dialog of [...active].reverse()){
+      if(active.size<=depth)break;
+      dialog.closeReading();
+    }
+  }
+  // Give each reader its own Back step, even on a direct invitation or checkout.
+  // No URLs, credentials or selections are stored in these history entries.
+  window.addEventListener('popstate',event=>{
+    if(!active.size)return;
+    event.stopImmediatePropagation();
+    dismissTo(Math.min(active.size-1,event.state?.hopeReader||0));
+  },true);
+  window.addEventListener('pagehide',()=>dismissTo(0));
+  let hiddenDepth=0;
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){
+      hiddenDepth=active.size;
+      dismissTo(0);
+    }else if(hiddenDepth&&history.state?.hopeReader===hiddenDepth){
+      history.go(-hiddenDepth);
+      hiddenDepth=0;
+    }
+  });
+  document.addEventListener('click',event=>{
     const link=event.target.closest('a[data-legal]');
     if(!link||event.defaultPrevented||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     const url=new URL(link.href);
@@ -42,33 +51,43 @@
       if(link.isConnected&&!document.hidden)link.focus({preventScroll:true});
     }
     dialog.closeReading=close;
+    history.pushState({...history.state,hopeReader:active.size+1},'');
     active.add(dialog);
-    dialog.oncancel=e=>{e.preventDefault();close();};
-    dialog.querySelector('button').onclick=close;
+    let closing=false;
+    function back(){
+      if(closing)return;
+      closing=true;
+      history.back();
+    }
+    dialog.oncancel=e=>{e.preventDefault();back();};
+    dialog.querySelector('button').onclick=back;
     document.body.append(dialog);
     if(native)dialog.showModal();
     else{
       if(parent)parent.inert=true;
       dialog.setAttribute('open','');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
       dialog.classList.add('legal-fallback');
-      dialog.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close();}};
+      dialog.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();back();}};
     }
     document.documentElement.classList.add('hope-dialog-open');
     title.focus({preventScroll:true});
-    try{
-      const response=await fetch(url.pathname,{credentials:'omit',redirect:'error',signal:wait.signal,cache:'no-store'});
-      if(!response.ok)throw Error('文件读取失败');
-      const page=new DOMParser().parseFromString(await response.text(),'text/html');
-      const content=page.querySelector('article .legal-copy'),name=page.querySelector('h1')?.textContent;
-      if(!name||!content)throw Error('文件内容不完整');
-      if(!active.has(dialog))return;
-      heading(name);
-      body.replaceChildren(content);body.scrollTop=0;
-    }catch(error){
-      if(wait.signal.aborted)return;
-      const retry=document.createElement('button');retry.type='button';retry.textContent='重试';
-      retry.onclick=()=>{close();link.click();};
-      body.replaceChildren('暂时无法打开，请检查网络后重试。',retry);
+    load();
+    async function load(){
+      try{
+        const response=await fetch(url.pathname,{credentials:'omit',redirect:'error',signal:wait.signal,cache:'no-store'});
+        if(!response.ok)throw Error('文件读取失败');
+        const page=new DOMParser().parseFromString(await response.text(),'text/html');
+        const content=page.querySelector('article .legal-copy'),name=page.querySelector('h1')?.textContent;
+        if(!name||!content)throw Error('文件内容不完整');
+        if(!active.has(dialog))return;
+        heading(name);
+        body.replaceChildren(content);body.scrollTop=0;
+      }catch(error){
+        if(wait.signal.aborted)return;
+        const retry=document.createElement('button');retry.type='button';retry.textContent='重试';
+        retry.onclick=()=>{retry.disabled=true;load();};
+        body.replaceChildren('暂时无法打开，请检查网络后重试。',retry);
+      }
     }
   });
 })();

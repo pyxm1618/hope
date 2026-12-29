@@ -2,6 +2,7 @@
 (async () => {
   const $=id=>document.getElementById(id);
   const storageKey='hopeActivationInvite';
+  const termsVersion=document.querySelector('[name="hope-vendor-terms"]')?.content;
   const valid=t=>typeof t==='string'&&/^[A-Za-z0-9_-]{8,96}$/.test(t);
   let token=location.hash.slice(1), csrf='', timer=0, revision=0, busy=false, done=false, parked=false;
   let short='', stall='', reason='',expiresAt=0,expiryTimer=0;
@@ -29,8 +30,9 @@
     const id=++revision;handoffBusy=true;clearTimeout(timer);
     try{
       const r=await fetch('/h5/activate/login',{method:'POST',cache:'no-store',credentials:'same-origin',
-        headers:{'Content-Type':'application/json'},body:JSON.stringify({token,agreed:true,terms_version:document.querySelector('[name="hope-vendor-terms"]')?.content})});
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({token,agreed:true,terms_version:termsVersion})});
       if(r.status===404){if(active(id))finish('邀请已失效，请联系项目方重新发起。');return;}
+      if(r.status===409){if(active(id))finish('推广协议已更新，请重新打开私密邀请并核对。');return;}
       if(!r.ok)throw Error('暂时无法开始微信授权，请重试。');
       const data=await r.json();
       if(!active(id)){handoffBusy=false;return;}
@@ -70,7 +72,7 @@
   }
   async function post(id,part,agreed){
     const r=await fetch('/api/hope/vendor/activation/'+part,{method:'POST',cache:'no-store',credentials:'same-origin',
-      headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},body:JSON.stringify({token,agreed,terms_version:document.querySelector('[name="hope-vendor-terms"]')?.content})});
+      headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},body:JSON.stringify({token,agreed,terms_version:termsVersion})});
     if(!active(id))throw Error('');
     if(r.status===401||r.status===403){finish('微信身份已失效，请重新打开项目方私发的邀请。');throw Error('');}
     return r;
@@ -117,7 +119,7 @@
         if(d.expires_at){armExpiry(d);if(done)return;}
         $('consent').hidden=false;$('apply').hidden=false;$('apply').disabled=false;
         $('apply').textContent=state==='PENDING'?'再次查看我的核对码':'同意分账，出示核对码';
-        if(!state&&d.resume===true&&!resumed){
+        if(!state&&d.resume===true&&termsVersion&&d.resume_terms_version===termsVersion&&!resumed){
           resumed=true;
           return submit();
         }

@@ -117,6 +117,7 @@ class WechatReminderChoice(BaseModel):
 class CreateOrderReq(BaseModel):
     quote_day: str = ""
     terms_version: str | None = None
+    displayed_terms_version: str | None = None
     seat_count: int = Field(ge=2, le=6)
     unlock_date: str
     checkout_intent: str = Field(min_length=4, max_length=64)
@@ -585,7 +586,10 @@ def create_hope_app(
                 raise HTTPException(409, "协议已更新，请重新核对后登记")
             codes_ops.preview(pg, app_clock, token=req.token)
             target += "&agreed=1"
-        redirect, flow_cookie = build_oauth_redirect(cfg, entry="ORGANIC", return_to=target)
+        redirect, flow_cookie = build_oauth_redirect(
+            cfg, entry="ORGANIC", return_to=target,
+            activation_terms_version=req.terms_version if req.agreed else "",
+        )
         response = _json_no_store({"authorization_url": redirect})
         set_secure_cookie(response, h5_oauth_cookie_name(cfg), flow_cookie, max_age=300, cfg=cfg)
         return response
@@ -729,7 +733,9 @@ def create_hope_app(
             target = f"/h5/activate#{activation_target.group(1)}"
         resp = RedirectResponse(target, status_code=303, headers=SECURITY_HEADERS)
         if activation_target and activation_target.group(2):
-            remember_activation(resp, cfg, sid=sid, token=activation_target.group(1), state=state, code=code)
+            # An older flow can still return to the invitation, but never inherit new terms.
+            remember_activation(resp, cfg, sid=sid, token=activation_target.group(1), state=state, code=code,
+                                terms_version=flow.get("activation_terms_version"))
         resp.delete_cookie(h5_oauth_cookie_name(cfg), path="/", secure=not cfg.mock_mode or cfg.public_base_url.startswith("https://"), httponly=True, samesite="lax")
         set_secure_cookie(resp, h5_session_cookie_name(cfg), cookie_val, max_age=1800, cfg=cfg)
         return resp
@@ -1010,6 +1016,7 @@ def create_hope_app(
             confirm_duplicate_purchase=req.confirm_duplicate_purchase,
             quote_day=req.quote_day,
             terms_version=req.terms_version or "",
+            displayed_terms_version=req.displayed_terms_version or "",
         )
         return _prepay_response(data,user)
 

@@ -60,12 +60,24 @@ def test_new_receipt_cannot_relabel_historical_orders():
                           seat_count=2, return_entry_saved=True, unlock_date=q["unlock_date_default"],
                           terms_version=q["after_sales_terms_version"], agreed_after_sales=True)
             request = lambda **extra: client.post("/api/hope/orders", headers=headers, json=fields | extra)
-            assert request(terms_version="HOPE_AFTERSALES_V4_2026").status_code == 409
+            # An old page can re-fetch the V5 quote, but cannot display the V5 agreement.
+            old = "HOPE_AFTERSALES_V4_2026"
+            for override in ({"terms_version": old}, {}, {"displayed_terms_version": old}):
+                rejected = request(**override)
+                assert rejected.status_code == 409 and "刷新整个页面" in rejected.text
+                assert rejected.headers["X-Hope-Error"] == "CHECKOUT_PAGE_CHANGED"
+            fields["displayed_terms_version"] = AFTER_SALES_TERMS_VERSION
+            stale_quote = request(terms_version=old)
+            assert stale_quote.status_code == 409 and stale_quote.headers["X-Hope-Error"] == "CHECKOUT_TERMS_CHANGED"
             assert request(agreed_after_sales=False).status_code == 400
             assert not client.get("/api/hope/orders/mine").json()["items"]
+            with app.state.hope_pg.transaction("api") as conn:
+                assert not conn.execute("SELECT 1 FROM audit_events WHERE event_type='TERMS_ACCEPTED'").fetchone()
             created = request().json()
             assert created["purchase_edition"] == "purchase-v5"
             assert request().json()["out_trade_no"] == created["out_trade_no"]
+            del fields["displayed_terms_version"]
+            assert request(terms_version=old).json()["out_trade_no"] == created["out_trade_no"]
             assert client.get("/api/hope/orders/mine").json()["items"][0]["purchase_edition"] == "purchase-v5"
             with app.state.hope_pg.transaction("api") as conn:
                 events = conn.execute("SELECT metadata_json FROM audit_events WHERE event_type='TERMS_ACCEPTED'").fetchall()
@@ -81,3 +93,30 @@ def test_new_receipt_cannot_relabel_historical_orders():
 def test_mobile_reads_without_claiming_or_ordering():
     with local_browser_server() as (_, run):
         run("hope_agreements.cjs")
+
+
+@pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="local Chromium required")
+def test_mobile_requires_current_page_and_preserves_original_terms(monkeypatch):
+    from app.hope import orders
+    from app.hope.auth import resolve_or_create_user
+
+    with local_browser_server() as (clock, run):
+        state = run.app.state
+        pg, cfg = state.hope_pg, state.hope_cfg
+        with pg.transaction("api") as conn:
+            buyer = resolve_or_create_user(conn, cfg, openid="prior-terms-buyer", now=clock.now_utc())
+        intent = "ci_" + "a" * 24
+        old = "HOPE_AFTERSALES_V4_2026"
+        with monkeypatch.context() as historical:
+            historical.setattr(orders, "AFTER_SALES_TERMS_VERSION", old)
+            original = orders.create_order(
+                pg, state.hope_pay_gw, cfg, clock, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+                seat_count=2, unlock_date_str="2027-12-24", checkout_intent=intent, entry_source="ORGANIC",
+                agreed_after_sales=True, return_entry_saved=True,
+            )
+        assert original["purchase_edition"] == "purchase-v4"
+        run("hope_checkout_editions.cjs", ORIGINAL_INTENT=intent, ORIGINAL_ORDER=original["out_trade_no"])
+        with pg.transaction("api") as conn:
+            assert conn.execute("SELECT pay_status, after_sales_terms_version FROM orders").fetchall() == [
+                {"pay_status": "UNPAID", "after_sales_terms_version": old}]
+            assert not conn.execute("SELECT 1 FROM audit_events WHERE event_type='TERMS_ACCEPTED'").fetchone()

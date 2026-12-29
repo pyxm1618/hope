@@ -45,6 +45,9 @@ window.HopeMobile = (() => {
   }
   function openDialog(d){
     priorFocus=document.activeElement;overlay=d;
+    // A direct checkout has no in-app parent to absorb Back from the terms sheet.
+    if(d.id==='j-terms'&&!history.state?.hopeTerms)
+      history.pushState({...history.state,hopeTerms:true},'');
     if(d.id==='j-group'||d.querySelector('.j-choice-list'))window.HopeJSound?.cue('sheet');
     if(typeof d.showModal==='function'){if(!d.open)d.showModal();d.addEventListener('close',syncScrollLock,{once:true});syncScrollLock();return;}
     const regions=[...document.querySelectorAll(fallbackRegions)];
@@ -64,6 +67,7 @@ window.HopeMobile = (() => {
   }
   function closeDialog(d){
     if(!d || (!d.open && !d.hasAttribute('open')))return;
+    if(d.id==='j-terms'&&history.state?.hopeTerms&&!history.state.hopeReader&&!document.hidden)history.back();
     if(typeof d.close==='function')d.close();else d.removeAttribute('open');
     if(d.classList.contains('fallback-sheet')){
       d.classList.remove('fallback-sheet');document.body.classList.remove('has-fallback-sheet');
@@ -263,6 +267,11 @@ window.HopeMobile = (() => {
   // its owner. Never create history entries for form data or external URLs.
   window.addEventListener('popstate',e=>{
     const destination=e.state?.hopePage;
+    // Reader-only history traversal must not reload the underlying checkout.
+    if(destination===current){
+      if(overlay?.id==='j-terms'&&!e.state?.hopeTerms)overlay.dispatchEvent(new Event('cancel',{cancelable:true}));
+      return;
+    }
     const approved=confirmedExit?.owner===current && confirmedExit.parent===destination;
     confirmedExit=null;
     if(!approved && !forgotten && active() && active().parent!=null && destination===active().parent){

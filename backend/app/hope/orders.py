@@ -377,6 +377,7 @@ def create_order(
     confirm_duplicate_purchase: bool = False,
     quote_day: str | None = None,
     terms_version: str | None = None,
+    displayed_terms_version: str | None = None,
     return_entry_saved: bool = False,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
@@ -438,8 +439,14 @@ def create_order(
     def check_quote(at: datetime) -> None:
         # Existing settled/prepay recovery returns above. Every HTTP creation,
         # including commits after lock contention, requires current disclosure.
+        # Older pages echo the latest quote even though their embedded terms
+        # never change. Require the independent edition from the rendered page.
+        if terms_version is not None and displayed_terms_version != AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "用户协议已更新，请刷新整个页面后重新确认。",
+                                headers={"X-Hope-Error": "CHECKOUT_PAGE_CHANGED"})
         if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
-            raise HTTPException(409, "保存及退出说明已更新，请重新确认",headers={"X-Hope-Error":"CHECKOUT_TERMS_CHANGED"})
+            raise HTTPException(409, "用户协议已更新，请刷新整个页面后重新确认。",
+                                headers={"X-Hope-Error": "CHECKOUT_TERMS_CHANGED"})
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
             raise HTTPException(409, "报价日期已变更，请重新确认日期及售价",headers={"X-Hope-Error":"CHECKOUT_QUOTE_CHANGED"})
         if unlock_date != anniversary(at):
