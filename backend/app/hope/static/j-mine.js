@@ -93,7 +93,7 @@ window.HopeJMine = (() => {
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
       manage&&button('管理礼物',manage,'j-manage-order','right'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
-      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')))
+      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')+(x.latest_reply?' · 项目方回复 '+x.latest_reply:'')))
     ],actions,'records j-customer-order',back);
   }
   function idDisclosure(ref,caption,cls,visible=''){

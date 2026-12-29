@@ -145,7 +145,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     if(value==='CLOSED')assert.equal(reply.items.length,0);else {assert.equal(reply.items[0].status,value);await p.waitForFunction(v=>document.querySelector('#cases select')?.value===v&&!document.querySelector('#cases').inert,value);}
    }
    await el('#filter').selectOption('CLOSED');await el('#cases select').first().waitFor();
-   await clickFor(el('#refresh'),'/admin/cases');await el('#back').click();await el('[data-tab=tasks][aria-current=true]').waitFor();await el('#tasks').waitFor();
+   await clickFor(el('#refresh'),'/admin/cases');await el('#back').click();await el('[data-tab=tasks][aria-current=true]').waitFor();await el('#appeals').waitFor();
   }
   await el('#admin-logout').click();await el('#admin-password').waitFor();
   assert.deepEqual(errors,[]);

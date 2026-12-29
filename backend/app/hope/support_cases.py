@@ -30,6 +30,10 @@ class VendorCase(CaseText):
     message: str = Field(min_length=1, max_length=1000)
 
 
+class FollowUp(CaseText, extra="forbid"):
+    message: str = Field(min_length=1, max_length=300)
+
+
 class CaseAction(CaseText):
     action: Literal["STATUS", "ASSIGN", "REPLY", "NOTE"]
     status: Status | None = None
@@ -148,6 +152,39 @@ def _submit(pg, clock, ref, role, user, req):
         return _serialize(conn,row)
 
 
+def _claim_thread(conn, claim_no, *, create=False):
+    """Unlinked historical appeals gain a conversation on the first operator action."""
+    lock = " FOR UPDATE OF o,a" if create else ""
+    claim=conn.execute("""SELECT a.*,o.out_trade_no FROM after_sales_appeals a JOIN orders o ON a.order_id=o.id
+        WHERE a.appeal_no=%s AND a.reason_code<>'OPERATOR_REFUND'""" + lock,(claim_no,)).fetchone()
+    if not claim:
+        raise HTTPException(404,"未找到申诉")
+    existing=conn.execute("SELECT * FROM support_cases WHERE appeal_no=%s ORDER BY id DESC LIMIT 1"+
+                         (" FOR UPDATE" if create else ""),(claim_no,)).fetchone()
+    if existing:
+        return existing if create else _serialize(conn,existing,internal=True)
+    active=claim["status"] in ("SUBMITTED","UNDER_REVIEW")
+    if not create:
+        return jsonable_encoder(dict(case_no=claim_no,order_no=claim["out_trade_no"],author_role="BUYER",
+            reason=claim["reason_code"],appeal_no=claim_no,appeal_status=claim["status"],
+            status="SUBMITTED" if active else "CLOSED",entries=[dict(actor_role="BUYER",kind="MESSAGE",
+            visibility="PUBLIC",body=claim["reason_detail"],created_at=claim["created_at"])]))
+    if not active:
+        raise HTTPException(409,"申诉状态已变化，请刷新")
+    row=conn.execute("""INSERT INTO support_cases(case_no,order_id,author_user_id,author_role,reason,appeal_no,
+            status,created_at,updated_at) VALUES (%s,%s,%s,'BUYER',%s,%s,'SUBMITTED',%s,%s) RETURNING *""",
+        ("CASE-"+uuid4().hex[:20].upper(),claim["order_id"],claim["appellant_user_id"],
+         "APPEAL-"+claim_no,claim_no,claim["created_at"],claim["updated_at"])).fetchone()
+    _entry(conn,row,"BUYER",str(claim["appellant_user_id"]),"MESSAGE",claim["reason_detail"],claim["created_at"])
+    return row
+
+
+def _same_last_message(conn, row, role, text):
+    last=conn.execute("""SELECT actor_role,body FROM support_case_entries WHERE case_id=%s
+       AND visibility='PUBLIC' AND kind='MESSAGE' ORDER BY id DESC LIMIT 1""",(row["id"],)).fetchone()
+    return last and last["actor_role"]==role and last["body"]==text
+
+
 def register_support_cases(app, pg, clock, current_user, require_admin, no_store, static, security_headers, ui_page):
     router = APIRouter()
 
@@ -185,6 +222,25 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
     def vendor_submit(ref: str, req: VendorCase, user=Depends(current_user)):
         return no_store(_submit(pg,clock,ref,"VENDOR",user,req))
 
+    @router.post("/api/hope/cases/{case_no}/messages")
+    def follow_up(case_no: str, req: FollowUp, user=Depends(current_user)):
+        message=req.message.strip()
+        if not message:
+            raise HTTPException(422,"请填写回复")
+        with pg.transaction("api") as conn:
+            row=conn.execute("""SELECT * FROM support_cases WHERE case_no=%s AND author_user_id=%s FOR UPDATE""",
+                             (case_no,int(user["uid"]))).fetchone()
+            if not row:
+                raise HTTPException(404,"找不到该申诉")
+            if row["status"]=="CLOSED":
+                raise HTTPException(409,"这条申诉已结束，请刷新")
+            if not _same_last_message(conn,row,row["author_role"],message):
+                now=clock.now_utc()
+                _entry(conn,row,row["author_role"],str(user["uid"]),"MESSAGE",message,now)
+                row=conn.execute("UPDATE support_cases SET updated_at=%s WHERE id=%s RETURNING *",
+                                 (now,row["id"])).fetchone()
+            return no_store(_serialize(conn,row))
+
     @router.get("/api/hope/admin/cases")
     def queue(status: Status | None = None, offset: int = 0, admin=Depends(require_admin)):
         if offset < 0:
@@ -199,6 +255,8 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
     @router.get("/api/hope/admin/cases/{case_no}")
     def detail(case_no: str, admin=Depends(require_admin)):
         with pg.transaction("api") as conn:
+            if case_no.startswith("AP"):
+                return no_store(_claim_thread(conn,case_no))
             row = conn.execute("SELECT * FROM support_cases WHERE case_no=%s",(case_no,)).fetchone()
             if not row:
                 raise HTTPException(404,"找不到该工单")
@@ -208,7 +266,8 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
     def handle(case_no: str, req: CaseAction, admin=Depends(require_admin)):
         actor = str(admin["sub"])
         with pg.transaction("api") as conn:
-            row = conn.execute("SELECT * FROM support_cases WHERE case_no=%s FOR UPDATE",(case_no,)).fetchone()
+            row = (_claim_thread(conn,case_no,create=True) if case_no.startswith("AP") else
+                   conn.execute("SELECT * FROM support_cases WHERE case_no=%s FOR UPDATE",(case_no,)).fetchone())
             if not row:
                 raise HTTPException(404,"找不到该工单")
             now = clock.now_utc()
@@ -231,6 +290,8 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
                 msg = req.message.strip()
                 if not msg:
                     raise HTTPException(422,"请填写回复或内部备注")
+                if req.action=="REPLY" and _same_last_message(conn,row,"ADMIN",msg):
+                    return no_store(_serialize(conn,row,internal=True))
                 _entry(conn,row,"ADMIN",actor,"MESSAGE",msg,now,
                        visibility="INTERNAL" if req.action=="NOTE" else "PUBLIC")
                 row = conn.execute("UPDATE support_cases SET updated_at=%s WHERE id=%s RETURNING *",(now,row["id"])).fetchone()

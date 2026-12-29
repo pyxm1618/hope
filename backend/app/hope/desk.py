@@ -1,15 +1,14 @@
 """The operator's three daily views. Keep activation secrets out of list and search results."""
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .admin import get_financial_review_queue
-from .clock import BJ_TZ
 from .code_inventory_facts import RESERVED_PILOT_SQL, sellable_code_sql
 from .codes_ops import _audit, _lock_code, _retire
 from .desk_refunds import RefundDecision, approve, read_original, refund_terms
-from .reporting import ORDER_BASE, ORDER_CONFIRMED_CASH
+from .reporting import ORDER_BASE
 
 
 class CodeEdit(BaseModel, extra="forbid"):
@@ -57,11 +56,14 @@ def stalls(conn, now):
     return rows
 
 
-def inbox(pg, cfg, codes):
+def inbox(pg, cfg, codes, threads):
     tasks=get_financial_review_queue(pg,cfg,desk=True)["items"]
+    active={t["case_no"] for t in threads if t["status"]!="CLOSED"}
     seen=set()
     items=[]
     for task in tasks:
+        if task["key"].startswith("CASE:") or (task["key"].startswith("APPEAL:") and task["key"][7:] in active):
+            continue
         if task["reason"]=="REFUND" and task["status"] in ("PENDING","PROCESSING") and task["key"].startswith("REFUND:"):
             continue
         # Keep separate cases, refunds and bill evidence. Multiple watch signals
@@ -81,16 +83,62 @@ def inbox(pg, cfg, codes):
     return sorted(items,key=lambda r:(rank.get(r["reason"],2),r["seen"] or "",r["key"]))
 
 
+def totals(conn, cfg, now):
+    # Use the same recognized payments, refunds and commissions as the order list.
+    # Count actual account holders (including a friend who accepted), never empty seats.
+    return conn.execute("""WITH paid AS (""" + ORDER_BASE + """
+        AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s
+        AND o.first_confirmed_at<=%(asof)s AND o.paid_at<=%(asof)s
+        AND NOT o.historical_payment_clock_review), sales AS (
+          SELECT * FROM paid WHERE paid_verified
+        )
+        SELECT count(*) AS orders, COALESCE(sum(amount_fen),0) AS gross_fen,
+               COALESCE(sum(refund_fen),0) AS refunded_fen,
+               COALESCE(sum(expected_fen),0) AS commissions_fen,
+               count(*) FILTER (WHERE expected_fen>0) AS commission_orders,
+               (SELECT count(DISTINCT s.holder_user_id)
+                FROM sales o JOIN experiences e ON e.order_id=o.id
+                JOIN seats s ON s.experience_id=e.id
+                WHERE s.holder_user_id IS NOT NULL AND s.status IN ('CLAIMED','GIFT_SEALED')) AS users
+        FROM sales""",dict(asof=now,mch=cfg.wxpay_mchid,app=cfg.wx_appid)).fetchone()
+
+
+def conversations(conn,cfg):
+    # Legacy buyer appeals can predate the message thread. Do not count an
+    # operator-initiated refund as a new customer message.
+    return conn.execute("""WITH scope AS (
+        SELECT id,out_trade_no,amount_fen FROM orders WHERE payment_appid=%s AND payment_mchid=%s
+      ), threads AS (
+        SELECT c.case_no,c.author_role,c.reason,c.status,c.updated_at,o.out_trade_no,o.amount_fen,
+               last.body AS preview,last.actor_role AS last_actor
+        FROM support_cases c JOIN scope o ON o.id=c.order_id
+        LEFT JOIN LATERAL (
+          SELECT actor_role,body FROM support_case_entries e
+          WHERE e.case_id=c.id AND e.kind='MESSAGE' AND e.visibility='PUBLIC' ORDER BY id DESC LIMIT 1
+        ) last ON TRUE
+        UNION ALL
+        SELECT a.appeal_no,'BUYER',a.reason_code,
+               CASE WHEN a.status IN ('SUBMITTED','UNDER_REVIEW') THEN 'SUBMITTED' ELSE 'CLOSED' END,
+               a.updated_at,o.out_trade_no,o.amount_fen,a.reason_detail,'BUYER'
+        FROM after_sales_appeals a JOIN scope o ON o.id=a.order_id
+        WHERE a.reason_code<>'OPERATOR_REFUND'
+          AND NOT EXISTS (SELECT 1 FROM support_cases c WHERE c.appeal_no=a.appeal_no)
+          AND NOT EXISTS (SELECT 1 FROM support_cases c JOIN support_case_entries e ON c.id=e.case_id
+            WHERE c.order_id=a.order_id AND e.kind='STATUS' AND e.body='PRIOR_REVIEW: '||a.appeal_no)
+      ) SELECT case_no,author_role,reason,status,updated_at,out_trade_no,amount_fen,
+               left(preview,80) AS preview,last_actor FROM threads
+        ORDER BY status='CLOSED',last_actor='ADMIN',updated_at DESC,case_no""",
+        (cfg.wx_appid,cfg.wxpay_mchid)).fetchall()
+
+
 def home(pg,cfg,clock):
     now=clock.now_utc()
-    start=datetime.combine(now.astimezone(BJ_TZ).date(),time.min,tzinfo=BJ_TZ)
     with pg.transaction("api") as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         codes=stalls(conn,now)
-        today=conn.execute(f"""SELECT count(*) AS paid_count,coalesce(sum(o.amount_fen),0) AS gross_fen
-             FROM orders o WHERE o.paid_at >= %s AND o.paid_at < %s AND o.first_confirmed_at<=%s
-             AND o.payment_mchid=%s AND o.payment_appid=%s AND NOT o.historical_payment_clock_review
-             AND {ORDER_CONFIRMED_CASH}""",(start,start+timedelta(days=1),now,cfg.wxpay_mchid,cfg.wx_appid)).fetchone()
-    return dict(stalls=codes,today=today,now=now,items=inbox(pg,cfg,codes))
+        summary=totals(conn,cfg,now)
+        threads=conversations(conn,cfg)
+    return dict(stalls=codes,summary=summary,now=now,threads=threads,items=inbox(pg,cfg,codes,threads))
 
 
 def order_detail(pg,cfg,clock,gateway,no):

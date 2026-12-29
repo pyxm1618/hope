@@ -1051,8 +1051,12 @@ def create_hope_app(
             appeals_by_order: dict[int, list[dict[str, Any]]] = {}
             if rows:
                 linked = conn.execute(
-                    """SELECT order_id,appeal_no,status,reason_code,resolution_note,created_at
-                       FROM after_sales_appeals WHERE order_id=ANY(%s) AND appellant_user_id=%s
+                    """SELECT a.order_id,a.appeal_no,a.status,a.reason_code,a.resolution_note,a.created_at,
+                        (SELECT e.body FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
+                         WHERE c.appeal_no=a.appeal_no AND c.order_id=a.order_id AND c.author_role='BUYER'
+                           AND c.author_user_id=a.appellant_user_id AND e.visibility='PUBLIC'
+                           AND e.kind='MESSAGE' AND e.actor_role='ADMIN' ORDER BY e.id DESC LIMIT 1) AS reply
+                       FROM after_sales_appeals a WHERE order_id=ANY(%s) AND appellant_user_id=%s
                        ORDER BY order_id,created_at DESC,id DESC""",
                     ([r["id"] for r in rows], int(user["uid"])),
                 ).fetchall()
@@ -1088,6 +1092,7 @@ def create_hope_app(
                                 "status": a["status"],
                                 "reason_code": a["reason_code"],
                                 "resolution_note": a["resolution_note"],
+                                "latest_reply": a["reply"],
                                 "created_at": a["created_at"].isoformat(),
                             }
                             for a in appeals

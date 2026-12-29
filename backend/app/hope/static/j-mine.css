@@ -312,3 +312,8 @@
 @supports (field-sizing:content) {
   .j-customer-complaint .info textarea {field-sizing:content;resize:none}
 }
+.j-case-follow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;margin:14px 0}
+.j-case-follow textarea{width:100%;min-width:0;border:1px solid #d8c9b6;border-radius:10px;padding:10px;color:inherit;background:#fffdf7;font:inherit;resize:vertical}
+.j-case-follow button{width:auto;min-width:64px;padding-inline:12px}
+.j-case-follow .explain{grid-column:1/-1;margin:0}
+.j-case-follow .explain:empty{display:none}

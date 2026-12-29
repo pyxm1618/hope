@@ -14,7 +14,7 @@
   const info=(s,cls='')=>`<p class="info ${cls}">${esc(s)}</p>`;
   const metric=(s,v)=>`<div><small>${esc(s)}</small><strong>${esc(v)}</strong></div>`;
   let epoch=0, csrf='', until=0, home=null, stack=[], busy=false, expires, pendingNotice='', timer;
-  let tab='stalls', pin=null, identity=null, offsets=[], sessionId='';
+  let tab='stalls', identity=null, offsets=[], sessionId='';
   const actions={},views={},inputs={},forms={};
   const screen=()=>stack[stack.length-1];
   const now=()=>Date.parse(home.now)+performance.now()-home.received;
@@ -31,18 +31,14 @@
     if(text && (el.getBoundingClientRect().top<0||el.getBoundingClientRect().bottom>innerHeight))
       el.scrollIntoView({block:'center'});
   }
-  function clearPin(){
-    pin=null;
-    if($('codes-private'))$('codes-private').value='';
-  }
   function conceal(){
     epoch++;busy=false;clearTimeout(timer);clearTimeout(expires);
-    clearPin();prompt.close();csrf='';home=null;
+    prompt.close();csrf='';home=null;
     login.hidden=tools.hidden=root.hidden=$('admin-synthetic').hidden=true;
     login.reset();toast('');panel.replaceChildren();$('count').textContent='';
   }
   function signedOut(message){
-    conceal();stack=[];offsets=[];sessionId='';identity=null;login.hidden=false;
+    conceal();stack=[];offsets=[];sessionId='';identity=null;ctx.clearCodes();login.hidden=false;
     login.querySelector('button').disabled=false;
     toast(message);
   }
@@ -81,12 +77,12 @@
   }
   async function load(){
     const result=await send('desk');
-    if(!Array.isArray(result.items)||!Array.isArray(result.stalls)||!result.today||!Number.isFinite(Date.parse(result.now)))throw Error('后台数据不完整，请重新读取。');
+    if(!Array.isArray(result.items)||!Array.isArray(result.stalls)||!result.summary||!Array.isArray(result.threads)||!Number.isFinite(Date.parse(result.now)))throw Error('后台数据不完整，请重新读取。');
     home={...result,received:performance.now()};
     clearTimeout(expires);
     expires=setTimeout(()=>signedOut(sessionMessage),Math.max(0,Math.min(1800000,until-Date.parse(home.now))));
-    $('count').textContent=home.items.length||'';
-    if(pin&&!home.stalls.some(s=>s.code===pin.code&&s.version===pin.version&&s.stage==='待绑定'))clearPin();
+    $('count').textContent=home.threads.filter(t=>t.status!=='CLOSED'&&t.last_actor!=='ADMIN').length||'';
+    ctx.trimCodes();
   }
   async function render({refresh=false,notice='',restore=false,quiet=false}={}){
     const version=++epoch;
@@ -107,7 +103,7 @@
       schedule();
     }catch(err){
       if(err.stale||version!==epoch)return;
-      clearPin();
+
       panel.innerHTML=(stack.length>1?button('back','‹ 返回','','back'):'')+
         info(err.message+' 当前结果尚未更新。','warn')+button('reload','重试');
     }finally{
@@ -116,7 +112,7 @@
   }
   function schedule(){
     clearTimeout(timer);
-    if(!csrf||!['stalls','stall','tasks','order'].includes(screen().name))return;
+    if(!csrf||!['stalls','stall','tasks','order','checks'].includes(screen().name))return;
     const page=screen();
     if(page.name==='order'&&!page.waiting)return;
     timer=setTimeout(()=>{
@@ -125,11 +121,10 @@
       }
       offsets[stack.length-1]=scrollY;
       render({refresh:true,quiet:true,restore:true});
-    },page.name==='stall'||page.name==='order'?4500:15000);
+    },page.name==='stall'||page.name==='order'||document.querySelector('.pin')?4000:15000);
   }
   function move(name,props={},options={}){
     offsets[stack.length-1]=scrollY;
-    if(name!=='stall')clearPin();
     stack.push({name,...props});
     history.pushState({desk:sessionId,depth:stack.length},'');
     return render(options);
@@ -140,16 +135,16 @@
     back();
   }
   function back(){
-    if(stack.length>1){clearPin();history.back()}
+    if(stack.length>1){history.back()}
   }
   function nav(name,props={},notice=''){
-    clearPin();tab=name;stack=[{name,...props}];offsets=[0];
+    tab=name;stack=[{name,...props}];offsets=[0];
     history.replaceState({desk:sessionId,depth:1},'');
     return render({refresh:true,notice});
   }
   window.addEventListener('popstate',e=>{
     if(!csrf)return;
-    clearPin();
+
     if(e.state?.desk===sessionId&&e.state.depth>0&&e.state.depth<stack.length){
       stack.length=e.state.depth;offsets.length=e.state.depth;
       const notice=screen().notice;delete screen().notice;
@@ -164,7 +159,7 @@
     if(!data.csrf_token||!data.expires_at)throw Error('未能确认登录状态');
     csrf=data.csrf_token;until=Date.parse(data.expires_at);
     if(identity!==csrf){
-      identity=csrf;sessionId=crypto.randomUUID();tab=location.hash==='#ops-cases'?'tasks':location.hash==='#ops-payments'?'orders':'stalls';
+      ctx.clearCodes();identity=csrf;sessionId=crypto.randomUUID();tab=location.hash==='#ops-cases'?'tasks':location.hash==='#ops-payments'?'orders':'stalls';
       stack=[{name:tab}];offsets=[0];
 
     }
@@ -186,7 +181,7 @@
     finally{login.reset();b.disabled=false}
   };
   actions.logout=async()=>{await send('logout',{});signedOut('已退出')};
-  actions.reload=()=>{clearPin();return render({refresh:true})};
+  actions.reload=()=>{return render({refresh:true})};
   actions.settings=()=>move('settings');
   actions.back=back;
   views.settings=async page=>{
@@ -205,8 +200,8 @@
     return render({notice:'设置已保存。'});
   };
   const ctx={$ ,button,line,tag,info,metric,esc,time,cash,day,now,screen,nav,move,back,returnToOrder,render,send,prompt,toast,
-    views,actions,inputs,forms,saveFile,clearPin,
-    home:()=>home,pin:()=>pin,showPin:value=>{pin=value},load};
+    views,actions,inputs,forms,saveFile,
+    home:()=>home,load};
   window.installStalls(ctx);window.installOrders(ctx);
   async function perform(action,el){
     if(busy||!csrf)return;

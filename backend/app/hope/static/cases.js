@@ -120,8 +120,44 @@
       j.node('summary','','查看较早的 '+earlier.length+' 条记录'),j.node('div','events',earlier.map(x=>x.tile))):null;
     return [j.node('div','events',keep.map(x=>x.tile)),history];
   }
+  function replyBox(j, item, live){
+    const input=j.node('textarea','');
+    input.placeholder='写回复';input.setAttribute('aria-label','写回复');input.rows=2;
+    input.maxLength=300;input.required=true;
+    const send=j.node('button','primary','发送');
+    send.type='submit';
+    const feedback=j.node('p','explain');
+    feedback.setAttribute('role','status');
+    const box=j.node('form','j-case-follow',input,send,feedback);
+    box.onsubmit=async event=>{
+      event.preventDefault();
+      if(!live()||busy||send.disabled)return;
+      const body=input.value.trim();
+      if(!body){feedback.textContent='请填写回复。';return;}
+      send.disabled=true;input.readOnly=true;
+      try{
+        await verify();
+        if(!live()||!box.isConnected)return;
+        const receipt=await request('/api/hope/cases/'+encodeURIComponent(item.case_no)+'/messages',{message:body});
+        if(!live()||!box.isConnected)return;
+        if(receipt.case_no!==item.case_no||!receipt.entries.some(e=>e.kind==='MESSAGE'&&e.actor_role===authorRole&&e.body===body))
+          throw Error('未能确认回复');
+        displayed=receiptRows(displayed,receipt);
+        layout(displayed,true);
+      }catch(e){
+        if(!live()||!box.isConnected)return;
+        feedback.textContent=e.status===409?'申诉已结束，请刷新。':'回复未确认，请刷新查看。';
+        send.disabled=false;input.readOnly=false;
+      }
+    };
+    return box;
+  }
   function layout(items=[],authorized=false){
     if(!j)return;
+    if(authorized && mode==='progress' && items.length && args.get('mode')==='submit'){
+      args.set('mode','progress');
+      history.replaceState(history.state,'',location.pathname+'?'+args.toString());
+    }
     const refLabel=authorized?(vendor?'查询编号 ':'订单 ')+ref:'只显示本人的记录';
     const old=main.querySelector('.j-screen');
     const form=$('submit-case'), back=$('back'), notice=$('notice'), refreshButton=$('refresh'), cards=$('cases');
@@ -172,10 +208,11 @@
       cards.hidden=false;refreshButton.hidden=false;
       cards.replaceChildren();
       for(const x of items){
-        const title=!vendor&&x.status==='IN_REVIEW'?'已受理':statusText[x.status]||x.status;
         const entries=[...x.entries].reverse();
+        const answered=x.status!=='CLOSED'&&entries.find(e=>e.kind==='MESSAGE')?.actor_role==='ADMIN';
+        const title=answered?'已回复':!vendor&&x.status==='IN_REVIEW'?'已受理':statusText[x.status]||x.status;
         const defaultHeading=x.status==='CLOSED'?'本工单已关闭。':x.status==='SUBMITTED'?'我们已收到你的反馈。':'我们正在核对原单。';
-        const heading=!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
+        const heading=answered?'可以继续留言。':!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
         const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+appealText(x.appeal_status)):null;
         const receipt=vendor?j.sub('受理编号　'+x.case_no):j.idDisclosure(x.case_no,'受理编号','explain j-case-context',
           '受理编号　'+(x.case_no.length>16?x.case_no.slice(0,4)+'…'+x.case_no.slice(-8):x.case_no));
@@ -185,7 +222,7 @@
           return j.block(j.dateTime(e.created_at).slice(11)+'　'+who,statusText[e.body]||e.body);
         }))]:buyerTimeline(entries,x.reason,ref);
         cards.append(j.node('section','j-case-item',j.label(title),j.node('h3','',heading),receipt,
-          ...timeline,vendor&&finance));
+          ...timeline,vendor&&finance,authorized&&!pendingSubmission&&x.status!=='CLOSED'&&replyBox(j,x,live)));
       }
       if(!items.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
       const canSubmit=authorized&&!pendingSubmission;

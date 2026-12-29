@@ -11,8 +11,8 @@ window.installOrders=ctx=>{
     NOT_APPLICABLE:'无需处理',UNAVAILABLE:'暂未确认',NO_CHANGE:'未变更',RETRY:'待重查',UNKNOWN:'待核实',
     QUEUED_ORIGINAL_REFUND:'原退款已排队',ALREADY_QUEUED_ORIGINAL_REFUND:'已在队列中',VERIFIED_ORIGINAL:'原交易已核实',
     ALREADY_VERIFIED:'此前已核实',ALREADY_RECONCILED:'此前已核对',UNFROZEN:'已解冻',CLOSE_RETRY:'稍后再查'};
-  const reasons={BIND:'收款登记待核',BUYER_CASE:'顾客反馈',VENDOR_CASE:'摊主反馈',APPEAL:'售后申请',
-    REFUND:'退款待核',REFUND_REVIEW:'退款异常',SPLIT_REVIEW:'分账异常',SPLIT_STALE:'分账超时',
+  const reasons={APPEAL:'退款申请待核对',BIND:'收款登记待核',
+    REFUND:'退款待核',REFUND_REVIEW:'退款异常',SPLIT_REVIEW:'摊主佣金待核对',SPLIT_STALE:'摊主佣金未按时到账',
     PAYMENT_REVIEW:'支付待核',PAID_WITHOUT_ENTITLEMENT:'已扣款未交付',ORDER_CLOSE_REVIEW:'关单待核',
     WX_REMINDER:'微信提醒异常',DEADLINE_CLEANUP:'截止清理异常',BILL_DIFFERENCE:'账单差异',DUPLICATE_PAYMENT_REVIEW:'重复扣款待核',REMINDER_REVIEW:'提醒异常'};
   const label=k=>Object.hasOwn(names,k)?names[k]:'待核实';
@@ -70,6 +70,7 @@ window.installOrders=ctx=>{
       a.anomaly_count?a.anomaly_count+' 笔付款异常，需核实':'',a.verify_fen?'待核佣金 '+cash(a.verify_fen):''].filter(Boolean);
     return `<div class="heading"><h1>订单</h1>${button('export','导出订单')}</div>
       ${total}<small>按原付款日统计，未扣手续费等。${hints.join(' · ')}</small>
+      ${home().items.length?button('checks','需核对 '+home().items.length+' 笔','','check-link'):''}
       <form id="filters" class="card">
         <div class="form-row"><label>付款日期<select name="period" id="period">${options([['today','今天'],['yesterday','昨天'],['all','全部日期'],['custom','选日期']],p.period||'today')}</select></label>
         <label>订单状态<select name="state">${options([['','全部'],...['PAID','REFUNDED','UNPAID','ANOMALY_REVIEW','CLOSED'].map(k=>[k,label(k)])],p.state||'')}</select></label></div>
@@ -153,7 +154,7 @@ window.installOrders=ctx=>{
       ${line('已成功退款',cash(o.refund_fen))}${line('在途及待核占用',cash(Math.max(0,o.reserved_fen-o.refund_fen)))}
       ${line('预计结余',o.paid_verified?cash(o.amount_fen-o.refund_fen-o.expected_fen):'待核实')}
       ${paymentActions(o,p)}</section>${refundList(o)}
-      ${o.cases.map(c=>`<div class="card heading"><span>${label(c.author_role)}反馈 · ${label(c.status)}</span>${button('case','查看反馈',c.case_no)}</div>`).join('')}
+      ${o.cases.map(c=>`<div class="card heading"><span>${label(c.author_role)}申诉 · ${label(c.status)}</span>${button('case','看申诉',c.case_no)}</div>`).join('')}
       <section class="card"><h2>核对原单</h2>
       ${line('微信交易号',o.transaction_id||'未确认')}${line('分账单号',o.split_no||'—')}${line('到账时间',time(o.split_at))}
       ${o.payout==='VERIFY'&&!o.split_dispatched?info('分账尚未发出，请先核对原支付、退款和收款登记。'):''}
@@ -248,12 +249,13 @@ window.installOrders=ctx=>{
         <small>${esc(name)}</small><small>${time(t.seen)}${t.distributor_id?' · 摊主 '+t.distributor_id:''}</small></div>
         ${!code&&(!t.out_trade_no||['BILL_DIFFERENCE','REMINDER_REVIEW','WX_REMINDER','DEADLINE_CLEANUP'].includes(t.reason))?
         '<a href="/h5/admin/bills" target="_blank" rel="noopener">核查账单</a>':button('task','处理',t.key)}</div>`;
-    }).join('')+(list.length>(p.limit||50)?button('moreTasks','加载更多','','wide'):'')||info('当前范围没有待处理事项。','ok');
+    }).join('')+(list.length>(p.limit||50)?button('moreTasks','加载更多','','wide'):'')||info('当前范围没有待核对事项。','ok');
   }
-  views.tasks=p=>{
+  actions.checks=()=>move('checks',{}, {refresh:true});
+  views.checks=p=>{
     const types=new Set(home().items.map(t=>t.reason));if(p.reason)types.add(p.reason);
-    return `<div class="heading"><h1>待处理 · ${home().items.length}</h1><small>不限日期</small></div>
-      <div class="form-row"><input aria-label="查找待处理" id="task-search" type="search" value="${esc(p.search)}" placeholder="搜索订单或编号">
+    return `<div class="heading"><h1>订单核对 · ${home().items.length}</h1><small>不限日期</small></div>
+      <div class="form-row"><input aria-label="查找异常订单" id="task-search" type="search" value="${esc(p.search)}" placeholder="搜索订单或编号">
       <select id="task-kind" aria-label="按原因筛选">${options([['','全部原因'],...Array.from(types,k=>[k,reasons[k]||'异常待核'])],p.reason||'')}</select></div>
       <div class="card rows" id="tasks">${tasks(p)}</div>`;
   };
@@ -263,27 +265,58 @@ window.installOrders=ctx=>{
   actions.task=key=>{
     const task=home().items.find(t=>t.key===key);
     if(task.code)return actions.stall(task.code);
-    if(key.startsWith('CASE:'))return actions.case(key.slice(5));
     return move('order',{no:task.out_trade_no,reason:task.reason,unfreeze:key.startsWith('UNFREEZE:')},{refresh:true});
   };
+  const reasonNames={REFUND:'退款',DUPLICATE:'重复扣款',DUPLICATE_CHARGE:'重复扣款',DELIVERY:'未交付',
+    REQUEST_LATE_FULFILLMENT:'补交付',NOT_RECEIVED:'未到账',AMOUNT_MISMATCH:'金额不符',EXPERIENCE_HELP:'使用问题',OTHER:'其他'};
+  const stage=t=>t.status==='CLOSED'?'已结束':t.last_actor==='ADMIN'?'已回复':'待回复';
+  function complaintList(p){
+    const q=(p.search||'').toLowerCase().trim();
+    const items=home().threads.filter(t=>(!p.scope||stage(t)===p.scope)&&
+      [t.case_no,t.out_trade_no,t.preview].join(' ').toLowerCase().includes(q));
+    return items.slice(0,p.limit||50).map(t=>`<button class="order item" data-action="case" data-key="${esc(t.case_no)}">
+      <span><b>${label(t.author_role)} · ${reasonNames[t.reason]||'申诉'}</b>
+      <span class="preview">${t.last_actor==='ADMIN'?'我：':''}${esc(t.preview)}</span>
+      <small>${time(t.updated_at)}　${esc(t.out_trade_no)}</small></span>
+      <span class="amount">${tag(stage(t),stage(t)==='待回复'?'wait':'')}<small>${cash(t.amount_fen)}</small></span></button>`).join('')+
+      (items.length>(p.limit||50)?button('moreCases','加载更多','','wide'):'')||info('没有匹配的申诉。');
+  }
+  views.tasks=p=>{
+    const all=home().threads;
+    return `<div class="heading"><h1>申诉</h1><small>共 ${all.length} 件</small></div>
+      <input id="case-search" aria-label="搜索申诉" type="search" placeholder="搜单号或消息" value="${esc(p.search)}">
+      <div class="chips">${['','待回复','已回复','已结束'].map(s=>button('caseScope',s?s+' '+all.filter(t=>stage(t)===s).length:'全部',s,s===(p.scope||'')?'chosen':'')).join('')}</div>
+      <div class="card rows" id="appeals">${complaintList(p)}</div>`;
+  };
+  actions.caseScope=scope=>{Object.assign(screen(),{scope,limit:50});return render()};
+  actions.moreCases=()=>{const p=screen();p.limit=(p.limit||50)+50;$('appeals').innerHTML=complaintList(p)};
+  inputs['case-search']=el=>{const p=screen();p.search=el.value;p.limit=50;$('appeals').innerHTML=complaintList(p)};
   actions.case=number=>move('case',{number});
   views.case=async p=>{
     const item=p.item=await send('cases/'+url(p.number));
-    const messages=item.entries.map(e=>`<div class="entry"><small>${label(e.actor_role)} · ${time(e.created_at)} · ${e.visibility==='INTERNAL'?'仅内部':'双方可见'}</small><p>${esc(e.kind==='STATUS'?label(e.body):e.body)}</p></div>`).join('');
-    return `<h1>${label(item.author_role)}反馈</h1><section class="card"><small>${esc(item.order_no)} · ${label(item.status)}</small>
-      ${messages}<div class="actions">${button('order','查看原单',item.order_no,'primary')}
-      ${button('reply','公开回复')}${button('note','内部备注')}
-      ${item.status==='CLOSED'?'':button('finish','结束咨询')}</div>
-      <small>结束咨询不会改变退款或分账状态。</small></section>`;
+    const messages=item.entries.map(e=>{
+      const me=e.actor_role==='ADMIN',internal=e.visibility==='INTERNAL';
+      const text=e.kind==='STATUS'?(e.body==='REOPENED'?'已重新打开':label(e.body)):e.body;
+      return `<div class="entry ${me?'mine':''}"><small>${internal?'仅内部可见':me?'我的回复':label(e.actor_role)} · ${time(e.created_at)}</small><p>${esc(text)}</p></div>`;
+    }).join('');
+    return `<div class="heading"><h1>${label(item.author_role)}申诉</h1>${button('order','查看订单',item.order_no)}</div>
+      <small>${esc(item.order_no)}</small><section class="card conversation">${messages}</section>
+      ${item.status==='CLOSED'?info('申诉已结束'):`<form id="answer" class="card">
+        <textarea aria-label="回复对方" placeholder="回复对方" name="message" maxlength="1000" required></textarea>
+        <div class="actions">${button('finish','结束申诉')}<button type="submit" class="primary">发送回复</button></div></form>`}`;
   };
-  for(const [key,action,title] of [['reply','REPLY','公开回复'],['note','NOTE','内部备注'],['finish','STATUS','结束咨询']]){
-    actions[key]=async()=>{
-      const item=screen().item,close=key==='finish';
-      const answer=await prompt.form(title,close?[]:[{label:'内容',long:true,max:1000}],'确认'+title,
-        item.order_no+' · '+(close?'只关闭本次咨询，不改变资金状态。':key==='reply'?'对方可见，请勿填写内部信息。':'仅运营可见。'));
-      if(!answer)return;
-      await send('cases/'+url(item.case_no),close?{action,status:'CLOSED'}:{action,message:answer[0]});
-      await render({refresh:true,notice:title+'已完成。'});
-    };
-  }
+  forms.answer=async form=>{
+    const p=screen(),message=form.get('message').trim();
+    if(!message)throw Error('请填写回复。');
+    const r=await send('cases/'+url(p.item.case_no),{action:'REPLY',message});
+    p.number=r.case_no;
+    return render({refresh:true,notice:'已回复，对方可在售后进度中查看。'});
+  };
+  actions.finish=async()=>{
+    const item=screen().item;
+    if(!await prompt.confirm(item.order_no+'，结束对话不会退款，也不改变原单处理结果。','结束申诉'))return;
+    const r=await send('cases/'+url(item.case_no),{action:'STATUS',status:'CLOSED'});
+    screen().number=r.case_no;
+    await render({refresh:true,notice:'申诉已结束。'});
+  };
 };

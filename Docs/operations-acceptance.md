@@ -1,6 +1,6 @@
 # 运营后台与摊主工作台｜验收样例
 
-新版后台的日常入口为摊位、订单、待处理。浏览器验收见 `backend/tests/hope_desk.cjs` 和 `hope_stall_bind.cjs`。下文提到的旧统计、分项导出属于底层账务与兼容性验收。旧页面仅在测试服务器的 `/previous-admin` 下用于验证升级前客户端，不能代替新版页面实测。
+新版后台的日常入口为摊位、订单、申诉。系统异常从订单内核对。浏览器验收见 `backend/tests/hope_desk.cjs` 和 `hope_stall_bind.cjs`。下文提到的旧制码、统计、分项导出属于底层账务与兼容性验收。旧页面仅在测试服务器的 `/previous-admin` 下用于验证升级前客户端，不能代替新版页面实测。
 
 用同一组模拟订单核对[项目方和摊主的页面](product-requirements.md#运营后台)、[服务端统计口径](technical-design.md#统一报表口径)及三份导出。下面都是**预期结果**，没有执行真实支付。
 

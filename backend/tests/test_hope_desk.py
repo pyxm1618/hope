@@ -125,7 +125,7 @@ def test_operator_desk_browser(monkeypatch):
                 row=c.execute("SELECT out_trade_no,buyer_user_id FROM orders WHERE checkout_intent='acceptance_n1'").fetchone()
             _submit(pg,clock,row["out_trade_no"],"BUYER",{"uid":row["buyer_user_id"]},
                     BuyerCase(reason='OTHER',message='模拟反馈'))
-            run("hope_desk.cjs",OPS_LOGIN=cfg.admin_password)
+            run("hope_desk.cjs",OPS_LOGIN=cfg.admin_password,ORDER=row["out_trade_no"])
             with pg.transaction() as c:
                 assert c.execute("SELECT count(*) AS n FROM refunds WHERE requested_fen=425").fetchone()["n"]==1
     monkeypatch.setattr(example,"_env",seeded)
@@ -154,3 +154,40 @@ def test_adding_note_preserves_only_the_current_activation(stall):
     rows={r["code"]:r for r in client.get(BASE).json()["stalls"]}
     assert rows[code]["available"] and rows[code]["vendor_id"] and rows[code]["note"]=="东门花摊"
     assert rows[other]["can_issue"] and rows[other]["stage"]=="已撤销"
+
+
+def test_legacy_appeal_has_one_public_conversation_and_no_extra_refunds(fixture):
+    pg,gw,cfg,clock,buyer,_=fixture
+    no=_order(fixture)
+    claim=submit_after_sales_appeal(pg,clock,order_out_trade_no=no,appellant_user_id=buyer['id'],
+                                    reason_code='REFUND',reason_detail='旧单想查进度')
+    app=create_hope_app(cfg,clock=clock,pay_gateway=gw,run_migrations=False)
+    with TestClient(app,base_url=cfg.public_base_url) as admin:
+        headers=_admin(admin,cfg)
+        home=admin.get(BASE).json()
+        assert len(home['threads'])==1 and home['threads'][0]['preview']=='旧单想查进度'
+        path='/api/hope/admin/cases/'+claim['appeal_no']
+        assert admin.get(path).json()['entries'][0]['body']=='旧单想查进度'
+        answer=admin.post(path,headers=headers,json=dict(action='REPLY',message='请补充时间')).json()
+        thread=answer['case_no']
+        admin.post(path,headers=headers,json=dict(action='NOTE',message='内部备注仅自己可见')).raise_for_status()
+        support='/api/hope/cases/'+thread+'/messages'
+        with TestClient(app,base_url=cfg.public_base_url) as customer:
+            customer.get('/h5?mock_openid=mock_buyer')
+            hdr={'X-Hope-CSRF':customer.get('/api/hope/session').json()['csrf']}
+            history=customer.get('/api/hope/orders/'+no+'/case').json()['items']
+            assert len(history)==1
+            assert [x['body'] for x in history[0]['entries']]==['旧单想查进度','请补充时间']
+            for _ in range(2):
+                result=customer.post(support,headers=hdr,json={'message':'昨天下午'})
+                assert result.status_code==200 and len(result.json()['entries'])==3
+            assert admin.get(BASE).json()['threads'][0]['last_actor']=='BUYER'
+            admin.post(path,headers=headers,json=dict(action='REPLY',message='已经核实')).raise_for_status()
+            history=customer.get('/api/hope/orders/'+no+'/case').json()['items']
+            assert [x['body'] for x in history[0]['entries']]==['旧单想查进度','请补充时间','昨天下午','已经核实']
+            assert admin.get(BASE).json()['threads'][0]['last_actor']=='ADMIN'
+            admin.post(path,headers=headers,json=dict(action='STATUS',status='CLOSED')).raise_for_status()
+            assert customer.post(support,headers=hdr,json={'message':'补充'}).status_code==409
+        with pg.transaction() as c:
+            assert c.execute('SELECT count(*) AS n FROM after_sales_appeals').fetchone()['n']==1
+            assert c.execute('SELECT count(*) AS n FROM refunds').fetchone()['n']==0
