@@ -142,7 +142,7 @@ def _page(key):
 <link rel="stylesheet" href="/h5/static/legal.css"></head>
 <body class="legal-public"><main><header>时光存折</header><h1>{title}</h1>
 <article>{article(key)}</article><nav aria-label="相关文件">
-<a href="/h5/legal/purchase-v5">购买协议</a><a href="/h5/legal/vendor-v1">摊主推广协议</a>
+<a href="/h5/legal/purchase-v5">用户协议</a><a href="/h5/legal/vendor-v1">摊主推广协议</a>
 <a href="/h5/privacy">隐私政策</a><a href="/h5/legal/operator">主体信息</a></nav></main></body></html>"""
 
 

@@ -544,7 +544,7 @@
     const date=$('unlock-date').value;
     if(!selected || !date || date<quote.unlock_date_min || date>quote.unlock_date_max)throw Error('请重新选择有效人数和开封日。');
     if(quote.after_sales_terms_version!==document.querySelector('[name="hope-buyer-terms"]').content)
-      throw Error('购买协议已更新，请刷新后重新确认。');
+      throw Error('用户协议已更新，请刷新后重新确认。');
     return Object.freeze({seats:selected.seat_count,amount:selected.amount_fen,date,terms:quote.after_sales_terms_version,
       day:quote.quote_day,entry:quote.entry_source,agreed:paymentButton===$('btn-pay')&&!paymentButton.disabled,entrySaved:window.HopeJCheckout.ready(),duplicate:$('confirm-dup').checked,
       sourceQuote:quote,owner:sessionOwner(session),epoch:viewEpoch});

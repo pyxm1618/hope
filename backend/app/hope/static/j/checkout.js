@@ -61,11 +61,10 @@ window.HopeJCheckout=(()=>{
       const edition=order.purchase_edition;
       if(['purchase-v3','purchase-v4'].includes(edition)){
         const link=document.createElement('a');
-        link.dataset.legal='';link.href='/h5/legal/'+edition;link.textContent='查看原单购买条款';
+        link.dataset.legal='';link.href='/h5/legal/'+edition;link.textContent='查看原单用户协议';
         previous.append(link);
       }else previous.textContent='此单沿用原约定，可联系运营方核对原条款。';
     }
-    $('j-service').textContent=current?'《购买规则》':'《原单规则》';
   }
   function review(open,original=null,resolve=null){
     if(resume){resume(false);resume=null;}

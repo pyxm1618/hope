@@ -96,13 +96,19 @@
                 <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我刚买过，确认再买一份</label>
               </div>
               <p id="entry-original" hidden></p>
-              <div class="j-agreement">支付前请阅读<button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog">《购买规则》</button><span class="notice-divider">·</span><a href="/h5/privacy" data-legal>隐私政策</a></div>
+              <div class="j-agreement">
+                <span>支付前请阅读</span>
+                <button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog" aria-controls="j-terms">用户协议</button>
+                <span class="notice-divider" aria-hidden="true">·</span>
+                <a class="folio-legal" href="/h5/privacy" data-legal aria-haspopup="dialog">隐私政策</a>
+              </div>
               <button class="folio-primary" id="btn-pay" type="button" disabled>同意并支付 ¥<span id="entry-price">—</span></button>
             </dialog>
             <section id="pay-result" role="status" aria-live="polite" hidden></section>
             <div class="j-legal-line">
-
-              <button class="folio-legal" type="button" id="purchase-rules">购买规则</button><a href="/h5/privacy" data-legal>隐私政策</a>
+              <button class="folio-legal" type="button" id="purchase-rules" aria-haspopup="dialog" aria-controls="j-terms">用户协议</button>
+              <span class="notice-divider" aria-hidden="true">·</span>
+              <a class="folio-legal" href="/h5/privacy" data-legal aria-haspopup="dialog">隐私政策</a>
             </div>
           </div>
         </div>
@@ -111,7 +117,7 @@
         <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" readonly aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
       <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择可请朋友人数</h2>
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
-      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">购买规则</h2>
+      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">用户协议</h2>
         <div class="j-terms-body">
           <p class="j-opening">预计 <time data-date></time> 免费开封</p>
           <h3>填写与领取</h3>

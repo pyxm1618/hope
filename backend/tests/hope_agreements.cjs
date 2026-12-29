@@ -43,7 +43,34 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.locator('#j-confirm:enabled').waitFor();
   await snap('front');
   await read(page.locator('#j-front [href="/h5/legal/operator"]'),'主体信息','西关路');
-  await page.locator('#j-confirm').tap();await page.locator('#j-show-terms').tap();
+  async function checkLinks(selector){
+    const row=page.locator(selector);
+    await page.evaluate(()=>document.fonts.ready);
+    assert.deepEqual(await row.locator('.folio-legal').allTextContents(),['用户协议','隐私政策']);
+    const metrics=await row.evaluate(el=>[...el.children].map(item=>{
+      const style=getComputedStyle(item),box=item.getBoundingClientRect();
+      const range=document.createRange();range.selectNodeContents(item);
+      const ink=range.getBoundingClientRect();
+      return {top:ink.top,bottom:ink.bottom,hit:box.height,
+        font:style.fontFamily+' '+style.fontSize+' '+style.fontWeight+' '+style.lineHeight,
+        line:style.textDecorationLine+' '+style.textUnderlineOffset,color:style.color};
+    }));
+    for(const m of metrics){
+      assert(Math.abs(m.top-metrics[0].top)<0.5&&Math.abs(m.bottom-metrics[0].bottom)<0.5,JSON.stringify(metrics));
+      assert(m.hit>=44);
+    }
+    assert.deepEqual(metrics.at(-3),metrics.at(-1));
+    assert.match(metrics.at(-1).line,/underline/);
+  }
+  await page.locator('#j-confirm').tap();
+  await checkLinks('#j-order .j-legal-line');
+  await snap('selection');
+  await page.locator('#purchase-rules').tap();
+  assert.equal(await page.locator('#j-terms-title').innerText(),'用户协议');
+  await page.locator('#j-terms .j-close').tap();
+  await page.locator('#j-show-terms').tap();
+  await checkLinks('#j-review .j-agreement');
+  assert(await page.locator('#j-order .j-legal-line').isHidden());
   const saved=page.locator('#agree-terms');
   await saved.check();
   const payment=page.locator('#btn-pay');

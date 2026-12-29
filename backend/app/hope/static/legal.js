@@ -2,7 +2,7 @@
 // Read the same public HTML in place. Do not navigate away from an order, draft or invitation.
 (() => {
   function legalLinks(edition){
-    const choices={'purchase-v5':'购买协议','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v1':'摊主推广协议'};
+    const choices={'purchase-v5':'用户协议','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v1':'摊主推广协议'};
     const links=document.createElement('div');links.className='legal-row';
     function add(text,url){
       const item=document.createElement('a');item.href=url;item.textContent=text;

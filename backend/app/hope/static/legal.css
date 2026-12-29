@@ -25,7 +25,6 @@
 #j-terms .legal-actions a,.legal-reader a,#rules a{font-size:14px}
 #j-terms .j-terms-body details summary{font-size:16px;font-weight:600;min-height:35px}
 #j-terms .j-terms-body details[hidden],#original-rules[hidden]{display:none}
-.notice-divider{margin:0 6px}
 .legal-reader,#j-terms,#rules{-webkit-tap-highlight-color:transparent}
 a[data-legal]{-webkit-tap-highlight-color:transparent}
 .legal-copy .legal-actions a{white-space:nowrap}
@@ -42,11 +41,9 @@ a[data-legal]{-webkit-tap-highlight-color:transparent}
 #j-front .front-legal{font-size:13px;color:#714838;letter-spacing:.05em;flex:none;margin:0 auto}
 #j-front .front-legal a{color:inherit;line-height:1.3}
 .hope-j #view-checkout #j-front {padding-bottom:max(4px,var(--hope-safe-bottom))}
-#view-checkout #j-review .j-agreement a{font:inherit;color:var(--wine);padding:9px 0}
 #j-review #entry-window,#j-review #entry-limits{padding-inline:7px}
 #view-checkout #j-order #j-review #entry-limits{font:600 13px/1.42 var(--ui-font);color:#831529;margin:3px 0}
 #view-checkout #j-order #j-review #entry-window{font-size:13px!important}
-#view-checkout #j-order .j-legal-line a{font-size:14px;padding:9px 4px}
 #session-stop .legal-row {margin-top:6px;position:relative;z-index:2}
 #view-studio .ai-mark{font-size:12px;color:#814029;display:block}
 #view-studio #folio-consent{line-height:1.5;white-space:normal;overflow:visible}
