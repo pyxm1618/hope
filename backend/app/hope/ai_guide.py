@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from .clock import BJ_TZ, Clock, is_within_write_window
 from .ai_dispatch import ModelPacer
 from .ai_capacity import current_setting, lock_capacity
-from .deepseek import ALLOWED_SLOT_KEYS, SYSTEM_PROMPT_GUIDE, SYSTEM_PROMPT_TONE, guide_schema, build_request, validate_structure
+from .deepseek import ALLOWED_SLOT_KEYS, SYSTEM_PROMPT_GUIDE, SYSTEM_PROMPT_QUESTION, SYSTEM_PROMPT_TONE, guide_schema, build_request, validate_structure
 from .config import DEEPSEEK_BASE, DEEPSEEK_MODEL, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS, HopeSettings
 from .crypto import FieldCipher
 from .experiences import (
@@ -112,6 +112,7 @@ class AIGuideProvider(Protocol):
         slots: dict[str, Any],
         followup_count: int,
         force_draft: bool,
+        question_only: bool = False,
     ) -> AIProviderResult: ...
 
     def rewrite_tone(
@@ -134,6 +135,7 @@ class MockAIGuideProvider:
         slots: dict[str, Any],
         followup_count: int,
         force_draft: bool,
+        question_only: bool = False,
     ) -> AIProviderResult:
         self.call_count += 1
         if self.fail_mode == "timeout":
@@ -146,12 +148,12 @@ class MockAIGuideProvider:
         initial = user_texts[0] if user_texts else ""
         answer_turn_ids = _guide_answer_ids(turns)
 
-        if self.fail_mode == "always_ask":
+        if self.fail_mode == "always_ask" or (question_only and followup_count >= 2):
             return AIProviderResult(
                 payload={
                     "type": "ask",
                     "question": f"关于想法 {followup_count + 1}，还有什么想补充的吗？",
-                    "options": ["继续想想", "就先这样"],
+                    "options": ["一件小事", "当时的感受", "想留住的变化"] if question_only else ["继续想想", "就先这样"],
                     "slots": slots,
                 },
                 provider="mock",
@@ -164,7 +166,7 @@ class MockAIGuideProvider:
         explicit_keep = any(kw in latest for kw in ("就这么写", "直接确认", "已经想清楚"))
         # The offline double echoes the latest correction. Never invent a goal from keywords.
         after_draft = any(t["role"] in ("AI_DRAFT", "AI_TONE_REWRITE") for t in turns)
-        if force_draft or explicit_keep or after_draft or followup_count >= 2:
+        if not question_only and (force_draft or explicit_keep or after_draft or followup_count >= 2):
             candidate = re.sub(r"[，,。]?就这么写[。！!]*$", "", latest).strip() or latest
             if after_draft and latest in ("不对", "不是这个意思", "还差一点") and not force_draft:
                 return AIProviderResult(
@@ -190,13 +192,13 @@ class MockAIGuideProvider:
         if followup_count == 0:
             if "不知道" in initial or "没想好" in initial:
                 q = "今年有哪一件事，你不想明年再经历一次？"
-                opts = []
+                opts = ["总在加班", "睡得太晚", "很少回家"] if question_only else []
             elif "换工作" in initial:
                 q = "假如现在的工作能保证周末休息，你还想换吗？"
                 opts = ["能保住周末就不换了", "还是想换个更有成长的方向", "我想先搞清楚自己要什么"]
             else:
                 q = "到了明年今天，发生什么具体的事会让你觉得这个愿望真的实现了？"
-                opts = []
+                opts = ["能自在安排时间", "能多陪家人", "能坚持做喜欢的事"] if question_only else []
             return AIProviderResult(
                 payload={
                     "type": "ask",
@@ -351,6 +353,7 @@ class DeepSeekAIGuideProvider:
         slots: dict[str, Any],
         followup_count: int,
         force_draft: bool,
+        question_only: bool = False,
     ) -> AIProviderResult:
         labels = {f"R{i}": answer for i, answer in enumerate(_guide_answer_ids(turns), 1)}
         answer_tags = {answer: tag for tag, answer in labels.items()}
@@ -364,6 +367,12 @@ class DeepSeekAIGuideProvider:
             prefix = f"回答 {tag}" if tag else prefixes.get(t["role"], "补充想法")
             content = strip_pii(t["content"])[:MAX_HISTORY_TURN_CHARS]
             history.append({"role": role, "content": f"【{prefix}】{content}"})
+        if question_only:
+            messages = [{"role": "system", "content": SYSTEM_PROMPT_QUESTION}]
+            clues = sanitize_slots(slots)
+            if any(clues.values()):
+                messages.append({"role": "user", "content": "此前线索，仅供参考 " + json.dumps(clues, ensure_ascii=False)})
+            return self._call_chat(messages + history, schema=guide_schema([], question_only=True))
         available = "、".join(labels) or "无，没有可重答的真实问答，revisit 必须为 null"
         instruction = f"部分历史可能省略。本次可选回答标签：{available}。"
         if force_draft:
@@ -728,22 +737,25 @@ class AIGuideService:
         request_id: str,
         user_input: str = "",
         finish_now: bool = False,
+        question_only: bool = False,
         editor_text: str | None = None,
         editor_feedback: bool = False,
         observed_step: int | None = None,
         observed_draft_version: int | None = None,
         allow_model_call: bool = True,
     ) -> dict[str, Any]:
+        if question_only and (finish_now or editor_text is not None or editor_feedback):
+            raise HTTPException(400, "追问只能提交本题回答")
         acquired = allow_model_call and self._sem.acquire(timeout=2)
         try:
             return self._submit_turn(user_id=user_id,seat_id=seat_id,request_id=request_id,user_input=user_input,
-                finish_now=finish_now,editor_text=editor_text,editor_feedback=editor_feedback,observed_step=observed_step,
+                finish_now=finish_now,question_only=question_only,editor_text=editor_text,editor_feedback=editor_feedback,observed_step=observed_step,
                 observed_draft_version=observed_draft_version,acquired=acquired)
         finally:
             if acquired:
                 self._sem.release()
 
-    def _submit_turn(self,*,user_id,seat_id,request_id,user_input,finish_now,editor_text,editor_feedback,
+    def _submit_turn(self,*,user_id,seat_id,request_id,user_input,finish_now,question_only,editor_text,editor_feedback,
                      observed_step,observed_draft_version,acquired):
         token=secrets.token_hex(16)
         request_id = request_id.strip()[:64]
@@ -793,6 +805,8 @@ class AIGuideService:
             retry_intent = {"input": user_input, "editor": editor_text, "feedback": bool(editor_feedback),
                             "finish": bool(finish_now), "observed_step": observed_step,
                             "observed_version": observed_draft_version}
+            if question_only:
+                retry_intent["question_only"] = True
             replay=self._replay_completed_result(conn,seat_id=seat_id,draft=draft,request_key=ai_req_key,intent=retry_intent)
             if replay is not None:
                 return replay
@@ -920,7 +934,7 @@ class AIGuideService:
             saved_text = self.cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish"))
             saved_version = int(draft["draft_version"])
             edited = (editor_text or "").strip()
-            if not edited and not editor_feedback:
+            if not question_only and not edited and not editor_feedback:
                 # Only the newest AI question may carry the writer's previous
                 # agreement to use this exact saved text. Ordinary handwrites,
                 # later drafts and revisions never qualify implicitly.
@@ -975,7 +989,7 @@ class AIGuideService:
                 seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_draft_version=expected_draft_version,
                 expected_max_step=expected_max_step, exp_id=exp_id, request_id=request_id, ai_req_key=ai_req_key,
                 plain_turns=plain_turns, slots=slots, followup_count=followup_count, orig_plain=orig_plain,
-                force_draft=finish_now, carry_saved_editor=carry_saved_editor, token=token, retry_intent=retry_intent,
+                force_draft=finish_now, question_only=question_only, carry_saved_editor=carry_saved_editor, token=token, retry_intent=retry_intent,
             )
         finally:
             self._release_lease(seat_id, token)
@@ -983,7 +997,7 @@ class AIGuideService:
     def _complete_guide(
         self, *, seat_id: int, user_id: int, draft_id: int, expected_draft_version: int,
         expected_max_step: int, exp_id: int, request_id: str, ai_req_key: str, plain_turns: list[dict[str, Any]],
-        slots: dict[str, Any], followup_count: int, orig_plain: str, force_draft: bool, carry_saved_editor: bool, token: str, retry_intent: dict,
+        slots: dict[str, Any], followup_count: int, orig_plain: str, force_draft: bool, question_only: bool, carry_saved_editor: bool, token: str, retry_intent: dict,
     ) -> dict[str, Any]:
         provider_res: AIProviderResult | None = None
         last_err: AIProviderError | None = None
@@ -1005,21 +1019,24 @@ class AIGuideService:
                     slots=slots,
                     followup_count=followup_count,
                     force_draft=force_draft,
+                    **({"question_only": True} if question_only else {}),
                 )
                 try:
                     provider_res.payload = validate_guide_payload(provider_res.payload, valid_answer_ids)
                     step = provider_res.payload
+                    if question_only and (step["type"] != "ask" or len(set(step["options"])) != 3):
+                        raise ValueError("expected one question and three distinct answers")
                     if step["type"] == "ask" and (force_draft or any(
                         t["role"] == "AI_ASK" and t["content"].strip() == step["question"] for t in plain_turns
                     )):
                         raise AIProviderError(
-                            "MODEL_UNHELPFUL_ASK", "未得到合适的新问题", retryable=force_draft and attempt == 1,
+                            "MODEL_UNHELPFUL_ASK", "未得到合适的新问题", retryable=question_only or (force_draft and attempt == 1),
                             prompt_tokens=provider_res.prompt_tokens, completion_tokens=provider_res.completion_tokens,
                             latency_ms=provider_res.latency_ms,
                         )
                 except (ValueError, TypeError) as err:
                     raise AIProviderError(
-                        "MODEL_BAD_OUTPUT", "AI 返回格式异常", retryable=False,
+                        "MODEL_BAD_OUTPUT", "AI 返回格式异常", retryable=question_only,
                         prompt_tokens=provider_res.prompt_tokens, completion_tokens=provider_res.completion_tokens,
                         latency_ms=provider_res.latency_ms,
                     ) from err

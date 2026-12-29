@@ -112,20 +112,56 @@
 #view-studio #j-studio-screen.wish-studio .ws-option:active{transform:translateY(1.1px);transition-duration:.08s}
 #view-studio #j-studio-screen.wish-studio .ws-option:before{content:"";position:absolute;inset:0;border-radius:inherit;background:url("assets/velvet/grain.png") center/140px;mix-blend-mode:multiply;opacity:.145;pointer-events:none}
 #view-studio #j-studio-screen.wish-studio .ws-option:has(:checked){background:linear-gradient(106deg,#f7e0cf,#ffede0 83%);border-color:var(--wine);color:var(--deep);box-shadow:inset 0 0 10px #98102208,0 1px 2px #6c100b12}
-#view-studio #j-studio-screen.wish-studio .ws-free{align-self:center;display:flex;align-items:center;justify-content:center;gap:1.95cqw;min-height:44px;font-size:max(15px,4.02cqw);color:#753323;margin-top:calc(4cqw + var(--slack)*.092);letter-spacing:.06em}
-#view-studio #j-studio-screen.wish-studio .ws-free svg{width:4.65cqw;height:4.65cqw;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.45}
-#view-studio #j-studio-screen.wish-studio .ws-free:active,
-#view-studio #j-studio-screen.wish-studio .ws-link:active,
-#view-studio #j-studio-screen.wish-studio .ws-see:active{color:#b33522}
-#view-studio #j-studio-screen.wish-studio .ws-conversation .actions{position:relative;flex:none;margin-top:1.2cqw;min-height:24.76cqw;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
-#view-studio #j-studio-screen.wish-studio .ws-conversation .ws-primary{margin:0 0 1.5cqw}
-#view-studio #j-studio-screen.wish-studio .ws-link{min-height:44px;font-size:max(15px,4.33cqw);font-weight:600;color:#82101e;letter-spacing:.012em;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.36em}
-#view-studio #j-studio-screen.wish-studio .j-other-answer{flex:1;display:flex;flex-direction:column}
-#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-writing{flex:1;min-height:29cqw;margin:1.75cqw 0 6.2cqw}
-#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-ink{font-size:6.6cqw;line-height:1.52}
-#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-ink[data-size="s"]{font-size:max(18px,5.52cqw)}
-#view-studio #j-studio-screen.wish-studio .ws-answer-heading{display:flex;align-items:center;justify-content:space-between;min-height:44px;font:400 max(14px,3.96cqw) var(--ui);color:#714330}
-#view-studio #j-studio-screen.wish-studio .ws-see{min-height:44px;color:var(--wine)}
+#view-studio #j-studio-screen.wish-studio .ws-conversation .ws-responses{margin-top:2.7cqw}
+#view-studio #j-studio-screen.wish-studio .ws-options{gap:2.5cqw;grid-template-columns:minmax(0,1fr)}
+#view-studio #j-studio-screen.wish-studio .ws-options .ws-option,
+#view-studio #j-studio-screen.wish-studio .answer-own{
+ min-height:max(44px,13.35cqw);padding:1.6cqw 3cqw;
+ font:600 clamp(16px,4.9cqw,21px)/1.45 var(--serif);overflow-wrap:anywhere;
+}
+#view-studio #j-studio-screen.wish-studio .ws-option.answer-selected,
+#view-studio #j-studio-screen.wish-studio .ws-options .ws-option:active{background:#f4d3be;border-color:#bc895f;opacity:1}
+#view-studio #j-studio-screen.wish-studio .answer-hint{color:#74462e;font-size:clamp(14px,4.1cqw,17px);margin:0 0 2.4cqw;text-align:left}
+#view-studio #j-studio-screen.wish-studio .answer-own,
+#view-studio #j-studio-screen.wish-studio .resume-chat{display:flex;align-items:center;justify-content:center;gap:7px;color:var(--wine)}
+#view-studio #j-studio-screen.wish-studio .answer-own{border:1px solid #dcb48b;background:#fbead5a8;border-radius:2.2cqw}
+#view-studio #j-studio-screen.wish-studio .answer-own small{color:#7b5541;font-size:13px}
+#view-studio #j-studio-screen.wish-studio :is(.answer-own,.resume-chat) svg{width:1.2em;height:1.2em;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#view-studio #j-studio-screen.wish-studio .ws-conversation .actions{flex:none;min-height:0;align-items:center;padding-top:2.5cqw}
+#view-studio #j-studio-screen.wish-studio .write-wish{
+ width:100%;min-height:48px;padding-top:3.4cqw;border-top:1px solid #cb9b6599;
+ color:#71432e;font-size:clamp(15px,4.2cqw,18px);
+}
+#view-studio #j-studio-screen.wish-studio .write-wish strong{color:var(--wine);font-weight:600;margin-left:.45em}
+#view-studio #j-studio-screen.wish-studio .write-wish:after,
+#view-studio #j-studio-screen.wish-studio .answer-back:before{
+ content:"";display:inline-block;width:.48em;height:.48em;border:solid var(--wine);border-width:2px 2px 0 0;
+ transform:rotate(45deg);vertical-align:.08em;margin-left:.25em;
+}
+#view-studio #j-studio-screen.wish-studio .answer-back:before{transform:rotate(-135deg);margin:0 .33em 0 .12em;border-color:currentColor}
+#view-studio #j-studio-screen.wish-studio .j-other-answer{display:flex;flex:1;flex-direction:column;padding:0 1px 1px;min-height:155px}
+#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-writing{
+ flex:1;min-height:70px;max-height:56cqw;margin:1cqw 0 0;
+ background:#fffbf3;border:1px solid #d9b38a;border-radius:12px;box-shadow:0 2px 4px #58270512;
+}
+#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-writing:focus-within{border-color:#bd8856}
+#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-writing:before,
+#view-studio #j-studio-screen.wish-studio .j-other-answer .ws-writing:after{display:none}
+#view-studio #j-studio-screen.wish-studio .j-other-answer #j-followup{width:100%;padding:12px;font:400 clamp(17px,4.7cqw,20px)/1.6 var(--serif);letter-spacing:.02em}
+#view-studio #j-studio-screen.wish-studio #j-followup::placeholder{font-size:1em}
+#view-studio #j-studio-screen.wish-studio .answer-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:3.5cqw}
+#view-studio #j-studio-screen.wish-studio .answer-tools .answer-back{min-height:44px;font-size:clamp(15px,4.1cqw,18px)}
+#view-studio #j-studio-screen.wish-studio .answer-tools .answer-send{width:48%;min-height:max(44px,11cqw);margin-left:auto;font-size:clamp(16px,4.6cqw,19px)!important;letter-spacing:.02em}
+#view-studio #j-studio-screen.wish-studio .answer-send:disabled{background:#dfc2b2;color:#704435;opacity:.86}
+#view-studio #j-studio-screen.wish-studio .answer-own:active,
+#view-studio #j-studio-screen.wish-studio .resume-chat:active,
+#view-studio #j-studio-screen.wish-studio .answer-back:active,
+#view-studio #j-studio-screen.wish-studio .write-wish:active{opacity:.65}
+#view-studio #j-studio-screen.wish-studio.typing .write-wish,
+#view-studio #j-studio-screen.wish-studio .ws-conversation:has(#j-followup:focus) .write-wish{display:none}
+#view-studio #j-studio-screen.wish-studio .wish-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none}
+#view-studio #j-studio-screen.wish-studio .wish-heading:has(.resume-chat) h3{font-size:clamp(20px,6.28cqw,28px)!important;letter-spacing:0}
+#view-studio #j-studio-screen.wish-studio .wish-heading .resume-chat{flex:none;min-height:44px;font-size:clamp(14px,4cqw,17px);gap:.32em;white-space:nowrap}
 #view-studio #j-studio-screen.wish-studio .ws-travel{position:absolute;z-index:14;pointer-events:none;line-height:1.28;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;will-change:transform,opacity;transform-origin:0 50%}
 #view-studio #j-studio-screen.wish-studio .ws-pressure{position:absolute;z-index:11;inset:0;width:100%;height:100%;pointer-events:none}
 #view-studio #j-studio-screen.wish-studio[data-design="11"] .ws-silk{filter:saturate(.89)}
@@ -134,9 +170,6 @@
 #view-studio #j-studio-screen.wish-studio[data-design="11"] .ws-light:before{filter:blur(8px);opacity:.6;translate:0 45%;rotate:-9deg}
 #view-studio #j-studio-screen.wish-studio .ws-option:has(:checked){background:linear-gradient(108deg,#fff9ed,#ffe7d1);box-shadow:inset 0 0 7px #c66b3830,0 1px 0 #881b1740}
 #view-studio #j-studio-screen.wish-studio .ws-option:has(:checked) span{color:#811420}
-#view-studio #j-studio-screen.wish-studio .ws-free:before,
-#view-studio #j-studio-screen.wish-studio .ws-free:after{content:"";width:10cqw;height:1px;margin:0 1.5cqw;background:linear-gradient(90deg,transparent,#c087599c)}
-#view-studio #j-studio-screen.wish-studio .ws-free:after{rotate:180deg}
 #view-studio #j-studio-screen.wish-studio .folio-echo{overflow-x:hidden}
 
 #view-studio #j-studio-screen.wish-studio .ws-start{overflow:auto;overscroll-behavior:contain}
@@ -235,14 +268,18 @@
 #view-studio #j-studio-screen.wish-studio.typing[data-design="11"]:before{height:44px}
 #view-studio #j-studio-screen.wish-studio.typing .ws-question{font-size:clamp(20px,6cqw,28px);min-height:0;line-height:1.23}
 #view-studio #j-studio-screen.wish-studio.typing .ws-responses{margin-top:5px;flex:1;min-height:90px}
-#view-studio #j-studio-screen.wish-studio.typing .j-other-answer .ws-writing{min-height:58px;margin:0 0 5px}
+#view-studio #j-studio-screen.wish-studio.typing .j-other-answer .ws-writing{min-height:58px;max-height:none;margin:0}
 #view-studio #j-studio-screen.wish-studio.typing .ws-conversation .actions{min-height:0;margin:1cqw 0 0;flex-direction:row}
-#view-studio #j-studio-screen.wish-studio.typing .ws-answer-heading,
-#view-studio #j-studio-screen.wish-studio.typing .ws-see{min-height:30px}
-#view-studio #j-studio-screen.wish-studio.typing .ws-conversation .ws-primary{margin:0}
-#view-studio #j-studio-screen.wish-studio.typing .actions:has(.ws-primary:not([hidden])) .ws-link,
-
-
+#view-studio #j-studio-screen.wish-studio.typing .answer-hint{margin:0 0 6px}
+#view-studio #j-studio-screen.wish-studio.typing .answer-tools{padding-top:8px}
+#view-studio #j-studio-screen.wish-studio.typing .ws-conversation .actions{padding-top:0}
+@container (max-height: 620px){
+ #view-studio #j-studio-screen.wish-studio .ws-options{gap:6px}
+ #view-studio #j-studio-screen.wish-studio .ws-options .ws-option,#view-studio #j-studio-screen.wish-studio .answer-own{min-height:44px;padding-block:6px}
+ #view-studio #j-studio-screen.wish-studio .ws-conversation .ws-responses{margin-top:6px}
+ #view-studio #j-studio-screen.wish-studio .answer-hint{margin:0 0 3px}
+ #view-studio #j-studio-screen.wish-studio .write-wish{min-height:44px;padding-top:4px}
+}
 #view-studio #j-studio-screen.wish-studio .ws-ready time{white-space:nowrap}
 #view-studio #j-studio-screen.wish-studio .ws-ready .actions p{max-width:100%}
 #view-studio #j-studio-screen.wish-studio .ws-question:not(:has(span)){padding-right:8cqw}

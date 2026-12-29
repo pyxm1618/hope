@@ -76,27 +76,11 @@ dialog.ff-remind[data-design="16"] .ui-bar{color:var(--wine)!important;backgroun
 }
 @layer controls {
 #folio-consent{margin:0 auto 12px!important;text-wrap:balance;color:#79543f;text-align:center;font:13px/1.6 var(--ui-font)}
-#j-studio-screen.wish-studio .ws-conversation .ws-options{gap:2.1cqw!important}
-#j-studio-screen.wish-studio .ws-responses{margin-top:3cqw!important}
-#j-studio-screen.wish-studio .ws-options .ws-option{min-height:max(44px,12.4cqw)!important;padding:1.4cqw 3cqw!important;font-size:max(16px,4.7cqw)!important}
-#j-studio-screen.wish-studio .ws-options .ws-option:active{background:#f4d3be!important}
-#j-studio-screen.wish-studio .j-other-answer{
- position:relative;min-height:55px;margin:3cqw 0 1cqw;flex:1;max-height:30cqw;display:flex;align-items:center;
- border:1px solid #c89e74;background:#fffaf1;border-radius:12px;
-}
-#j-studio-screen.wish-studio .j-other-answer .ws-writing{margin:0 50px 0 0!important;min-height:0!important;height:100%;width:calc(100% - 50px)!important}
-#j-studio-screen.wish-studio #j-followup{padding:11px!important;line-height:1.55!important;font:18px/1.55 var(--ui-font)!important;max-height:100%;width:100%}
-#j-studio-screen.wish-studio .answer-send{position:absolute;right:5px;bottom:5px;width:44px;height:44px;font:24px/1 system-ui;border-radius:50%!important;background:#901626!important;color:white!important}
-#j-studio-screen.wish-studio .answer-send:disabled{background:#eee0d2!important;color:#936756!important}
-#j-studio-screen.wish-studio .ws-conversation .actions{min-height:auto!important;margin-top:auto!important;padding-top:3cqw}
-#j-studio-screen.wish-studio .ws-conversation .actions .ws-link{min-height:44px!important}
 #j-studio-screen.wish-studio .ws-ready .ws-status{font:15px/1.6 var(--ui-font)!important;color:#872335!important;text-align:center!important;max-width:100%!important;width:100%!important;white-space:pre-line;text-wrap:balance}
 #view-sent .ff-record button.invite-row-link{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent!important;color:var(--tone)!important;text-align:right!important;padding:0 5%!important;font:26px Georgia!important;cursor:pointer;display:flex!important;align-items:center;justify-content:flex-end!important;box-shadow:none!important;border:none!important;border-radius:0!important;z-index:2}
 #view-home .book-home{grid-area:1/1;background:none;color:var(--ui-red);min-height:44px;font:16px var(--ui-font)}
 }
 @layer controls {
-#j-studio-screen .j-other-answer .ws-writing{border:0!important;background:none!important}
-#j-studio-screen .answer-send{padding:0!important;display:grid!important;place-items:center!important}
 @media(max-aspect-ratio:1/1) and (min-aspect-ratio:53/100){
 dialog.ff-remind[data-design="16"] .ui-bar{height:calc(13cqw + env(safe-area-inset-top))!important}
 .ff-remind section{padding:2cqw 0 3cqw!important;gap:2.5cqw 3cqw!important}

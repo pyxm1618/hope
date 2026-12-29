@@ -80,6 +80,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
      await f.locator('[data-j-act="retry"]:visible:enabled').click();
    }
    await f.locator('[data-design="13"] #j-wish').waitFor();
+   assert.equal(await f.locator('[data-j-act=resume]').count(),0);
    assert.match(await f.locator('.ws-ready').innerText(),/用自己的话写下愿望/);
    assert.doesNotMatch(await f.locator('.ws-ready').innerText(),/次数|用尽|用完/);
    assert.equal(await f.locator('#j-wish').inputValue(),'我想在舞台上唱一首自己的歌');
@@ -90,6 +91,8 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    await f.getByRole('button',{name:'继续写',exact:true}).click();
    await f.locator('#j-wish').waitFor();
    assert.equal(await f.locator('#j-wish').inputValue(),'自己写的愿望');
+ }else{
+   await act(f,'hand');
  }
  await act(f,'seal');await sheet(f,['愿你有一整个不用工作的周末','阿宁']);
  const joint=f.locator('#input-sheet[data-design="25"]');
@@ -114,7 +117,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  const w=await second.newPage();w.setDefaultTimeout(3400);
  await w.goto(origin+'/h5?mock_openid=review-solo'); await w.locator('#view-home').waitFor();await w.goto(origin+'/h5/app?view=checkout');await w.locator('#j-confirm:enabled').click();
  await w.locator('#j-show-terms').click();await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭，就这么写');await w.locator('[data-j-act=ask]:visible').click();
- await act(w,'seal');await sheet(w);await w.locator('[data-design="17"]:visible').waitFor();
+ await act(w,'hand');await act(w,'seal');await sheet(w);await w.locator('[data-design="17"]:visible').waitFor();
  assert.match(await w.locator('#input-sheet').innerText(),/还有 1 份礼物可以送/);
  if(process.env.HOPE_VISUAL_DIR){
    await require('./hope_frozen_capture.cjs')(w);
