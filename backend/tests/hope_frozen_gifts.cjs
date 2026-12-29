@@ -20,8 +20,19 @@ const readNotice=await typeOf(p.locator('#sheet-note'));
 assert.deepEqual(readNotice.slice(0,2),['XiSong','400']);
 await p.locator('#sheet-fields textarea').fill(wish);await p.locator('#sheet-submit').click();await shot(p,'19');
 await p.locator('#sheet-fields input').nth(0).fill(name);await p.locator('#sheet-fields .hg-from textarea').fill(sender);await p.locator('#sheet-submit').click();await shot(p,'20');
-assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
-await p.locator('#sheet-submit').click();await shot(p,'21');assert.match(await p.locator('.ff-private-notice').innerText(),/请只私发给对方，不要发到群里。\s*第一个符合条件并确认收下的人，会收到这份礼物。/);await p.getByText('怎么私发邀请卡',{exact:true}).click();assert(await p.getByText(/粘贴并发送/).isVisible());await p.getByText('怎么私发邀请卡',{exact:true}).click();assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
+assert.equal(await p.locator('#sheet-title').innerText(),'写给'+name+'的祝福');
+assert.equal(await p.locator('.hg-autograph').innerText(),'—— '+sender);
+assert.equal(await p.locator('.hg-letter p').textContent(),wish);
+assert.equal(await p.locator('.hg-proof,.hg-facts,.hg-terms,.hg-20 canvas,#sheet-note:visible').count(),0);
+assert.equal(arrivals.length,0);
+await p.locator('#sheet-submit').click();await shot(p,'21');
+const card=arrivals[0];assert(card?.invite_id);
+assert.equal(await p.locator('.hg-21 h2').innerText(),'送给'+name+'的邀请卡');
+assert.equal(await p.locator('#share-card-modal .ff-sharing-help,.ff-private-notice').count(),0);
+assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');
+assert(await p.locator('#share-card-wechat-tip').isHidden());
+assert(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}));
+assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
 await p.locator('#btn-close-card').click();assert.equal(await p.locator('.ui-record-menu').count(),0);
 await p.locator('.invite-row-link').first().waitFor();
 // No withdraw action on issued cards.
@@ -30,7 +41,13 @@ await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields
 await p.locator('#sheet-fields input').nth(0).fill('晚到的朋友');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();
 await require('./hope_frozen_capture.cjs')(p);
-const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-card-modal [data-design="21"]'),tip=el.querySelector('.ff-sharing-help'),go=el.querySelector('#btn-copy-card');return {tip:tip.getBoundingClientRect().bottom,top:go.getBoundingClientRect().top,bottom:go.getBoundingClientRect().bottom,screen:innerHeight};});assert(screenOrder.tip<=screenOrder.top+1);assert(screenOrder.bottom<=screenOrder.screen+1,JSON.stringify(screenOrder));
+await p.locator('.hg-21 .hg-print img').waitFor();
+assert(await p.locator('.hg-21').evaluate(el=>{
+  const card=el.querySelector('.hg-print img').getBoundingClientRect();
+  const button=el.querySelector('#btn-copy-card').getBoundingClientRect();
+  const save=el.querySelector('.hg-save').getBoundingClientRect();
+  return card.bottom<=button.top+1&&button.bottom<=save.top+1&&save.bottom<=innerHeight+1;
+}));
 if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');

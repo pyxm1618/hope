@@ -486,8 +486,10 @@ def create_hope_app(
         # Local-only developer documentation uses its own renderer; there is none in live mode.
         if not cfg.mock_mode or path not in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
             route = request.scope.get("route")
-            sdk = not cfg.mock_mode and response.status_code == 200 and getattr(route, "name", None) == "h5_app_page"
-            response.headers["Content-Security-Policy"] = browser_policy(sdk=sdk)
+            customer_page = response.status_code == 200 and getattr(route, "name", None) == "h5_app_page"
+            response.headers["Content-Security-Policy"] = browser_policy(
+                sdk=customer_page and not cfg.mock_mode, invitation_images=customer_page,
+            )
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers.update(_strict_transport(request))

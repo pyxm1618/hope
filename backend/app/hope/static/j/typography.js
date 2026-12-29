@@ -66,14 +66,14 @@ window.HopeType = (() => {
   }
 
   const signature = '.hg-from textarea,.hg-signature input,.hg-signed,' +
-    '.hg-facts>div:first-of-type,.fa-letter strong,.fa-letter-page>strong';
+    '.hg-autograph,.fa-letter strong,.fa-letter-page>strong';
   const handwriting = '.ws-ink:not(.ws-travel),.ws-original p,.hg-who input,.hg-salute span,' +
     '.hg-18 textarea,.hg-24 textarea,.hg-letter p,.hg-pair section>p,' +
     '.fa-letter-page h2,.fa-letter-page p,#entry,#revisit-ans,[data-studio-tone="proof"] #sheet-note,' +
     '.hand.j-private-text,.note .j-private-text';
   const serif = '.ws-question,.ws-option>span,.ws-phrases button,.fc-question h2,.fa-wish h2,' +
     '.fa-compare p,.fa-letter-page small,[data-design="31"] h2,.hg-names span,.hg-pair h3,' +
-    '.hg-facts b,.hg-who h4,h3.j-private-text,h4.j-private-text,' +
+    '.hg-20 #sheet-title,.hg-21 h2,.hg-who h4,h3.j-private-text,h4.j-private-text,' +
     '[data-studio-tone="choose"] #sheet-note,.hg-view #sheet-note';
   const runs = [signature, handwriting, serif].join(',');
   const latest = new WeakMap();

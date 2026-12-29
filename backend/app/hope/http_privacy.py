@@ -12,10 +12,12 @@ EVENTS = {
 }
 
 
-def browser_policy(*, sdk: bool) -> str:
+def browser_policy(*, sdk: bool, invitation_images: bool = False) -> str:
+    # Only the customer app displays a locally rendered PNG for long-press saving.
+    images = "'self' blob:" if invitation_images else "'self'"
     scripts = "'self' " + WECHAT_SDK if sdk else "'self'"
     return (f"default-src 'none'; script-src {scripts}; script-src-attr 'none'; "
-            "connect-src 'self'; img-src 'self'; media-src 'self'; style-src 'self'; font-src 'self'; "
+            f"connect-src 'self'; img-src {images}; media-src 'self'; style-src 'self'; font-src 'self'; "
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
             "object-src 'none'; frame-src 'none'; worker-src 'none'")
 

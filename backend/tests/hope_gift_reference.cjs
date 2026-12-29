@@ -17,6 +17,18 @@ const shot=async(q,id)=>{await q.locator('[data-design="'+id+'"]:visible').first
  await q.evaluate(async()=>{await Promise.allSettled([...document.querySelectorAll('.hg-view')].flatMap(el=>el.getAnimations({subtree:true})).map(a=>a.finished));});
  await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await q.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 const p=await newP(),arrivals=[],exports=[];p.on('request',r=>{const url=new URL(r.url());if(url.pathname.startsWith('/api/hope/cards/'))exports.push(url);});p.on('response',async r=>{if(r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url())&&r.ok())arrivals.push(await r.json())});
+// Simulate the WeChat SDK callback at the native-share boundary, not a sent message.
+await p.route('**/j/native-share.js',async route=>{
+  const response=await route.fetch();
+  const script=await response.text();
+  await route.fulfill({response,body:script+`
+    const bindFixture=window.HopeNativeShare;
+    window.HopeNativeShare=options=>{
+      const share=bindFixture(options);
+      share.bind({updateAppMessageShareData(info){window.friendShare=info;}},()=>true);
+      return share;
+    };`});
+});
 await p.goto(origin+'/h5?mock_openid=author-gift');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
 await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=choose]').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
 if(small)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
@@ -30,7 +42,15 @@ const memo='只给自己的私人备注';
 assert.equal(await p.locator('#sheet-fields input').count(),1);
 await p.locator('#sheet-submit').click();await shot(p,'20');
 assert(!(await p.locator('#input-sheet').innerText()).includes(memo));
-assert(await p.locator('.hg-proof canvas').isVisible());
+assert.equal(await p.locator('#sheet-submit').innerText(),'锁上祝福，生成邀请卡');
+assert(await p.locator('.hg-autograph').evaluate(sign=>{
+  const r=sign.getBoundingClientRect();
+  return sign.contains(document.elementFromPoint(r.right-10,r.top+r.height/2));
+}));
+const body=p.locator('.hg-letter p');
+if(small){
+  assert(await body.evaluate(n=>{n.scrollTop=n.scrollHeight;return n.scrollTop>0&&n.scrollHeight-n.scrollTop<=n.clientHeight+1;}));
+}else assert(await body.evaluate(n=>n.scrollHeight<=n.clientHeight+1));
 await p.locator('#sheet-cancel').click();await p.locator('#input-sheet[data-design="19"]').waitFor();
 assert.equal(await p.locator('.hg-from textarea').inputValue(),sender);
 await p.locator('#sheet-cancel').click();await p.locator('#input-sheet[data-design="18"]').waitFor();
@@ -39,7 +59,11 @@ await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-desi
 assert.equal(await p.locator('.hg-from textarea').inputValue(),sender);
 assert.equal(await p.locator('#sheet-fields details input').count(),0);
 await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="20"]').waitFor();
-assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
+assert.equal(await p.locator('#sheet-title').innerText(),'写给'+name+'的祝福');
+assert.equal(await p.locator('.hg-autograph').innerText(),'—— '+sender);
+assert.equal(await p.locator('.hg-letter p').textContent(),wish);
+assert.equal(await p.locator('.hg-proof,.hg-facts,.hg-terms,.hg-20 canvas,#sheet-note:visible').count(),0);
+assert.equal(arrivals.length,0);
 if(small){
   // The approval screen must remain editable if the create request is refused.
   const reject='**/api/hope/seats/*/invite';
@@ -50,7 +74,43 @@ if(small){
   assert.equal(await p.locator('.hg-closing,#share-card-modal[open]').count(),0);
   assert.equal(arrivals.length,0);
 }
-await p.locator('#sheet-submit').click();await shot(p,'21');assert.match(await p.locator('.ff-private-notice').innerText(),/请只私发给对方，不要发到群里。\s*第一个符合条件并确认收下的人，会收到这份礼物。/);await p.getByText('怎么私发邀请卡',{exact:true}).click();assert(await p.getByText(/粘贴并发送/).isVisible());await p.getByText('怎么私发邀请卡',{exact:true}).click();assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
+await p.evaluate(()=>{
+  window.sealTimings=[];
+  window.uncoveredFrames=0;
+  const checkTransition=()=>{
+    if(document.querySelector('#share-card-modal[open]'))return;
+    if(!document.querySelector('#input-sheet[open]'))window.uncoveredFrames++;
+    requestAnimationFrame(checkTransition);
+  };
+  requestAnimationFrame(checkTransition);
+  const animate=Element.prototype.animate;
+  Element.prototype.animate=function(frames,options){
+    if(this.closest('.hg-20.hg-closing'))window.sealTimings.push([this.className,options.delay,options.duration]);
+    return animate.call(this,frames,options);
+  };
+});
+await p.locator('#sheet-submit').click();await shot(p,'21');
+const card=arrivals[0];assert(card?.invite_id);
+assert.equal(await p.locator('.hg-21 h2').innerText(),'送给'+name+'的邀请卡');
+assert.equal(await p.locator('#share-card-modal .ff-sharing-help,.ff-private-notice').count(),0);
+assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');
+assert(await p.locator('#share-card-wechat-tip').isHidden());
+assert(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}));
+assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
+assert.equal(await p.evaluate(()=>window.uncoveredFrames),0,'keep the envelope visible until the invitation is ready');
+assert.deepEqual(await p.evaluate(()=>window.sealTimings),small?[]:[
+  ['hg-letter',0,500],['hg-lid',500,400],['hg-seal',0,1500]
+]);
+assert(await p.evaluate(url=>window.friendShare.link===url,card.share_url));
+await p.evaluate(()=>window.friendShare.success());
+await p.locator('.hg-21 #share-card-wechat-tip:visible').waitFor();
+assert.match(await p.locator('#share-card-wechat-tip').innerText(),/发送给朋友/);
+await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+  writeText:async text=>{window.copiedInvitation=text;}
+}}));
+await p.locator('#btn-copy-card').click();
+assert(await p.evaluate(url=>window.copiedInvitation===url,card.share_url));
+assert.equal(await p.locator('#share-copy-label').innerText(),'已复制链接');
 const print=p.locator('#share-card-modal .hg-print');
 assert.equal(card.qr_png_url,'/api/hope/cards/invite/'+card.invite_id+'/qr.png');
 assert.equal(card.share_url.split('/').at(-1),card.token);
@@ -60,20 +120,27 @@ const label=await print.getAttribute('aria-label');
 assert(label.includes(name)&&label.includes(sender)&&label.includes('邀请 '+card.invite_id));
 assert(!label.includes(wish)&&!label.includes(memo));
 assert(!(await p.locator('#share-card-modal').innerText()).includes(memo));
-assert.deepEqual(await print.locator('canvas').evaluate(c=>{
-  const ctx=c.getContext('2d');
-  return [ctx.getImageData(0,0,1,1).data[3],ctx.getImageData(50,50,1,1).data[3]];
-}),[0,255]);
-const master=await print.locator('canvas').evaluate(c=>c.toDataURL().split(',')[1]);
-const download=p.waitForEvent('download');
-await p.locator('.hg-save[href]').click();
-const file=await download;
-assert(require('node:fs').readFileSync(await file.path()).equals(Buffer.from(master,'base64')),'private card saves the displayed PNG');
+const image=print.locator('img');
+await image.waitFor();
+assert.deepEqual(await image.evaluate(i=>{
+  const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
+  const ctx=c.getContext('2d');ctx.drawImage(i,0,0);
+  return [i.naturalWidth,i.naturalHeight,ctx.getImageData(0,0,1,1).data[3],ctx.getImageData(50,50,1,1).data[3],
+    getComputedStyle(i).pointerEvents,i.src===i.parentElement.href];
+}),[1050,1380,0,255,'auto',true]);
+const saveImage=async()=>{
+  const download=p.waitForEvent('download');
+  await image.click();
+  return require('node:fs').readFileSync(await (await download).path());
+};
+const master=await saveImage();
+assert.equal(master.toString('hex',0,8),'89504e470d0a1a0a');
 await p.locator('#btn-close-card').click();
-assert.equal(await p.locator('#share-card-modal canvas').count(),0);
+assert.equal(await p.locator('#share-card-modal .hg-print').count(),0);
+assert(await p.evaluate(()=>window.friendShare.link===location.origin+'/h5/share'));
 await p.getByRole('button',{name:/查看邀请卡/}).click();
-await print.locator('canvas').waitFor();
-assert(await print.locator('canvas').evaluate((c,original)=>c.toDataURL().split(',')[1]===original,master),'reopened card matches the original');
+await image.waitFor();
+assert((await saveImage()).equals(master),'reopened card saves the original PNG');
 await p.locator('#btn-close-card').click();
 if(small){
   await p.route('**/api/hope/cards/invite/*/qr.png?compact=1',r=>r.abort(),{times:1});
@@ -83,6 +150,8 @@ if(small){
   await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied');}}}));
   await p.locator('#btn-copy-card').click();
   await p.locator('#share-card-url').waitFor();
+  assert.equal(await p.locator('#share-copy-label').innerText(),'复制邀请链接');
+  assert(await p.locator('.hg-copy-error').isVisible());
   assert(await p.locator('#share-card-url').evaluate((n,url)=>n.textContent===url,card.share_url));
   await p.locator('#btn-close-card').click();
 }
@@ -94,7 +163,13 @@ await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields
 await p.locator('#sheet-fields input').nth(0).fill('妈妈');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();
 await require('./hope_frozen_capture.cjs')(p);
-const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-card-modal [data-design="21"]'),tip=el.querySelector('.ff-sharing-help'),go=el.querySelector('#btn-copy-card');return {tip:tip.getBoundingClientRect().bottom,top:go.getBoundingClientRect().top,bottom:go.getBoundingClientRect().bottom,screen:innerHeight};});assert(screenOrder.tip<=screenOrder.top+1);if(!small)assert(screenOrder.bottom<=screenOrder.screen+1,JSON.stringify(screenOrder));else await p.locator('#btn-copy-card').scrollIntoViewIfNeeded();
+await p.locator('.hg-21 .hg-print img').waitFor();
+assert(await p.locator('.hg-21').evaluate(el=>{
+  const card=el.querySelector('.hg-print img').getBoundingClientRect();
+  const button=el.querySelector('#btn-copy-card').getBoundingClientRect();
+  const save=el.querySelector('.hg-save').getBoundingClientRect();
+  return card.bottom<=button.top+1&&button.bottom<=save.top+1&&save.bottom<=innerHeight+1;
+}));
 if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const pendingMom=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈妈',exact:true})});

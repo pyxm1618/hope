@@ -4,14 +4,14 @@ window.HopeGiftFolio=(()=>{
  const root=new URL('assets/',document.currentScript.src), ready=new Map(), decoded=new Map();
  const files={
   17:['folio/family'],18:['quill','write-frame','sprig'],19:['ribbon-edge','giving/silk'],
-  20:['ribbon-edge','mini-lock','folio/gift-single','visual-c/wax'],21:['quill','folio/gift-single'],
+  20:['ribbon-edge','mini-lock'],21:['quill','folio/gift-single'],
   22:['arrival','arrival-silk'],24:['write-frame','sprig','arrival-silk','velvet/pen'],
   25:['folio/small-box','arrival-silk'],26:['envelopes'],
   41:['expired'],42:['intro','corner-fold']
  };
  const ink={
-  20:'待生成邀请卡预览一起许个愿吧这份我已经付好了各自许个愿再给对方留一句祝福前锁上礼盒拆礼物',
-  21:'返回只发给这位朋友邀请卡已做好一起许个愿吧这份我已经付好了各自许个愿再给对方留一句祝福前锁上礼盒拆礼物长按识别免费收下请只私发给对方不要发到群里第一个符合条件并确认收下的人会收到这份礼物怎么私发邀请卡复制邀请链接打开完整原图',
+  20:'写给的祝福明年开封日才能读到锁上祝福生成邀请卡',
+  21:'返回送给的邀请卡一起许个愿吧这份我已经付好了前领取前锁上礼盒拆礼物长按识别免费收下复制邀请链接长按邀请卡保存图片单独发给对方',
   22:'有一句祝福明年才能读到送给来自这份礼物已经为你付好了前锁上礼盒拆礼物立即领取暂不领取',
   26:'还有份礼物可以送想起谁就送给谁邀请记录历史记录朋友需在前领取并锁上礼盒写祝福送礼物邀请记录查看邀请卡写祝愿邀请朋友我的备注待领取已领取已使用可送出填写期已结束前领取并写完',
   41:'这份邀请已过期无法再使用没有留下彼此的祝福查看历史记录重新购买',
@@ -79,8 +79,8 @@ function roundedFrame(x,y,w,h,r) {
   return path;
 }
 
-// The invitation preview and the saved PNG share one 3x print master.
-function drawInvite(canvas, {recipient, sender, number, deadline, opening, claimDays}, giftImage, qr) {
+// Print the issued card at 3x for display and saving.
+function drawInvite(canvas, {recipient, sender, deadline, opening, claimDays}, giftImage, qr) {
   canvas.width=1050; canvas.height=1380;
   const c=canvas.getContext('2d'), tau=Math.PI*2;
   c.scale(3,3); c.lineCap='round'; c.lineJoin='round'; c.imageSmoothingQuality='high';
@@ -147,8 +147,8 @@ function drawInvite(canvas, {recipient, sender, number, deadline, opening, claim
     mask.addColorStop(1-fade,'#000');mask.addColorStop(1,'transparent');
     g.fillStyle=mask;g.fillRect(0,0,w,h);
   }
-  const giftW=245,giftH=giftW*h/w;
-  c.drawImage(gift,175-giftW/2,166-giftH/2,giftW,giftH);
+  const giftW=258,giftH=giftW*h/w;
+  c.drawImage(gift,175-giftW/2,170-giftH/2,giftW,giftH);
   c.save();c.scale(1/3,1/3);c.globalAlpha=.06;
   c.fillStyle=c.createPattern(tile,'repeat');c.fillRect(0,0,1050,1380);c.restore();
   for(const [inset,radius,width,color] of [
@@ -192,28 +192,19 @@ function drawInvite(canvas, {recipient, sender, number, deadline, opening, claim
       c.restore();
     }
   }
-  ruling(35,number?64:48,137);type(number?'邀请 '+number:'邀请卡预览',175,35,14.4,118,ink);
-  type(recipient,175,66,24.5,279,burgundy);
-  type('一起许个愿吧。',184,94,22.5,275,burgundy);
-  type('这份我已经付好了。',183,244,18.5,280,burgundy);
-  type('—  '+sender,288,265,19.6,262,ink,400,'LongCang','right');
-  ruling(280,8,147);
-  type(claimDays?'领取后 7 天内，写下愿望和回赠。':'各自许个愿，再给对方留一句祝福。',181,297,14.3,288,ink);
-  ruling(313,8,147);
-  type(deadline+(claimDays?' 前领取':' 前锁上礼盒'),175,330,14.2,286,ink);
-  type(opening+' 拆礼物',175,352,14.2,286,ink);
-  if(qr){
-    // Respect the server-provided quiet zone. One source raster for display and download.
-    c.fillStyle='#fff'; c.fillRect(78,361,86,86);
-    c.imageSmoothingEnabled=false;
-    c.drawImage(qr,80,363,82,82);
-    type('长按识别',218,392,16.5,109,burgundy);
-    type('免费收下',218,417,16.5,109,burgundy);
-  }else{
-    // Before confirmation there is neither a number nor a claim code.
-    ruling(381,8,119);
-    type('待生成邀请卡',175,409,16,190,burgundy);
-  }
+  type(recipient,175,51,35,265,burgundy);
+  type('一起许个愿吧。',184,88,22,284,burgundy);
+  type('这份我已经付好了。',181,251,20,280,burgundy);
+  type('—  '+sender,298,278,20,262,ink,400,'LongCang','right');
+  ruling(297,8,147);
+  type(deadline+(claimDays?' 前领取':' 前锁上礼盒'),175,320,16,292,ink);
+  type(opening+' 拆礼物',175,346,16,292,ink);
+  // Preserve the server-issued QR's quiet zone, even at the narrowest size.
+  c.fillStyle='#fff';c.fillRect(76,358,88,88);
+  c.imageSmoothingEnabled=false;
+  c.drawImage(qr,78,360,84,84);
+  type('长按识别',219,388,18,109,burgundy);
+  type('免费收下',219,415,18,109,burgundy);
   c.restore();
 }
 
@@ -340,10 +331,10 @@ function drawIntro(canvas, art, qr) {
 
  function invitePrint(canvas,meta,qr){
    const gift=decoded.get('folio/gift-single');
-   if(!gift)return false;
+   if(!gift||!qr)return false;
    const {recipient,sender,inviteId,deadline,unlockDate}=meta;
-   if(!recipient||!sender||!due(deadline)||!date(unlockDate)||(qr&&!inviteId))return false;
-   drawInvite(canvas,{recipient,sender,number:inviteId,claimDays:meta.claimDays,deadline:due(deadline),opening:date(unlockDate)},gift,qr);
+   if(!recipient||!sender||!due(deadline)||!date(unlockDate)||!inviteId)return false;
+   drawInvite(canvas,{recipient,sender,claimDays:meta.claimDays,deadline:due(deadline),opening:date(unlockDate)},gift,qr);
    return true;
  }
  function introPrint(canvas,qr){

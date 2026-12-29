@@ -79,9 +79,7 @@
 :is(.hg-view,.wish-studio,.ff-surface,.folio-front,.folio-order,.journal-page,.j-screen) :is(.ff-main,.folio-primary,.ws-primary,.hg-share,#sheet-submit,#save,.primary) {
  min-height:var(--ui-height)!important;border-radius:999px!important;
 }
-:is(.hg-view,.ff-surface,.wish-studio) :is(.ff-link,.hg-more,.ff-record-action,.hg-edit,.hg-save,#btn-copy-card,#sheet-cancel,.ws-phrases summary) {min-height:var(--ui-hit)!important}
-.hg-20 .hg-more {min-height:26px!important}
-.hg-more::before {content:"";position:absolute;inset:-9px 0}
+:is(.hg-view,.ff-surface,.wish-studio) :is(.ff-link,.ff-record-action,.hg-edit,#btn-copy-card,#sheet-cancel,.ws-phrases summary) {min-height:var(--ui-hit)!important}
 :is(.hg-view,.wish-studio,.ff-surface) button:disabled {cursor:default}
 dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!important;max-height:100dvh!important;
  width:min(100%,460px)!important;border-radius:0!important;padding-top:0!important;overflow-y:auto!important}

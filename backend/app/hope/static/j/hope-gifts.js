@@ -42,7 +42,7 @@ window.HopeGiftArt=(()=>{
    switch(id){
      case '18':return lead+pic('quill','hg-quill')+title+inputs+note+submit+'<canvas class="hg-curl" aria-hidden="true"></canvas>';
      case '19':return lead+edge+title+note+inputs+submit;
-     case '20':return lead+edge+title+'<div class="hg-review">'+review(opt)+'</div>'+note+submit;
+     case '20':return lead+review(opt)+note+submit;
      case '24':return mast()+cancel+pic('arrival-silk','hg-trail')+title+inputs+note+submit+pen;
      case '25':return mast(action('查看回赠<span aria-hidden="true">↓</span>','hg-jump'))+'<div class="hg-wine">'+pic('folio/small-box','hg-open')+pic('arrival-silk','hg-satin')+
        action('返回','hg-back')+title+'</div><div class="hg-pair" tabindex="0">'+
@@ -52,14 +52,12 @@ window.HopeGiftArt=(()=>{
        '<footer><b>'+e(opt.opening)+' 拆礼物</b>'+note+submit+'</footer>';
    }
  }
- function review({draft,deadline,opening,claimDays}){
-   return '<div class="ff-upper">'+action('<canvas></canvas>','hg-proof')+
-     '<div class="hg-facts"><h3>现在，对方会看到</h3><p><b>'+e(draft.recipient)+'</b><br>一起许个愿吧。<br>这份我已经付好了。</p>'+
-     '<div>— '+e(draft.sender)+'</div>'+sep+'<p>各自许个愿，<br>再给对方留一句祝福。</p>'+F.dates(deadline,opening,claimDays)+'</div></div>'+
-     '<h3 class="hg-later">'+pic('mini-lock','hg-lock')+(window.HopeFolio.nextYear(opening)?'明年':'开封日')+'，对方才能读到</h3>'+
-     '<div class="hg-envelope"><div class="hg-inside"></div><div class="hg-letter"><p tabindex="0">'+e(draft.body)+'</p></div>'+
-     '<div class="hg-pocket"></div><div class="hg-lid"></div>'+pic('visual-c/wax','hg-seal')+'</div>'+
-     '<p class="hg-terms">对方在截止前封好愿望和回赠，这句祝福才生效。</p>';
+ function review({draft,opening}){
+   const when=window.HopeFolio.nextYear(opening)?'明年':'开封日';
+   return '<div class="hg-heading">'+edge+title+'<p>'+pic('mini-lock','hg-lock')+when+'，TA 才能读到</p></div>'+
+     '<div class="hg-envelope"><div class="hg-inside"></div>'+
+     '<div class="hg-letter"><p tabindex="0">'+e(draft.body)+'</p><div class="hg-autograph">—— '+e(draft.sender)+'</div></div>'+
+     '<div class="hg-pocket"></div><div class="hg-lid"></div><div class="hg-seal" aria-hidden="true"></div></div>';
  }
  function fieldsMarkup(id,opt){
    if(id==='18')return sprig+slot(0)+count;
@@ -186,16 +184,26 @@ window.HopeGiftArt=(()=>{
      el.addEventListener('focus',()=>{for(const animation of el.getAnimations())animation.cancel();},{once:true});
    }
  }
+ // Run only after the server has confirmed this exact invitation.
  async function closeEnvelope(root){
    const sheet=root.querySelector('.hg-letter');
-   sheet.replaceChildren();
-   root.querySelector('.hg-more')?.remove();
+   sheet.inert=true;
    root.classList.add('hg-closing');
    await Promise.all([
-     motion(sheet,[{transform:'none'},{offset:.3,transform:'translateY(-8%) rotateX(8deg)'},{transform:'translateY(36%) scale(.92,.54) rotateX(-6deg)',opacity:0}],480),
-     motion(root.querySelector('.hg-pocket'),[{clipPath:'polygon(0 0,13% 62%,50% 90%,87% 62%,100% 0,100% 100%,0 100%)'},{clipPath:'polygon(0 0,13% 13%,50% 38%,87% 13%,100% 0,100% 100%,0 100%)'}],375,120),
-     motion(root.querySelector('.hg-lid'),[{opacity:0,transform:'rotateX(178deg)'},{opacity:1,transform:'rotateX(150deg)'},{opacity:1,transform:'rotateX(0deg)'}],400,300),
-     motion(root.querySelector('.hg-seal'),[{opacity:0,transform:'translateY(-17px) scale(1.7)'},{opacity:1,offset:.63,transform:'scale(.9)'},{opacity:1,transform:'none'}],265,590)
+     motion(sheet,[
+       {transform:'none',opacity:1},{offset:.24,transform:'translateY(-2%)',opacity:1},
+       {offset:.9,transform:'translateY(69%) scale(.96)',opacity:1},{transform:'translateY(82%)',opacity:0}
+     ],500,0,'ease-in-out').then(()=>sheet.replaceChildren()),
+     motion(root.querySelector('.hg-lid'),[
+       {opacity:0,transform:'rotateX(169deg)'},{offset:.18,opacity:1,transform:'rotateX(146deg)'},
+       {opacity:1,transform:'none'}
+     ],400,500,'ease-in-out'),
+     motion(root.querySelector('.hg-seal'),[
+       {opacity:1,transform:'none'},{offset:.14,opacity:0,transform:'translateY(-15%) scale(1.12)'},
+       {offset:.60,opacity:0,transform:'translateY(-34%) scale(1.55)'},
+       {offset:.76,opacity:1,transform:'scale(.92)'},{offset:.83,opacity:1,transform:'none'},
+       {opacity:1,transform:'none'}
+     ],1500,0,'ease-out')
    ]);
  }
  function decorateForm(id,root,controls,opt){
@@ -211,27 +219,18 @@ window.HopeGiftArt=(()=>{
    }
    if(id==='19'&&!opt.draft.sender)tie(root,controls);
    if(id==='20'){
-     const proof=find('.hg-proof');
-     proof.setAttribute('aria-label','放大邀请卡预览');
-     const preview={recipient:opt.draft.recipient,sender:opt.draft.sender,claimDays:opt.claimDays,deadline:opt.deadline,unlockDate:opt.opening};
-     if(!F.invitePrint(find('canvas'),preview,null))proof.hidden=true;
-     proof.onclick=()=>{
-       const large=proof.classList.toggle('hg-large');
-       proof.setAttribute('aria-label',large?'收起邀请卡预览':'放大邀请卡预览');
-     };
-     root.classList.toggle('hg-lengthy',opt.draft.body.length>27||opt.draft.body.includes('\n'));
-     if(opt.draft.sender.length>7)find('.hg-facts').classList.add('hg-long');
-     const full=find('.hg-letter p');
-     if(full.scrollHeight>full.clientHeight+1){
-       const more=document.createElement('button');more.type='button';more.className='hg-more';more.textContent='看全文';
-       more.onclick=()=>{
-         const open=find('.hg-envelope').classList.toggle('hg-expanded');
-         more.textContent=open?'收起':'看全文';more.setAttribute('aria-expanded',String(open));
-         full.scrollTop=0;
-       };
-       find('.hg-envelope').append(more);
-     }
-     reveal(find('.ff-upper'),-30,0,450);reveal(find('.hg-envelope'),50,140,510);
+     root.classList.toggle('hg-long',Array.from(opt.draft.recipient).length>6);
+     root.classList.toggle('hg-lengthy',Array.from(opt.draft.body).length>35||opt.draft.body.split('\n').length>3);
+     if(Array.from(opt.draft.sender).length>8)find('.hg-autograph').classList.add('hg-long');
+     const message=find('.hg-letter p');
+     const scrollHint=()=>root.classList.toggle('hg-has-more',
+       message.scrollHeight>message.clientHeight+message.scrollTop+1);
+     message.addEventListener('scroll',scrollHint,{passive:true});
+     window.addEventListener('resize',scrollHint);
+     document.fonts?.ready.then(()=>{if(root.isConnected)scrollHint();});
+     scrollHint();
+     reveal(find('.hg-envelope'),26,40,430);
+     return ()=>window.removeEventListener('resize',scrollHint);
    }
    if(id==='25'){
      const edit=()=>{if(!by('sheet-cancel').disabled){opt.editReply();by('sheet-cancel').click();}};
@@ -283,10 +282,11 @@ window.HopeGiftArt=(()=>{
        try{await rollLetter(sheet,input,canvas);}
        finally{sheet.style.visibility='';input.readOnly=false;canvas.width=1;}
      }else{
+       if(id==='20')by('sheet-note').textContent='';
        await opt.commit();
        if(!root.isConnected||!dlg.hasAttribute('open'))return;
        by('sheet-note').textContent=description;
-       if(id==='20')await closeEnvelope(root);
+       if(id==='20')await Promise.all([closeEnvelope(root),opt.prepareCard()]);
      }
    };
    const task=window.HopeMobile.form(text,fields,button,description,id==='18'||opt.commit||opt.saveDraft?commit:null,{onBack:opt.onBack,beforeBack:()=>saver?saver.flush():true});
@@ -372,8 +372,7 @@ window.HopeGiftArt=(()=>{
    }
    return page;
  }
- // Generate the PNG from the same canvas that the sender sees. An object URL is
- // only a temporary link for this dialog, never an image source, API or history key.
+ // The shown card and the long-press image use one PNG. Never include the letter.
  function share(id,ready,meta,shareLink){
    const personal=id==='21',dlg=by('share-card-modal'),original=[...dlg.children],page=stage(id);
    const copy=by('btn-copy-card'),close=by('btn-close-card'),link=by('share-card-url');
@@ -384,21 +383,21 @@ window.HopeGiftArt=(()=>{
    const canvas=document.createElement('canvas');
    const painted=ready.qrReady&&(personal?F.invitePrint(canvas,meta,ready.image):F.introPrint(canvas,ready.image));
    const alt=personal?'邀请 '+meta.inviteId+'，'+meta.recipient+'，一起许个愿吧。这份我已经付好了。—— '+meta.sender+
-     '。各自许个愿，再给对方留一句祝福。'+F.due(meta.deadline)+(meta.claimDays?' 前领取，领取后 7 天内写完，':' 前锁上礼盒，')+F.date(meta.unlockDate)+' 拆礼物。':
+     '。'+F.due(meta.deadline)+(meta.claimDays?' 前领取，':' 前锁上礼盒，')+F.date(meta.unlockDate)+' 拆礼物。':
      '时光存折。明年的你，还想要同一件事吗？和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。扫码了解。';
-   const mounted=painted?'<a class="hg-print" target="_blank" rel="noopener" aria-label="'+e('打开完整原图。'+alt)+'"><i class="hg-glint"></i></a>':
+   const mountProps=personal?'':'target="_blank" rel="noopener"';
+   const mounted=painted?'<a class="hg-print" '+mountProps+' aria-label="'+e(personal?alt:'打开完整原图。'+alt)+'"></a>':
      '<p class="hg-fallback">'+e(personal?alt:alt.replace('扫码了解。',''))+'<br>二维码暂不可用，请复制'+(personal?'邀请':'介绍')+'链接。</p>';
-   const save=painted&&personal?'<a class="hg-save" download="时光存折-邀请'+e(meta.inviteId)+'.png">保存图片</a>':'';
    if(personal){
-     page.innerHTML=mast()+pic('quill','hg-quill')+'<h2>只发给这位朋友</h2><p>邀请卡已做好。</p>'+
+     page.classList.toggle('hg-long',Array.from(meta.recipient||'').length>6);
+     page.innerHTML=mast()+pic('quill','hg-quill')+'<h2>送给'+e(meta.recipient)+'的邀请卡</h2>'+
        '<div class="hg-display">'+mounted+'<div class="hg-sheath"></div></div>'+
-       '<p class="ff-private-notice">请只私发给对方，不要发到群里。<br>第一个符合条件并确认收下的人，会收到这份礼物。</p>'+
-       '<details class="ff-sharing-help"><summary>怎么私发邀请卡</summary>'+
-       '<p>复制邀请链接，在微信里打开对方的聊天窗口，粘贴并发送。'+(painted?'也可以点开完整原图，长按保存后单独发给对方。':'')+'</p></details>'+
-       '<div class="hg-links">'+save+'</div>';
+       '<div class="hg-links"></div><p class="hg-save" hidden>长按邀请卡保存图片，单独发给对方</p>'+
+       '<p class="hg-copy-error" role="status" hidden>请长按下方链接复制</p>';
+     page.querySelector('h2').after(by('share-card-wechat-tip'));
    }else{
      page.innerHTML=mast()+'<div class="hg-display">'+mounted+'</div><p>朋友自行购买，不占你的赠送名额。</p>'+
-       action('分享','hg-share')+'<div class="hg-links">'+save+'</div>';
+       action('分享','hg-share')+'<div class="hg-links"></div>';
      page.querySelector('.hg-share').onclick=shareLink;
    }
    by('share-copy-label').textContent=personal?'复制邀请链接':'复制链接';
@@ -410,19 +409,34 @@ window.HopeGiftArt=(()=>{
    const print=page.querySelector('.hg-print');
    let localURL;
    if(painted){
-     print.prepend(canvas);
+     print.append(canvas);
+     if(!personal){
+       const sheen=document.createElement('i');sheen.className='hg-glint';print.append(sheen);
+     }
      canvas.toBlob(blob=>{
        if(!page.isConnected)return;
-       const download=page.querySelector('.hg-save');
-       if(!blob){print.replaceWith('暂时无法保存，请复制链接');download?.remove();return;}
+       if(!blob){print.replaceWith('暂时无法保存，请复制链接');return;}
        localURL=URL.createObjectURL(blob);
        print.href=localURL;
-       if(download)download.href=localURL;
+       if(!personal)return;
+       print.download='时光存折-邀请'+meta.inviteId+'.png';
+       const image=new Image();
+       image.alt=alt;
+       image.onload=()=>{
+         if(!page.isConnected)return;
+         canvas.replaceWith(image);
+         page.querySelector('.hg-save').hidden=false;
+       };
+       image.onerror=()=>{
+         if(!page.isConnected)return;
+         const tip=page.querySelector('.hg-save');
+         tip.textContent='点邀请卡保存图片，单独发给对方';tip.hidden=false;
+       };
+       image.src=localURL;
      },'image/png');
      if(personal){
        motion(print,[{opacity:0,transform:'translateY(40%) rotate(-5deg) scale(.91)'},{offset:.25,opacity:1},{offset:.74,transform:'translateY(-3%) rotate(1deg)'},{opacity:1,transform:'none'}],900);
        motion(page.querySelector('.hg-sheath'),[{opacity:1,transform:'translateY(-22%)'},{opacity:1,offset:.6,transform:'translateY(85%)'},{opacity:0,transform:'translateY(190%)'}],720);
-       reveal(page.querySelector('.ff-private-notice'),12,535,360);
      }else{
        motion(print,[{opacity:.25,transform:'translateY(71px) rotateX(16deg) rotateZ(3deg)'},{opacity:1,transform:'translateY(-4px) rotateX(0deg) rotateZ(-.3deg)',offset:.77},{opacity:1,transform:'none'}],785);
        motion(print.querySelector('i'),[{opacity:0,translate:'-64% 0'},{opacity:.92,offset:.35},{opacity:0,translate:'84% 0'}],940,100,'ease-out');

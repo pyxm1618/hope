@@ -1676,7 +1676,8 @@
     if (card) {mobile.closeDialog(card);card.hidden=true;}
     resetJShare?.();resetJShare=null;
     $('share-card-qr')?.removeAttribute?.('src');
-    const link=$('share-card-url'), meta=$('share-card-meta');
+    const link=$('share-card-url'), meta=$('share-card-meta'), title=$('share-card-title');
+    if(title) title.textContent='';
     if(link) link.textContent='';
     if(meta) meta.textContent='';
   }
@@ -1744,16 +1745,21 @@
     // The same link may be reopened before this clipboard operation settles.
     // Feedback/selection belongs only to the modal instance that started it.
     const stillHere=()=>generation===shareCardGeneration&&target.textContent===url&&$('share-card-modal').open;
+    const fallback=$('share-card-modal').querySelector('.hg-copy-error');
     try {
       await navigator.clipboard.writeText(url);
-      if(stillHere())$('share-copy-label').textContent='已复制链接';
+      if(stillHere()){
+        $('share-copy-label').textContent='已复制链接';
+        if(fallback){fallback.hidden=true;target.hidden=true;}
+      }
     } catch(_) {
       if(!stillHere())return;
       target.hidden=false;
       const more=target.closest('details');if(more)more.open=true;
       const r=document.createRange();r.selectNodeContents(target);
       const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);
-      $('share-copy-label').textContent='请长按已选中的链接复制';
+      if(fallback){fallback.hidden=false;$('share-copy-label').textContent='复制邀请链接';}
+      else $('share-copy-label').textContent='请长按已选中的链接复制';
     }
   };
 
@@ -1770,7 +1776,7 @@
     finally{clearTimeout(timer);if(indicated&&current())mobile.wait('');}
   }
   async function giftForm(id,...args){
-    // The preview canvas needs the fonts for these two labels before its first paint.
+    // Warm the salutation and signature before revealing the letter.
     const draft=id==='20'?args[args.length-1].draft:null;
     if(!await giftReady(id,[],draft?{recipient:draft.recipient,sender:draft.sender}:''))return null;
     return window.HopeGiftArt.form(id,...args);
@@ -1779,6 +1785,9 @@
     activeExpId = expId;
     showView('sent',expId);
     if(window.HopeJAssets)await activateScreen('sent');
+    return refreshSentSeats(expId);
+  }
+  async function refreshSentSeats(expId) {
     const data = await api(`/api/hope/experiences/${expId}/sent`);
     for(const [seatId,edit] of inviteEdits){
       const seat=data.seats.find(row=>row.seat_id===seatId);
@@ -1843,7 +1852,15 @@
               edit.uncertain=false;
             };
             try{await verifyOriginal();}catch(e){if(current())toast(e.message);return;}
-            let created,step=18;
+            let created,invitation,staged,step=18;
+            // Refresh behind the sealing sheet. A read failure after issuance
+            // must never re-enable the original creation form.
+            const prepareCard=guardedLoad(async()=>{
+              invitation=friends.inviteMeta(created,draft.sender,draft.recipient);
+              discardInviteEdit(s.seat_id);
+              if(!await refreshSentSeats(expId)||!current())return;
+              staged=await prepareGiftShare('21',created.qr_png_url,invitation);
+            });
             while(current()&&step<=20){
               if(step===18){
                 const fields=await giftForm('18',(nextAnniversary(data.unlock_date)?'明年的今天':'开封那天')+'，想让对方读到什么？',
@@ -1855,13 +1872,12 @@
                 const fields=await giftForm('19','礼物上，写谁的名字？',[
                   field('送给谁',{max:12,required:true,value:draft.recipient}),
                   field('我的落款',{long:true,max:12,required:true,value:draft.sender})],
-                  '预览邀请卡','这两个名字会出现在邀请卡上。',{back:'返回修改祝福',draft,saveDraft:saveInvitation});
+                  '预览祝福','这两个名字会出现在邀请卡上。',{back:'返回修改祝福',draft,saveDraft:saveInvitation});
                 if(!current())return;if(!fields){step=18;continue;}
                 [draft.recipient,draft.sender]=fields;step=20;
               }else{
-                const fields=await giftForm('20','做成邀请卡前，再看一眼',[],'锁上祝福，生成邀请卡',
-                  '制卡会用掉一份礼物，之后你不能再查看或修改祝福。邀请卡需要你亲自发给对方。',
-                  {back:'返回修改',draft,claimDays:data.claim_write_days,deadline:data.write_deadline_at,opening:data.unlock_date,
+                const fields=await giftForm('20','写给'+draft.recipient+'的祝福',[],'锁上祝福，生成邀请卡','',
+                  {back:'返回修改',draft,opening:data.unlock_date,prepareCard,
                     commit:async()=>{
                       if(!current())throw stale();
                       await verifyOriginal();
@@ -1881,11 +1897,9 @@
               }
             }
             if(!current()||!created)return;
-            const card=friends.inviteMeta(created,draft.sender,draft.recipient);
-            discardInviteEdit(s.seat_id);
-            if(!await loadSentSeats(expId)||$('view-sent').hidden||activeExpId!==expId)return;
-            return showShareCard('请私发给朋友',created.qr_png_url,created.share_url,
-              '邀请 #'+created.invite_id+(created.claim_write_days?' · 领取截止 ':' · 填写截止 ')+bjTime(created.write_deadline_at),true,card);
+            if(!staged)return loadSentSeats(expId);
+            return showShareCard('送给'+invitation.recipient+'的邀请卡',created.qr_png_url,created.share_url,
+              '邀请 #'+created.invite_id+(created.claim_write_days?' · 领取截止 ':' · 填写截止 ')+bjTime(created.write_deadline_at),true,invitation,staged);
           };
           row.append(bInv);
         }
@@ -1897,7 +1911,7 @@
             try {
               const info=await api('/api/hope/invites/'+encodeURIComponent(s.active_invite_token));
               if ($('view-sent').hidden || activeExpId!==expId || info.status!=='SELF_SENDER') return;
-              showShareCard('邀请卡（请私发给朋友）',
+              showShareCard('送给'+info.recipient_label+'的邀请卡',
                 `/api/hope/cards/invite/${info.invite_id}/qr.png`,
                 new URL(`/h5/c/${s.active_invite_token}`,location.origin).href,
                 '发件人：'+info.sender_display_name+(info.claim_write_days?' · 领取截止：':' · 填写截止：')+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date,true,friends.inviteMeta(info,null,info.recipient_label));
