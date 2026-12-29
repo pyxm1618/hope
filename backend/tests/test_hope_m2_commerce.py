@@ -230,7 +230,7 @@ def test_pricing_fixed_300_split_and_single_use_entitlement():
 
 def test_midnight_crossing_and_delayed_notify_immediate_split():
     # Scenario A: Paid 2026-12-24 23:59:00, notify arrives 2026-12-25 00:02:00 (+180s)
-    # -> write_deadline = 2026-12-27 23:59:00, unlock = 2027-12-24, split queued IMMEDIATELY (no extra 65s wait!)
+    # -> write_deadline = 2027-01-23 23:59:00, unlock = 2027-12-24, split queued IMMEDIATELY (no extra 65s wait!)
     t_create = datetime(2026, 12, 24, 23, 58, 0, tzinfo=BJ_TZ)
     with _env(t_create) as (pg, pay_gw, cfg, clock):
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_mid", "MID001_ABCDEFGHJK")
@@ -270,7 +270,7 @@ def test_midnight_crossing_and_delayed_notify_immediate_split():
         clock.set(t_notify)
         res = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o1, cfg, buyer["openid"], t_paid))
         assert res["pay_status"] == "PAID"
-        assert datetime.fromisoformat(res["write_deadline_at"]).astimezone(BJ_TZ) == datetime(2026, 12, 27, 23, 59, 0, tzinfo=BJ_TZ)
+        assert datetime.fromisoformat(res["write_deadline_at"]).astimezone(BJ_TZ) == t_paid + timedelta(days=30)
 
         # Because paid_at + 65s is ALREADY in the past at 00:02:00, split job is claimable IMMEDIATELY!
         due = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_mid", clock=clock)
@@ -510,7 +510,7 @@ def test_new_checkout_crosses_midnight_before_insert_but_not_at_entry(monkeypatc
 
 
 def test_checkout_crosses_into_leap_day_preserves_order_contract():
-    hours, unlock = 72, "2029-02-28"
+    hours, unlock = 720, "2029-02-28"
     start = datetime(2028, 2, 28, 23, 58, tzinfo=BJ_TZ)
     with _env(start) as (pg, gateway, cfg, clock):
         with pg.transaction("api") as conn:
@@ -543,12 +543,12 @@ def test_new_year_cashier_updates_order_and_experience_and_replays_original_quot
         replay = create_order(pg, gateway, cfg, clock, **args)
         assert replay["out_trade_no"] == order["out_trade_no"]
         assert replay["pay_status"] == "PAID" and replay["unlock_date"] == result["unlock_date"]
-        assert datetime.fromisoformat(replay["write_deadline_at"]) == paid + timedelta(hours=72)
+        assert datetime.fromisoformat(replay["write_deadline_at"]) == paid + timedelta(days=30)
         with pg.transaction("api") as conn:
             rows = conn.execute("""SELECT e.unlock_date,e.write_deadline_at FROM orders o JOIN experiences e
                 ON e.order_id=o.id WHERE o.checkout_intent='year' AND e.unlock_date=o.unlock_date
                 AND e.write_deadline_at=o.write_deadline_at""").fetchall()
-        assert rows == [{"unlock_date": date(2028, 1, 1), "write_deadline_at": paid + timedelta(hours=72)}]
+        assert rows == [{"unlock_date": date(2028, 1, 1), "write_deadline_at": paid + timedelta(days=30)}]
 
 
 @pytest.mark.parametrize("batch,label", [(1,"HP1-051"),(2,"HP2-001")])

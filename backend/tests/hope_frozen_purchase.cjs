@@ -27,6 +27,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(await p.locator('#j-show-terms').innerText(),/15/);await shot('03-parents');
   await p.locator('#j-show-terms').tap();assert.equal(orders.length,0);
   await p.locator('#j-review').waitFor();await shot('03-review');
+  assert.match(await p.locator('#entry-window').innerText(),/30 天.*7 天/);
+  assert.doesNotMatch(await p.locator('#j-review').innerText(),/72 小时|720 小时/);
   assert.equal(await p.locator('#agree-terms').isChecked(),false);
   assert(await p.locator('#btn-pay').isDisabled());
   assert.equal(await p.locator('#agree-terms').locator('..').innerText(),'已保存');

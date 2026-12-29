@@ -64,7 +64,9 @@ def test_archive_page_two_deletion_request():
     from tests.test_hope_m4_ai_sms_ops import _buy_paid
     from tests.pg_test_helper import seal_test_buyer
 
-    with local_browser_server() as (clock, run):
+    from app.hope.config import ATTEMPTS_PER_PERSON
+
+    with local_browser_server(ai_day_attempt_budget=30 * 2 * ATTEMPTS_PER_PERSON) as (clock, run):
         state = run.app.state
         pg, gateway, cfg = state.hope_pg, state.hope_pay_gw, state.hope_cfg
         clock.set(datetime(2026, 11, 14, 20, tzinfo=BJ_TZ))

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import csv as csv_parser
 from io import BytesIO, StringIO
 
@@ -139,7 +139,9 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
 
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
-            assert "72 小时" in q["after_sales_notice"] and "提前通知" in q["after_sales_notice"]
+            assert q["write_window_hours"] == 720 and q["claim_write_days"] == 7
+            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V4_2026"
+            assert all(term in q["after_sales_notice"] for term in ("30 天", "7 天", "提前通知"))
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
                 "return_entry_saved": True, "agreed_after_sales":True,"terms_version":"old"})
@@ -185,7 +187,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             assert invite_png.content[:8] == b"\x89PNG\r\n\x1a\n"
             with Image.open(BytesIO(invite_png.content)) as card:
                 assert card.info["Sender"] == "小林"
-                assert card.info["DeadlineBeijing"].startswith("2026-12-27")
+                assert card.info["DeadlineBeijing"].startswith("2027-01-23")
                 assert card.info["UnlockDateBeijing"] == "2027-12-24"
                 assert "等你登台" not in str(card.info)
             assert stranger_c.get(inv["qr_png_url"]).status_code == 401
@@ -247,6 +249,8 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
                 json={},
             ).json()
             assert claim["seat_id"] == sent[0]["seat_id"]
+            assert claim["claim_write_days"] == 7
+            assert datetime.fromisoformat(claim["write_deadline_at"]) == clock.now_utc() + timedelta(days=7)
             assert aning_c.post(f"/api/hope/invites/{inv['token']}/claim",
                                 headers=_csrf(ning_sess), json={}).json()["idempotent"]
             draft_url = f"/api/hope/seats/{claim['seat_id']}/draft"

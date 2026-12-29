@@ -49,10 +49,18 @@ window.HopeJCheckout=(()=>{
     image.src='/api/hope/cards/qr.png?kind=return_entry';
     redraw();
   }
+  function showWindow(order){
+    const split=order.claim_write_days===7;
+    $('entry-window').textContent=split?'付款后 30 天内领取，领取后 7 天内写完':'原单付款后，所有人共用 72 小时。';
+    $('j-duration').textContent=split?'付款后 30 天内，请写完自己的愿望，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。':'付款后所有人共用 72 小时，晚领不顺延。';
+    $('after-sales-notice').textContent=split?terms.after_sales_notice:
+      '逾期未完成的部分失效，不自动退款。误扣、重复扣款或未按约交付，可从订单申请售后。开封后记录保留，可在历史记录中按笔申请删除。';
+  }
   function review(open,original=null,resolve=null){
     if(resume){resume(false);resume=null;}
     saved.checked=$('confirm-dup').checked=false;
     gate.hidden=!open;
+    if(terms)showWindow(original||terms);
     $('j-show-terms').setAttribute('aria-expanded',String(open));
     if(!open){
       clearTimeout(entryTimer);
@@ -119,9 +127,9 @@ window.HopeJCheckout=(()=>{
     notice.textContent=[q.spans_midnight?q.midnight_notice:'',!$('promo-banner').hidden?$('promo-banner').textContent:''].filter(Boolean).join(' ');
     notice.hidden=!notice.textContent;
     scene=previousScene||(seats===2?'friend':'choose');
-    $('j-hours').textContent=q.write_window_hours;
+    showWindow(q);
 
-    $('j-rule').textContent='每人用 AI 梳理自己的愿望，互写祝福。付款后共用 '+q.write_window_hours+' 小时，晚领不顺延。一次付清，不自动续费。';
+    $('j-rule').textContent='一次付清，不自动续费。';
     allowPurchase=!$('btn-pay').disabled;
     review(false);
     release(allowPurchase);

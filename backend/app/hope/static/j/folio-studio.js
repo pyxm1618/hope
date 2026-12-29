@@ -33,7 +33,7 @@ window.HopeFolioStudio=(({escape:e})=>{
    '" maxlength="500" rows="4" placeholder="'+placeholder+'" autocomplete="off" spellcheck="false">'+e(value)+'</textarea><span class="ws-wet" aria-hidden="true"></span></div>';
  const header=(right='')=>window.HopeControls.bar('ws-brand',act('back','返回','ui-back'),right);
  const status=text=>text?'<p class="ws-status" role="status">'+e(text)+'</p>':'';
- const cutoff=iso=>iso&&Number.isFinite(Date.parse(iso))?'<p class="ws-deadline">请在 <time datetime="'+e(iso)+'">'+e(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(iso)))+'</time> 前锁上礼盒。</p>':'';
+ const cutoff=(iso,now)=>iso&&Number.isFinite(Date.parse(iso))?'<p class="ws-deadline">'+(Date.parse(iso)-Date.parse(now)<=86400000?'即将截止，请在':'请在')+' <time datetime="'+e(iso)+'">'+e(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(iso)))+'</time> 前锁上礼盒。</p>':'';
  const invite=p=>p.gifts>0?'<button type="button" data-j-act="invite" class="folio-gift-link"><i aria-hidden="true"></i><span><strong>先把礼物送出去</strong><small>还有 '+e(p.gifts)+' 份可以送给亲友</small></span></button>':'';
  function render(section,p,h,id,j,body) {
    const art=window.HopeStudioArt;
@@ -71,7 +71,7 @@ window.HopeFolioStudio=(({escape:e})=>{
      '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3></div>'+
      (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.input||p.wish)+'</p></div>':
        ink('j-idea','我的想法',p.input,'先写一句，几个词也好…'))+
-     '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+consent+action)+invite(p)+cutoff(p.deadline)+'</footer></div>';
+     '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+consent+action)+invite(p)+cutoff(p.deadline,p.serverNow)+'</footer></div>';
    const root=render(section,p,h,paused?'38':'08',paused?'30':'03',body);
    root?.querySelector('[data-j-act=ask]')?.setAttribute('aria-describedby','folio-consent');
    return root;

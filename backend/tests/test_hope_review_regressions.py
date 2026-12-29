@@ -72,7 +72,7 @@ def _wx_paid(o, cfg, openid, paid_bj):
 
 
 def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
-    """Tests B01 (close 503 keeps UNPAID & LOCKED), B04 (strict fields), B05 (>72h late first confirm -> ANOMALY_REVIEW)."""
+    """Tests B01 (close 503 keeps UNPAID & LOCKED), B04 (strict fields), B05 (beyond 30 days late first confirm -> ANOMALY_REVIEW)."""
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
         clock = Clock(start)
@@ -118,14 +118,14 @@ def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
             assert "APPID_MISMATCH" in r_b04["anomaly_reason"]
             assert "CURRENCY_MISMATCH" in r_b04["anomaly_reason"]
 
-            # B05: First confirmation arriving 73h after paid_at -> quarantined as ANOMALY_REVIEW, NO split queued!
+            # B05: First confirmation arriving 31 days after paid_at -> quarantined as ANOMALY_REVIEW, NO split queued!
             o3 = create_order(
                 pg, pay_gw, cfg, clock, buyer_user_id=b["id"], buyer_openid=b["openid"],
                 seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_b05",
                 agreed_after_sales=True, entry_source="ORGANIC",
             )
             paid_ts = clock.now_bj()
-            clock.advance(hours=73)
+            clock.advance(days=31)
             r_b05 = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o3, cfg, b["openid"], paid_ts))
             assert r_b05["pay_status"] == "ANOMALY_REVIEW"
             assert "FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM" in r_b05["anomaly_reason"]
@@ -251,13 +251,13 @@ def test_b07_b08_b09_b13_b14_claim_ai_staleness_and_concurrency():
                 confirm_claim_invite(pg, cipher, clock, token=inv3["token"], claimer_user_id=u2["id"])
             assert ei_dup_seat.value.status_code == 409
 
-            # B08: Late tone rewrite after 72h deadline MUST be rejected!
+            # B08: Late tone rewrite after 30-day deadline MUST be rejected!
             buyer_seat_id = list_my_wishes(pg, clock, user_id=buyer["id"])["items"][0]["my_seat_id"]
             save_wish_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id, wish_text="明年学会游泳")
 
             class SlowToneProvider(MockAIGuideProvider):
                 def rewrite_tone(self, *, wish_text: str, target_tone: str) -> AIProviderResult:
-                    clock.advance(hours=73)  # Crosses 72h deadline mid-flight!
+                    clock.advance(days=31)  # Crosses 30-day deadline mid-flight!
                     return super().rewrite_tone(wish_text=wish_text, target_tone=target_tone)
 
             ai_slow = AIGuideService(pg, cipher, cfg, clock, provider=SlowToneProvider())

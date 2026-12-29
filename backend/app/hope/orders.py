@@ -16,11 +16,14 @@ from .clock import (
     Clock,
     anniversary,
     order_deadline,
+    claim_write_days,
     end_of_bj_day_utc,
 )
 from .ai_capacity import commitments, current_setting, lock_capacity
 from .config import (
     AFTER_SALES_TERMS_VERSION,
+    BUYER_WRITE_DAYS,
+    CLAIM_WRITE_DAYS,
     COMMISSION_RULE_VERSION,
     FIXED_COMMISSION_FEN,
     ATTEMPTS_PER_PERSON,
@@ -277,7 +280,8 @@ def get_checkout_quote(
         "quote_day": now.astimezone(BJ_TZ).date().isoformat(),
         "quote_valid_until": quote_valid_until.isoformat(),
         "product_version": 2,
-        "write_window_hours": 72,
+        "write_window_hours": BUYER_WRITE_DAYS * 24,
+        "claim_write_days": CLAIM_WRITE_DAYS,
         "order_expire_minutes": cfg.order_expire_minutes,
         "entry_source": entry_source,
         "promo_status": promo_status,
@@ -285,8 +289,8 @@ def get_checkout_quote(
         "vendor_label": vendor_label,
         "duplicate_purchase_warning": duplicate_warning,
         "after_sales_notice": (
-            "本服务为定制化数字封存体验，实际付款后全员共用 72 小时，每人须与 AI 梳理自己的愿望，邀请双方须互写祝愿，封存后不可更改，不支持自助无理由退款；"
-            "逾期未填写或未送出名额不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
+            "付款后 30 天内，请写完自己的愿望，并让朋友领取礼物。每位朋友从领取起有 7 天写完愿望和回赠。每人须与 AI 梳理愿望。封存后不可更改，不支持自助无理由退款。"
+            "逾期未领取或未完成的部分失效，不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
             "可随时在订单页发起申诉，我们将逐单核实处理。"
             "保存、退出与停止服务：实际付款日次年同月同日北京时间零点免费开封（闰日对应 2 月 28 日），开封后不会在当天清空；服务存续期间可保留历史记录，"
             "也可从「历史记录」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
@@ -953,6 +957,7 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked
     return {
         "order_id": int(row["id"]),
         "product_version": row["product_version"],
+        "claim_write_days": claim_write_days(row),
         "quote_valid_until": row["quote_valid_until"].isoformat(),
         "out_trade_no": row["out_trade_no"],
         "pay_status": row["pay_status"],
@@ -1243,9 +1248,9 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
                     """
                     INSERT INTO experiences (
                         experience_no, order_id, buyer_user_id, seat_count,
-                        unlock_date, paid_at, write_deadline_at, created_at, updated_at
+                        unlock_date, paid_at, write_deadline_at, claim_write_days, created_at, updated_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (order_id) DO UPDATE SET updated_at = experiences.updated_at
                     RETURNING id, experience_no
                     """,
@@ -1257,6 +1262,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
                         unlock_date,
                         paid_at,
                         write_deadline_at,
+                        claim_write_days(order),
                         now,
                         now,
                     ),

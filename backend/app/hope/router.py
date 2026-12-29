@@ -55,7 +55,7 @@ from .auth import (
     validate_return_path,
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_qr_png, render_return_qr_png, render_share_card_qr_png
-from .clock import Clock
+from .clock import Clock, claim_write_days
 from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
@@ -1006,7 +1006,7 @@ def create_hope_app(
             params.append(1 if order_no is not None else page_size+1)
             rows = conn.execute(
                 """
-                SELECT o.id, o.product_version, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
+                SELECT o.id, o.product_version, o.after_sales_terms_version, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
                        o.payer_total_fen,
                        (o.pay_status='ANOMALY_REVIEW' AND o.channel_payment_verified
                         AND o.anomaly_reason='PAYMENT_AFTER_LOCAL_CLOSE' AND NOT o.profit_sharing_enabled)
@@ -1043,6 +1043,7 @@ def create_hope_app(
                     {
                         "out_trade_no": r["out_trade_no"],
                         "product_version": r["product_version"],
+                        "claim_write_days": claim_write_days(r),
                         "seat_count": int(r["seat_count"]),
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
@@ -1489,7 +1490,7 @@ def create_hope_app(
         else:
             deadline = datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
             png = render_invite_qr_png(url=url, sender=invite["sender_display_name"], deadline=deadline,
-                                      unlock_date=invite["unlock_date"])
+                                      unlock_date=invite["unlock_date"], claim_write_days=invite["claim_write_days"])
         return Response(png, media_type="image/png", headers=SECURITY_HEADERS)
 
     # ---------------- SMS Reminders, Reports & Privacy Deletion ----------------
@@ -1896,11 +1897,19 @@ def create_hope_app(
     register_codes(app, pg=pg, cfg=cfg, clock=app_clock, gateway=pay_gw,
                    admin_dep=_require_admin, user_dep=_current_user)
     @app.post("/api/hope/admin/experiences/{eid}/retry-expiry-cleanup")
-    def retry_expiry_cleanup(eid:int,operator=Depends(_require_admin)):
+    def retry_expiry_cleanup(eid:int, seat_id:int|None=Query(None,gt=0), operator=Depends(_require_admin)):
         with pg.transaction() as c:
-            job=c.execute("""SELECT j.id,j.status,e.write_deadline_at FROM experiences e JOIN background_jobs j ON
-                j.job_type='EXPERIENCE_DEADLINE_CLEANUP' AND j.dedupe_key='deadline_cleanup:'||e.id AND
-                j.payload_json=jsonb_build_object('experience_id',e.id) WHERE e.id=%s FOR UPDATE OF j""",(eid,)).fetchone()
+            now=app_clock.now_utc()
+            job=c.execute("""SELECT j.id,j.status,COALESCE(s.write_deadline_at,e.write_deadline_at) AS write_deadline_at
+                FROM experiences e JOIN background_jobs j ON j.job_type='EXPERIENCE_DEADLINE_CLEANUP'
+                LEFT JOIN seats s ON s.experience_id=e.id AND s.write_deadline_at IS NOT NULL
+                    AND j.dedupe_key='deadline_cleanup:'||e.id||':seat:'||s.id
+                    AND j.payload_json=jsonb_build_object('experience_id',e.id,'seat_id',s.id)
+                WHERE e.id=%s AND (%s::bigint IS NULL OR s.id=%s) AND
+                  ((j.dedupe_key='deadline_cleanup:'||e.id AND j.payload_json=jsonb_build_object('experience_id',e.id))
+                    OR s.id IS NOT NULL)
+                ORDER BY (j.status='FAILED' AND COALESCE(s.write_deadline_at,e.write_deadline_at)<=%s) DESC,
+                    (j.status='FAILED') DESC, j.id LIMIT 1 FOR UPDATE OF j""",(eid,seat_id,seat_id,now)).fetchone()
             if not job:raise HTTPException(404,"没有原到期清理任务")
             now=app_clock.now_utc()
             if job["status"] in ("PENDING","RUNNING","SUCCEEDED"):return {"status":job["status"],"requeued":False}

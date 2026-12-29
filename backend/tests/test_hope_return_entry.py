@@ -76,7 +76,7 @@ def test_require_confirmation_and_keep_unsent_drafts_private():
                     ident = gift["seat_id"] if value == body["body"] else seat
                     encrypted = next(iter(conn.execute(sql, (ident,)).fetchone().values()))
                     assert encrypted and value not in encrypted
-            clock.advance(hours=73)
+            clock.advance(days=30)
             cleanup_expired_experience(app.state.hope_pg, clock, experience_id=eid)
             with app.state.hope_pg.transaction() as conn:
                 assert not conn.execute("SELECT 1 FROM seats WHERE experience_id=%s AND invitation_draft_encrypted<>''", (eid,)).fetchone()

@@ -101,6 +101,16 @@ def verify_runtime_table_privileges(conn, *, role: str) -> None:
                              ("public."+table,privilege)).fetchone()[0]
             if has is not True:
                 raise RuntimeError("runtime table privilege missing")
+    deadline_grants = {
+        "api": (("seats", "write_deadline_at", "SELECT"), ("seats", "write_deadline_at", "UPDATE"),
+                ("experiences", "claim_write_days", "SELECT"), ("experiences", "claim_write_days", "INSERT")),
+        "worker": (("seats", "id", "SELECT"), ("seats", "experience_id", "SELECT"),
+                   ("seats", "write_deadline_at", "SELECT"), ("seats", "updated_at", "UPDATE")),
+    }
+    for table, column, privilege in deadline_grants[role]:
+        if not conn.execute("SELECT has_column_privilege(current_user,to_regclass(%s),%s,%s)",
+                            ("public."+table,column,privilege)).fetchone()[0]:
+            raise RuntimeError(f"runtime deadline privilege missing: {role} {table}.{column} {privilege}")
     if role=="worker":
         for column in ("id","product_version"):
             if not conn.execute("SELECT has_column_privilege(current_user,'public.orders',%s,'SELECT')",

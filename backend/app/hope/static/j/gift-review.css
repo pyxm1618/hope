@@ -113,3 +113,10 @@ dialog.ff-remind[data-design="16"] .ui-bar{height:calc(13cqw + env(safe-area-ins
  #view-checkout #j-order #j-review #entry-saved{margin:1cqw auto 0!important}
 }
 }
+@layer controls {
+#view-checkout #j-order #j-review #entry-window{
+ margin:1.5cqw auto 0!important;font:600 max(13px,3.9cqw)/1.45 var(--ui-font)!important;
+}
+#view-checkout #j-order #j-review #save-hint{margin-top:1.5cqw!important}
+#view-checkout #j-order #j-review #entry-saved{margin-top:1.5cqw!important}
+}

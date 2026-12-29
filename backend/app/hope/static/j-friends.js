@@ -45,7 +45,7 @@ window.HopeJFriends=(()=>{
   }
   const inviteMeta=(info,sender,recipient)=>({
     inviteId:info.invite_id,recipient:recipient||info.recipient_label,sender:sender||info.sender_display_name,
-    deadline:info.write_deadline_at,unlockDate:info.unlock_date
+    claimDays:info.claim_write_days,deadline:info.write_deadline_at,unlockDate:info.unlock_date
   });
   return {inviteMeta,invite,sentItem};
 })();

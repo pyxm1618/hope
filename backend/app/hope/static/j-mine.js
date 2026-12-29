@@ -89,7 +89,7 @@ window.HopeJMine = (() => {
       label(o.pay_status==='PAID'?'支付成功':status(o.pay_status)),total(o.paid_at&&o.payer_total_fen!=null?'实付':'订单金额',money(o.paid_at?o.payer_total_fen??o.amount_fen:o.amount_fen)),seam(),
       ref.length>16?div('fieldline j-record-line',node('span','','订单编号'),reference):line('订单编号',ref),
       line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
-      o.write_deadline_at&&line('填写截止',dateTime(o.write_deadline_at)),
+      o.write_deadline_at&&line(o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
       manage&&button('管理礼物',manage,'j-manage-order','right'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),

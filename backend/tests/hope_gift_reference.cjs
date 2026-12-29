@@ -89,7 +89,7 @@ if(small){
 assert.equal(await p.locator('.ui-record-menu').count(),0);
 await p.locator('.invite-row-link').first().waitFor();
 // No withdraw action on issued cards.
-// A separate unused invitation is still pending when the 72 hour window closes.
+// A separate unused invitation is still pending when the claim window closes.
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill('妈妈');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();

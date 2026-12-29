@@ -113,7 +113,7 @@ def test_original_recipient_expired_unfinished_shows_no_open_or_edit_actions():
         card=invite(s,clock,owner,exp,"合成收礼人")
         ex.confirm_claim_invite(s.hope_pg,s.hope_cfg.build_cipher(),clock,token=card["token"],
                                 claimer_user_id=receiver["id"],claimer_display_name="合成收礼人")
-        for now in (datetime(2026,12,28,9,tzinfo=BJ_TZ),datetime(2027,12,24,9,tzinfo=BJ_TZ)):
+        for now in (datetime(2026,12,31,21,30,tzinfo=BJ_TZ),datetime(2027,12,24,9,tzinfo=BJ_TZ)):
             clock.set(now)
             run("hope_frontend_invite_identity.cjs", HOPE_IDENTITY_MODE="expired",HOPE_EXP=str(exp),
                 HOPE_INV=card["token"],HOPE_SEAT=str(card["seat_id"]),HOPE_INV_ID=str(card["invite_id"]))

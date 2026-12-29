@@ -58,8 +58,8 @@ window.HopeGiftFolio=(()=>{
   return Number(parts.month)+' 月 '+Number(parts.day)+' 日 '+parts.hour+':'+parts.minute;
  }
  function date(s){const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s??'');return m?m[1]+' 年 '+Number(m[2])+' 月 '+Number(m[3])+' 日':''}
- function dates(t,o){const e=window.HopeFolio.e,dt=due(t),opened=date(o),lines=[];
-  if(dt)lines.push('<time datetime="'+e(t)+'">'+e(dt)+'</time> 前锁上礼盒');
+ function dates(t,o,claimDays){const e=window.HopeFolio.e,dt=due(t),opened=date(o),lines=[];
+  if(dt)lines.push('<time datetime="'+e(t)+'">'+e(dt)+'</time>'+(claimDays?' 前领取，领取后 7 天内写完':' 前锁上礼盒'));
   if(opened)lines.push('<time datetime="'+e(o)+'">'+e(opened)+'</time> 拆礼物');
   return lines.length?'<p class="ff-dates">'+lines.join('<br>')+'</p>':'';
  }
@@ -80,7 +80,7 @@ function roundedFrame(x,y,w,h,r) {
 }
 
 // The invitation preview and the saved PNG share one 3x print master.
-function drawInvite(canvas, {recipient, sender, number, deadline, opening}, giftImage, qr) {
+function drawInvite(canvas, {recipient, sender, number, deadline, opening, claimDays}, giftImage, qr) {
   canvas.width=1050; canvas.height=1380;
   const c=canvas.getContext('2d'), tau=Math.PI*2;
   c.scale(3,3); c.lineCap='round'; c.lineJoin='round'; c.imageSmoothingQuality='high';
@@ -198,9 +198,9 @@ function drawInvite(canvas, {recipient, sender, number, deadline, opening}, gift
   type('这份我已经付好了。',183,244,18.5,280,burgundy);
   type('—  '+sender,288,265,19.6,262,ink,400,'LongCang','right');
   ruling(280,8,147);
-  type('各自许个愿，再给对方留一句祝福。',181,297,14.3,288,ink);
+  type(claimDays?'领取后 7 天内，写下愿望和回赠。':'各自许个愿，再给对方留一句祝福。',181,297,14.3,288,ink);
   ruling(313,8,147);
-  type(deadline+' 前锁上礼盒',175,330,14.2,286,ink);
+  type(deadline+(claimDays?' 前领取':' 前锁上礼盒'),175,330,14.2,286,ink);
   type(opening+' 拆礼物',175,352,14.2,286,ink);
   if(qr){
     // Respect the server-provided quiet zone. One source raster for display and download.
@@ -343,7 +343,7 @@ function drawIntro(canvas, art, qr) {
    if(!gift)return false;
    const {recipient,sender,inviteId,deadline,unlockDate}=meta;
    if(!recipient||!sender||!due(deadline)||!date(unlockDate)||(qr&&!inviteId))return false;
-   drawInvite(canvas,{recipient,sender,number:inviteId,deadline:due(deadline),opening:date(unlockDate)},gift,qr);
+   drawInvite(canvas,{recipient,sender,number:inviteId,claimDays:meta.claimDays,deadline:due(deadline),opening:date(unlockDate)},gift,qr);
    return true;
  }
  function introPrint(canvas,qr){

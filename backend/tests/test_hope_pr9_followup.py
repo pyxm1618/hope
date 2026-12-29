@@ -40,7 +40,7 @@ def test_share_configuration_and_author_owned_downloads():
             _enter(client, "/h5", "fixture-viewer")
             assert client.get(url).status_code == 404
             _enter(client, "/h5", "fixture-author")
-            clock.advance(hours=72)
+            clock.advance(days=30)
             _enter(client, "/h5", "fixture-author")
             assert client.get(url).status_code == 404
 

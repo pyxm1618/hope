@@ -52,10 +52,10 @@ window.HopeGiftArt=(()=>{
        '<footer><b>'+e(opt.opening)+' 拆礼物</b>'+note+submit+'</footer>';
    }
  }
- function review({draft,deadline,opening}){
+ function review({draft,deadline,opening,claimDays}){
    return '<div class="ff-upper">'+action('<canvas></canvas>','hg-proof')+
      '<div class="hg-facts"><h3>现在，对方会看到</h3><p><b>'+e(draft.recipient)+'</b><br>一起许个愿吧。<br>这份我已经付好了。</p>'+
-     '<div>— '+e(draft.sender)+'</div>'+sep+'<p>各自许个愿，<br>再给对方留一句祝福。</p>'+F.dates(deadline,opening)+'</div></div>'+
+     '<div>— '+e(draft.sender)+'</div>'+sep+'<p>各自许个愿，<br>再给对方留一句祝福。</p>'+F.dates(deadline,opening,claimDays)+'</div></div>'+
      '<h3 class="hg-later">'+pic('mini-lock','hg-lock')+(window.HopeFolio.nextYear(opening)?'明年':'开封日')+'，对方才能读到</h3>'+
      '<div class="hg-envelope"><div class="hg-inside"></div><div class="hg-letter"><p tabindex="0">'+e(draft.body)+'</p></div>'+
      '<div class="hg-pocket"></div><div class="hg-lid"></div>'+pic('visual-c/wax','hg-seal')+'</div>'+
@@ -213,7 +213,7 @@ window.HopeGiftArt=(()=>{
    if(id==='20'){
      const proof=find('.hg-proof');
      proof.setAttribute('aria-label','放大邀请卡预览');
-     const preview={recipient:opt.draft.recipient,sender:opt.draft.sender,deadline:opt.deadline,unlockDate:opt.opening};
+     const preview={recipient:opt.draft.recipient,sender:opt.draft.sender,claimDays:opt.claimDays,deadline:opt.deadline,unlockDate:opt.opening};
      if(!F.invitePrint(find('canvas'),preview,null))proof.hidden=true;
      proof.onclick=()=>{
        const large=proof.classList.toggle('hg-large');
@@ -327,7 +327,10 @@ window.HopeGiftArt=(()=>{
    head.innerHTML=mast()+ '<div class="hg-dispatch">'+pic('envelopes','hg-bundle')+
      (left?'<h2>还有<b>'+e(left)+'</b>份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>邀请记录</h2>')+'</div>'+
      (left?action('写祝福，送礼物','ff-main'):'')+
-     '<p class="hg-due">'+(data.write_window_ended?'填写期已结束':'朋友需在 '+e(F.due(data.write_deadline_at))+' 前领取并锁上礼盒。')+'</p>'+
+     '<p class="hg-due">'+(data.write_window_ended?'领取已截止':data.claim_write_days?
+       ((left||data.seats.some(s=>s.active_invite_token))&&Date.parse(data.write_deadline_at)-Date.parse(data.server_now)<=259200000?'请提醒朋友及时领取。':'')+
+       e(F.due(data.write_deadline_at))+' 前领取，领取后 7 天内写完。':
+       '朋友需在 '+e(F.due(data.write_deadline_at))+' 前领取并锁上礼盒。')+'</p>'+
      sep+'<h3>邀请记录</h3>';
    window.HopeControls.back(head.querySelector('header'),home,'返回历史记录');
    const rows=by('sent-seats-list');
@@ -351,7 +354,7 @@ window.HopeGiftArt=(()=>{
        '<h2>有一句祝福，<br>'+(window.HopeFolio.nextYear(info.unlock_date)?'明年':'开封日')+'才能读到。</h2><div class="hg-names"><p>送给<span>'+e(info.recipient_label)+'</span></p>'+
        '<p>来自<span>'+e(info.sender_display_name)+'</span></p></div>'+pic('arrival','hg-arrival','系着酒红绒带的密封礼盒')+'</div>'+
        '<h3>这份礼物，已经为你付好了。</h3>'+sep+
-       F.dates(info.write_deadline_at,info.unlock_date);
+       F.dates(info.write_deadline_at,info.unlock_date,info.claim_write_days);
      page.querySelector('.hg-mast').classList.add('ff-bar');
      page.classList.toggle('hg-long',Math.max(info.recipient_label.length,info.sender_display_name.length)>4);
    }
@@ -381,7 +384,7 @@ window.HopeGiftArt=(()=>{
    const canvas=document.createElement('canvas');
    const painted=ready.qrReady&&(personal?F.invitePrint(canvas,meta,ready.image):F.introPrint(canvas,ready.image));
    const alt=personal?'邀请 '+meta.inviteId+'，'+meta.recipient+'，一起许个愿吧。这份我已经付好了。—— '+meta.sender+
-     '。各自许个愿，再给对方留一句祝福。'+F.due(meta.deadline)+' 前锁上礼盒，'+F.date(meta.unlockDate)+' 拆礼物。':
+     '。各自许个愿，再给对方留一句祝福。'+F.due(meta.deadline)+(meta.claimDays?' 前领取，领取后 7 天内写完，':' 前锁上礼盒，')+F.date(meta.unlockDate)+' 拆礼物。':
      '时光存折。明年的你，还想要同一件事吗？和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。扫码了解。';
    const mounted=painted?'<a class="hg-print" target="_blank" rel="noopener" aria-label="'+e('打开完整原图。'+alt)+'"><i class="hg-glint"></i></a>':
      '<p class="hg-fallback">'+e(personal?alt:alt.replace('扫码了解。',''))+'<br>二维码暂不可用，请复制'+(personal?'邀请':'介绍')+'链接。</p>';

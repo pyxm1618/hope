@@ -4,6 +4,8 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from .config import BUYER_WRITE_DAYS, CLAIM_WRITE_DAYS, CLAIM_WINDOW_TERMS_VERSION
+
 BJ_TZ = ZoneInfo("Asia/Shanghai")
 UTC = timezone.utc
 
@@ -85,8 +87,14 @@ def is_unlocked(unlock_date: date, now_utc: datetime) -> bool:
     return require_aware_utc(now_utc, name="now_utc").astimezone(BJ_TZ).date() >= unlock_date
 
 
+def claim_write_days(order: dict) -> int | None:
+    # A pending checkout keeps the terms accepted at creation, even on delayed payment.
+    return CLAIM_WRITE_DAYS if order["after_sales_terms_version"] == CLAIM_WINDOW_TERMS_VERSION else None
+
+
 def order_deadline(order: dict, paid_at: datetime) -> datetime:
-    return require_aware_utc(paid_at) + timedelta(hours=72)
+    window = timedelta(days=BUYER_WRITE_DAYS) if claim_write_days(order) else timedelta(hours=72)
+    return require_aware_utc(paid_at) + window
 
 
 def anniversary(paid_at: datetime) -> date:
@@ -97,7 +105,7 @@ def is_within_write_window(paid_at_utc: datetime, now_utc: datetime, deadline_ut
     """Use the persisted deadline when available."""
     paid_norm = require_aware_utc(paid_at_utc, name="paid_at_utc")
     now_norm = require_aware_utc(now_utc, name="now_utc")
-    deadline = require_aware_utc(deadline_utc) if deadline_utc is not None else paid_norm + timedelta(hours=72)
+    deadline = require_aware_utc(deadline_utc) if deadline_utc is not None else paid_norm + timedelta(days=BUYER_WRITE_DAYS)
     return paid_norm - timedelta(seconds=60) <= now_norm < deadline
 
 

@@ -25,7 +25,7 @@ await p.locator('#sheet-submit').click();await shot(p,'21');assert.match(await p
 await p.locator('#btn-close-card').click();assert.equal(await p.locator('.ui-record-menu').count(),0);
 await p.locator('.invite-row-link').first().waitFor();
 // No withdraw action on issued cards.
-// A separate unused invitation is still pending when the 72 hour window closes.
+// A separate unused invitation is still pending when the claim window closes.
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill('晚到的朋友');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();
@@ -33,11 +33,15 @@ await require('./hope_frozen_capture.cjs')(p);
 const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-card-modal [data-design="21"]'),tip=el.querySelector('.ff-sharing-help'),go=el.querySelector('#btn-copy-card');return {tip:tip.getBoundingClientRect().bottom,top:go.getBoundingClientRect().top,bottom:go.getBoundingClientRect().bottom,screen:innerHeight};});assert(screenOrder.tip<=screenOrder.top+1);assert(screenOrder.bottom<=screenOrder.screen+1,JSON.stringify(screenOrder));
 if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
-const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
+const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');
+assert.match(await q.locator('#invite-detail').innerText(),/领取后 7 天/);assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 assert.equal(await q.locator('#j-navigation').count(),0);
 assert.equal(await q.getByRole('button',{name:'举报邀请卡'}).count(),0);
 await q.keyboard.press('Escape');
-await q.getByRole('button',{name:'立即领取'}).click();await q.locator('#j-idea').waitFor();
+const claimed=q.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/claim'));
+await q.getByRole('button',{name:'立即领取'}).click();
+const receipt=await (await claimed).json();
+assert.equal(Date.parse(receipt.write_deadline_at)-Date.parse(receipt.server_now),7*86400000);await q.locator('#j-idea').waitFor();
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();
 await shot(q,'11');const evidence=async(label)=>{await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/11-'+label+'.png'})};await evidence('first-options');await q.locator('.ws-option').first().click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();

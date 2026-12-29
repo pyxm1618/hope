@@ -116,7 +116,7 @@ def test_closed_payment_fact_is_independent_of_successor_entitlement():
 
 
 @pytest.mark.parametrize("offset,expected", [(10, "PAID"), (61, "ANOMALY_REVIEW"), (-86400, "ANOMALY_REVIEW"), (-259200, "ANOMALY_REVIEW")])
-def test_first_confirmation_skew_never_extends_original_72h_window(offset, expected):
+def test_first_confirmation_skew_never_extends_original_30_day_window(offset, expected):
     with _env(START) as (pg, gw, cfg, clock):
         buyer, _ = _buyer(pg, gw, cfg, clock)
         order = _checkout(pg, gw, cfg, clock, buyer, "financial-clock")
@@ -124,7 +124,7 @@ def test_first_confirmation_skew_never_extends_original_72h_window(offset, expec
         result = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(order, cfg, buyer["openid"], paid_at))
         assert result["pay_status"] == expected
         if expected == "PAID":
-            assert datetime.fromisoformat(result["write_deadline_at"]) == paid_at + timedelta(hours=72)
+            assert datetime.fromisoformat(result["write_deadline_at"]) == paid_at + timedelta(days=30)
         elif offset > 0:
             assert "PAYMENT_CLOCK_AHEAD_OF_CONFIRMATION" in result["anomaly_reason"]
         else:

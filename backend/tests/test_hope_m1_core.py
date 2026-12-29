@@ -42,11 +42,11 @@ def test_calendar_rules_midnight_dst_and_naive_rejection():
     t_paid = datetime(2026, 12, 25, 0, 0, 5, tzinfo=BJ_TZ).astimezone(timezone.utc)
     assert anniversary(t_paid) == date(2027, 12, 25)
 
-    # The 72-hour window uses elapsed time through a daylight saving transition.
+    # The 30-day window uses elapsed time through a daylight saving transition.
     ny = ZoneInfo("America/New_York")
     dst_paid = datetime(2026, 3, 7, 12, 0, 0, tzinfo=ny)
-    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=71, minutes=59)) is True
-    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=72)) is False
+    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(days=30, minutes=-1)) is True
+    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(days=30)) is False
 
     # Naive datetimes MUST be rejected across all time helpers
     naive = datetime(2027, 12, 24, 0, 0, 0)
@@ -292,7 +292,7 @@ def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
                     VALUES ('OK_ORD', 'TX_OK', %s, 'u_inv', 'ci_ok', 'ORGANIC', 'fixture_terms', %s, 2, 1000, %s, %s, '2027-12-24', %s, %s, 'PAID', %s, %s, %s, %s)
                     RETURNING id
                     """,
-                    (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now + timedelta(hours=72), now, now),
+                    (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now + timedelta(days=30), now, now),
                 ).fetchone()["id"]
                 eid = conn.execute(
                     """
@@ -300,7 +300,7 @@ def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
                     VALUES ('EXP_OK', %s, %s, 2, '2027-12-24', %s, %s, %s, %s)
                     RETURNING id
                     """,
-                    (oid, u, now, now + timedelta(hours=72), now, now),
+                    (oid, u, now, now + timedelta(days=30), now, now),
                 ).fetchone()["id"]
                 conn.execute(
                     """

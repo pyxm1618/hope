@@ -105,7 +105,11 @@ def run_worker_cycle(
                 out = execute_refund_job(pg, pay_gw, clock, job, cfg=cfg)
                 processed.append({"job_id": job.id, "type": job.job_type, "result": out})
             elif job.job_type == "EXPERIENCE_DEADLINE_CLEANUP":
-                out = cleanup_expired_experience(pg, clock, experience_id=int(job.payload["experience_id"]))
+                eid = int(job.payload["experience_id"])
+                sid = job.payload.get("seat_id")
+                if sid is not None and (type(sid) is not int or sid <= 0 or job.dedupe_key != f"deadline_cleanup:{eid}:seat:{sid}"):
+                    raise ValueError("Invalid recipient cleanup identity")
+                out = cleanup_expired_experience(pg, clock, experience_id=eid, seat_id=sid)
                 if "retry_at" in out:
                     run_after=out["retry_at"]
                     assert isinstance(run_after,datetime)

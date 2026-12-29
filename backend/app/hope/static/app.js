@@ -573,7 +573,7 @@
     const current=()=>{if(stopped||epoch!==viewEpoch||owner!==sessionOwner(session))throw stale();ensure();return usablePayOrder(o);};
     if(!current())return; // Never open an old cashier for a terminal/unknown/expired order.
     const reviewDate=async order=>!order.cashier_unlock_date||order.cashier_unlock_date===o.unlock_date||
-      await decide('已跨过北京时间零点','预计免费开封日更新为 '+order.cashier_unlock_date+'，实付后全员共用 72 小时。','核对并继续');
+      await decide('已跨过北京时间零点','预计免费开封日更新为 '+order.cashier_unlock_date+'。','核对并继续');
     if(o.mock&&!await reviewDate(o))return;
     if(o.mock){await api('/api/hope/mock/pay-success/'+encodeURIComponent(o.out_trade_no),'POST',{});return;}
     const outcome=await invokeWechatPay(async()=>{
@@ -1337,7 +1337,7 @@
     const root=window.HopeFolioStudio[stage]({
       gifts:current.gifts,needsReply:!!current.inviteId,date:seenDate,when:nextYear(seenDate)?'明年':'到开封那天',
       input:current.input,previous:current.previous,question:current.question,options:current.options,
-      wish:current.wish,deadline:current.deadline,status,busy:guideBusy,
+      wish:current.wish,deadline:current.deadline,serverNow:current.serverNow,status,busy:guideBusy,
     },h);
     if(root&&!guideBusy){
       const field=root.querySelector('#j-wish,#j-idea,#j-followup');
@@ -1387,7 +1387,7 @@
         if(!valid()||stopped||parked)return;
         if(count>0&&valid()){
           const yes=await giftForm('17','这份礼物，你想送给谁？',[],'写祝福',
-            '朋友需在 '+window.HopeGiftFolio.due(item.write_deadline_at)+' 前写完愿望并锁上礼盒。',{back:'稍后再送',count,opening:item.unlock_date});
+            '朋友需在 '+window.HopeGiftFolio.due(item.write_deadline_at)+(item.claim_write_days?' 前领取，领取后 7 天内写完。':' 前写完愿望并锁上礼盒。'),{back:'稍后再送',count,opening:item.unlock_date});
           if(yes&&valid())return loadSentSeats(expId);
           return;
         }
@@ -1447,7 +1447,7 @@
       candidate:d.ai_candidate||'',message:guideAvailable||d.guide_available===false?'':!d.guide_received?'AI 暂不可用。可先写下想法，稍后再试。':'AI 暂不可用，还可以用原话或自己写。',
       input:!d.guide_exhausted&&!d.guide_received?(d.current_wish||d.original_input||''):'',previous:[...(d.recent_guide_history||[])].reverse().find(t=>['USER_INITIAL','USER_ANSWER','USER_FEEDBACK'].includes(t.role))?.content||d.original_input||'',question:d.pending_question?.question||'',
       options:d.pending_question?.options||[],echoLabel:d.followup_count>1?'你最初说':'你刚才说',
-      analysis:d.analysis_valid?(d.ai_analysis||''):'',revisitValid:d.revisit_valid,deadline:d.write_deadline_at,
+      analysis:d.analysis_valid?(d.ai_analysis||''):'',revisitValid:d.revisit_valid,deadline:d.write_deadline_at,serverNow:d.server_now,
       unsavedOriginal:!!d.current_wish&&!d.analysis_valid&&d.current_wish!==d.ai_candidate,
       unsentRevision:d.unsent_revision,
     };
@@ -1856,7 +1856,7 @@
               }else{
                 const fields=await giftForm('20','做成邀请卡前，再看一眼',[],'锁上祝福，生成邀请卡',
                   '制卡会用掉一份礼物，之后你不能再查看或修改祝福。邀请卡需要你亲自发给对方。',
-                  {back:'返回修改',draft,deadline:data.write_deadline_at,opening:data.unlock_date,
+                  {back:'返回修改',draft,claimDays:data.claim_write_days,deadline:data.write_deadline_at,opening:data.unlock_date,
                     commit:async()=>{
                       if(!current())throw stale();
                       await verifyOriginal();
@@ -1880,7 +1880,7 @@
             discardInviteEdit(s.seat_id);
             if(!await loadSentSeats(expId)||$('view-sent').hidden||activeExpId!==expId)return;
             return showShareCard('请私发给朋友',created.qr_png_url,created.share_url,
-              '邀请 #'+created.invite_id+' · 截止 '+bjTime(created.write_deadline_at),true,card);
+              '邀请 #'+created.invite_id+(created.claim_write_days?' · 领取截止 ':' · 填写截止 ')+bjTime(created.write_deadline_at),true,card);
           };
           row.append(bInv);
         }
@@ -1895,7 +1895,7 @@
               showShareCard('邀请卡（请私发给朋友）',
                 `/api/hope/cards/invite/${info.invite_id}/qr.png`,
                 new URL(`/h5/c/${s.active_invite_token}`,location.origin).href,
-                '发件人：'+info.sender_display_name+' · 填写截止：'+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date,true,friends.inviteMeta(info,null,info.recipient_label));
+                '发件人：'+info.sender_display_name+(info.claim_write_days?' · 领取截止：':' · 填写截止：')+new Date(info.write_deadline_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+'（北京时间） · 开封日：'+info.unlock_date,true,friends.inviteMeta(info,null,info.recipient_label));
             } catch(e) { toast(e.message); }
           };
           bShow.dataset.seatMain='card';row.append(bShow);

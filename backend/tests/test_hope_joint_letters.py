@@ -104,7 +104,7 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
         denied("issued card cannot be replaced", lambda: create(invitations()["seats"][0], 9))
         cards = [first] + [create(row, pos + 2) for pos, row in enumerate(seats[1:])]
         assert invitations()["available_count"] == 0
-        clock.set(start + timedelta(hours=70))
+        clock.set(start + timedelta(days=30, hours=-2))
         for idx, card in enumerate(cards, 1):
             claim(card, idx)
         assert count(owner) == 0 and len(cards) == 3
@@ -169,7 +169,7 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
             ]
             assert count(owner) == idx and count(uid) == 1
         code(owner)
-        clock.set(start + timedelta(hours=72))
+        clock.set(start + timedelta(days=37, hours=-2))
         ex.cleanup_expired_experience(pg, clock, experience_id=xid)
         assert [count(u["id"]) for u in people[:4]] == [2, 1, 1, 0]
 

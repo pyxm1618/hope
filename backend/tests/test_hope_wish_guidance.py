@@ -146,7 +146,7 @@ def test_budget_never_picks_or_seals_a_wish(writer):
     assert not d["guide_available"] and d["status"] == "EDITING" and len(d["my_phrases"]) == MAX_GUIDE_ATTEMPTS
     save_wish_draft(pg, cipher, clock, **who, expected_draft_version=d["draft_version"], wish_text="这句由我来写")
     assert get_or_init_draft(pg, cipher, clock, **who)["current_wish"] == "这句由我来写"
-    clock.advance(hours=72)
+    clock.advance(days=30)
     assert "my_phrases" not in get_or_init_draft(pg, cipher, clock, **who)
     with pytest.raises(HTTPException) as expired:
         restart_wish_topic(pg, clock, **who, expected_draft_version=d["draft_version"] + 1,

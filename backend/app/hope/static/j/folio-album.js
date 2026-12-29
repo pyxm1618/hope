@@ -47,6 +47,7 @@ window.HopeAlbum=(()=>{
     if(read&&!item.sealed_wish_id)card.querySelector('.fa-record>span').textContent=item.unread_letters?'还有 '+item.unread_letters+' 封未拆':'已开封';
   }
   const editing=item.my_wish_status==='EDITING';
+  const remaining=Date.parse(item.write_deadline_at)-Date.parse(item.server_now);
   const head=card.firstElementChild;
   const reference=item.experience_no?(' · 记录尾号 '+String(item.experience_no).slice(-4)):'';
   const source=document.createElement('small');
@@ -68,6 +69,7 @@ window.HopeAlbum=(()=>{
   };
   const saved=take('保存我的回访凭证'),remind=take('设置提醒');
   if(saved)saved.textContent='保存入口';
+  if(editing&&remaining>0&&remaining<=86400000)addLine('还剩不到一天，请及时锁上礼盒。','book-deadline');
   const invite=take('邀请记录');
   const receipt=main?.textContent.trim()==='查看纪念票'?main:null;
   if(receipt)main=null;
@@ -82,7 +84,8 @@ window.HopeAlbum=(()=>{
     if((pending||available)&&item.write_window_active&&item.write_deadline_at){
       const cutoff=new Date(item.write_deadline_at);
       const due=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(cutoff);
-      addLine((pending?'请私发邀请卡。':'')+(editing?'朋友和你共用填写期限。':'朋友需在 '+due+' 前领取并写完。'),'book-deadline');
+      const prompt=remaining>0&&remaining<=259200000?(pending?'请提醒朋友及时领取。':'还有礼物没送出。'):'';
+      addLine(prompt+'朋友需在 '+due+(item.claim_write_days?' 前领取。':' 前领取并写完。'),'book-deadline');
     }
   }
   if(meta)addLine(meta,'fa-sms-status');

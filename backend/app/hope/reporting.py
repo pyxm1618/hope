@@ -314,7 +314,7 @@ def project_usage_for_connection(c, asof) -> dict[str, Any] | None:
         GROUP BY n.experience_id,n.recipient_user_id
       ), facts AS (
         SELECT s.experience_id,s.holder_user_id,s.role,s.mode,s.status,e.product_version,w.id IS NOT NULL AS sealed,
-            e.write_deadline_at<=%(asof)s AS expired,
+            COALESCE(s.write_deadline_at,e.write_deadline_at)<=%(asof)s AS expired,
             i.id IS NOT NULL AS invited,i.claimed_at<=%(asof)s AS claimed,
             (e.product_version=2 AND i.claimed_at<=%(asof)s
                AND EXISTS(SELECT 1 FROM sealed_notes n WHERE n.experience_id=e.id

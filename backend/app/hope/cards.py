@@ -95,7 +95,7 @@ def render_commemorative_ticket_png(
     return buf.getvalue()
 
 
-def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: str) -> bytes:
+def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: str, claim_write_days: int | None = None) -> bytes:
     """Private invite image: explicitly allowed metadata and an invite QR; no messages or identity keys."""
     from PIL.PngImagePlugin import PngInfo
 
@@ -103,7 +103,8 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
 
     sender=" ".join(sender.split())[:40] or "朋友"
     rows=[("邀请你一起许愿",font(28)),("这份我已经付好了",font(20)),("发件人："+sender,font(20)),
-          ("填写截止："+deadline+"（北京时间）",font(18)),
+          (("领取截止：" if claim_write_days else "填写截止：")+deadline+"（北京时间）",font(18)),
+          *([(f"领取后 {claim_write_days} 天内写完愿望和回赠。",font(18))] if claim_write_days else []),
           ("开封日："+unlock_date+" 00:00（北京时间）",font(18))]
     qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H,box_size=8,border=4)
     qr.add_data(url); qr.make(fit=True)

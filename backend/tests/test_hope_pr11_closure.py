@@ -31,7 +31,7 @@ def test_empty_seat_counts_protect_small_pending_cohort():
         for i in range(10):
             a=users(pg,cfg,clock,f'earlier-{i}')[0]
             _buy_paid(pg,gw,cfg,clock,a,intent=f'early-{i}')
-        clock.advance(days=4)
+        clock.advance(days=31)
         for i in range(12):
             a=users(pg,cfg,clock,f'later-{i}')[0]
             eid=_buy_paid(pg,gw,cfg,clock,a,intent=f'later-{i}')["experience_id"]
@@ -168,9 +168,9 @@ def test_preflight_rejected_twice_is_bounded_and_does_not_send(setup,which):
 def test_upgrade_repairs_only_false_cleanup_success(tmp_path):
     from app.hope.pg import MIGRATIONS_DIR
 
-    # Replay the repair on the schema it targets, before subsequent table removals.
+    # Replay the repair with the original tables and the deadline columns used by the checkout fixture.
     for migration in MIGRATIONS_DIR.glob("*.sql"):
-        if migration.name < "0053_":
+        if migration.name < "0053_" or migration.name == "0054_claim_deadlines.sql":
             (tmp_path / migration.name).symlink_to(migration)
     with _setup(START, migrations_dir=tmp_path) as (pg,gw,cfg,cipher,clock):
         cfg=replace(cfg,ai_day_attempt_budget=1000)

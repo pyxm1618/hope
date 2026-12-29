@@ -99,7 +99,7 @@ def test_phone_rotation_verifies_identity_without_resubscribing(kind):
 
 def test_usage_real_joint_seals_and_companion_counts():
     from tests.pg_test_helper import invite_test_friend, seal_test_friend
-    early=START-timedelta(days=4)
+    early=START-timedelta(days=31)
     with _setup(early) as (pg,gw,cfg,cipher,clock):
         cfg=replace(cfg,ai_day_attempt_budget=100000);pg.settings=cfg
         def person(name):

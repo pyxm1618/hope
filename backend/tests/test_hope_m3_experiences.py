@@ -209,7 +209,7 @@ def test_concurrent_claim_binds_one_friend_and_replay_is_idempotent():
         assert list_my_wishes(pg, clock, user_id=winner_id)["items"][0]["received_notes_count"] == 0
 
 
-def test_unfinished_pair_and_unclaimed_invitation_expire_at_72_hours():
+def test_unfinished_pair_expires_before_unclaimed_invitation():
     start = datetime(2026, 12, 24, 20, tzinfo=BJ_TZ)
     with _setup(start) as (pg, gateway, cfg, cipher, clock):
         with pg.transaction() as conn:
@@ -219,22 +219,26 @@ def test_unfinished_pair_and_unclaimed_invitation_expire_at_72_hours():
         active, unused = [invite_test_friend(pg, cfg, clock, buyer["id"], eid, index=i) for i in (0, 1)]
         seal_test_buyer(pg, cfg, clock, buyer["id"], eid)
         confirm_claim_invite(pg, cipher, clock, token=active["token"], claimer_user_id=friend["id"])
-        clock.advance(hours=71, minutes=59)
+        clock.advance(days=7, minutes=-1)
         sid = active["seat_id"]
         version = guide_test_wish(pg, cfg, clock, friend["id"], sid)
         reply = save_reply(pg, cipher, clock, user_id=friend["id"], seat_id=sid, invite_id=active["invite_id"],
                            expected_draft_version=version, expected_reply_version=0, body="未封存的回信", signature="朋友")
-        assert cleanup_expired_experience(pg, clock, experience_id=eid)["retry_at"] > clock.now_utc()
+        assert cleanup_expired_experience(pg, clock, experience_id=eid, seat_id=sid)["retry_at"] > clock.now_utc()
         clock.advance(minutes=1)
-        with pytest.raises(HTTPException) as late:
-            confirm_claim_invite(pg, cipher, clock, token=unused["token"], claimer_user_id=other["id"])
-        assert late.value.status_code == 410
         with pytest.raises(HTTPException):
             confirm_seal_wish(pg, cipher, clock, user_id=friend["id"], seat_id=sid,
                               confirmed_explicitly=True, expected_draft_version=version,
                               expected_reply_version=reply["reply_version"], expected_invite_id=active["invite_id"])
+        assert cleanup_expired_experience(pg, clock, experience_id=eid, seat_id=sid) == {
+            "purged_drafts": 1, "expired_invites": 0, "voided_notes": 1}
+        assert preview_self_write_invite(pg, clock, token=unused["token"], viewer_user_id=other["id"])["status"] == "CLAIMABLE"
+        clock.advance(days=23)
+        with pytest.raises(HTTPException) as late:
+            confirm_claim_invite(pg, cipher, clock, token=unused["token"], claimer_user_id=other["id"])
+        assert late.value.status_code == 410
         assert cleanup_expired_experience(pg, clock, experience_id=eid) == {
-            "purged_drafts": 1, "expired_invites": 1, "voided_notes": 2}
+            "purged_drafts": 0, "expired_invites": 1, "voided_notes": 1}
         with pg.transaction() as conn:
             assert conn.execute("SELECT current_wish_encrypted, reply_encrypted FROM wish_drafts WHERE seat_id=%s",
                                 (sid,)).fetchone() == {"current_wish_encrypted": "", "reply_encrypted": ""}
@@ -258,7 +262,7 @@ def test_joint_letter_keeps_return_right_after_erasing_own_wish():
         seal_test_buyer(pg, cfg, clock, buyer["id"], eid)
         seal_test_friend(pg, cfg, clock, friend["id"], invite)
         complete_test_erasure(pg, clock, buyer["id"], eid)
-        clock.advance(hours=73)
+        clock.advance(days=31)
         for person in (buyer, friend):
             item = list_my_wishes(pg, clock, user_id=person["id"])["items"][0]
             assert (item["sealed_wish_id"] is None) == (person == buyer)

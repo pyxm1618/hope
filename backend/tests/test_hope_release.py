@@ -92,7 +92,13 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                 command.execute(sql.SQL("""GRANT SELECT ON hope_h5_sessions,hope_high_cost_windows TO {}""").format(ident(runtime)))
                 command.execute(sql.SQL("""GRANT SELECT ON oauth_nonces,hope_h5_sessions,
                     hope_high_cost_windows,hope_admin_sessions,hope_admin_login_limits,experiences,background_jobs TO {}""").format(ident(tasks)))
+                command.execute(sql.SQL("""GRANT SELECT (write_deadline_at), UPDATE (write_deadline_at)
+                    ON seats TO {}""").format(ident(runtime)))
+                command.execute(sql.SQL("""GRANT SELECT (claim_write_days), INSERT (claim_write_days)
+                    ON experiences TO {}""").format(ident(runtime)))
                 command.execute(sql.SQL("GRANT SELECT (id, product_version) ON orders TO {}").format(ident(tasks)))
+                command.execute(sql.SQL("""GRANT SELECT (id, experience_id, write_deadline_at),
+                    UPDATE (updated_at) ON seats TO {}""").format(ident(tasks)))
             check_database(migrate_cfg, migration=True, expected_role=owner, post_migration=True)
             for cfg, role in ((runtime_cfg, runtime), (worker_cfg, tasks)):
                 with pytest.raises(RuntimeError, match="runtime table privilege missing"):
@@ -204,6 +210,19 @@ def test_database_phase_uses_distinct_roles_and_refuses_pending_or_mismatched_sc
                     role_pg.close()
                 with pytest.raises(RuntimeError, match="role"):
                     check_database(cfg, migration=True, expected_role=role)
+            for cfg, role, privilege, column in (
+                (runtime_cfg, runtime, "UPDATE", "write_deadline_at"),
+                (worker_cfg, tasks, "SELECT", "write_deadline_at"),
+            ):
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(sql.SQL("REVOKE {} ({}) ON seats FROM {}").format(
+                        sql.SQL(privilege), ident(column), ident(role)))
+                with pytest.raises(RuntimeError, match="runtime deadline privilege missing"):
+                    check_database(cfg, migration=False, expected_role=role)
+                with psycopg.connect(target(owner)) as command:
+                    command.execute(sql.SQL("GRANT {} ({}) ON seats TO {}").format(
+                        sql.SQL(privilege), ident(column), ident(role)))
+                check_database(cfg, migration=False, expected_role=role)
             # Explicit activation checks the role actually used, not just configuration or a heartbeat.
             from dataclasses import replace
             from app.hope import wechat_reminder

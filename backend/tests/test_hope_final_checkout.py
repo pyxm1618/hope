@@ -196,7 +196,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
     if block == "duplicate":
         create("different")
     if block == "expired":
-        clock.advance(hours=72)
+        clock.advance(days=30)
     if block == "refund":
         with pytest.raises(HTTPException, match="售后"):
             appeal("REFUND")
@@ -237,7 +237,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
         row = c.execute("SELECT * FROM orders WHERE id=%s", (o["order_id"],)).fetchone()
         assert row["pay_status"] == "PAID" and row["write_deadline_at"] - row[
             "paid_at"
-        ] == timedelta(hours=72)
+        ] == timedelta(days=30)
         assert (
             c.execute(
                 "SELECT count(*) n FROM experiences WHERE order_id=%s", (row["id"],)
