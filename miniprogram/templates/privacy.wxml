@@ -1,0 +1,20 @@
+<template name="privacy">
+  <view class="privacy-mask">
+    <view class="privacy-card">
+      <view class="privacy-title">用户隐私保护提示</view>
+      <view class="privacy-desc">
+        {{description}}
+        <text class="privacy-link" bindtap="openPrivacyContract">{{privacyContractName}}</text>
+        。
+      </view>
+      <view class="privacy-actions">
+        <button class="btn-outline flex-btn" bindtap="handleDisagreePrivacy">暂不同意</button>
+        <button
+          class="btn-primary flex-btn"
+          open-type="agreePrivacyAuthorization"
+          bindagreeprivacyauthorization="handleAgreePrivacy"
+        >{{accept}}</button>
+      </view>
+    </view>
+  </view>
+</template>

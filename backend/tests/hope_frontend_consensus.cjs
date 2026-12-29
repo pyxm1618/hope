@@ -37,7 +37,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await p.unroute('**/api/hope/session');
   // Verify actual 320-wide mobile navigation geometry, not just a selector.
   await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
-  const measure=()=>p.evaluate(()=>({nav:document.querySelector('#j-navigation').getBoundingClientRect().top,
+  const measure=()=>p.evaluate(()=>({nav:innerHeight,
     screen:document.querySelector('#j-front').getBoundingClientRect().bottom,scroll:document.documentElement.scrollWidth,
     viewport:innerWidth}));
   const geometry=await measure();assert(geometry.nav-geometry.screen<=1,JSON.stringify(geometry));assert.equal(geometry.scroll,geometry.viewport);

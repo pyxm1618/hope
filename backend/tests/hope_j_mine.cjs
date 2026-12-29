@@ -160,7 +160,7 @@ try{
      await p.setViewportSize({width,height:844});
      before.set(width,await help.evaluate(el=>el.getBoundingClientRect().y));
    }
-   await tap(p,'获取验证码');await text(p,'不发送真实短信');
+   await tap(p,'获取验证码');await text(p,'请使用 5 分钟内收到的验证码。');assert.doesNotMatch(await reminder.innerText(),/模拟|不发送真实短信/);
    assert.equal(requests.length,1);
    const confirm=reminder.getByRole('button',{name:'开启短信提醒',exact:true});
    assert.equal(await confirm.isDisabled(),true);
@@ -201,12 +201,12 @@ try{
    await row.getByRole('button',{name:'查看详情'}).click();await shot(p,'26');
    await p.locator('[data-j-page="26"]:visible').getByText('实付',{exact:true}).waitFor();
    const detail=p.locator('[data-j-page="26"]:visible');
-   const complaint=detail.getByRole('link',{name:'有疑问，提交申诉',exact:true});
-   const progress=detail.getByRole('link',{name:'申诉进度',exact:true});
+   const complaint=detail.getByRole('link',{name:'申请售后',exact:true});
+   const progress=detail.getByRole('link',{name:'查看进度',exact:true});
    for(const width of [320,390]){
      await p.setViewportSize({width,height:844});
      const [a,b]=await Promise.all([complaint.boundingBox(),progress.boundingBox()]);
-     assert.ok(b.x>=a.x+a.width-.1,'real support controls do not overlap');
+     assert.ok(b.y>=a.y+a.height-.1,'real support controls do not overlap');
      assert.equal(new URL(await progress.getAttribute('href'),base).searchParams.get('ref'),E.REF);
      await progress.focus();assert.equal(await progress.evaluate(el=>el===document.activeElement),true);
    }
@@ -218,7 +218,7 @@ try{
      assert.equal(await exact.evaluate(el=>el.readOnly),true);
      await page.getByLabel('查看完整订单编号',{exact:true}).press('Space');
    }
-   await p.getByRole('link',{name:'有疑问，提交申诉'}).click();await shot(p,'27');
+   await p.getByRole('link',{name:'申请售后'}).click();await shot(p,'27');
    const m=p.locator('[data-j-page="27"]:visible');
    await m.getByLabel('查看完整订单编号',{exact:true}).press('Enter');
    assert.equal(await m.getByRole('textbox',{name:'完整订单编号'}).inputValue(),E.REF);
@@ -231,13 +231,13 @@ try{
      assert.ok(sizes.length===2&&sizes.every(x=>Math.abs(x-Math.min(53,Math.max(33,width*.127)))<.04));
      await description.fill('短说明');const short=await description.boundingBox();
      await description.fill('请核实原单情况。'.repeat(50));
-     const large=await description.boundingBox();const note=await m.getByText(/会附上当前订单编号/).boundingBox();
+     const large=await description.boundingBox();const note=await m.getByText(/请勿填写密码/).boundingBox();
      assert.ok(large.height>short.height+80&&note.y>=large.y+large.height);
      assert.ok(await description.evaluate(e=>e.scrollHeight<=e.clientHeight+1&&e.dataset.codepointMax==='1000'));
    }
    await tap(p,'疑似重复扣款');await p.locator('#message').fill('仅用于本地验收的申诉。');
    const sent=p.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/case'));
-   await tap(p,'提交申诉');const ack=await sent;
+   await tap(p,'提交');const ack=await sent;
    assert.equal(new URL(ack.url()).pathname,'/api/hope/orders/'+E.REF+'/case');
    assert.equal(ack.request().postDataJSON().reason,'DUPLICATE');
    const support=await ack.json();await text(p,'仅用于本地验收的申诉。');await shot(p,'28');
@@ -245,7 +245,7 @@ try{
    assert.equal(await p.getByRole('textbox',{name:'完整受理编号',exact:true}).inputValue(),support.case_no);
    await caseRef.press('Space');
    const other=p.getByText('其他售后操作',{exact:true});await other.press('Enter');
-   const refresh=p.getByRole('button',{name:'刷新',exact:true});
+   const refresh=p.getByRole('button',{name:'查看进度',exact:true});
    const reload=p.waitForResponse(r=>r.ok()&&r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/case'));
    await refresh.press('Enter');await reload;
    await p.waitForFunction(()=>document.activeElement===document.getElementById('refresh'));
@@ -316,7 +316,7 @@ try{
    assert.equal(new URL((await delivery).url()).pathname,'/api/hope/experiences/'+E.SENT_EXP+'/sent');
    const empty=await page('/h5','j-archive-four-empty');
    await empty.locator('[data-design="27"]').getByText('还没有愿望记录。',{exact:true}).waitFor();
-   await tap(empty,'许愿选购');
+   await tap(empty,'去许愿');
    await empty.locator('[data-j-page="01"]:visible').waitFor();
  }
  if(E.PHASE==='open'){

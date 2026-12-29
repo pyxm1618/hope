@@ -88,7 +88,7 @@ def render_commemorative_ticket_png(
 
     draw.text((56, 600), "开封当天用原微信扫一扫，进入「我的存折」免费开封。", fill="#3F3F46", font=f_meta)
     draw.text((56, 636), "换手机也请登录原微信，从相册选择这张图识别二维码。", fill="#71717A", font=f_meta)
-    draw.text((56, 740), home_url, fill="#A1A1AA", font=_load_font(16))
+    draw.text((56, 740), "时光存折", fill="#A1A1AA", font=_load_font(16))
 
     buf = io.BytesIO()
     canvas.save(buf, format="PNG")

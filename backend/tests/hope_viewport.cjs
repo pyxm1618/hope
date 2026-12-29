@@ -15,6 +15,18 @@ module.exports = async function checkViewport(page, design) {
         const issues = [];
         const doc = document.scrollingElement;
         if (doc.scrollHeight>innerHeight+1 || doc.scrollWidth>innerWidth+1) issues.push('document overflow');
+        const bar = host.querySelector('.ui-bar');
+        if(bar){
+          const brand=bar.querySelector('.ui-brand').getBoundingClientRect();
+          if(Math.abs(brand.x+brand.width/2-innerWidth/2)>1)issues.push(['off-center brand',brand.x,brand.width]);
+          if(bar.querySelectorAll('.ui-back').length>1)issues.push('duplicate back');
+          const back=bar.querySelector('.ui-back');
+          if(back){
+            const r=back.getBoundingClientRect();
+            if(r.right>brand.left||r.width<44||r.height<44||!back.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))
+              issues.push(['back position or hit area',r.x,r.y,r.width,r.height]);
+          }
+        }
         const actions = host.querySelectorAll('#sheet-submit,.ff-actions button,.fc-page-actions button,.hg-links button,.hg-share,.hg-mast button,.ff-bar button,footer button');
         for (const el of actions) {
           const box = el.getBoundingClientRect();

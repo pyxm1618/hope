@@ -37,7 +37,7 @@ window.HopeMobile = (() => {
   // Older embedded WebViews may not implement native <dialog>. Keep the same
   // labelled controls and explicit cancel; do not fall back to blocking prompts.
   let priorFocus=null, overlay=null;
-  const fallbackRegions='#page-views,#j-navigation,.topbar,#page-feedback';
+  const fallbackRegions='#page-views,.topbar,#page-feedback';
   const fallbackState=new WeakMap();
   function syncScrollLock(){
     // Keep background controls still while a modal is open.
@@ -130,8 +130,6 @@ window.HopeMobile = (() => {
       entries.set(current,{key,name,reload,scroll:0,parent:old});
     }
     active().reload=reload;
-    $('mobile-back').hidden=active().parent==null;
-    $('screen-title').textContent=titles[name]||'时光存折';
     document.title=(titles[name]||'愿望')+' · 时光存折';
     for(const el of document.querySelectorAll('nav [data-nav]')){
       const selected=el.dataset.nav===(['studio','sent','unlock','giftletter'].includes(name)?'home':name);
@@ -153,6 +151,15 @@ window.HopeMobile = (() => {
     Promise.resolve(entry.reload()).then(()=>{if(current===id)window.scrollTo(0,y);}).catch(e=>failure(e));
   }
   function back(){if(active()?.parent!=null)history.back();}
+  // When the calling view has confirmed that its edits may be discarded,
+  // restore the actual archive entry (including scoped invite ownership).
+  let confirmedExit=null;
+  function returnToArchive(fallback){
+    const parent=active()?.parent;
+    if(parent==null || entries.get(parent)?.name!=='home')return fallback();
+    confirmedExit={owner:current,parent};
+    history.back();
+  }
   function failure(e){
     if(e?.name==='StalePage')return;
     const p=$('page-feedback'); p.hidden=false;
@@ -197,6 +204,7 @@ window.HopeMobile = (() => {
       else if(!f.options)el.maxLength=f.max||80;
       label.append(el);box.append(label);return el;
     });
+    const restoreTask=options.task?window.HopeControls.task(form,cancelEl):null;
     const generation=serial;
     return new Promise(resolve=>{
       let finished=false, pending=false;
@@ -204,7 +212,7 @@ window.HopeMobile = (() => {
         ? (n.querySelector('input:checked')?.value||'') : raw?n.value:window.HopeText.trim(n.value));
       function finish(result){
         if(finished)return;
-        finished=true;cancelSheet=null;
+        finished=true;cancelSheet=null;restoreTask?.();
         form.removeAttribute('data-discard');form.onsubmit=null;dlg.oncancel=null;
         cancelEl.onclick=null;
         submitEl.disabled=cancelEl.disabled=false;cancelEl.hidden=false;
@@ -250,8 +258,32 @@ window.HopeMobile = (() => {
       (nodes[0]?.querySelector('input')||nodes[0]||(options.notice?submitEl:cancelEl)).focus();
     });
   }
-  $('mobile-back').onclick=back;
-  window.addEventListener('popstate',e=>restore(e.state?.hopePage));
+
+  // Consume a hardware Back on the topmost in-app layer before leaving
+  // its owner. Never create history entries for form data or external URLs.
+  window.addEventListener('popstate',e=>{
+    const destination=e.state?.hopePage;
+    const approved=confirmedExit?.owner===current && confirmedExit.parent===destination;
+    confirmedExit=null;
+    if(!approved && !forgotten && active() && active().parent!=null && destination===active().parent){
+      // A disabled payment prompt cannot be closed by its own cancel handler.
+      // Restore the prior view so its navigation cancels any delayed cashier.
+      const paying=active().name==='checkout'&&$('checkout-controls').disabled;
+      const d=overlay?.open&&!paying?overlay:null;
+      const order=active().name==='checkout'&&!$('j-order').hidden&&
+        $('pay-result').hidden&&!$('j-edit-order').matches(':disabled');
+      const step=document.querySelector('.view:not([hidden]) :is(.ws-ready,.ws-start,.ws-conversation,.journal-page)');
+      if(d||order||step){
+        const name=active().name;
+        history.pushState({hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'},'');
+        if(d)d.dispatchEvent(new Event('cancel',{cancelable:true}));
+        else if(order)$('j-edit-order').click();
+        else step.closest('.j-screen').querySelector('.ui-back')?.click();
+        return;
+      }
+    }
+    restore(destination);
+  });
   const retry=()=>active()?.reload().catch(failure);
   $('page-retry').onclick=retry;
   // Each DOM action receives at most one tap while its promise is pending.
@@ -265,5 +297,5 @@ window.HopeMobile = (() => {
     Promise.resolve().then(()=>action.call(b,e)).catch(failure).finally(()=>controls.delete(b));
   },true);
   function forgetHistory(){headingObserver?.disconnect();entries.clear();current=null;restoring=null;forgotten=true;++serial;}
-  return {enter,back,forgetHistory,reloadActive:()=>active()?.reload(),form,openDialog,closeDialog,closeSheet,failure,wait,get generation(){return serial;}};
+  return {enter,back,returnToArchive,parentView:()=>entries.get(active()?.parent)?.name,forgetHistory,reloadActive:()=>active()?.reload(),form,openDialog,closeDialog,closeSheet,failure,wait,get generation(){return serial;}};
 })();

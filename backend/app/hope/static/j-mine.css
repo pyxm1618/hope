@@ -84,10 +84,10 @@
 
 /* Secondary archive operations share the card's heading instead of adding
    a third row to every closed record. The controls expand inside the card. */
-.hope-j .archive .slip:has(> .j-more) .archive-row {padding-inline-end:27px}
+.hope-j .archive .slip:has(> .j-more) .archive-row {padding-inline-end:38px}
 .hope-j .archive .j-more {margin:0}
 .hope-j .archive .j-more > summary {
-  position:absolute;right:5px;top:0;display:grid;place-items:center;
+  position:absolute;right:5px;top:0;display:grid;place-items:center;rotate:none;font-size:13px;
   box-sizing:border-box;width:44px;min-height:44px;padding:8px 0 0;line-height:1;list-style:none;
 }
 .hope-j .archive .j-more > summary::-webkit-details-marker {display:none}
@@ -265,17 +265,7 @@
 .j-case-history {color:#6b4e42;text-align:left}
 .j-case-history summary {cursor:pointer;min-height:44px;line-height:44px}
 
-/* Centre the principal after-sales action like the review card, without
-   letting the genuine progress link push it off-centre or lose focus. */
-@container (min-width:320px) {
-  .j-customer-order .j-order-secondary:has(.j-open-complaint):has(.j-open-progress) {
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
-    gap:0;
-  }
-  .j-order-secondary:has(.j-open-complaint) .j-open-complaint {grid-column:2}
-  .j-order-secondary:has(.j-open-complaint) .j-open-progress {grid-column:3;justify-self:end;min-height:44px}
-}
+
 @container (max-width:365px) {
   /* Use the narrow card's paired order caption, while the unabridged real ID
      still opens as ordinary, selectable text in the same control. */
@@ -348,17 +338,33 @@
   }
 }
 
-/* The header shortcut opens only after a tap, with the real eligible receipts. */
-.hope-j .purchases .j-support-picker[hidden] {display:none}
-.hope-j .purchases .j-support-receipt {
-  display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;
-  gap:3px 8px;padding:8px 0;min-height:44px;text-align:left;color:var(--wine);
+@media (max-height:750px) {
+  .hope-j #view-orders .j-customer-order .paper {gap:12px;padding-block:24px}
+  .hope-j #view-orders .j-customer-order .fieldline {min-height:36px;margin:0}
+  .hope-j #view-orders .j-customer-order .fieldline + .fieldline {margin-top:-10px}
+  .hope-j #view-orders .j-customer-order .bigvalue {font-size:28px;gap:2px}
 }
-.hope-j .purchases .j-support-receipt + .j-support-receipt {border-top:1px dashed #c29366}
-.hope-j .purchases .j-support-receipt span {grid-column:1;overflow-wrap:anywhere}
-.hope-j .purchases .j-support-receipt i {grid-column:2;grid-row:1 / span 2;align-self:center}
-.hope-j .purchases .j-support-receipt strong {font:600 14px/1.6 var(--body)}
-
+/* Keep support attached to the receipt it opens. */
+.purchases .order-scroll > .slip {flex:none}
+.purchases .j-receipt-actions {display:flex;align-items:center;gap:16px}
+.hope-j .purchases .j-support-receipt,.j-customer-order .j-manage-order {
+  color:var(--wine);display:inline-flex;align-items:center;gap:5px;min-height:44px;font:14px/1.45 var(--body);
+}
+.j-customer-order .j-manage-order {align-self:center;text-decoration:underline;text-underline-offset:4px}
+.purchases .j-support-receipt i,.j-customer-order .j-manage-order i {width:7px;height:12px}
+.purchases .order-scroll > .package {height:145px;margin:12px auto;width:160px}
+.purchases .actions:empty {display:none}
+.j-standalone > .j-standalone-main > .j-screen:is(.j-customer-complaint,.j-customer-progress) {
+  height:100vh;height:100dvh;min-height:0;overflow:auto;
+}
+.j-standalone #case-mock:not([hidden]) ~ .j-screen:is(.j-customer-complaint,.j-customer-progress) {
+  height:calc(100dvh - 30px);
+}
+.j-standalone :is(.j-customer-complaint,.j-customer-progress) .paper {
+  flex:1 1 auto;min-height:125px;overflow:auto;overscroll-behavior:contain;
+}
+.j-standalone :is(.j-customer-complaint,.j-customer-progress) .paper > * {flex-shrink:0}
+.j-standalone :is(.j-customer-complaint,.j-customer-progress) .actions {flex:none;padding-top:14px}
 /* The complaint sheet stays lined up for short messages and grows to show
    a long description without a nested scroller. Old engines keep resize. */
 @supports (field-sizing:content) {

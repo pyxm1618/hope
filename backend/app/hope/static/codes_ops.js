@@ -53,34 +53,9 @@
     };
     return b;
   }
-  let closeActive=null;
-  function collect(title, fields, action){
-    closeActive?.();
-    return new Promise(resolve=>{
-      const ask=document.createElement('dialog');ask.className='op-card op-codes-form';
-      const form=document.createElement('form'), h=document.createElement('h2');
-      h.id='ops-code-form-heading';h.textContent=title;ask.setAttribute('aria-labelledby',h.id);form.append(h);
-      const inputs=fields.map(([title,value,type='text',max=120,fixed=false])=>{
-        const lab=document.createElement('label'),input=document.createElement('input');
-        lab.append(title,input);input.type=type;input.value=value||'';input.required=title!=='摊位备注';
-        if(type==='text'&&!fixed)text.bind(input,max);
-        else input.maxLength=max;
-        form.append(lab);
-        return input;
-      });
-      const cancel=document.createElement('button'),submit=document.createElement('button');
-      cancel.type='button';cancel.textContent='取消';submit.type='submit';submit.textContent=action;
-      form.append(cancel,submit);ask.append(form);document.body.append(ask);
-      const prior=document.activeElement,close=values=>{if(closeActive!==abort)return;closeActive=null;ask.close?.();ask.remove();if(window.HopeAdmin.isSignedIn())prior?.focus();resolve(values);};
-      const abort=()=>close(null);closeActive=abort;
-      cancel.onclick=()=>close(null);ask.oncancel=e=>{e.preventDefault();close(null);};
-      form.onsubmit=e=>{
-        e.preventDefault();inputs.forEach(text.validate);if(!form.reportValidity())return;
-        close(inputs.map(input=>input.dataset.codepointMax?text.trim(input.value):input.value.trim()));
-      };
-      if(typeof ask.showModal==='function')ask.showModal();else ask.open=true;
-      (inputs[0]||cancel).focus();
-    });
+  function collect(title,fields,action){
+    return window.HopeOpsDialog.form(title,fields.map(([label,value,type='text',max=120,fixed=false])=>
+      ({label,value,type,max,fixed,required:label!=='摊位备注'})),action,'',false,'codes');
   }
   const localStamp=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
     day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replace(' ','T');
@@ -101,7 +76,7 @@
     const scopeLabel=Object.entries(applied).map(([key,value])=>filterLabels[key]+' '+value),requestedLabel=[scopes[selectedScope.state]||'全部推广码',...scopeLabel].join(' · ');
     markStale(true);
     if(!old){
-      lastInventory=null;closeActive?.();clear();get('codes-list').replaceChildren();count=0;
+      lastInventory=null;window.HopeOpsDialog.close('codes');clear();get('codes-list').replaceChildren();count=0;
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();get('codes-selected').textContent='当前范围等待查询。';
       get('codes-prev').disabled=get('codes-next').disabled=true;
       get('codes-scope').textContent=requestedLabel+'（待查询）';
@@ -331,7 +306,7 @@
     sessionEpoch++;
     if(e.detail.signedIn)refresh();
     else {
-      closeActive?.();epoch++; offset=0; selected=null; count=0; pendingBatch=null;batchAttempts=0;++selectionEpoch;++createEditEpoch;creating=false;createSubmit.disabled=false;batchNotice();lastInventory=null;lastMetricKey=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
+      window.HopeOpsDialog.close('codes');epoch++; offset=0; selected=null; count=0; pendingBatch=null;batchAttempts=0;++selectionEpoch;++createEditEpoch;creating=false;createSubmit.disabled=false;batchNotice();lastInventory=null;lastMetricKey=null; clear();markStale(false);get('codes-create').reset();get('codes-list').replaceChildren();get('codes-scope').textContent='全部推广码';inventoryFilters={};status('');
       get('codes-selected').textContent='请先选中一张码。';
       get('codes-bind-actions').replaceChildren();get('codes-print-actions').replaceChildren();
     }

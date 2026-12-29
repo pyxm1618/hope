@@ -3,7 +3,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
 const base=process.env.HOPE_BROWSER_ORIGIN,mode=process.env.MODE;
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 (async()=>{const br=await chromium.launch({executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,headless:true,args:['--mute-audio']});
- try{for(const [role,identity,ref,caption] of [['buyer','test_buyer_a2',process.env.BUY,'提交申诉'],['vendor','test_seller_a',process.env.SELL,'提交反馈']]){
+ try{for(const [role,identity,ref,caption] of [['buyer','test_buyer_a2',process.env.BUY,'提交'],['vendor','test_seller_a',process.env.SELL,'提交反馈']]){
   const p=await br.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});p.setDefaultTimeout(9000);
   const errors=[];p.on('pageerror',e=>errors.push(e.message));
   const path='/api/hope/'+(role==='vendor'?'vendor/':'')+'orders/'+encodeURIComponent(ref)+'/case';

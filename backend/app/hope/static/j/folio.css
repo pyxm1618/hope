@@ -226,6 +226,7 @@
 .fa-letter-page>strong{text-align:right}.fa-letter-page>.ff-art{width:58px;height:40px;align-self:center;mix-blend-mode:multiply}
 .ff-surface[data-design="33"] .fa-paper{margin-top:1.8cqi}.ff-surface[data-design="33"] .fa-paper h2{font-size:clamp(31px,9cqi,48px)}
 .hope-j #daylight{max-width:540px;margin:auto;background:#391621 url(assets/folio/film-scene.webp) 50% 36%/100% auto no-repeat;color:#ffedcb}
+#daylight #daylight-play:not([hidden]){position:absolute;z-index:10;inset:46% auto auto 50%;transform:translateX(-50%);min-height:48px;padding:0 30px;color:#fff8ec;background:#780c1bea;border:1px solid currentColor;border-radius:999px}
 #daylight video{display:block;position:relative;z-index:1;opacity:0}#daylight[data-playing=true] video{opacity:1}#daylight .film-brand,#daylight .film-caption,#daylight .film-controls,#daylight #daylight-skip{z-index:3;position:absolute;color:#ffebcb}
 .film-brand{top:calc(15px + env(safe-area-inset-top,0px));left:18px;font:600 16px Georgia,serif}.film-caption{bottom:13%;left:7%;font:600 clamp(26px,6vw,37px)/1.4 var(--f-serif,serif);margin:0}.film-controls{bottom:calc(13px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:12px;width:86%;left:7%}
 .film-controls button{background:#4b303a;color:#fff0dc;border:1px solid #ab9097;border-radius:30px;min-height:36px;padding:3px 8px}.film-controls progress{width:80%;height:3px;accent-color:#fce4c0}
@@ -433,7 +434,7 @@
 .hope-j #daylight[data-design="01"] .film-brand::before{width:42px;height:31px;background:#e9bf7d}
 .hope-j #daylight[data-design="01"] #daylight-skip{top:calc(22px + var(--hope-safe-top));right:max(6%,var(--hope-safe-right));padding:4px 12px;min-height:35px;background:#5c132140;border-color:#dfbb85;color:#edd2a5;font:400 16px/1.3 var(--f-serif)}
 .hope-j #daylight[data-design="01"] .film-caption{bottom:19%;left:7.4%;font:400 clamp(27px,7.5vw,34px)/1.45 var(--f-serif);letter-spacing:.015em;color:#fff1d5;text-align:left}
-.hope-j #daylight[data-design="01"][data-playing="true"] .film-caption{display:none}
+.hope-j #daylight[data-design="01"][data-playing="true"]:not([data-cover]) .film-caption{display:none}
 .hope-j #daylight[data-design="01"] .film-controls{bottom:calc(6.5svh + var(--hope-safe-bottom));left:7.4%;width:86%;gap:11px}
 .hope-j #daylight[data-design="01"] .film-controls button{color:#e9c28e;background:none;border-color:#d5ae7b;border-radius:8px;min-height:35px}
 .hope-j #daylight[data-design="01"] .film-controls progress{width:auto;flex:1;height:3px;accent-color:#f2d3a2}

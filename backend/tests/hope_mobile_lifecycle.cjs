@@ -55,7 +55,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
     });
     if(beforeGoto)await beforeGoto(p);
     const u=new URL(path,origin);assert.equal(u.origin,origin);u.searchParams.set('mock_openid','life-'+identity);
-    await p.goto(u.href,beforeGoto?{waitUntil:'domcontentloaded'}:{});await p.locator('#mock-mark').waitFor({state:'attached'});
+    await p.goto(u.href,beforeGoto?{waitUntil:'domcontentloaded'}:{});await p.locator('#page-views').waitFor({state:'attached'});
     if(/^\/h5\/[cgb]\//.test(u.pathname))assert.equal(p.url(),origin+'/h5/app');
     return p;
   }
@@ -255,10 +255,8 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       assert.equal(await screenPad(),16,'no-notch screen keeps product spacing');
       await buyer.evaluate(()=>document.documentElement.style.setProperty('--hope-safe-top','28px'));
       assert.equal(await screenPad(),28,'screen accounts for inset once');
-      const secondaryNav=buyer.locator('#j-navigation');
-      await secondaryNav.locator(':scope > summary').tap();
-      assert.equal(await secondaryNav.locator('.topbar').evaluate(el=>parseFloat(getComputedStyle(el).paddingTop)),8);
-      await secondaryNav.locator(':scope > summary').tap();
+      assert.equal(await buyer.locator('#j-navigation,#mock-mark').count(),0);
+      assert(await buyer.locator('#front-bar .ui-brand').isVisible());
       await buyer.evaluate(()=>document.documentElement.style.removeProperty('--hope-safe-top'));
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥10.00');
       assert.equal(await buyer.locator('link[href$="/j/velvet-j.css"]').count(),1);
@@ -276,6 +274,7 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await j(buyer,'01').locator('#j-confirm').tap();await buyer.locator('[data-scene=parents]').tap();
       assert.equal(await buyer.locator('#checkout-total').textContent(),'¥15.00');
       await buyer.locator('#j-show-terms').tap();await buyer.locator('#j-service').tap();
+      await buyer.locator('#j-terms summary').tap();
       const beforePay=await buyer.locator('#j-terms').innerText();
       for(const must of ['72 小时','误扣','订单页发起申诉','次年同月同日','不会在当天清空','删除自己的私密内容','停止服务','售后'])assert(beforePay.includes(must),must);
       await buyer.locator('#j-terms .j-close').tap();
@@ -302,11 +301,11 @@ const note='这句便笺等你明年再读',gift='我希望你保持好奇',bles
       await capture(buyer,'02-studio');
       const sealPath='**/api/hope/seats/*/seal';
       await buyer.route(sealPath,r=>r.fulfill({status:503,json:{detail:'模拟走神，请重试封存'}}),{times:1});
-      await tap(buyer,'确认并封存');await form(buyer,[]);
+      await tap(buyer,'完成');await form(buyer,[]);
       await buyer.locator('#page-error').getByText('模拟走神，请重试封存',{exact:true}).waitFor();
       assert.equal(await buyer.locator('#draft-text').inputValue(),wish);
       assert.equal(await buyer.evaluate(()=>window.velvetEvents.some(([,motion])=>motion==='seal')),false);
-      await tap(buyer,'确认并封存');await form(buyer,[]);
+      await tap(buyer,'完成');await form(buyer,[]);
       await j(buyer,'06').waitFor();
       assert(!await buyer.locator('#page-feedback').isVisible(),'successful seal removes the older failed attempt banner');
       assert.equal(await buyer.locator('#draft-text').inputValue(),'');

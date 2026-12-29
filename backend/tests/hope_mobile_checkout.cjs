@@ -23,8 +23,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await p.locator('#j-confirm:enabled').waitFor();return p;
  }
  async function navigate(p,area){
-   const menu=p.locator('#j-navigation');if(!await menu.evaluate(d=>d.open))await menu.locator('summary').tap();
-   await menu.locator('nav [data-nav="'+area+'"]').tap();
+   if(area==='checkout'&&await p.getByText('去许愿',{exact:true}).isVisible())return p.getByText('去许愿',{exact:true}).tap();
+   if(area==='home'){
+     if(await p.locator('#checkout-controls').evaluate(el=>el.disabled))return p.goBack();
+     if(await p.locator('#j-edit-order').isVisible())await p.locator('#j-edit-order').tap();
+     return p.locator('#front-bar [data-nav=home]').tap();
+   }
+   await p.goto(origin+'/h5/app?view='+area);
  }
  async function checkedOrder(route){
    const response=await route.fetch();
@@ -59,7 +64,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      await p.reload();
      await action(p,'核对上次订单').tap();
      await p.evaluate(()=>{window.WeixinJSBridge={invoke(name,args,cb){window.bridgeCalls++;cb({err_msg:'get_brand_wcpay_request:cancel'});}};});
-     await action(p,'继续这笔原单支付').tap();await p.locator('#sheet-submit').tap();
+     await action(p,'核对原单').tap();await p.locator('#sheet-submit').tap();
      await p.locator('#j-review[open]').waitFor();
      assert(await p.locator('#btn-pay').isDisabled());
      assert.equal(await p.locator('#agree-terms').isChecked(),false);
@@ -74,7 +79,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      assert.equal(created,1);
      // Revisit with the original number in memory. Hold only the identity GET
      // that follows the order read. A timeout must never unlock the cashier.
-     await navigate(p,'home');await p.locator('#view-home').waitFor();await navigate(p,'checkout');
+     await navigate(p,'home');await p.locator('#view-home .book-pending').waitFor();await p.goBack();
      await action(p,'核对上次订单').waitFor();
      let release;
      const held=new Promise(ok=>{release=ok;});
@@ -88,14 +93,14 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
        assert.equal(await pending.locator('.j-pending-reference span').count(),0);
        assert.doesNotMatch(await pending.innerText(),/undefined|NaN|¥—/);
        await p.locator('#j-order[data-payment-state="DELAYED"]').waitFor({timeout:12000});
-       assert(await action(p,'刷新').isEnabled());assert(await action(p,'我的订单').isEnabled());
+       assert(await action(p,'查询结果').isEnabled());assert(await action(p,'我的订单').isEnabled());
        assert(await p.locator('#btn-pay').isHidden());
-       assert.equal(await action(p,'继续这笔原单支付').count(),0);
+       assert.equal(await action(p,'核对原单').count(),0);
      }finally{release();}
-     await action(p,'刷新').tap();
-     await action(p,'继续这笔原单支付').waitFor();
+     await action(p,'查询结果').tap();
+     await action(p,'核对原单').waitFor();
      await p.locator('#pay-result summary').tap();
-     await p.locator('#pay-result').getByText('5 人 · ¥25 · 开封日 2027-12-24',{exact:true}).waitFor();
+     await p.locator('#pay-result').getByText('5 人 · ¥25',{exact:true}).waitFor();
      assert.equal(await p.evaluate(()=>window.bridgeCalls),1);
      assert.equal(refs.size,1);assert.equal(created,1);assert.deepEqual(errors,[]);
      return;
@@ -113,7 +118,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
        await p.locator('#pay-result').getByText(prior?/许愿服务暂时满额，已暂停付款/:/许愿服务暂时满额，已暂停新订单/).waitFor();
        if(prior){
          const refreshed=p.waitForResponse(url);
-         await action(p,'刷新').tap();
+         await action(p,'查询结果').tap();
          for(const r of [result,await refreshed]){
            assert.equal(r.status(),200);
            const order=await r.json();
@@ -123,7 +128,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
            assert.equal(order.prepay_retry_available,false);
            assert.equal(order.pay_params,null);
          }
-         assert.equal(await action(p,'继续这笔原单支付').count(),0);
+         assert.equal(await action(p,'核对原单').count(),0);
          assert.equal(await action(p,'重新准备这笔原单').count(),0);
        }
        assert.equal(created,1);
@@ -160,7 +165,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
        const read=fresh.waitForResponse(r=>/\/api\/hope\/orders\/HP/.test(new URL(r.url()).pathname));
        await pay(fresh);const order=await (await read).json();await finished(fresh);
        assert.equal(order.pay_status,'UNPAID');assert.equal(order.cashier_eligible,false);assert.equal(order.cashier_ttl_ms,0);
-       assert.equal(created,0);assert.equal(await action(fresh,'继续这笔原单支付').count(),0);
+       assert.equal(created,0);assert.equal(await action(fresh,'核对原单').count(),0);
      }
      assert.deepEqual(errors,[]);return;
    }
@@ -192,7 +197,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      created_at:process.env.HOPE_BROWSER_NOW,unlock_date:'2027-12-24',entry_source:'ORGANIC'};
    await review.route('**/api/hope/orders/mine',r=>r.fulfill({json:{items:[held]}}));
    await review.route('**/api/hope/orders/LOCAL-REVIEW-1',r=>r.fulfill({json:held}));
-   const priorCreated=created;await pay(review);await review.locator('#pay-result').getByText(/付款记录待核实/).waitFor();
+   const priorCreated=created;await pay(review);await review.locator('#pay-result').getByText(/付款待核实/).waitFor();
    assert.equal(created,priorCreated);assert.equal(await action(review,'另买一份（新订单）').count(),0);
    // A risk-held, previously prepared original exposes only its read path.
    const heldBuyer=await enter('test-ready-risk-hold',true);
@@ -203,9 +208,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const beforeRisk=created;
    await pay(heldBuyer);await heldBuyer.locator('#pay-result').getByText(/原订单暂停继续支付/).waitFor();
    assert.equal(created,beforeRisk);assert.equal(await heldBuyer.evaluate(()=>window.bridgeCalls),0);
-   assert.equal(await action(heldBuyer,'继续这笔原单支付').count(),0);
+   assert.equal(await action(heldBuyer,'核对原单').count(),0);
    assert.equal(await action(heldBuyer,'重新准备这笔原单').count(),0);
-   assert.equal(await action(heldBuyer,'刷新').count(),1);
+   assert.equal(await action(heldBuyer,'查询结果').count(),1);
    // Terminal states with leftover synthetic pay params must never call the bridge, even in the presence of one.
    for(const state of ['PAID','CLOSED','REFUNDED','ANOMALY_REVIEW','EXPIRED_UNPAID','INCOMPLETE_UNPAID']){
      const probe=await enter('test-terminal-'+state,true,-365*day);
@@ -232,22 +237,22 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await pay(positive);await finished(positive);
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
    await positive.locator('#pay-result').getByText(/付款结果还在确认中/).first().waitFor();
-   assert.equal(await action(positive,'继续这笔原单支付').count(),0);
+   assert.equal(await action(positive,'核对原单').count(),0);
    assert(await positive.locator('#btn-pay').isHidden());
    // Unknown upstream state cannot reopen a cashier, even with cached parameters.
    await positive.route(/\/api\/hope\/orders\/HP[A-Za-z0-9]+$/,async r=>{
      await r.fulfill({json:{...await checkedOrder(r),mock:false,unpaid_confirmed:false}});
    },{times:1});
    const unknown=positive.waitForResponse(r=>/\/api\/hope\/orders\/HP/.test(r.url()));
-   await action(positive,'刷新').tap();await unknown;
+   await action(positive,'查询结果').tap();await unknown;
    await positive.locator('#j-order[data-payment-state="UNPAID"]').waitFor();
-   assert.equal(await action(positive,'继续这笔原单支付').count(),0);
+   assert.equal(await action(positive,'核对原单').count(),0);
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),1);
    // Explicit cancellation AND a fresh NOTPAY restore the original selection.
    await positive.evaluate(()=>{window.WeixinJSBridge.invoke=(name,args,cb)=>{window.bridgeCalls++;cb({err_msg:'get_brand_wcpay_request:cancel'});};});
    const beforeResume=created;
-   await action(positive,'刷新').tap();
-   await action(positive,'继续这笔原单支付').tap();await positive.locator('#sheet-submit').tap();
+   await action(positive,'查询结果').tap();
+   await action(positive,'核对原单').tap();await positive.locator('#sheet-submit').tap();
      await positive.locator('#j-review[open]').waitFor();
      assert(await positive.locator('#btn-pay').isDisabled());
      assert.equal(await positive.locator('#agree-terms').isChecked(),false);

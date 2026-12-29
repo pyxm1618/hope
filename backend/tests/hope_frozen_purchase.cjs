@@ -13,14 +13,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   if(w===390&&h===693){
    let release;const blocked=new Promise(ok=>{release=ok});await p.route('**/j/assets/daylight.mp4',async r=>{await blocked;return r.continue();},{times:1});
    await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=folio-scan',{waitUntil:'domcontentloaded'});const film=p.locator('#daylight[open]');await film.waitFor();assert(await film.locator('video').evaluate(v=>v.muted));assert.equal(await film.getAttribute('data-playing'),null);
-   assert(await film.locator('.film-caption').isVisible());await shot('01-poster');release();
+   assert(await film.locator('.film-caption').isVisible());assert.match(await film.locator('.film-caption').innerText(),/变成明年的礼物/);assert.equal(await film.locator('video').evaluate(v=>v.currentTime),0);await shot('01-poster');release();
    await p.locator('#daylight[open][data-playing=true]').waitFor();assert(await film.locator('.film-caption').isHidden());await shot('01');await film.getByRole('button',{name:'跳过'}).click();await p.locator('#j-confirm:enabled').waitFor();
    await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=folio-scan');await p.locator('#j-confirm:enabled').waitFor();assert.equal(await film.count(),0);await ctx.clearCookies();}
   await p.goto(origin+'/h5?mock_openid=folio-purchase-'+w+'x'+h);await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
   await p.locator('#j-confirm:enabled').waitFor();await shot('02');
-  const tail=await p.evaluate(()=>({nav:document.getElementById('j-navigation').getBoundingClientRect().top,
-    bottom:document.getElementById('j-front').getBoundingClientRect().bottom}));
-  assert(tail.nav-tail.bottom<=1,'blank tail before more navigation '+JSON.stringify(tail));
+  assert.equal(await p.locator('#j-navigation,#mock-mark,#j-checkout-source').count(),0);
+  assert(await p.locator('#front-bar [data-nav=home]').isVisible());
   await p.locator('#j-confirm').tap();await p.locator('#j-order h2').waitFor();await shot('03-friend');
   assert.equal(await p.locator('#j-front').evaluate(e=>e.inert),true);
   assert.equal(orders.length,0);await p.locator('[data-scene=parents]').tap();
@@ -53,7 +52,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   if(withhold){const pending=p.locator('#j-order[data-payment-state="UNPAID"] #pay-result');await pending.waitFor();await shot('03-delayed');
    assert.equal(await p.locator('[data-design="43"]').count(),0);
    assert(await p.locator('#btn-pay').isHidden());
-   await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&/\/orders\/HP/.test(r.url())),pending.getByRole('button',{name:'刷新'}) .click()]);await pending.waitFor();}
+   await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&/\/orders\/HP/.test(r.url())),pending.getByRole('button',{name:'查询结果'}) .click()]);await pending.waitFor();}
   else await p.locator('#j-idea').waitFor();assert.equal(orders.length,1);assert.equal(orders[0].seat_count,2);assert.equal(orders[0].return_entry_saved,true);
   assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await ctx.close();
  }
@@ -69,9 +68,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
  assert.match(await p.locator('#btn-pay').innerText(),/25/);await p.route('**/api/hope/mock/pay-success/*',r=>r.fulfill({json:{}}));
  await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
  const pending=p.locator('#j-order[data-payment-state="UNPAID"] #pay-result');await pending.waitFor();
- await pending.getByText('付款结果还在确认中，可稍后在『我的订单』查看。',{exact:true}).waitFor();await pending.getByText(/送出 4 份.*¥25/).waitFor();
+ await pending.getByText('付款结果还在确认中，请勿重复付款。',{exact:true}).waitFor();await pending.getByText(/送出 4 份.*¥25/).waitFor();
  await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/03-original-390x693.png'});
- const query=pending.getByRole('button',{name:'刷新'});const box=await query.boundingBox();assert(box&&box.y+box.height<=693);
+ const query=pending.getByRole('button',{name:'查询结果'});const box=await query.boundingBox();assert(box&&box.y+box.height<=693);
  await pending.locator('.j-pending-reference summary').click();const ref=await pending.getByRole('textbox',{name:'完整原单编号'}).inputValue();assert(ref.length>4);
  await pending.locator('.j-pending-reference summary').click();
  await Promise.all([p.waitForResponse(r=>r.request().method()==='GET'&&r.url().endsWith('/orders/'+ref)),query.click()]);assert.equal(orders.length,1);await c.close();

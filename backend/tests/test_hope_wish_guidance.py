@@ -64,6 +64,12 @@ def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
     opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"],
                           revisit_action="SKIP")
     assert opened["final_wish"] == wording and opened["revisit_old_answer"] != "不对"
+    assert not opened["original_input"] and not opened["qa_history"]
+    with pg.transaction() as conn:
+        assert conn.execute(
+            "SELECT 1 FROM ai_turns WHERE seat_id=%s AND (content_encrypted<>'' OR metadata_encrypted<>'' OR options_encrypted<>'')",
+            (who["seat_id"],),
+        ).fetchone() is None
 
 
 def test_restart_discards_only_this_topic_without_resetting_budgets(writer):

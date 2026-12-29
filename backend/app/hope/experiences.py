@@ -1934,6 +1934,10 @@ def confirm_seal_wish(
             draft["mode"] == "AI_GUIDED" and bool(ai_analysis or (wish_text == cur_saved and draft["ai_candidate_encrypted"]))
         )
 
+        # A new joint wish keeps only the agreed final text and, if still valid,
+        # the one anniversary comparison. Do not archive the whole conversation.
+        if exp["product_version"] == 2:
+            orig_text, qa_history, ai_analysis = "", [], ""
         blessing_token = "bls_" + secrets.token_urlsafe(20) if exp["product_version"] == 1 else None
         rem_days = remaining_days_to_unlock(exp["unlock_date"], now)
 
@@ -1960,7 +1964,7 @@ def confirm_seal_wish(
                             ticket_no,
                             blessing_token,
                             draft["mode"],
-                            cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")),
+                            cipher.encrypt_text(orig_text, aad=_seal_aad(seat_id, user_id, "original_input")) if orig_text else "",
                             cipher.encrypt_json(qa_history, aad=_seal_aad(seat_id, user_id, "qa_history")) if qa_history else "",
                             cipher.encrypt_text(ai_analysis, aad=_seal_aad(seat_id, user_id, "ai_analysis")) if ai_analysis else "",
                             cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
@@ -1981,6 +1985,21 @@ def confirm_seal_wish(
 
         if sealed is None:
             raise RuntimeError('SEALED_WISH_INSERT_NO_RESULT')
+
+        if exp["product_version"] == 2:
+            # Same transaction, locked owner and draft, only after a successful
+            # seal. Keep request identifiers and usage accounting intact.
+            conn.execute(
+                '''UPDATE ai_turns SET content_encrypted='', options_encrypted='', metadata_encrypted=''
+                   WHERE seat_id=%s AND draft_id=%s''',
+                (seat_id, draft["id"]),
+            )
+            conn.execute(
+                '''UPDATE wish_drafts SET original_input_encrypted='', current_wish_encrypted='',
+                   ai_analysis_encrypted='', ai_candidate_encrypted='', slots_encrypted=''
+                   WHERE id=%s AND seat_id=%s AND owner_user_id=%s AND status='SEALED' ''',
+                (draft["id"], seat_id, user_id),
+            )
 
         return {
             "sealed_wish_id": int(sealed["id"]),

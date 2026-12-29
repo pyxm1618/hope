@@ -100,31 +100,18 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await seal.click();await reply.waitFor();
    assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);assert(replyWrites>0);const persisted=replyWrites;
    if(mode==='reply-back'){
-    await btn(reply,'返回愿望').first().click();await p.locator('#j-navigation summary').click();
-    await p.locator('#j-navigation [data-nav=home]').click();
+    await btn(reply,'返回愿望').first().click();await p.locator('#j-studio-screen .ui-back').click();
     await stage('27').waitFor();await btn(p,'继续写').first().click();await seal.click();await reply.waitFor();
     assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);
     assert.equal(replyWrites,persisted);
    }else if(mode==='reply-restart'||mode.startsWith('reply-reload')){
     await btn(reply,'返回愿望').first().click();
-    await p.locator('#j-studio-screen [data-j-act=feedback]').click();await p.locator('#j-feedback').waitFor();
-    if(mode==='reply-restart'){
-     await p.locator('.ws-more summary').click();
-     await p.locator('[data-j-act=restart]:visible').click();await p.locator('#input-sheet[open] #sheet-submit').click();
-     await p.locator('#j-idea').waitFor();await p.locator('#j-idea').fill('我已经想清楚，想每天坚持早睡。');
-     await p.locator('[data-j-act=ask]:visible').click();await p.locator('#folio-consent').check();await p.locator('[data-j-act=ask]:visible').click();
-     await p.locator('#j-wish').waitFor();
-    }else{
-     await p.locator('#j-feedback').fill('请再核对这次修改');
-     await p.locator('[data-j-act=ask]:visible').click();await btn(p.locator('#input-sheet[open]'),'同意并发送').click();await stage('38').waitFor();
-     await p.locator('[data-j-act=reload]:visible').click();
-     if(mode==='reply-reload-failed'){
-      await p.locator('#page-feedback:not([hidden]) #page-retry').click();assert(failedRead);
-     }
-     await p.locator('#j-feedback').waitFor();
-     assert.equal(await p.locator('#j-feedback').inputValue(),'请再核对这次修改');
-     await p.locator('[data-j-act=back]:visible').click();
-     await p.locator('#j-wish').waitFor();
+    assert.equal(await p.locator('.ws-more,[data-j-act=restart]:visible,[data-j-act=feedback]:visible').count(),0);
+    await p.fill('#j-wish','我已经想清楚，想每天坚持早睡。');
+    await p.locator('#j-unsaved').filter({hasText:'已保存'}).waitFor();
+    if(mode.startsWith('reply-reload')){
+      await p.goto(base+'/h5/app?view=home');await btn(p,'继续写').first().click();
+      assert.equal(await p.inputValue('#j-wish'),'我已经想清楚，想每天坚持早睡。');
     }
     await seal.click();await reply.waitFor();
     assert.equal(await text.inputValue(),body);assert.equal(await signature.inputValue(),sign);

@@ -23,9 +23,9 @@ const handoff='fixtureInvite001';
   const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--disable-dev-shm-usage']});
   try{
     async function navigate(p,target){
-      const menu=p.locator('#j-navigation');
-      if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
-      await menu.locator('nav [data-nav="'+target+'"]').tap();
+      if(target==='orders'){
+        await p.locator('#view-home').getByRole('button',{name:/^(我的)?订单$/}).click();
+      }else await p.goto(origin+'/h5/app?view=checkout');
     }
     async function fixture({onceOffline=false,deferConfig=false,deferQuote=false,records=[],wechat=true}={}){
       const ctx=await browser.newContext({viewport:{width:390,height:780},isMobile:true,hasTouch:true,userAgent:wechat?"Fixture WebView MicroMessenger/8.0":"Fixture Chrome"});

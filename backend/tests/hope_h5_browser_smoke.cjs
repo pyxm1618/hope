@@ -6,13 +6,11 @@ const origin = process.env.HOPE_BROWSER_ORIGIN;
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const get = (p, id) => p.locator('#' + id);
 const text = (p, txt) => p.getByRole('button', { name: txt, exact: true });
-async function showNavigation(p) {
-  const menu=get(p,'j-navigation');
-  if(await menu.getAttribute('open')===null)await menu.locator('summary').tap();
-}
 async function nav(p,name) {
-  await showNavigation(p);
-  await p.locator('nav [data-nav="'+name+'"]').tap();
+  if(name==='orders'&&await p.locator('#view-home').isVisible())return p.locator('#view-home').getByRole('button',{name:/^(查看|我的)?订单/}).first().tap();
+  if(name==='home'&&await p.locator('#orders-list .ui-back').isVisible())return p.locator('#orders-list .ui-back').tap();
+  if(name==='checkout'&&await p.locator('#j-confirm').isVisible())return;
+  await p.goto(origin+'/h5/app?view='+name);
 }
 async function wishActions(p) {
   const menu=p.locator('#my-wishes-list details.j-more').first();
@@ -102,11 +100,11 @@ async function main() {
     assert.equal(checkoutCount,1);
     assert(await get(buyer,'btn-pay').isHidden());
     const recovery = buyer.waitForResponse(r => new URL(r.url()).pathname.includes('/api/hope/checkout/intents/'));
-    await get(buyer,'pay-result').getByRole('button',{name:'刷新',exact:true}).tap();
+    await get(buyer,'pay-result').getByRole('button',{name:'查询结果',exact:true}).tap();
     const recovered=await recovery;
     assert.ok(recovered.ok());
     const saleData=(await recovered.json()).order;
-    await get(buyer,'pay-result').getByRole('button',{name:'继续这笔原单支付',exact:true}).tap();
+    await get(buyer,'pay-result').getByRole('button',{name:'核对原单',exact:true}).tap();
     await buyer.locator('#sheet-submit').tap();
     await buyer.locator('#j-review[open]').waitFor();
     assert(await get(buyer,'btn-pay').isDisabled());
@@ -192,8 +190,9 @@ async function main() {
     await buyer.route('**/api/hope/seats/*/ai/turn',delay);
     await buyer.locator('[data-j-act=ask]:visible').click();
     assert.ok(await waiting);
-    await nav(buyer,'home');
-    await sheet(buyer,[]); // explicitly abandon only the unconfirmed local text
+    // Keep this in the same document so the delayed response reaches the old view.
+    await buyer.locator('#front-bar [data-nav=home]').evaluate(button=>button.click());
+    await sheet(buyer,[]); // explicitly abandon only the unconfirmed legacy text
     const late = posted(buyer,'/ai/turn');
     release();
     await late;
@@ -229,10 +228,9 @@ async function main() {
     await buyer.locator('[data-j-page="06"]:visible').waitFor();
     assert.equal(await get(buyer,'draft-text').inputValue(),'');
     // Back returns to the previous screen without putting the wish/body/card in history.
-    await showNavigation(buyer);
-    await get(buyer,'mobile-back').tap();await get(buyer,'view-home').waitFor();
+    await buyer.locator('[data-j-page="06"]:visible').getByRole('button',{name:/返回历史记录|我的存折/}).click();await get(buyer,'view-home').waitFor();
     assert(!JSON.stringify(await buyer.evaluate(()=>history.state)).includes(own));
-    await showNavigation(buyer);
+    assert.equal(await buyer.locator('#j-navigation').count(),0);
     const dims=await buyer.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,buttons:[...document.querySelectorAll('nav button:not([hidden])')].map(e=>e.getBoundingClientRect().height)}));
     assert.ok(dims.scroll<=dims.w,'no horizontal page scroll');assert.ok(dims.buttons.every(h=>h>=44));
     // A failed primary read is visible and recoverable by retrying a GET, never a mutation.

@@ -14,7 +14,9 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    p.on('response',r=>{if(new URL(r.url()).pathname.includes('/j/'))assets.push([r.url().split('/').pop(),r.status(),r.headers()['content-type']]);});
    p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')calls.push(r.postDataJSON());});
    await p.goto(origin+'/h5?mock_openid=jcheckout-test-'+w);await p.locator('#view-home').waitFor();
-   await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
+   if(w===390)await p.getByText('去许愿',{exact:true}).click();
+   else await p.goto(origin+'/h5/app?view=checkout');
+   await p.locator('#j-confirm:enabled').waitFor();
    await p.emulateMedia({reducedMotion:w===320?'reduce':'no-preference'});
    const shot=async id=>{
     const root=p.locator('[data-j-page="'+id+'"]:visible').first();await root.waitFor();await p.evaluate(()=>document.fonts.ready);
@@ -39,21 +41,25 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    await p.locator(w===430?'#j-idea':'#j-order[data-payment-state="UNPAID"] #pay-result').waitFor();assert.equal(calls.length,1);assert.equal(calls[0].seat_count,2);
    if(w!==430){
     const pending=p.locator('#j-order #pay-result');
-    await pending.getByText('付款结果还在确认中，可稍后在『我的订单』查看。',{exact:true}).waitFor();
+    await pending.getByText('付款结果还在确认中，请勿重复付款。',{exact:true}).waitFor();
     assert.equal(await p.locator('[data-design="43"]').count(),0);
     assert(await p.locator('#btn-pay').isHidden());
-    assert.equal(await pending.getByRole('button',{name:'继续这笔原单支付'}).count(),0);
+    assert.equal(await pending.getByRole('button',{name:'核对原单'}).count(),0);
     assert.equal(await pending.getByRole('button',{name:'我的订单'}).count(),1);
-    const primary=await pending.getByRole('button',{name:'刷新'}).boundingBox();assert(primary.height>=44&&primary.y+primary.height<=(w===320?693:844));
+    const primary=await pending.getByRole('button',{name:'查询结果'}).boundingBox();assert(primary.height>=44&&primary.y+primary.height<=(w===320?693:844));
     const openRef=pending.locator('.j-pending-reference > summary');await openRef.press('Enter');
-    await pending.getByText('2 人 · ¥10 · 开封日 2027-12-31',{exact:true}).waitFor();
+    await pending.getByText('2 人 · ¥10',{exact:true}).waitFor();
     assert.doesNotMatch(await pending.innerText(),/重复支付|不要再付|不会扣款/);
     const ref=await pending.getByRole('textbox',{name:'完整原单编号'}).inputValue();
     const checked=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/orders/'+encodeURIComponent(ref));
-    await pending.getByRole('button',{name:'刷新'}).tap();
+    await pending.getByRole('button',{name:'查询结果'}).tap();
     const response=await (await checked).json();
     assert.equal(response.unpaid_confirmed,true);
-    await pending.getByRole('button',{name:'继续这笔原单支付'}).waitFor();assert.equal(calls.length,1);
+    await pending.getByRole('button',{name:'核对原单'}).waitFor();assert.equal(calls.length,1);
+    if(w===390){
+     await p.goBack();await p.locator('#view-home').waitFor();
+     assert.equal(calls.length,1,'leaving the receipt must not submit a second order');
+    }
    }
    else{assert(await p.locator('#j-studio-screen #j-idea').isVisible());}
    console.log(JSON.stringify({w,errs,external,assets}));

@@ -56,7 +56,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   assert(create.ok());const no=(await create.json()).out_trade_no;
   await p.goto(origin+'/q/BAD_LOCAL_CODE?mock_openid=test-organic-pending');await p.getByRole('link',{name:'改为直接购买（不归属摊主）'}).click();
   await p.locator('#j-confirm:enabled').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
-  await p.getByRole('button',{name:'刷新',exact:true}).waitFor();
+  await p.getByRole('button',{name:'核对原单',exact:true}).waitFor();
   const prior=await (await req.get(origin+'/api/hope/orders/'+no)).json();
   assert.equal(prior.pay_status,'UNPAID');assert.equal(prior.entry_source,'DIRECT_SCAN');
   assert.equal((await (await req.get(origin+'/api/hope/session')).json()).user_id,original.user_id);

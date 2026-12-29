@@ -4,31 +4,6 @@
   --inset:calc(16px + env(safe-area-inset-bottom,0px));
 }
 .hope-j #page-views {min-height:0}
-.hope-j #j-navigation {
-  position:fixed;z-index:8;top:var(--hope-safe-top);right:max(6px,calc(50% - 211px));
-  background:none;padding:0 0 var(--hope-safe-bottom);width:44px;
-}
-.hope-j #j-navigation summary {
-  display:grid;place-items:center;list-style:none;width:44px;height:44px;margin-left:auto;font-size:0;line-height:0;
-}
-.hope-j #j-navigation summary::-webkit-details-marker {display:none}
-.hope-j #j-navigation summary::before {content:"•••";grid-area:1/1;
-  font:600 14px/25px system-ui;letter-spacing:2px;padding-left:2px;
-  width:39px;border:1px solid #8746303d;border-radius:20px;color:#731528;background:#fff6e7ed;
-}
-.hope-j #j-navigation[open] {
-  width:min(95%,360px);background:#4a101d;border-radius:16px;
-  max-height:calc(var(--screen) - var(--hope-safe-top));overflow:auto;box-shadow:0 8px 24px #38031445;
-}
-.hope-j #page-views :is(.folio-bar,.ff-bar,.ws-brand,.hg-mast,.journal-page header,.bar) {
-  padding-right:54px;
-}
-.hope-j #view-checkout #j-front .folio-bar,
-.hope-j #view-studio #j-studio-screen .ws-brand {padding-right:38px}
-.hope-j #page-views #sent-heading .hg-mast,
-.hope-j #page-views #invite-detail .hg-mast {padding-right:54px}
-.compact-input .hope-j:has(input:focus,textarea:focus) #j-navigation {display:none}
-
 /* Anchor the live price announcement inside the page, not after the last row. */
 .hope-j #view-checkout #checkout-total.sr {top:0;left:0}
 

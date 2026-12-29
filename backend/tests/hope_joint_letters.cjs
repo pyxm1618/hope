@@ -24,7 +24,11 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    assert(!(await p.locator('body').innerText()).includes('不用工作的周末'));
    await letter.click();
    await p.getByText('愿你有一整个不用工作的周末',{exact:true}).waitFor();
-   await p.getByRole('button',{name:'再许一个愿'}).click();
+   await p.locator('[data-design="32"] .ui-back').click();
+   await p.locator('[data-design="31"] .ui-back').click();
+   if(await p.locator('[data-design="30"]').isVisible())await p.locator('[data-design="30"] .ui-back').click();
+   await p.getByText('其他服务',{exact:true}).click();
+   await p.getByRole('link',{name:'再次许愿'}).click();
    await p.locator('#j-confirm:enabled').waitFor();
    const after=await (await p.request.get(origin+'/api/hope/session')).json();
    assert.equal(after.user_id,before.user_id);assert.equal(after.entry,'RENEWAL');
@@ -71,7 +75,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  let turns=0;f.on('request',r=>{if(r.url().includes('/ai/turn'))turns++});
  const first=process.env.HOPE_PHASE==='exhausted'?'我想在舞台上唱一首自己的歌':'我想在舞台上唱一首自己的歌，就这么写';
  await f.locator('#j-idea').fill(first);await act(f,'ask');assert.equal(turns,0);
- await f.locator('#folio-consent').check();await act(f,'ask');
+ await f.getByRole('button',{name:'确认许愿',exact:true}).waitFor();await act(f,'ask');
  if(process.env.HOPE_PHASE==='exhausted'){
    for(let n=1;n<25;n++){
      await f.locator('[data-j-act="retry"]:visible:enabled').click();
@@ -120,7 +124,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  await second.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const w=await second.newPage();w.setDefaultTimeout(3400);
  await w.goto(origin+'/h5?mock_openid=review-solo'); await w.locator('#view-home').waitFor();await w.goto(origin+'/h5/app?view=checkout');await w.locator('#j-confirm:enabled').click();
- await w.locator('#j-show-terms').click();await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭，就这么写');await w.locator('[data-j-act=ask]:visible').click();await w.locator('#folio-consent').check();await act(w,'ask');
+ await w.locator('#j-show-terms').click();await w.locator('#agree-terms').check();await w.locator('#btn-pay').tap();await w.locator('#j-idea').fill('我想明年给妈妈做饭，就这么写');await w.locator('[data-j-act=ask]:visible').click();await w.getByRole('button',{name:'确认许愿',exact:true}).waitFor();await act(w,'ask');
  await act(w,'seal');await sheet(w);await w.locator('[data-design="17"]:visible').waitFor();
  assert.match(await w.locator('#input-sheet').innerText(),/还有 1 份礼物可以送/);
  if(process.env.HOPE_VISUAL_DIR){

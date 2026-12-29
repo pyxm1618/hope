@@ -9,7 +9,7 @@ window.HopeOutcome=(()=>{
   stage.id='j-unlock-screen';
   stage.className='j-screen ff-surface journal-page';
   stage.dataset.design='33';stage.dataset.jPage='24';
-  stage.innerHTML=`<header><span class="brand"><i></i>时光存折</span><small>仅自己可见</small></header>
+  stage.innerHTML=window.HopeControls.bar('','<button type="button" id="later" class="ui-back" aria-label="返回愿望">返回</button>','仅自己可见')+`
 <div id="volume">
  <section class="leaf">
   <h1><span>${window.HopeFolio.today()===unlockDate?'这一年':'这些日子'}，</span>后来怎样？</h1>
@@ -21,7 +21,7 @@ window.HopeOutcome=(()=>{
     <button type="button" role="radio" aria-checked="false" tabindex="-1"><span>不再想实现</span></button>
   </div>
   <div id="writing"><textarea aria-label="记下后来的事，选填，最多300字" rows="6" placeholder="记下后来的事……" spellcheck="false" id="entry" maxlength="300"></textarea><small id="counter" hidden></small></div>
-  <footer><button id="later">下次再写</button><button id="save">保存</button></footer>
+  <footer><button id="save">保存</button></footer>
  </section>
  <div class="backleaf" aria-hidden="true"><div class="bookMark"></div><div class="engraved"><i></i>时光存折</div></div>
 </div>
@@ -128,8 +128,17 @@ field.onblur=()=>requestAnimationFrame(()=>{if(!motion)rest()});
     const box=$('#status');box.hidden=false;box.textContent=message;
     returnTimer=setTimeout(()=>box.hidden=true,2100);
   }
-  function exit(){
-    if(!valid()||locked)return;
+  async function canLeave(){
+    if(!valid()||locked)return false;
+    if(field.value!==(w.outcome?.reflection||'')||index!==states.indexOf(w.outcome?.outcome_status)){
+      const confirmed=await window.HopeMobile.form('离开编辑？',[],'舍弃并离开','未保存的后来记录将丢失。');
+      if(!confirmed||!valid()||locked)return false;
+    }
+    return true;
+  }
+  stage.canLeave=canLeave;
+  async function exit(){
+    if(!await canLeave())return;
     resetMotion();clearTimeout(returnTimer);back();
   }
   async function save(){

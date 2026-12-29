@@ -165,3 +165,17 @@ body:not([data-j-customer]) .j-sound {display:none}
 
 /* A deletion may leave an independently owned draft, but not a sealable pair. */
 #view-studio:has(> #joint-unavailable) > :not(#joint-unavailable) { display: none !important; }
+
+/* The original order replaces the choices once a receipt is available. */
+#view-checkout #j-order:has(.j-result-title) :is(.folio-sheet > h2,#tier-list,.folio-allocation,.folio-grip) {display:none}
+#view-checkout #j-order #pay-result .j-result-title {
+  font-size:max(21px,6.2cqi);font-weight:600;color:var(--ox);margin:6cqi 0 2cqi;
+}
+#view-checkout #j-order #pay-result:has(.j-result-title) .j-payment-message {margin:2cqi 0 4cqi}
+#view-checkout #j-order #pay-result:has(.j-result-title) .j-purchase-actions {flex-direction:column;gap:4px}
+#view-checkout #j-order #pay-result:has(.j-result-title) .j-purchase-actions button:first-child {
+  background:var(--ox);color:#fff6e6;
+}
+#view-checkout #j-order #pay-result:has(.j-result-title) .j-purchase-actions button:not(:first-child) {
+  background:none;box-shadow:none;color:var(--ox);font-size:16px;
+}

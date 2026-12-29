@@ -43,6 +43,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    for(const row of same){
     const ref='邀请 #'+row.invite_id,card=cards.filter({hasText:ref});
     assert.equal(await card.count(),1);assert.match(await card.locator('.hg-who small').innerText(),new RegExp('^邀请 #'+row.invite_id+'$'));
+    await card.locator('.ui-record-menu summary').click();
     assert.equal(await btn(card,'撤回邀请 · 小李 · '+ref).count(),1);
     await btn(card,'撤回邀请 · 小李 · '+ref).click();
     const dialog=st('40');await dialog.waitFor();assert.match(await dialog.innerText(),new RegExp('邀请 #'+row.invite_id+'(?:\\s|$)'));
@@ -50,13 +51,13 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     await btn(dialog,'保留邀请').click();
    }
    const only=st('26').locator('.ff-record').filter({hasText:unique.display_label});
-   assert.doesNotMatch(await only.innerText(),/邀请 #/);assert.equal(await btn(only,'撤回邀请').count(),1);
+   assert.doesNotMatch(await only.innerText(),/邀请 #/);await only.locator('.ui-record-menu summary').click();assert.equal(await btn(only,'撤回邀请').count(),1);
    const chosen=same[1],ref='邀请 #'+chosen.invite_id,card=cards.filter({hasText:ref});
    await btn(card,'查看邀请卡 · 小李 · '+ref).click();const share=st('21');await share.waitFor();
    assert.match(await share.locator('.hg-print').getAttribute('aria-label'),new RegExp('邀请 '+chosen.invite_id+'，小李'));
    assert(requests.some(r=>r.method==='GET'&&r.path==='/api/hope/cards/invite/'+chosen.invite_id+'/qr.png'&&r.query==='?compact=1'));
    await p.locator('#btn-close-card').click();await inBounds();
-   await btn(card,'撤回邀请 · 小李 · '+ref).click();await st('40').waitFor();
+   await card.locator('.ui-record-menu summary').click();await btn(card,'撤回邀请 · 小李 · '+ref).click();await st('40').waitFor();
    const result=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/invite/revoke'));
    await btn(st('40'),'确认撤回').click();const res=await result;assert.equal(res.status(),200);
    assert.match(new URL(res.url()).pathname,new RegExp('/seats/'+chosen.seat_id+'/invite/revoke$'));
@@ -86,7 +87,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.doesNotMatch(await letter.innerText(),/01 已拆开/);
    const selected=opens().filter(x=>x.path.includes('/letters/'));assert.equal(selected.length,1);assert.match(selected[0].path,new RegExp('/letters/'+second.note_id+'/read$'));
    // Return to the list to verify only the selected note has changed.
-   await btn(letter,'全部礼物').first().click();await list.waitFor();
+   await btn(letter,'返回全部礼物').first().click();await list.waitFor();
    assert.equal(await btn(list,'重读 小李（邀请 #'+second.invite_id+'） 的礼物').count(),1);
    assert.equal(await btn(list,'拆开 小李（邀请 #'+first.invite_id+'） 的礼物').count(),1);
    // Reopen the second and follow the "next unread" button. Find the next
@@ -96,7 +97,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    if(next.invite_id===first.invite_id){
     await btn(letter,'拆开小李（邀请 #'+first.invite_id+'）的礼物').click();
    }else{
-    await btn(letter,'全部礼物').first().click();await list.waitFor();await btn(list,'拆开 小李（邀请 #'+first.invite_id+'） 的礼物').click();
+    await btn(letter,'返回全部礼物').first().click();await list.waitFor();await btn(list,'拆开 小李（邀请 #'+first.invite_id+'） 的礼物').click();
    }
    await letter.getByText('合成回赠邀请 '+first.invite_id,{exact:true}).waitFor();
    assert.match(opens().filter(x=>x.path.includes('/letters/')).at(-1).path,new RegExp('/letters/'+first.note_id+'/read$'));

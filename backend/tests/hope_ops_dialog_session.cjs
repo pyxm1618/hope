@@ -34,6 +34,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const nav=()=>page.goto(origin+(isCase?'/h5/cases?role=admin':'/h5/admin/bills'));
    const modal=()=>page.locator('.ops-prompt[open]');
    await nav();await entry().waitFor();
+   await page.evaluate(()=>{window.testClose=window.HopeOpsDialog.form('pagehide',[{label:'fixture',value:'sample'}]);});
+   const detached=await modal().locator('input').elementHandle();
+   await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+   assert.equal(await modal().count(),0);
+   assert.equal(await detached.evaluate(el=>el.value),'');
+   assert.equal(await page.evaluate(()=>window.testClose),null);
+   await nav();await entry().waitFor();
    if(!isCase){phase='hold';await page.locator('#load').click();await hold;}
    // Open a private form. Staff rows are now inert while their own query
    // is pending; open before that query instead of defeating the gate. Reopen via the shared dialog API to exercise its

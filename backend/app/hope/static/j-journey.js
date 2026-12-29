@@ -59,6 +59,7 @@ window.HopeJJourney = (() => {
     current.className='j-screen '+cls;
     current.dataset.jPage=page;delete current.dataset.design;
     current.innerHTML=inner;
+    window.HopeControls.legacy(current);
     for(const input of current.querySelectorAll("textarea[maxlength]"))window.HopeText.bind(input,input.maxLength);
     if(id==='studio'&&page!=='06')current.querySelector('.actions')?.classList.add('j-guide-actions');
     for(const b of current.querySelectorAll('[data-j-act]')){
@@ -140,14 +141,14 @@ window.HopeJJourney = (() => {
     ornament(p.isTrial?'AI 试写 · 尚未封存':'我想给未来留下一句')+
     '<h3>'+ (p.isTrial?'这句话，像你想说的吗？':'写下你想留下的愿望')+'</h3>'+
     lines('j-wish','愿望正文','只写你自己的意思',p.wish,3)+
-    '<p class="j-unsaved" id="j-unsaved"'+(p.unsaved?'':' hidden')+'>这次修改尚未保存。也可以核对全文后直接封存。</p>'+
-    '<div class="tools j-guide-tools">'+button('save','保存草稿','','pen')+button('tone','换一次语气','','turn')+'</div>'+
+    '<p class="j-unsaved" role="status" id="j-unsaved" hidden>修改会撤销原分享与回应。</p>'+
+    (p.targets?.length?button('save','撤销分享并保存','','pen'):'')+
     seam()+thought(p.analysis)+status(p)+
     '<div class="closing"><p>'+icon('cali')+'<span>开封日</span><b>'+e(date(p.date))+'</b></p>'+
     button('audience', '<span>提前分享这一句</span><span>'+e(p.targets?.length ? p.targets.map(t=>t.target_name).join('、') : '未分享')+'</span>','','people','right')+'</div>'+
     '<p class="warning">'+icon('key')+'一旦封存，连自己也不能提前查看或修改。</p>'+
-    deadline(p)+phrases(p))+
-    actions(primary('seal',p.needsReply?'写回赠并核对':'确认并封存','key',''),secondary('feedback','还差一点'),secondary('history','回看刚才的问答'),secondary('restart','换件事，重新想')),h);
+    deadline(p))+
+    actions(primary('seal','完成','','')),h);
   const feedback = (p,h) => {
     const screen=section('studio','05','ready j-guide-feedback',
       bar('还差一点',p.targets?.length?privateAnswers:locked)+paper('manuscript',ornament('还没有封存')+

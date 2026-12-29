@@ -26,8 +26,8 @@ window.HopeJFriends=(()=>{
     return v&&Number.isFinite(+d)?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(d).replaceAll('-','.'):'';
   };
   function button(text, action, css='', mark=''){
-    const b=document.createElement('button'); b.type='button';b.className=css;
-    b.textContent=text;if(mark)b.insertAdjacentHTML('beforeend',icon(mark));b.onclick=action;return b;
+    const b=window.HopeControls.button(text,action,css);
+    if(mark)b.insertAdjacentHTML('beforeend',icon(mark));return b;
   }
   function screen({id,style,heading,side='',body,main,alt,onBack,showSound=true}){
     const page=document.createElement('article');page.className='j-screen additional j-friends '+style;
@@ -51,7 +51,7 @@ window.HopeJFriends=(()=>{
     return page;
   }
   function mount(target,spec){
-    const page=screen(spec);target.replaceChildren(page);target.hidden=false;return page;
+    const page=screen(spec);window.HopeControls.legacy(page);target.replaceChildren(page);target.hidden=false;return page;
   }
   function status({id,heading,label,mark,message,body,note,main,alt}){
     return {id,heading,style:'status',showSound:false,onBack:alt?.[1],main,alt,
@@ -141,13 +141,21 @@ window.HopeJFriends=(()=>{
         personalize();
       }
     });
+    if(aligned&&!inviteMethod&&!cancelButton.hidden){
+      const back=page.querySelector('.bar .back');
+      cancelButton.className='back';
+      back.replaceWith(cancelButton);
+    }
+    window.HopeControls.legacy(page);
+    if(aligned&&!inviteMethod&&!cancelButton.hidden)
+      cancelButton.setAttribute('aria-label',spec.id==='17'?'暂不分享':'取消');
     page.querySelector('.bar h2').setAttribute('aria-hidden','true');
     note.classList.add('explain');
     if(aligned)(controls.querySelector('input,textarea')||cancelButton).focus({preventScroll:true});
     return promise.finally(()=>{
       row.classList.remove('j-friends-submit');
       if(aligned){
-        cancelButton.className=cancelClass;cancelButton.hidden=false;cancelButton.textContent='取消';
+        cancelButton.removeAttribute('aria-label');cancelButton.className=cancelClass;cancelButton.hidden=false;cancelButton.textContent='取消';
         submitButton.querySelector('i')?.remove();row.prepend(cancelButton);tools.remove();
       }
       f.append(titleNode,note,controls,row);titleNode.hidden=false;
@@ -328,14 +336,19 @@ window.HopeJFriends=(()=>{
     if(meta.id==='19')close.replaceChildren('查看封存纪念票');
     // Both controls leave the card for the untouched source view.
     close.insertAdjacentHTML('beforeend',icon('right'));
-    secondary.append(close,details);
+    page.querySelector('.bar .back').replaceWith(close);
+    close.classList.add('back');
+    const closeLabel=close.textContent;
+    window.HopeControls.legacy(page);
+    close.setAttribute('aria-label',closeLabel);
+    secondary.append(details);
     const copy=$('btn-copy-card');
     copy.insertAdjacentHTML('beforeend',icon('arrow'));
     const copyArrow=copy.lastElementChild;
     foot.append(copy,secondary);
     $('share-card-title').classList.add('j-friends-vhide');$('share-card-meta').hidden=true;
     $('share-card-qr').classList.add('sample');
-    $('btn-copy-card').classList.add('primary');$('btn-close-card').classList.add('secondary');
+    $('btn-copy-card').classList.add('primary');
     retained.find(n=>n.matches('p.muted'))?.setAttribute('hidden','');
     return ()=>{
       dlg.append(...retained);page.remove();dlg.classList.remove('j-friends-overlay');
@@ -343,7 +356,7 @@ window.HopeJFriends=(()=>{
       $('share-card-title').classList.remove('j-friends-vhide');$('share-card-meta').hidden=false;
       $('share-card-qr').classList.remove('sample');
       copyArrow.remove();copy.classList.remove('primary');close.classList.remove('secondary');
-      close.replaceChildren('关闭卡片');
+      close.classList.remove('back','ui-back');close.removeAttribute('aria-label');close.replaceChildren('关闭卡片');
       retained.find(n=>n.matches('p.muted'))?.removeAttribute('hidden');
     };
   }

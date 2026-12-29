@@ -8,7 +8,7 @@ const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('其他服务').click();
 if(viewport.width===320)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
-const intro=p.getByRole('button',{name:'把时光存折介绍给朋友'});
+const intro=p.getByRole('button',{name:'分享介绍'});
 for(const warm of [false,true]){
  await intro.scrollIntoViewIfNeeded();
  await intro.click();await stage('42').waitFor();
