@@ -253,10 +253,10 @@ def test_scan_lands_on_the_authenticated_customers_existing_wishes(stall):
 
     invite = invite_test_friend(app.hope_pg, app.hope_cfg, clock, session["user_id"], paid["experience_id"])
     client.get("/h5/c/" + invite["token"], params={"mock_openid": "friend"})
-    claim = client.post(
-        "/api/hope/invites/" + invite["token"] + "/claim", json={},
-        headers={"X-Hope-CSRF": client.get("/api/hope/session").json()["csrf"]},
-    )
+    claim_url = "/api/hope/invites/" + invite["token"] + "/claim"
+    headers = {"X-Hope-CSRF": client.get("/api/hope/session").json()["csrf"]}
+    assert client.post(claim_url, json={}, headers=headers).status_code == 409
+    claim = client.post(claim_url, json={"terms_version": AFTER_SALES_TERMS_VERSION}, headers=headers)
     assert claim.status_code == 200
     assert scan("friend") == "home"
     quote = client.get("/api/hope/checkout/quote").json()
