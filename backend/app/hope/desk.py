@@ -5,10 +5,10 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .admin import get_financial_review_queue
-from .code_inventory_facts import RESERVED_PILOT_SQL, sellable_code_sql
+from .code_inventory_facts import NORMAL_PAUSE_SQL, RESERVED_PILOT_SQL, sellable_code_sql
 from .codes_ops import _audit, _lock_code, _retire
 from .desk_refunds import RefundDecision, approve, read_original, refund_terms
-from .reporting import ORDER_BASE
+from .reporting import DESK_ORDER_BASE, REVIEW_AMOUNT_SQL
 
 
 class CodeEdit(BaseModel, extra="forbid"):
@@ -20,6 +20,8 @@ def stalls(conn, now):
     rows = conn.execute(f"""SELECT p.code,p.label,p.inventory_batch_id AS batch_id,
         p.delivery_note AS note, p.delivery_name, p.inventory_version AS version, p.bound_at,
         p.distributor_id AS vendor_id,d.display_name,p.status,p.paused_at,p.expires_at,
+        CASE WHEN p.paused_at IS NULL OR p.status='DISABLED' THEN NULL
+             WHEN {NORMAL_PAUSE_SQL} THEN 'NEW_ORDERS_ONLY' ELSE 'HOLD_EXISTING' END AS pause_scope,
         {RESERVED_PILOT_SQL} AS restricted, {sellable_code_sql()} AS available,
         i.attempts,i.retired_at,i.expires_at AS valid_until,starts_with(i.token_digest,'pin:') AS pin,
         a.id AS registration_id,a.state AS registration_state,a.registration_started_at
@@ -86,13 +88,12 @@ def inbox(pg, cfg, codes, threads):
 def totals(conn, cfg, now):
     # Use the same recognized payments, refunds and commissions as the order list.
     # Count actual account holders (including a friend who accepted), never empty seats.
-    return conn.execute("""WITH paid AS (""" + ORDER_BASE + """
-        AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s
-        AND o.first_confirmed_at<=%(asof)s AND o.paid_at<=%(asof)s
-        AND NOT o.historical_payment_clock_review), sales AS (
+    return conn.execute("""WITH paid AS (""" + DESK_ORDER_BASE + """
+        ), sales AS (
           SELECT * FROM paid WHERE paid_verified
         )
-        SELECT count(*) AS orders, COALESCE(sum(amount_fen),0) AS gross_fen,
+        SELECT (SELECT """ + REVIEW_AMOUNT_SQL + """ FROM paid) AS review_fen,
+               count(*) AS orders, COALESCE(sum(amount_fen),0) AS gross_fen,
                COALESCE(sum(refund_fen),0) AS refunded_fen,
                COALESCE(sum(expected_fen),0) AS commissions_fen,
                count(*) FILTER (WHERE expected_fen>0) AS commission_orders,
@@ -147,7 +148,8 @@ def order_detail(pg,cfg,clock,gateway,no):
         order,intent=read_original(conn,cfg,no)
         terms=refund_terms(conn,order,intent,cfg,gateway)
         amounts=conn.execute("SELECT expected_fen,payout,refund_fen,paid_verified FROM ("+
-            ORDER_BASE+" AND o.id=%(id)s) current_order",dict(asof=clock.now_utc(),id=order["id"])).fetchone()
+            DESK_ORDER_BASE+" AND o.id=%(id)s) current_order",
+            dict(asof=clock.now_utc(),id=order["id"],mch=cfg.wxpay_mchid,app=cfg.wx_appid)).fetchone()
         refunds=conn.execute("""SELECT out_refund_no,status,channel,requested_fen,actual_refund_fen,
             requested_at,channel_event_at,succeeded_at FROM refunds WHERE order_id=%s ORDER BY id DESC""",
             (order["id"],)).fetchall()

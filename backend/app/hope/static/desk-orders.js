@@ -67,7 +67,7 @@ window.installOrders=ctx=>{
     const total=`<div class="metrics four">${metric('成交 '+a.paid_count+' 笔',cash(a.gross_fen))}
       ${metric('成功退款',cash(a.refund_fen))}${metric('应分佣金',cash(a.expected_fen))}${metric('预计结余',cash(a.reference_balance_fen))}</div>`;
     const hints=[a.pending_fen?'退款中 '+cash(a.pending_fen)+'，成功后扣减':'',a.unknown_customer_count?a.unknown_customer_count+' 笔实付待核':'',
-      a.anomaly_count?a.anomaly_count+' 笔付款异常，需核实':'',a.verify_fen?'待核佣金 '+cash(a.verify_fen):''].filter(Boolean);
+      a.review_fen?'待核订单 '+cash(a.review_fen)+'，未计入成交':a.anomaly_count?a.anomaly_count+' 笔付款异常，需核实':'',a.verify_fen?'待核佣金 '+cash(a.verify_fen):''].filter(Boolean);
     return `<div class="heading"><h1>订单</h1>${button('export','导出订单')}</div>
       ${total}<small>按原付款日统计，未扣手续费等。${hints.join(' · ')}</small>
       ${home().items.length?button('checks','需核对 '+home().items.length+' 笔','','check-link'):''}
@@ -157,10 +157,10 @@ window.installOrders=ctx=>{
       ${o.cases.map(c=>`<div class="card heading"><span>${label(c.author_role)}申诉 · ${label(c.status)}</span>${button('case','看申诉',c.case_no)}</div>`).join('')}
       <section class="card"><h2>核对原单</h2>
       ${line('微信交易号',o.transaction_id||'未确认')}${line('分账单号',o.split_no||'—')}${line('到账时间',time(o.split_at))}
-      ${o.payout==='VERIFY'&&!o.split_dispatched?info('分账尚未发出，请先核对原支付、退款和收款登记。'):''}
+      ${o.remainder_only?info('前次退款已成功，佣金尚未发出。可退清余款。'):o.payout==='VERIFY'&&!o.split_dispatched?info('分账尚未发出，请先核对原支付、退款和收款登记。'):''}
       <div class="actions">${button('checkOrder','查询微信原单')}
-      ${!o.channel_payment_verified&&o.paid_verified?button('verify','核实实付'):''}
-      ${o.split_dispatched&&o.payout==='VERIFY'?button('recheckSplit','核对原分账'):''}
+      ${o.paid_verified&&(!o.channel_payment_verified||o.payer_total_fen==null)?button('verify','核实实付'):''}
+      ${o.split_dispatched&&['PROCESSING','VERIFY'].includes(o.payout)?button('recheckSplit','核对原分账'):''}
       ${p.reason==='ORDER_CLOSE_REVIEW'?button('closeOrder','核对关单'):''}
       ${p.reason==='REFUND'&&p.unfreeze?button('residual','核查解冻'):''}</div>
       <div id="channel-result" role="status"></div></section>`;
@@ -187,22 +187,25 @@ window.installOrders=ctx=>{
     ${line('在途及待核占用',cash(o.reserved_fen-o.refund_fen))}${line('本次最多可退',cash(o.remaining_fen))}
     ${o.appeal?info('售后申请 '+o.appeal.appeal_no+' · '+o.appeal.reason_detail):''}
     ${o.payout==='SETTLED'?info('已分给摊主的 '+cash(o.expected_fen)+' 由平台承担，不从顾客退款中扣除。','warn'):''}
-    <label>退款金额（元）<input name="amount" inputmode="decimal" value="${(o.remaining_fen/100).toFixed(2)}" required></label>
-    <label>退款原因<textarea name="reason" maxlength="300" required></textarea></label>
+    <label>退款金额（元）<input name="amount" ${o.remainder_only?'readonly':''} inputmode="decimal" value="${(o.remaining_fen/100).toFixed(2)}" required></label>
+    <label>内部处理依据（仅运营可见）<textarea name="reason" maxlength="300" required></textarea></label>
+    <label>给顾客的说明（选填，顾客可见）<textarea name="customer_note" maxlength="300"></textarea></label>
     <button type="submit" class="primary wide">核对退款</button></form>`;
   forms['refund-form']=async form=>{
     const page=screen(),o=page.o,raw=form.get('amount').trim(),reason=form.get('reason').trim();
+    const customer_note=form.get('customer_note').trim();
     const fen=Math.round(Number(raw)*100);
     if(!/^\d+(\.\d{1,2})?$/.test(raw)||fen<=0||fen>o.remaining_fen)throw Error('请输入大于 0 且不超过 '+cash(o.remaining_fen)+' 的金额，最多两位小数。');
     if(!reason)throw Error('请填写退款原因。');
     const detail=stamp(o)+'\n实付 '+cash(o.payer_total_fen)+' · 已退 '+cash(o.refund_fen)+' · 可退 '+cash(o.remaining_fen)+
-      '\n'+(o.appeal?'申请 '+o.appeal.appeal_no+'\n':'')+'本次退款 '+cash(fen)+'，'+reason+
+      '\n'+(o.appeal?'申请 '+o.appeal.appeal_no+'\n':'')+'本次退款 '+cash(fen)+'\n内部依据 '+reason+
+      '\n顾客可见 '+(customer_note||'仅金额和进度')+
       (o.payout==='SETTLED'?'\n已分佣金由平台承担。':o.expected_fen?'\n未分佣金先暂停，部分退款需核查。':'');
     if(!await prompt.confirm(detail,'确认退款 '+cash(fen)))return;
     let notice;
     try{
       const r=await send(details(o.out_trade_no)+'/refund',{request_id:page.id,remaining_fen:o.remaining_fen,
-        split_state:o.split_state,appeal_no:o.appeal?.appeal_no||'',approved_fen:fen,reason});
+        split_state:o.split_state,appeal_no:o.appeal?.appeal_no||'',approved_fen:fen,reason,customer_note});
       notice=r.channel==='MANUAL_OFFLINE'?'已登记线下退款待办，尚未退款。':'已受理 '+cash(fen)+'，请以原退款单结果为准。';
     }catch(err){
       if(err.stale)throw err;
@@ -215,7 +218,7 @@ window.installOrders=ctx=>{
   for(const [key,decision,title] of [['reject','REJECT','驳回申请'],['fulfill','FULFILL_ORIGINAL','补交付']]){
     actions[key]=async()=>{
       const o=screen().detail,ap=o.appeal;
-      const values=await prompt.form(title,[{label:'处理依据',long:true,max:300}],'确认'+title,stamp(o)+' · '+ap.appeal_no);
+      const values=await prompt.form(title,[{label:'处理说明（顾客可见）',long:true,max:300}],'确认'+title,stamp(o)+' · '+ap.appeal_no);
       if(!values)return;
       await send('appeals/'+url(ap.appeal_no)+'/review',{decision,resolution_note:values[0]});
       await render({refresh:true,notice:'处理结果已登记。'});
@@ -296,7 +299,11 @@ window.installOrders=ctx=>{
     const item=p.item=await send('cases/'+url(p.number));
     const messages=item.entries.map(e=>{
       const me=e.actor_role==='ADMIN',internal=e.visibility==='INTERNAL';
-      const text=e.kind==='STATUS'?(e.body==='REOPENED'?'已重新打开':label(e.body)):e.body;
+      if(e.kind==='STATUS'){
+        if(e.body.startsWith('PRIOR_REVIEW: '))return info('上次申诉 · '+e.body.slice('PRIOR_REVIEW: '.length));
+        return info(({REOPENED:'申诉重新打开',ORIGINAL_APPEAL_FOLLOWUP:'继续处理原申诉'})[e.body]||label(e.body));
+      }
+      const text=e.body;
       return `<div class="entry ${me?'mine':''}"><small>${internal?'仅内部可见':me?'我的回复':label(e.actor_role)} · ${time(e.created_at)}</small><p>${esc(text)}</p></div>`;
     }).join('');
     return `<div class="heading"><h1>${label(item.author_role)}申诉</h1>${button('order','查看订单',item.order_no)}</div>
@@ -315,7 +322,13 @@ window.installOrders=ctx=>{
   actions.finish=async()=>{
     const item=screen().item;
     if(!await prompt.confirm(item.order_no+'，结束对话不会退款，也不改变原单处理结果。','结束申诉'))return;
-    const r=await send('cases/'+url(item.case_no),{action:'STATUS',status:'CLOSED'});
+    let r;
+    try{
+      r=await send('cases/'+url(item.case_no),{action:'STATUS',status:'CLOSED',last_public_id:item.last_public_id});
+    }catch(err){
+      if(err.status!==409)throw err;
+      return render({refresh:true,notice:'申诉有更新，未结束。请先查看最新消息。'});
+    }
     screen().number=r.case_no;
     await render({refresh:true,notice:'申诉已结束。'});
   };

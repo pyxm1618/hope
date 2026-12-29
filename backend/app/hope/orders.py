@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway
 from .auth import reserved_pilot_code
+from .code_inventory_facts import NORMAL_PAUSE_SQL
 from .clock import (
     BJ_TZ,
     Clock,
@@ -782,7 +783,7 @@ def _original_prepay_gate(conn, row, clock: Clock, cfg: HopeSettings) -> tuple[d
         return now, "REVIEW_ONLY"
     if qualification_id is not None:
         if not conn.execute(
-            """SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
+            f"""SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
             JOIN distributors d ON d.id=e.distributor_id
             WHERE e.id=%(qualification)s AND e.status='LOCKED' AND e.locked_order_id=%(order)s
             AND e.entry_type='DIRECT_SCAN' AND e.buyer_user_id=%(buyer_id)s AND e.buyer_openid=%(buyer)s
@@ -793,12 +794,7 @@ def _original_prepay_gate(conn, row, clock: Clock, cfg: HopeSettings) -> tuple[d
             AND d.openid=e.distributor_openid AND p.distributor_openid=e.distributor_openid
             AND e.distributor_openid=%(seller)s AND d.status='ACTIVE'
             AND d.receiver_added AND d.identity_verified
-            AND (p.paused_at IS NULL OR EXISTS (
-                SELECT 1 FROM audit_events a WHERE a.event_type='CODE_PAUSE'
-                AND a.actor_type='ADMIN' AND a.resource_type='PROMO_CODE' AND a.resource_id=p.code
-                AND a.created_at=p.paused_at
-                AND a.metadata_json->>'version'=p.inventory_version::text
-                AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'))
+            AND (p.paused_at IS NULL OR {NORMAL_PAUSE_SQL})
             """,
             {"qualification":row["promo_entitlement_id"],"order":row["id"],"buyer_id":row["buyer_user_id"],
              "buyer":row["buyer_openid"],"code":row["promo_code"],"now":now,

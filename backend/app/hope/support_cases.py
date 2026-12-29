@@ -35,6 +35,7 @@ class FollowUp(CaseText, extra="forbid"):
 
 
 class CaseAction(CaseText):
+    last_public_id: int | None = Field(default=None, ge=0, strict=True)
     action: Literal["STATUS", "ASSIGN", "REPLY", "NOTE"]
     status: Status | None = None
     message: str = Field(default="", max_length=1000)
@@ -72,17 +73,19 @@ def _serialize(conn, row, *, internal=False):
         "SELECT status FROM after_sales_appeals WHERE appeal_no=%s", (row["appeal_no"],)
     ).fetchone() if row["appeal_no"] else None
     entries = conn.execute(
-        """SELECT actor_role, actor_ref, visibility, kind, body, created_at FROM support_case_entries
+        """SELECT id, actor_role, actor_ref, visibility, kind, body, created_at FROM support_case_entries
            WHERE case_id=%s AND (%s OR visibility='PUBLIC') ORDER BY id""", (row["id"], internal)
     ).fetchall()
     result = {key: row[key] for key in ("case_no", "author_role", "reason", "status", "created_at", "updated_at", "closed_at")}
     if row["appeal_no"]:
         result.update(appeal_no=row["appeal_no"], appeal_status=statuses["status"] if statuses else None)
     result["entries"] = [
-        {key: value for key, value in entry.items() if internal or key not in ("actor_ref", "visibility")}
+        {key: value for key, value in entry.items() if key!="id" and (internal or key not in ("actor_ref", "visibility"))}
         for entry in entries
     ]
     if internal:
+        result["last_public_id"]=max((e["id"] for e in entries
+            if e["visibility"]=="PUBLIC" and e["kind"]=="MESSAGE"),default=0)
         order = conn.execute("SELECT out_trade_no,vendor_case_ref FROM orders WHERE id=%s",
                              (row["order_id"],)).fetchone()
         result.update(assigned_to=row["assigned_to"], order_no=order["out_trade_no"],
@@ -167,7 +170,7 @@ def _claim_thread(conn, claim_no, *, create=False):
     if not create:
         return jsonable_encoder(dict(case_no=claim_no,order_no=claim["out_trade_no"],author_role="BUYER",
             reason=claim["reason_code"],appeal_no=claim_no,appeal_status=claim["status"],
-            status="SUBMITTED" if active else "CLOSED",entries=[dict(actor_role="BUYER",kind="MESSAGE",
+            status="SUBMITTED" if active else "CLOSED",last_public_id=0,entries=[dict(actor_role="BUYER",kind="MESSAGE",
             visibility="PUBLIC",body=claim["reason_detail"],created_at=claim["created_at"])]))
     if not active:
         raise HTTPException(409,"申诉状态已变化，请刷新")
@@ -176,6 +179,7 @@ def _claim_thread(conn, claim_no, *, create=False):
         ("CASE-"+uuid4().hex[:20].upper(),claim["order_id"],claim["appellant_user_id"],
          "APPEAL-"+claim_no,claim_no,claim["created_at"],claim["updated_at"])).fetchone()
     _entry(conn,row,"BUYER",str(claim["appellant_user_id"]),"MESSAGE",claim["reason_detail"],claim["created_at"])
+    row["_created_from_claim"]=True
     return row
 
 
@@ -183,6 +187,29 @@ def _same_last_message(conn, row, role, text):
     last=conn.execute("""SELECT actor_role,body FROM support_case_entries WHERE case_id=%s
        AND visibility='PUBLIC' AND kind='MESSAGE' ORDER BY id DESC LIMIT 1""",(row["id"],)).fetchone()
     return last and last["actor_role"]==role and last["body"]==text
+
+
+def merchant_refunds(conn, order_ids, buyer_id):
+    """Public original-order receipts. Legacy resolution_note can contain private staff text."""
+    records={}
+    for row in conn.execute("""SELECT a.order_id,r.status,r.requested_fen,r.actual_refund_fen,
+            r.channel_customer_refund_fen,r.channel_event_at,r.succeeded_at,r.requested_at,
+            nullif(a.reason_detail,'运营发起原单退款') AS public_note
+        FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id AND r.order_id=a.order_id
+        JOIN orders o ON o.id=a.order_id
+        WHERE a.reason_code='OPERATOR_REFUND' AND a.order_id=ANY(%s)
+          AND a.appellant_user_id=%s AND o.buyer_user_id=%s ORDER BY r.id DESC""",
+        (order_ids,buyer_id,buyer_id)).fetchall():
+        done=row["status"] in ("SUCCESS","MANUAL_COMPLETED")
+        amount=row["channel_customer_refund_fen"] if done else row["requested_fen"]
+        if done and amount is None:
+            amount=row["actual_refund_fen"]
+        status="已退款" if done else "退款中" if row["status"] in ("PENDING","PROCESSING") else "待核实"
+        records.setdefault(row["order_id"],[]).append(dict(status=status,amount_fen=amount,
+            message=row["public_note"] or "",time=(row["channel_event_at"] or row["succeeded_at"]) if done else row["requested_at"]))
+    return {
+        k:jsonable_encoder(v) for k,v in records.items()
+    }
 
 
 def register_support_cases(app, pg, clock, current_user, require_admin, no_store, static, security_headers, ui_page):
@@ -196,6 +223,7 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
             result = {"items": [_serialize(conn,row) for row in rows]}
             if role == "BUYER":
                 result["product_version"] = o["product_version"]
+                result["merchant_refunds"] = merchant_refunds(conn,[o["id"]],int(user["uid"])).get(o["id"],[])
             return no_store(result)
 
     @router.get("/api/hope/orders/{ref}/case")
@@ -274,6 +302,15 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
             if req.action == "STATUS":
                 if not req.status:
                     raise HTTPException(422,"请选择处理进度")
+                if req.status=="CLOSED":
+                    # Every writer locks this case first. Compare the exact public
+                    # message id, not a timestamp shared by multiple messages.
+                    latest=0 if row.get("_created_from_claim") else conn.execute(
+                        """SELECT coalesce(max(id),0) AS last_id FROM support_case_entries
+                           WHERE case_id=%s AND visibility='PUBLIC' AND kind='MESSAGE'""",
+                        (row["id"],)).fetchone()["last_id"]
+                    if req.last_public_id!=latest:
+                        raise HTTPException(409,"消息已变化，请先查看最新内容再结束申诉")
                 if row["status"] != req.status:
                     row = conn.execute("""UPDATE support_cases SET status=%s,updated_at=%s,closed_at=%s
                                          WHERE id=%s RETURNING *""",

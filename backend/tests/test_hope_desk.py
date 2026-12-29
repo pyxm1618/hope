@@ -186,8 +186,36 @@ def test_legacy_appeal_has_one_public_conversation_and_no_extra_refunds(fixture)
             history=customer.get('/api/hope/orders/'+no+'/case').json()['items']
             assert [x['body'] for x in history[0]['entries']]==['旧单想查进度','请补充时间','昨天下午','已经核实']
             assert admin.get(BASE).json()['threads'][0]['last_actor']=='ADMIN'
-            admin.post(path,headers=headers,json=dict(action='STATUS',status='CLOSED')).raise_for_status()
+            admin.post(path,headers=headers,json=dict(action='STATUS',status='CLOSED',last_public_id=admin.get(path).json()['last_public_id'])).raise_for_status()
             assert customer.post(support,headers=hdr,json={'message':'补充'}).status_code==409
         with pg.transaction() as c:
             assert c.execute('SELECT count(*) AS n FROM after_sales_appeals').fetchone()['n']==1
             assert c.execute('SELECT count(*) AS n FROM refunds').fetchone()['n']==0
+
+
+def test_refund_remainder_after_verified_cap_hold(fixture):
+    pg,gw,cfg,clock,*_=fixture
+    no=_order(fixture,True)
+    path=BASE+'/orders/'+no
+    with TestClient(create_hope_app(cfg,clock=clock,pay_gateway=gw,run_migrations=False),
+                    base_url=cfg.public_base_url) as c:
+        h=_admin(c,cfg)
+        def send(body):
+            return c.post(path+'/refund',json=body,headers=h)
+        first=_request(800,split_state=c.get(path).json()['split_state'])
+        assert send(first).status_code==200
+        assert send(first|{'request_id':str(uuid4())}).status_code==409
+        _settle(fixture)
+        detail=c.get(path).json()
+        assert not detail['split_dispatched'] and detail['remainder_only'] and not detail['blocked']
+        assert detail['remaining_fen']==200 and detail['refund_fen']==800
+        final=_request(200,split_state="MANUAL_REVIEW")|{'remaining_fen':200}
+        assert send(final|{'approved_fen':100}).status_code==409
+        assert send(final).status_code==200 and send(final).json()['repeated']
+        assert send(final|{'request_id':str(uuid4())}).status_code==409
+        _settle(fixture)
+        assert send(final).json()['repeated']
+        done=c.get(path).json()
+        assert done['remaining_fen']==0 and done['refund_fen']==1000
+        assert done['split_state']=='CANCELLED' and done['expected_fen']==0
+        assert len(done['refunds'])==2

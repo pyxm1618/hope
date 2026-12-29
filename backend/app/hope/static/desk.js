@@ -186,16 +186,33 @@
   actions.back=back;
   views.settings=async page=>{
     const x=page.limit=await send('ai-capacity');
-    return `<h1>设置</h1><form class="card" id="capacity"><h2>AI 每日可服务人数</h2>
-      <p class="hint">还可接 ${x.available_seats} 个名额。设置为 0 将暂停新购，已付款和待支付名额仍受保护。</p>
-      <label>每日人数<input type="number" min="0" max="${x.max_people}" required value="${Math.floor(x.day_limit/x.attempts_per_person)}" id="people"></label>
-      <button type="submit" class="primary">保存</button></form>
+    const minimum=Math.ceil((x.used+x.protected)/x.attempts_per_person);
+    const exact=x.day_limit%x.attempts_per_person===0;
+    return `<h1>设置</h1><form class="card" id="capacity"><h2>AI 每日额度</h2>
+      ${line('当前上限',x.day_limit+' 次')}${line('今日已用',x.used+' 次')}
+      ${line('需要保障',x.protected+' 次')}${line('当前可用',x.available+' 次')}
+      <p class="hint">每人 ${x.attempts_per_person} 次。${x.protected?
+          '已有订单需保障，暂不能设为 0。至少填写 '+minimum+' 人。':'没有待保障名额，可填 0 暂停新购。'}</p>
+      <label>调整为每天（人）<input type="number" min="0" max="${x.max_people}" required
+        value="${exact?x.day_limit/x.attempts_per_person:''}" placeholder="不填写则保留原额度" id="people"></label>
+      <p id="capacity-preview" role="status">${exact?'':'保留现有 '+x.day_limit+' 次。'}</p>
+      <button type="submit" id="save-limit" class="primary" disabled>保存</button></form>
       <div class="card"><h2>账单维护</h2><p class="hint">用于导入微信账单、核实差异和登记预警。</p>
       <a href="/h5/admin/bills" target="_blank" rel="noopener">核对微信账单</a></div>`;
   };
+  inputs.people=el=>{
+    const x=screen().limit,n=el.valueAsNumber,limit=n*x.attempts_per_person;
+    const valid=el.validity.valid && (limit>=x.used+x.protected||n===0&&x.protected===0);
+    $('save-limit').disabled=!valid||limit===x.day_limit;
+    $('capacity-preview').textContent=!el.value?'保留现有 '+x.day_limit+' 次。':
+      !valid?'无法保存，请核对人数和需要保障的次数。':'调整后上限 '+limit+' 次。';
+  };
   forms.capacity=async()=>{
-    const people=$('people').valueAsNumber,{revision,day}=screen().limit;
-    if(!await prompt.confirm('每天可服务 '+people+' 人，'+(people?'保存后立即生效。':'新购将暂停。'),'确认保存'))return;
+    if(!$('people').value||!$('people').checkValidity())return;
+    const people=$('people').valueAsNumber,{revision,day,day_limit,attempts_per_person,protected:held,used}=screen().limit;
+    const next=people*attempts_per_person;
+    if(!Number.isInteger(people)||next===day_limit||next<used+held&&!(people===0&&!held))return;
+    if(!await prompt.confirm('每日额度从 '+day_limit+' 次调整为 '+next+' 次。'+(people?'每天 '+people+' 人。':'新购将暂停。'),'确认保存'))return;
     await send('ai-capacity',{people,revision,day});
     return render({notice:'设置已保存。'});
   };

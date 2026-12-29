@@ -50,6 +50,7 @@ window.installStalls=ctx=>{
       ${metric('绑定摊主',count+' 人')}${metric('使用人数',a.users+' 人')}
       <button data-action="appeals"><small>未结售后</small><strong>${open} 件</strong></button>
       ${metric('总收入',cash(net))}${metric('预估利润',cash(net-a.commissions_fen))}</div>
+      ${a.review_fen?info('另有 '+cash(a.review_fen)+' 订单待核，未计入收入和利润。','warn'):''}
       <details class="calc"><summary>成交 ${a.orders} 单　已退 ${cash(a.refunded_fen)}　分成 ${cash(a.commissions_fen)}</summary>
       <p>使用人数按已开通的买家和已领取的朋友去重。总收入为累计成交 ${cash(a.gross_fen)} 减成功退款。预估利润再减 ${a.commission_orders} 笔应分佣金，未扣手续费、AI 等成本。</p></details>
       <input id="find-stall" type="search" aria-label="查找摊位" placeholder="搜摊位编号或备注" value="${esc(page.q)}">
@@ -62,8 +63,10 @@ window.installStalls=ctx=>{
   views.stall=p=>{
     const s=find(p.code);
     if(!s)throw Error('未找到该摊位');
+    const normal=s.pause_scope==='NEW_ORDERS_ONLY';
     const bound=s.status==='BOUND',active=!['作废','不可用'].includes(s.stage);
     return `<div class="heading"><h1>${esc(s.label||s.code)}</h1>${action(s)}</div>
+      ${s.pause_scope?info(normal?'普通暂停 · 新购已停，原单可继续付款。':'风险暂停 · 新购和原单付款均已停。','warn'):''}
       ${s.registration_id?info('收款登记尚未确认，请核对原登记。','warn'):s.stage==='待核实'?info('收款关系待核实。','warn'):''}
       <div class="actions">
         ${s.registration_id?button('register','核对原登记',s.code):''}
@@ -76,7 +79,7 @@ window.installStalls=ctx=>{
       ${active?`<details class="card"><summary>摊位管理</summary><div class="actions">
         ${button('printOne','单张二维码',s.code)}
         ${s.stage==='暂停'?button('resume','恢复推广',s.code):button('pause','暂停推广',s.code)}
-        ${bound&&s.stage!=='暂停'?button('risk','风险暂停',s.code):''}
+        ${bound&&(normal||s.stage!=='暂停')?button('risk',normal?'升级为风险暂停':'风险暂停',s.code):''}
         ${!s.registration_id?button('disable','永久作废',s.code,'danger'):''}</div></details>`:''}`;
   };
   actions.issue=async (code,el)=>{

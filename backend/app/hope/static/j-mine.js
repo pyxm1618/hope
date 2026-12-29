@@ -78,6 +78,9 @@ window.HopeJMine = (() => {
           node('p','explain',time,paid?'　·　':null,o.seat_count+' 人'));
       }),pages],[],'free purchases',back);
   }
+  function merchantRefund(r) {
+    return block('商家退款 · '+r.status,money(r.amount_fen)+' · '+dateTime(r.time)+(r.message?' · '+r.message:''));
+  }
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);
     const reference=idDisclosure(ref,'订单编号','j-record-id');
@@ -93,6 +96,7 @@ window.HopeJMine = (() => {
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
       manage&&button('管理礼物',manage,'j-manage-order','right'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
+      ...(o.merchant_refunds||[]).map(merchantRefund),
       ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')+(x.latest_reply?' · 项目方回复 '+x.latest_reply:'')))
     ],actions,'records j-customer-order',back);
   }
@@ -194,5 +198,5 @@ window.HopeJMine = (() => {
       [link('反馈或查看工单','/h5/cases?role=vendor&ref='+encodeURIComponent(o.case_ref),'primary','arrow')],'vendor records',back);
   }
   return {node,icon,button,link,primary,secondary,screen,label,sub,line,block,hint,seam,total,dateTime,
-    archiveCard,orders,order,idDisclosure,vendorDashboard,vendorOrders,vendorProblem};
+    archiveCard,orders,order,merchantRefund,idDisclosure,vendorDashboard,vendorOrders,vendorProblem};
 })();

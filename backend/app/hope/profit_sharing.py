@@ -1094,6 +1094,8 @@ def submit_after_sales_appeal(
             (order["id"], appellant_user_id, list(OPEN_APPEAL_STATUSES)),
         ).fetchone()
         if existing:
+            if existing["reason_code"]=="OPERATOR_REFUND":
+                raise HTTPException(409,"原单已有商家退款，请先查看退款进度")
             existing_delivery = existing["reason_code"] == "REQUEST_LATE_FULFILLMENT"
             if existing_delivery != late_delivery:
                 raise HTTPException(409,"已有售后在处理中；请在原工单继续，不要重复申请")

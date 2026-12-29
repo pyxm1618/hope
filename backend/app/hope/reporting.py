@@ -103,6 +103,13 @@ def _order_base(paid_verified_sql: str) -> str:
 
 ORDER_CONFIRMED_CASH = f"(o.channel_payment_verified OR {ORDER_FULFILLMENT_VERIFIED})"
 ORDER_BASE = _order_base(ORDER_CONFIRMED_CASH)
+# A channel payment with an unknown date remains searchable but cannot be
+# recognized in a sales period, including an unbounded one.
+DESK_ORDER_BASE = _order_base(f"""({ORDER_CONFIRMED_CASH} AND o.paid_at<=%(asof)s
+    AND o.first_confirmed_at<=%(asof)s AND NOT o.historical_payment_clock_review) IS TRUE""")
+DESK_ORDER_BASE += " AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s"
+REVIEW_AMOUNT_SQL = """coalesce(sum(amount_fen) FILTER(WHERE NOT paid_verified
+    AND (channel_payment_verified OR payment='ANOMALY_REVIEW')),0) AS review_fen"""
 ORDER_VENDOR_BASE = _order_base(f"({ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY})")
 
 
@@ -311,7 +318,7 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
             w.writerow([_csv_value(r["order_no"]),when(r["paid_at"]),_csv_value(r["stall_label"] or ""),
                         _csv_value(r["stall_name"]),r["vendor_id"] or "",states.get(r["payment"],"待核实"),
                         yuan(r["amount_fen"]),yuan(r["customer_fen"]) if verified else "未确认",yuan(r["refund_fen"]),
-                        yuan(r["pending_fen"]),yuan(r["expected_fen"]),states.get(r["payout"],"待核实"),
+                        yuan(r["pending_fen"]),yuan(r["expected_fen"]) if verified else "未计入",states.get(r["payout"],"待核实"),
                         yuan(r["amount_fen"]-r["refund_fen"]-r["expected_fen"]) if verified else "未计入"])
         return Response(io_buf.getvalue().encode("utf-8-sig"),media_type="text/csv; charset=utf-8",
                         headers={**NO_STORE,"Content-Disposition":'attachment; filename="hope_orders.csv"'})
@@ -524,6 +531,9 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 raise HTTPException(422,"快照与筛选条件不匹配")
             return _snapshot_reply(c,q,view,user,actor,token,existing["payload"],offset,export,p["asof"])
         order_base = ORDER_VENDOR_BASE if user is not None else ORDER_BASE
+        if view=="orders" and user is None and (q.simple or q.all_dates):
+            order_base=DESK_ORDER_BASE
+            p.update(mch=pg.settings.wxpay_mchid,app=pg.settings.wx_appid)
         base="WITH b AS ("+order_base+"), scoped AS (SELECT * FROM b WHERE "+filt+")"
         if view=="orders":
             identifier="case_ref" if user else "order_no"
@@ -544,7 +554,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 COALESCE(sum(absorbed_fen) FILTER(WHERE paid_verified),0) AS absorbed_fen"""
             window="moment >= %(from)s AND moment < %(until)s AND (NOT paid_verified OR first_confirmed_at<=%(asof)s)"
             if q.all_dates:
-                window="TRUE"
+                window="TRUE"  # Keep undated rows visible. Recognition is independent of filtering.
             if user is None:
                 source = """SELECT s.*, COALESCE(reserved.amount,0) AS pending_fen, pc.label AS stall_label,
                        coalesce(nullif(pc.delivery_note,''),nullif(d.display_name,''),'') AS stall_name
@@ -554,7 +564,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                   LEFT JOIN LATERAL (SELECT sum(r.requested_fen) AS amount FROM refunds r
                      WHERE r.order_id=s.id AND (r.status IN ('PENDING','PROCESSING','UNKNOWN_PENDING_QUERY')
                      OR (r.status='ABNORMAL' AND r.external_dispatched))) reserved ON TRUE"""
-                summary += ", COALESCE(sum(pending_fen),0) AS pending_fen"
+                summary += ", COALESCE(sum(pending_fen),0) AS pending_fen, " + REVIEW_AMOUNT_SQL
         elif view=="codes":
             source=CODES_ROWS + _code_predicate(p)
             fields=("code","label","batch","batch_id","vendor_id","code_status","delivered_at","bound_at","vendor_name",

@@ -34,7 +34,7 @@
   let staffLast=null,staffRowsLive=false;
   // Per-page and per-author receipt only; never persist private input or
   // carry it across identity/order/role. A response loss is not a rejection.
-  let pendingSubmission=null;
+  let pendingSubmission=null,merchantRefunds=[];
   const authorRole=vendor?'VENDOR':'BUYER';
   const receiptContract=window.HopeSupportReceipt;
   const validReceipt=(item,submission)=>receiptContract.direct(item,authorRole,submission.reason,submission.message);
@@ -83,8 +83,14 @@
       return time;
     };
     const rows=[];
+    let previous=false;
     for(let i=0;i<entries.length;i++){
       const entry=entries[i], adjacent=entries[i+1];
+      if(entry.kind==='STATUS'&&entry.body.startsWith('PRIOR_REVIEW: ')){
+        previous=true;
+        rows.push({tile:j.sub('此前申诉 · '+entry.body.slice('PRIOR_REVIEW: '.length)),previous});
+        continue;
+      }
       // One operations update may save its status and public response in
       // separate events. Present them together only if they are adjacent
       // and share the same visible Beijing minute, preserving both facts.
@@ -98,7 +104,7 @@
           j.node('p','',renderTime(status,true),'　'+visibleStatus(status)),
           j.node('p','',renderTime(message,true),'　项目方公开回复'));
         const tile=j.node('div','info',j.node('b','',renderTime(entry),'　'+visibleStatus(status)),j.node('p','',message.body),update);
-        rows.push({tile,officialReply:true});i++;continue;
+        rows.push({tile,previous,officialReply:true});i++;continue;
       }
       const label=entry.kind==='STATUS'?visibleStatus(entry):
         entry.actor_role==='BUYER'&&i===entries.length-1?'收到申诉':entry.actor_role==='ADMIN'?'项目方留言':'买家留言';
@@ -112,10 +118,10 @@
         j.node('p','','关联订单 '+orderRef),j.node('p','j-case-original-message',text)):j.node('p','',text);
       if(historicalOriginal)detail.firstElementChild.setAttribute('aria-label','查看原始申诉与关联订单');
       rows.push({tile:j.node('div','info',j.node('b','',renderTime(entry),'　'+label),detail),
-        officialReply:entry.actor_role==='ADMIN'&&entry.kind==='MESSAGE'});
+        previous,officialReply:entry.actor_role==='ADMIN'&&entry.kind==='MESSAGE'});
     }
-    const latestReply=rows.find(x=>x.officialReply);
-    const keep=rows.filter((x,i)=>i<2||x===latestReply), earlier=rows.filter(x=>!keep.includes(x));
+    const latestReply=rows.find(x=>!x.previous&&x.officialReply);
+    const keep=rows.filter((x,i)=>!x.previous&&(i<2||x===latestReply)), earlier=rows.filter(x=>!keep.includes(x));
     const history=earlier.length?j.node('details','j-case-history',
       j.node('summary','','查看较早的 '+earlier.length+' 条记录'),j.node('div','events',earlier.map(x=>x.tile))):null;
     return [j.node('div','events',keep.map(x=>x.tile)),history];
@@ -207,6 +213,7 @@
       form.hidden=true;
       cards.hidden=false;refreshButton.hidden=false;
       cards.replaceChildren();
+      if(!vendor&&authorized)cards.append(...merchantRefunds.map(j.merchantRefund));
       for(const x of items){
         const entries=[...x.entries].reverse();
         const answered=x.status!=='CLOSED'&&entries.find(e=>e.kind==='MESSAGE')?.actor_role==='ADMIN';
@@ -224,7 +231,7 @@
         cards.append(j.node('section','j-case-item',j.label(title),j.node('h3','',heading),receipt,
           ...timeline,vendor&&finance,authorized&&!pendingSubmission&&x.status!=='CLOSED'&&replyBox(j,x,live)));
       }
-      if(!items.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
+      if(!items.length&&!merchantRefunds.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
       const canSubmit=authorized&&!pendingSubmission;
       const empty=!items.length&&canSubmit;
       if(!vendor){
@@ -259,7 +266,7 @@
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
     $('notice').textContent=message;
-    pendingSubmission=null;busy=false;displayed=[];if(j)layout([],false);
+    pendingSubmission=null;merchantRefunds=[];busy=false;displayed=[];if(j)layout([],false);
   }
   async function verify(){
     if(!csrf)return;
@@ -336,7 +343,7 @@
       for (const k of Object.keys(statusText).filter(k=>k!=='REOPENED')) {
         const o = text('option',statusText[k]); o.value=k; o.selected=k===item.status; status.append(o);
       }
-      card.append(status,button('更新工单进度（不改变资金状态）',()=>act({action:'STATUS',status:status.value})),
+      card.append(status,button('更新工单进度（不改变资金状态）',()=>act({action:'STATUS',status:status.value,last_public_id:item.last_public_id})),
         button('分派',async()=>{const result=await window.HopeOpsDialog.form('分派工单',[{label:'经办人',max:64}],'确认分派');if(result&&live())await act({action:'ASSIGN',assignee:result[0]});}),
         button('公开回复',async()=>{const result=await window.HopeOpsDialog.form('公开回复',[{label:'回复内容',long:true,max:1000}],'发送回复','此回复申诉人可见。请勿输入支付凭据或个人信息。');if(result&&live())await act({action:'REPLY',message:result[0]});}),
         button('内部备注',async()=>{const result=await window.HopeOpsDialog.form('内部备注',[{label:'备注内容',long:true,max:1000}],'保存备注','仅运营可见。勿粘贴支付凭据或私密正文。');if(result&&live())await act({action:'NOTE',message:result[0]});}));
@@ -361,6 +368,7 @@
       if (id !== epoch) return;
       if(document.hidden)return;
       if(!staff&&!vendor){
+        merchantRefunds=data.merchant_refunds||[];
         if(![1,2].includes(data.product_version))throw Error('无法核实原订单版本');
         window.HopeText.bind($('message'),data.product_version===2?300:1000);
       }else if(vendor)window.HopeText.bind($('message'),1000);
