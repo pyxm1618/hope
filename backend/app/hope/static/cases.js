@@ -35,6 +35,7 @@
   // Per-page and per-author receipt only; never persist private input or
   // carry it across identity/order/role. A response loss is not a rejection.
   let pendingSubmission=null,merchantRefunds=[];
+  let refundConsultation=role==='buyer'&&args.get('mode')==='submit'&&args.get('consult')==='1';
   const authorRole=vendor?'VENDOR':'BUYER';
   const receiptContract=window.HopeSupportReceipt;
   const validReceipt=(item,submission)=>receiptContract.direct(item,authorRole,submission.reason,submission.message);
@@ -86,9 +87,9 @@
     let previous=false;
     for(let i=0;i<entries.length;i++){
       const entry=entries[i], adjacent=entries[i+1];
-      if(entry.kind==='STATUS'&&entry.body.startsWith('PRIOR_REVIEW: ')){
+      if(entry.kind==='STATUS'&&(entry.body==='PRIOR_CONSULTATION'||entry.body.startsWith('PRIOR_REVIEW: '))){
         previous=true;
-        rows.push({tile:j.sub('此前申诉 · '+entry.body.slice('PRIOR_REVIEW: '.length)),previous});
+        rows.push({tile:j.sub(entry.body==='PRIOR_CONSULTATION'?'此前退款咨询':'此前申诉 · '+entry.body.slice('PRIOR_REVIEW: '.length)),previous});
         continue;
       }
       // One operations update may save its status and public response in
@@ -162,6 +163,7 @@
     if(!j)return;
     if(authorized && mode==='progress' && items.length && args.get('mode')==='submit'){
       args.set('mode','progress');
+      args.delete('consult');
       history.replaceState(history.state,'',location.pathname+'?'+args.toString());
     }
     const refLabel=authorized?(vendor?'查询编号 ':'订单 ')+ref:'只显示本人的记录';
@@ -169,7 +171,9 @@
     const form=$('submit-case'), back=$('back'), notice=$('notice'), refreshButton=$('refresh'), cards=$('cases');
     if(!form||!back||!notice||!refreshButton||!cards)return;
     const submit=$('case-send');
-    const consulting=!vendor&&authorized&&merchantRefunds.some(r=>r.status!=='已退款');
+    // Keep an open consultation a message across refreshes and settlement.
+    if(mode!=='submit')refundConsultation=false;
+    const consulting=!vendor&&authorized&&(refundConsultation||merchantRefunds.some(r=>r.status!=='已退款'));
     const reason=$('reason'),input=$('message');
     const generation=sessionEpoch, live=()=>generation===sessionEpoch&&canAct();
     const backToList=()=>{ if(live())location.href=back.href; };
@@ -183,6 +187,7 @@
     const focusRefresh=!!old&&!vendor&&document.activeElement===refreshButton;
     let screen;
     if(mode==='submit'&&authorized){
+      refundConsultation=consulting;
       const choices=Object.entries(reasons).map(([value,title])=>{
         const b=j.button(title,()=>{
           if(!live()||pendingSubmission||busy)return;
@@ -268,7 +273,7 @@
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
     $('notice').textContent=message;
-    pendingSubmission=null;merchantRefunds=[];busy=false;displayed=[];if(j)layout([],false);
+    pendingSubmission=null;merchantRefunds=[];refundConsultation=false;busy=false;displayed=[];if(j)layout([],false);
   }
   async function verify(){
     if(!csrf)return;
@@ -443,7 +448,7 @@
     e.preventDefault();
     if(staff||busy||pendingSubmission||!canAct())return;
     if(!window.HopeText.check($('message')))return;
-    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),receipt:null,before:null,sent:false};
+    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),refundConsultation,receipt:null,before:null,sent:false};
     pendingSubmission=submission;busy=true;updateSubmitControls();
     const stillOwned=()=>!locked&&pendingSubmission===submission&&generation===sessionEpoch;
     try {
@@ -453,7 +458,8 @@
       if(!stillOwned())return;
       submission.before=receiptContract.baseline(before.items,authorRole,submission.reason);
       submission.sent=true;
-      const receipt=await request(url,{reason:submission.reason,message:submission.message});
+      const receipt=await request(url,{reason:submission.reason,message:submission.message,
+        ...(submission.refundConsultation?{refund_consultation:true}:{})});
       if(!stillOwned())return;
       if(!validReceipt(receipt,submission))throw Error('无法确认工单回执');
       // Render the confirmed receipt immediately; do not depend on the

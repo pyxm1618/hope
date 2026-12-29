@@ -303,7 +303,7 @@ window.installOrders=ctx=>{
       const me=e.actor_role==='ADMIN',internal=e.visibility==='INTERNAL';
       if(e.kind==='STATUS'){
         if(e.body.startsWith('PRIOR_REVIEW: '))return info('上次申诉 · '+e.body.slice('PRIOR_REVIEW: '.length));
-        return info(({REOPENED:'申诉重新打开',ORIGINAL_APPEAL_FOLLOWUP:'继续处理原申诉'})[e.body]||label(e.body));
+        return info(({REOPENED:'申诉重新打开',PRIOR_CONSULTATION:'此前退款咨询',ORIGINAL_APPEAL_FOLLOWUP:'继续处理原申诉'})[e.body]||label(e.body));
       }
       const text=e.body;
       return `<div class="entry ${me?'mine':''}"><small>${internal?'仅内部可见':me?'我的回复':label(e.actor_role)} · ${time(e.created_at)}</small><p>${esc(text)}</p></div>`;

@@ -1066,8 +1066,21 @@ def create_hope_app(
             next_before=rows[page_size-1]["out_trade_no"] if len(rows)>page_size else None
             rows=rows[:page_size]
             refunds_by_order=merchant_refunds(conn,[r["id"] for r in rows],buyer) if rows else {}
+            consultation_replies = {}
             appeals_by_order: dict[int, list[dict[str, Any]]] = {}
             if rows:
+                if refunds_by_order:
+                    # A consultation has no financial appeal number. Only show
+                    # a public reply from its current round, under its own label.
+                    consultation_replies = {r["order_id"]:r["body"] for r in conn.execute("""
+                        SELECT DISTINCT ON (c.order_id) c.order_id,e.body
+                        FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
+                        WHERE c.order_id=ANY(%s) AND c.author_user_id=%s AND c.author_role='BUYER'
+                          AND c.appeal_no IS NULL AND e.visibility='PUBLIC'
+                          AND e.kind='MESSAGE' AND e.actor_role='ADMIN'
+                          AND NOT EXISTS (SELECT 1 FROM support_case_entries m WHERE m.case_id=c.id
+                              AND m.id>e.id AND m.kind='STATUS' AND m.body='REOPENED')
+                        ORDER BY c.order_id,e.id DESC""", (list(refunds_by_order), buyer)).fetchall()}
                 linked = conn.execute(
                     """SELECT a.order_id,a.appeal_no,a.status,a.reason_code,a.resolution_note,a.created_at,
                         (SELECT e.body FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
@@ -1076,10 +1089,12 @@ def create_hope_app(
                            AND e.kind='MESSAGE' AND e.actor_role='ADMIN'
                            -- A rejected appeal keeps its messages even if the same
                            -- thread was reopened several times at the same timestamp.
-                           AND coalesce((SELECT substr(m.body,length('PRIOR_REVIEW: ')+1)
+                           AND coalesce((SELECT CASE WHEN m.body='PRIOR_CONSULTATION' THEN ''
+                                  ELSE substr(m.body,length('PRIOR_REVIEW: ')+1) END
                               FROM support_case_entries m WHERE m.case_id=c.id AND m.id>e.id
                               AND m.kind='STATUS' AND m.actor_role='BUYER'
-                              AND starts_with(m.body,'PRIOR_REVIEW: ') ORDER BY m.id LIMIT 1),
+                              AND (m.body='PRIOR_CONSULTATION' OR starts_with(m.body,'PRIOR_REVIEW: '))
+                              ORDER BY m.id LIMIT 1),
                               c.appeal_no)=a.appeal_no
                            ORDER BY e.id DESC LIMIT 1) AS reply
                        FROM after_sales_appeals a WHERE order_id=ANY(%s) AND appellant_user_id=%s
@@ -1114,6 +1129,7 @@ def create_hope_app(
                         "experience_id": int(r["experience_id"]) if r["experience_id"] else None,
                         "may_request_late_fulfillment": bool(r["may_request_late_fulfillment"]),
                         "merchant_refunds": refunds_by_order.get(r["id"],[]),
+                        "consultation_reply": consultation_replies.get(r["id"]),
                         "appeals": [
                             {
                                 "appeal_no": a["appeal_no"],

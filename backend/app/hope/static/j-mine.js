@@ -87,7 +87,7 @@ window.HopeJMine = (() => {
     const reference=idDisclosure(ref,'订单编号','j-record-id');
     const actions=[check&&primary('查询结果',check),
       requestFulfillment&&primary('申请补发原单',requestFulfillment),
-      appeal&&link(refundPending?'咨询退款':'申请售后',appeal,'primary j-open-complaint','arrow'),
+      appeal&&link(refundPending?'咨询退款':'申请售后',refundPending?appeal+'&consult=1':appeal,'primary j-open-complaint','arrow'),
       progress&&link('查看进度',progress,'secondary j-open-progress','right')];
     return screen(26,'订单详情',node('span','',status(o.pay_status)),[
       label(o.pay_status==='PAID'?'支付成功':status(o.pay_status)),total(o.paid_at&&o.payer_total_fen!=null?'实付':'订单金额',money(o.paid_at?o.payer_total_fen??o.amount_fen:o.amount_fen)),seam(),
@@ -98,6 +98,7 @@ window.HopeJMine = (() => {
       manage&&button('管理礼物',manage,'j-manage-order','right'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
       ...(o.merchant_refunds||[]).map(merchantRefund),
+      o.consultation_reply&&block('退款咨询 · 项目方回复',o.consultation_reply),
       ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')+(x.latest_reply?' · 项目方回复 '+x.latest_reply:'')))
     ],actions,'records j-customer-order',back);
   }

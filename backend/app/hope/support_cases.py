@@ -18,6 +18,7 @@ from .request_text import DatabaseTextModel as CaseText
 class BuyerCase(CaseText):
     reason: Literal["DELIVERY", "DUPLICATE", "REFUND", "OTHER"]
     message: str = Field(min_length=1, max_length=1000)
+    refund_consultation: bool = Field(default=False, strict=True)
 
 
 class CompanionCase(CaseText, extra="forbid"):
@@ -143,11 +144,18 @@ def _submit(pg, clock, ref, role, user, req):
         # The order is locked. While the merchant's refund holds the money,
         # allow a buyer conversation without attaching it to the approval or
         # submitting a second financial request.
-        consulting = role=="BUYER" and bool(conn.execute("""
-            SELECT 1 FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id AND r.order_id=a.order_id
-            WHERE a.order_id=%s AND a.appellant_user_id=%s AND a.reason_code='OPERATOR_REFUND'
-              AND a.status=ANY(%s) LIMIT 1""",
-            (o["id"],int(user["uid"]),list(OPEN_APPEAL_STATUSES))).fetchone())
+        consulting = False
+        if role == "BUYER":
+            # Settlement can happen while a consultation is being composed.
+            # Preserve the writer's intent, even if the refund has just finished.
+            merchant = conn.execute("""
+                SELECT bool_or(a.status=ANY(%s)) AS pending
+                FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id AND r.order_id=a.order_id
+                WHERE a.order_id=%s AND a.appellant_user_id=%s AND a.reason_code='OPERATOR_REFUND'""",
+                (list(OPEN_APPEAL_STATUSES), o["id"], int(user["uid"]))).fetchone()
+            if req.refund_consultation and merchant["pending"] is None:
+                raise HTTPException(409, "未找到原单的商家退款，请刷新后核对")
+            consulting = req.refund_consultation or merchant["pending"]
         if consulting:
             appeal_no = None
         elif role == "BUYER" and (not appeal_no or reopen_rejected):
@@ -166,6 +174,8 @@ def _submit(pg, clock, ref, role, user, req):
                 _entry(conn,row,role,str(user["uid"]),"STATUS","ORIGINAL_APPEAL_FOLLOWUP",now)
             if previous_appeal and previous_appeal!=appeal_no:
                 _entry(conn,row,role,str(user["uid"]),"STATUS",f"PRIOR_REVIEW: {previous_appeal}",now)
+            if role=="BUYER" and not previous_appeal:
+                _entry(conn,row,role,str(user["uid"]),"STATUS","PRIOR_CONSULTATION",now)
         else:
             row = conn.execute("""INSERT INTO support_cases
                 (case_no,order_id,author_user_id,author_role,reason,appeal_no,status,created_at,updated_at)

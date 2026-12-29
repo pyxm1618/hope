@@ -105,6 +105,18 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await wait('新增凭据');await shot('08-stale');
     await act('finish');await confirm();await wait('申诉已结束');
     await buyer.reload();await buyer.getByText('本工单已关闭。').waitFor();
+    // The refund finished after the buyer opened the consultation link.
+    // Loading the form or posting it must not turn a message into a claim.
+    await buyer.goto(origin+'/h5/cases?role=buyer&ref='+PARTIAL+'&mode=submit&consult=1');
+    await buyer.getByText('咨询退款',{exact:true}).waitFor();
+    await buyer.locator('[data-reason=OTHER]').tap();
+    await buyer.locator('#message').fill('什么时候到账？');
+    const submitted=buyer.waitForResponse(r=>r.url().endsWith('/case')&&r.request().method()==='POST');
+    await buyer.locator('#case-send').tap();
+    const response=await submitted;
+    assert(response.ok());
+    assert.equal((await response.json()).appeal_no,undefined);
+    await buyer.locator('.j-case-follow textarea').waitFor();
     await tab('orders');await view(PARTIAL);await refund(200);await shot('01-requested');
     assert.deepEqual(errors,[]);
   }finally{await browser.close()}

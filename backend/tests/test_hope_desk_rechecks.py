@@ -339,3 +339,31 @@ def test_appeal_during_live_split_recovers_without_redispatch_in_chrome(monkeypa
                              (obj["order_id"],)).fetchone()["status"]=="SUCCESS"
             assert c.execute("SELECT count(*) AS n FROM refunds WHERE order_id=%s AND requested_fen=1000",
                              (obj["order_id"],)).fetchone()["n"]==1
+
+
+def test_consultation_after_settlement_and_reopen(fixture):
+    no=_order(fixture)
+    with clients(fixture) as (a,h,b,bh):
+        path="/api/hope/orders/"+no+"/case"
+        inquiry={"reason":"REFUND","message":"3 元什么时候到账？","refund_consultation":True}
+        assert b.post(path,headers=bh,json=inquiry).status_code==409
+        a.post(BASE+"/orders/"+no+"/refund",headers=h,json=_request(300,split_state="NONE")).raise_for_status()
+        assert b.get(path).json()["merchant_refunds"][0]["status"]=="退款中"
+        _settle(fixture)
+        first=b.post(path,headers=bh,json=inquiry).json()
+        assert "appeal_no" not in first
+        assert b.post(path,headers=bh,json=inquiry).json()["case_no"]==first["case_no"]
+        case="/api/hope/admin/cases/"+first["case_no"]
+        reply=a.post(case,headers=h,json={"action":"REPLY","message":"3 元已退回"}).json()
+        a.post(case,headers=h,json={"action":"NOTE","message":"仅运营可见"}).raise_for_status()
+        def mine():
+            return b.get("/api/hope/orders/mine").json()["items"][0]
+        assert mine()["consultation_reply"]=="3 元已退回" and not mine()["appeals"]
+        a.post(case,headers=h,json={"action":"STATUS","status":"CLOSED",
+            "last_public_id":reply["last_public_id"]}).raise_for_status()
+        new=b.post(path,headers=bh,json={"reason":"REFUND","message":"另申请核对余款"}).json()
+        assert new["case_no"]==first["case_no"] and new["appeal_no"]
+        assert "仅运营可见" not in str(new)
+        assert mine()["consultation_reply"] is None and mine()["appeals"][0]["latest_reply"] is None
+        a.post(case,headers=h,json={"action":"REPLY","message":"正在核对余款"}).raise_for_status()
+        assert mine()["appeals"][0]["latest_reply"]=="正在核对余款"
