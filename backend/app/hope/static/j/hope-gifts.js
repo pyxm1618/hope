@@ -386,15 +386,21 @@ window.HopeGiftArt=(()=>{
      '。'+F.due(meta.deadline)+(meta.claimDays?' 前领取，':' 前锁上礼盒，')+F.date(meta.unlockDate)+' 拆礼物。':
      '时光存折。明年的你，还想要同一件事吗？和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。扫码了解。';
    const mountProps=personal?'':'target="_blank" rel="noopener"';
+   const copyInstead=personal?'请复制邀请链接，单独发给对方。':'请复制介绍链接。';
    const mounted=painted?'<a class="hg-print" '+mountProps+' aria-label="'+e(personal?alt:'打开完整原图。'+alt)+'"></a>':
-     '<p class="hg-fallback">'+e(personal?alt:alt.replace('扫码了解。',''))+'<br>二维码暂不可用，请复制'+(personal?'邀请':'介绍')+'链接。</p>';
+     '<p class="hg-fallback">'+e(personal?alt:alt.replace('扫码了解。',''))+'<br>二维码暂不可用，'+copyInstead+'</p>';
    if(personal){
      page.classList.toggle('hg-long',Array.from(meta.recipient||'').length>6);
      page.innerHTML=mast()+pic('quill','hg-quill')+'<h2>送给'+e(meta.recipient)+'的邀请卡</h2>'+
        '<div class="hg-display">'+mounted+'<div class="hg-sheath"></div></div>'+
        '<div class="hg-links"></div><p class="hg-save" hidden>长按邀请卡保存图片，单独发给对方</p>'+
        '<p class="hg-copy-error" role="status" hidden>请长按下方链接复制</p>';
-     page.querySelector('h2').after(by('share-card-wechat-tip'));
+     const heading=page.querySelector('h2');
+     heading.after(by('share-card-wechat-tip'));
+     // Keep the original receipt number visible for names repeated in this order.
+     const reference=[...by('sent-seats-list').querySelectorAll('.hg-who > small')]
+       .find(label=>label.textContent==='邀请 #'+meta.inviteId);
+     if(reference)heading.after(reference.cloneNode(true));
    }else{
      page.innerHTML=mast()+'<div class="hg-display">'+mounted+'</div><p>朋友自行购买，不占你的赠送名额。</p>'+
        action('分享','hg-share')+'<div class="hg-links"></div>';
@@ -415,7 +421,7 @@ window.HopeGiftArt=(()=>{
      }
      canvas.toBlob(blob=>{
        if(!page.isConnected)return;
-       if(!blob){print.replaceWith('暂时无法保存，请复制链接');return;}
+       if(!blob){print.replaceWith('暂时无法保存，'+copyInstead);return;}
        localURL=URL.createObjectURL(blob);
        print.href=localURL;
        if(!personal)return;

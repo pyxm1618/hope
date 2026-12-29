@@ -92,6 +92,7 @@ await p.evaluate(()=>{
 await p.locator('#sheet-submit').click();await shot(p,'21');
 const card=arrivals[0];assert(card?.invite_id);
 assert.equal(await p.locator('.hg-21 h2').innerText(),'送给'+name+'的邀请卡');
+assert.doesNotMatch(await p.locator('.hg-21').innerText(),/邀请 #/);
 assert.equal(await p.locator('#share-card-modal .ff-sharing-help,.ff-private-notice').count(),0);
 assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');
 assert(await p.locator('#share-card-wechat-tip').isHidden());
@@ -146,6 +147,8 @@ if(small){
   await p.route('**/api/hope/cards/invite/*/qr.png?compact=1',r=>r.abort(),{times:1});
   await p.getByRole('button',{name:/查看邀请卡/}).click();
   await p.locator('#share-card-modal .hg-fallback').waitFor();
+  if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-no-image.png'});
+  assert.match(await p.locator('.hg-21').innerText(),/单独发给对方|私发给对方/);
   assert.equal(await p.locator('#share-card-modal canvas,#share-card-modal a[download]').count(),0);
   await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied');}}}));
   await p.locator('#btn-copy-card').click();
@@ -221,18 +224,27 @@ await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-
 await p.getByRole('button',{name:'写祝福，送礼物'}).click();
 await p.locator('#sheet-fields textarea').fill('撤回前的祝福');
 await p.locator('#sheet-submit').click();
-await p.locator('.hg-who input').fill('妈妈');await p.locator('.hg-from textarea').fill('小林');
+// The two pending invitations have matching names, signatures and dates.
+await p.locator('.hg-who input').fill('妈妈');await p.locator('.hg-from textarea').fill('阿宁');
 await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="20"]').waitFor();
 await p.locator('#sheet-submit').click();await p.locator('#share-card-modal [data-design="21"]').waitFor();
+if(process.env.HOPE_VISUAL_DIR){
+  await p.locator('.hg-21 .hg-print img').waitFor();
+  await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-same-'+viewport.width+'.png'});
+}
+await p.locator('.hg-21').getByText('邀请 #'+arrivals[2].invite_id,{exact:true}).waitFor();
 await p.locator('#btn-close-card').click();
 const same=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈妈',exact:true})});
 assert.equal(await same.count(),2);
 assert.match(await p.locator('#sent-heading').innerText(),/1\s*份/);
-const pending=same.filter({hasText:'邀请 #'+arrivals[2].invite_id});
-await pending.locator('.invite-row-link').click();
-await p.locator('#share-card-modal [data-design="21"]').waitFor();
-assert.equal(await p.locator('#share-card-url').textContent(),arrivals[2].share_url);
-await p.locator('#btn-close-card').click();
+for(const invitation of arrivals.slice(1)){
+  const reference='邀请 #'+invitation.invite_id;
+  await same.filter({hasText:reference}).locator('.invite-row-link').click();
+  await p.locator('.hg-21').getByText(reference,{exact:true}).waitFor();
+  assert.equal(await p.locator('#share-card-url').textContent(),invitation.share_url);
+  await p.locator('#btn-close-card').click();
+}
+assert.equal(arrivals.length,3);
 assert.equal(await same.count(),2);
 assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1;});
