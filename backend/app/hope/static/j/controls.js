@@ -24,25 +24,25 @@ window.HopeControls = (() => {
     return ()=>{el.classList.remove('ui-back');el.removeAttribute('aria-label');};
   }
   // Preserve existing headings and page-specific actions under the shared masthead.
-  function legacy(page){
+  function masthead(page){
     const title=page.querySelector('header.bar');
     if(!title||title.previousElementSibling?.classList.contains('ui-bar'))return;
     const previous=title.querySelector('.back');
     if(title.querySelector('.brand')){
       const mine=title.querySelector('[data-j-act=mine]');
       title.innerHTML='';
-      title.className='ui-bar ui-legacy';
+      title.className='ui-bar ui-masthead';
       title.innerHTML=brand;
       if(mine)back(title,mine,'返回历史记录');
       return;
     }
-    title.insertAdjacentHTML('beforebegin',bar('ui-legacy'));
+    title.insertAdjacentHTML('beforebegin',bar('ui-masthead'));
     if(previous){
       previous.replaceWith(document.createElement('span'));
       back(title.previousElementSibling,previous);
     }
   }
-  document.querySelectorAll('.j-stall-activation,#invite-unbox').forEach(legacy);
+  document.querySelectorAll('.j-stall-activation').forEach(masthead);
   function recordMenu(label,action){
     const panel=document.createElement('details');
     panel.className='ui-record-menu';
@@ -72,5 +72,5 @@ window.HopeControls = (() => {
       cancel.textContent='取消';
     };
   }
-  return {bar,back,button,sheetBack,legacy,task,recordMenu};
+  return {bar,back,button,sheetBack,masthead,task,recordMenu};
 })();

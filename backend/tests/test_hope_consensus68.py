@@ -25,7 +25,7 @@ def paid(f):
     return order, confirmed["experience_id"]
 
 
-@pytest.mark.parametrize("delta,accepted", [(-61,False),(-60,True),(0,True),(86399,True),(86400,False)])
+@pytest.mark.parametrize("delta,accepted", [(-61,False),(-60,True),(0,True),(86400,True),(72*3600-1,True),(72*3600,False)])
 def test_first_confirmation_skew_and_original_deadline(delta,accepted):
     p=datetime(2026,12,22,16,0,tzinfo=timezone.utc)
     assert is_within_write_window(p,p+timedelta(seconds=delta)) is accepted

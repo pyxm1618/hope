@@ -70,7 +70,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
  f.on('response',r=>{if(r.status()>=400)errs.push([r.status(),r.request().method(),new URL(r.url()).pathname.split('/').slice(0,4).join('/')])});
  const visit=new URL(card.share_url);visit.searchParams.set('mock_openid','review-guest');await f.goto(visit.href);
  assert(!((await f.locator('body').innerText()).includes('愿你唱出自己的歌')));
- await f.getByRole('button',{name:'立即领取'}).click();await sheet(f,['阿宁']);
+ await f.getByRole('button',{name:'立即领取'}).click();assert.equal(await f.locator('[data-design="23"]').count(),0);
  await f.locator('#j-idea').waitFor();
  let turns=0;f.on('request',r=>{if(r.url().includes('/ai/turn'))turns++});
  const first=process.env.HOPE_PHASE==='exhausted'?'我想在舞台上唱一首自己的歌':'我想在舞台上唱一首自己的歌，就这么写';

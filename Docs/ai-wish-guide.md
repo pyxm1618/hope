@@ -36,14 +36,6 @@
 | 首开与回看 | 第一次先给原题，可重答或跳过，再看旧答和愿望。无合适原题就直接看愿望。仅有回赠直接拆信。回看不重复提问，未读来信仍可找到。 |
 | 模型质量 | 用换工作示例分别测“愿意留下”“仍想换”“两个都想要”，各纠正一次。核对是否尊重最新意图、没有虚构经历。只用合成内容。 |
 
-## 历史设计和工程回归
+## 工程回归
 
-本版实现目标见[技术设计](technical-design.md)和[模型额度与提醒](ai-and-reminder-guardrails.md)。[J 版 15 幅状态稿](../design/j-ai/index.html)及以下复验说明供历史对照。涉及跳过 AI、私人原句授权、时间或开封条件的旧示例不适用于本版新订单。
-
-在仓库根目录用 `python -m http.server 8080 --bind 127.0.0.1` 起本地静态服务，打开 [设计预览](http://127.0.0.1:8080/design/j-ai/)，顶部切换五组。预览只用虚构文字和正式渲染组件，不连接服务端。手机里的按钮用于看稿，真实交互请从本地 H5 验收。
-
-旧版复验可从 `backend` 运行下列命令。依赖与隔离测试库见[本地浏览器回归](local-browser-smoke.md)。这些回归不代表新需求、真实 DeepSeek 表达质量或微信真机验收已通过。
-
-```sh
-HOPE_BROWSER_SMOKE=1 python -m pytest -q tests/test_hope_wish_guidance.py tests/test_hope_j_journey.py tests/test_hope_j_friends_browser.py tests/test_hope_m4_ai_sms_ops.py
-```
+参考[技术设计](technical-design.md)和[模型额度与提醒](ai-and-reminder-guardrails.md)，按[本地浏览器回归](local-browser-smoke.md)准备隔离环境。从 `backend` 执行 `python -m pytest -q tests/test_hope_wish_guidance.py tests/test_hope_joint_letters.py`。模拟结果不能代替真实模型表达质量与微信真机验收。

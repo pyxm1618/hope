@@ -21,7 +21,7 @@
   width:82.56%;padding:0;margin:calc(47 * var(--unit)) 0 0;color:#512719;letter-spacing:0;
 }
 .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"] .fa-paper h2{
-  font:600 calc(41 * var(--unit))/1.36 var(--f-serif);margin:0;letter-spacing:.062em;color:#790d20;
+  font:600 min(calc(41 * var(--unit)),9cqi)/1.36 var(--f-serif);margin:0;letter-spacing:.062em;color:#790d20;
 }
 .hope-j #session-stop .recovery-sep{display:none}
 .hope-j #session-stop[data-recovery-kind="consumer"] .recovery-sep{

@@ -34,7 +34,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const inBounds=async()=>{for(const width of [320,390]){await p.setViewportSize({width,height:693});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}};
   if(mode==='manage'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');const a=st('27');await a.waitFor();
-   let nav=a.getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible())await a.getByText('更多操作',{exact:true}).click();await nav.click();await st('26').waitFor();
+   let nav=a.getByRole('button',{name:/^(邀请记录|送礼物给朋友)$/}).first();if(!await nav.isVisible())await a.getByText('更多操作',{exact:true}).click();await nav.click();await st('26').waitFor();
    const sent=async()=>{const r=await p.request.get(base+'/api/hope/experiences/'+exp+'/sent');assert(r.ok());return (await r.json()).seats};
    const rows=await sent(),same=rows.filter(x=>x.display_label==='小李'),unique=rows.find(x=>x.display_label==='独名');
    assert.equal(same.length,2);assert.notEqual(same[0].invite_id,same[1].invite_id);
@@ -96,12 +96,9 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await p.goto(base+'/h5/c/'+encodeURIComponent(inv)+'?mock_openid='+(mode==='unauthorized'?'identity-stranger':'resume-friend'));
    if(mode==='claim'){
     await st('22').waitFor();assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,0);
-    await btn(st('22'),'立即领取').click();await st('23').waitFor();
-    assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,0);
-    await p.locator('#sheet-submit').click();await p.locator('#j-idea').waitFor();
+    await btn(st('22'),'立即领取').click();await p.locator('#j-idea').waitFor();
     assert.equal(writes().filter(r=>r.path.endsWith('/claim')).length,1);
    }else if(mode==='unauthorized'){
-    await p.locator('#btn-unbox-skip').click();
     await p.getByText(/邀请目前无法领取/).waitFor();
     assert.equal(requests.filter(r=>r.path.endsWith('/wishes/mine')).length,0);
     const body=await p.locator('body').innerText();assert.doesNotMatch(body,/合成赠礼人|合成收礼人|这是私密合成祝愿/);
@@ -132,10 +129,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     if(mode==='editing'){
      assert.equal(item.my_wish_status,'EDITING');
      await archive.getByText('更多操作',{exact:true}).click();
-     await btn(archive,'举报邀请卡').click();await p.locator('#sheet-fields textarea').fill('本地合成举报');
-     const report=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reports'));
-     await p.locator('#sheet-submit').click();const res=await report;assert.equal(res.status(),200);
-     assert.equal(res.request().postDataJSON().target_id,Number(process.env.HOPE_INV_ID));
+     assert.equal(await archive.getByRole('button',{name:/举报/}).count(),0);
      await btn(archive,'继续写').click();await p.locator('#j-wish').waitFor();
      assert.match(await p.locator('#j-wish').inputValue(),/记日记/);
      assert(requests.some(r=>r.path.endsWith('/seats/'+seat+'/draft')));

@@ -147,7 +147,7 @@ def test_frozen_multiple_letters_and_empty_gifts():
                 confirmed_explicitly=True,
             )
         # One and three actual replies, independently of the preserved exact
-        # two-reply/report fixture and the zero-reply buyer above.
+        # two-reply fixture and the zero-reply buyer above.
         for label, count in (("single", 1), ("triple", 3)):
             with pg.transaction("api") as conn:
                 owner = resolve_or_create_user(conn, cfg, openid=f"folio-{label}-buyer", now=clock.now_utc())
@@ -183,9 +183,7 @@ def test_frozen_multiple_letters_and_empty_gifts():
         with pg.transaction("api") as conn:
             reports = conn.execute("""SELECT reporter_user_id,target_type,target_id FROM content_reports ORDER BY id""").fetchall()
             notes = conn.execute("""SELECT id FROM sealed_notes WHERE recipient_user_id=%s AND experience_id=%s AND status='BOUND' ORDER BY id""", (buyer["id"], xid)).fetchall()
-            assert len(reports) == len(notes) == 2
-            assert {row["target_id"] for row in reports} == {row["id"] for row in notes}
-            assert all(row["reporter_user_id"] == buyer["id"] and row["target_type"] == "SEALED_NOTE" for row in reports)
+            assert not reports and len(notes) == 2
         from fastapi import HTTPException
         with pytest.raises(HTTPException) as denied:
             ex.submit_content_report(pg, clock, reporter_user_id=zero["id"], target_type="SEALED_NOTE",

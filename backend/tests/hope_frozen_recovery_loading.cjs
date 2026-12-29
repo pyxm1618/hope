@@ -49,7 +49,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.doesNotMatch(p.url(),/token|broken/);
     assert.equal(await p.locator('#session-reenter').isVisible(),mode==='wechat');
     assert.equal(await p.locator('#copy-public-home').isVisible(),mode==='outside');
-    if(mode==='private')assert.equal(await p.locator('#session-message').innerText(),'请从原消息打开邀请卡。');
+    if(mode==='private')assert.equal(await p.locator('#session-message').innerText(),'请在微信中打开原邀请卡。');
     await p.evaluate(()=>document.fonts.ready);
     const heading=await p.locator('#session-stop h2').boundingBox();
     assert(Math.abs(heading.x+heading.width/2-w/2)<2&&heading.height<.15*w);

@@ -14,7 +14,7 @@ from typing import Any, Protocol
 import httpx
 from fastapi import HTTPException
 
-from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window
+from .clock import BJ_TZ, Clock, is_unlocked
 from .experiences import require_participant_experience
 from .config import HopeSettings, validate_sms_mode
 from .crypto import FieldCipher, normalize_cn_phone
@@ -299,8 +299,6 @@ def _user_has_unlockable_content(conn: Any, experience_id: int, user_id: int) ->
     checks = [
         ("SELECT 1 FROM sealed_wishes WHERE experience_id = %s AND owner_user_id = %s AND deleted_by_owner = FALSE LIMIT 1", (experience_id, user_id)),
         ("SELECT 1 FROM sealed_notes WHERE experience_id = %s AND recipient_user_id = %s AND status = 'BOUND' LIMIT 1", (experience_id, user_id)),
-        ("SELECT 1 FROM gifted_wishes WHERE experience_id = %s AND (recipient_user_id = %s OR author_user_id = %s) AND body_encrypted<>'' LIMIT 1", (experience_id, user_id, user_id)),
-        ("SELECT 1 FROM shared_sentences WHERE experience_id = %s AND (target_user_id = %s OR author_user_id = %s) AND status = 'LOCKED' LIMIT 1", (experience_id, user_id, user_id)),
     ]
     for sql, params in checks:
         if conn.execute(sql, params).fetchone() is not None:
@@ -367,7 +365,7 @@ class SmsReminderService:
                 exp = require_participant_experience(conn, experience_id, user_id)
                 if is_unlocked(exp["unlock_date"], now):
                     raise HTTPException(400, "已到开封日，无须开启短信提醒",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
-                if (exp["product_version"] == 2 or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"])) and not _user_has_unlockable_content(conn,experience_id,user_id):
+                if not _user_has_unlockable_content(conn,experience_id,user_id):
                     raise HTTPException(409,"暂无待开封内容，无需发送验证码")
             # Reserve a daily slot in the same transaction as the verification, BEFORE provider I/O.
             # Failed/unknown sends still consume one slot. No DB lock is held across the send.
@@ -459,7 +457,7 @@ class SmsReminderService:
             if is_unlocked(exp["unlock_date"], now):
                 raise HTTPException(400, "已到开封日，可直接打开查看，无须开启短信提醒",headers={"X-Hope-Error":"SMS_OPEN_NOW"})
 
-            if (exp["product_version"] == 2 or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"])) and not _user_has_unlockable_content(conn,experience_id,user_id):
+            if not _user_has_unlockable_content(conn,experience_id,user_id):
                 raise HTTPException(409,"暂无待开封内容，不会用掉验证码或保存手机号")
 
             prior=conn.execute("""SELECT id,status,unlock_date,phone_hash,send_started_at FROM sms_subscriptions

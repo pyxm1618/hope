@@ -13,14 +13,11 @@ import pytest
 from app.hope.clock import (
     BJ_TZ,
     Clock,
-    add_calendar_months,
-    checkout_unlock_date_window,
+    anniversary,
     end_of_bj_day_utc,
     is_quote_valid,
-    is_unlock_date_valid_for_paid_at,
     is_unlocked,
     is_within_write_window,
-    unlock_date_bounds_for_bj_day,
 )
 from app.hope.config import price_fen_for_seats, validate_hope_settings
 from app.hope.crypto import CryptoError, FieldCipher
@@ -30,24 +27,9 @@ from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 
 
 def test_calendar_rules_midnight_dst_and_naive_rejection():
-    # Technical design §7 required calendar cases:
-    min1, max1, def1 = unlock_date_bounds_for_bj_day(date(2027, 12, 24))
-    assert def1 == date(2028, 12, 24)
-    assert min1 == date(2028, 6, 24)
-    assert max1 == date(2030, 12, 24)
-
-    # 2028-02-29 -> default 2029-02-28 (leap clamping)
-    min2, max2, def2 = unlock_date_bounds_for_bj_day(date(2028, 2, 29))
-    assert def2 == date(2029, 2, 28)
-    assert min2 == date(2028, 8, 29)
-    assert max2 == date(2031, 2, 28)
-
-    # 2026-08-31 -> min 2027-02-28, max 2029-08-31
-    min3, max3, def3 = unlock_date_bounds_for_bj_day(date(2026, 8, 31))
-    assert min3 == date(2027, 2, 28)
-    assert max3 == date(2029, 8, 31)
-    assert def3 == date(2027, 8, 31)
-    assert add_calendar_months(date(2026, 8, 31), 6) == date(2027, 2, 28)
+    assert anniversary(datetime(2027, 12, 24, tzinfo=BJ_TZ)) == date(2028, 12, 24)
+    assert anniversary(datetime(2028, 2, 29, tzinfo=BJ_TZ)) == date(2029, 2, 28)
+    assert anniversary(datetime(2026, 8, 31, tzinfo=BJ_TZ)) == date(2027, 8, 31)
 
     # Exclusive quote cutoff at Beijing midnight
     cutoff = end_of_bj_day_utc(date(2026, 12, 24))
@@ -56,22 +38,15 @@ def test_calendar_rules_midnight_dst_and_naive_rejection():
 
     # Midnight-crossing checkout: 2026-12-24 23:59:30 BJ with 15 min window
     t_cross = datetime(2026, 12, 24, 23, 59, 30, tzinfo=BJ_TZ).astimezone(timezone.utc)
-    c_min, c_max, c_def, spans = checkout_unlock_date_window(t_cross, pay_window_minutes=15)
-    assert spans is True
-    assert c_min == date(2027, 6, 25)
-    assert c_max == date(2029, 12, 24)
-    assert c_def == date(2027, 12, 24)
-
-    # Actual paid at 2026-12-25 00:00:05 BJ
+    assert anniversary(t_cross) == date(2027, 12, 24)
     t_paid = datetime(2026, 12, 25, 0, 0, 5, tzinfo=BJ_TZ).astimezone(timezone.utc)
-    assert is_unlock_date_valid_for_paid_at(date(2027, 12, 24), t_paid) is True
-    assert is_unlock_date_valid_for_paid_at(date(2027, 6, 24), t_paid) is False
+    assert anniversary(t_paid) == date(2027, 12, 25)
 
-    # Write window strictly 24 real hours even across DST-bearing aware timezone (e.g. America/New_York spring forward)
+    # The 72-hour window uses elapsed time through a daylight saving transition.
     ny = ZoneInfo("America/New_York")
     dst_paid = datetime(2026, 3, 7, 12, 0, 0, tzinfo=ny)
-    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=23, minutes=59)) is True
-    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=24)) is False
+    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=71, minutes=59)) is True
+    assert is_within_write_window(dst_paid, dst_paid.astimezone(timezone.utc) + timedelta(hours=72)) is False
 
     # Naive datetimes MUST be rejected across all time helpers
     naive = datetime(2027, 12, 24, 0, 0, 0)
@@ -80,7 +55,7 @@ def test_calendar_rules_midnight_dst_and_naive_rejection():
     with pytest.raises(ValueError):
         is_within_write_window(naive, t_paid)
     with pytest.raises(ValueError):
-        checkout_unlock_date_window(naive)
+        anniversary(naive)
 
     # Unlock strictly at 00:00 Beijing time
     assert is_unlocked(date(2027, 12, 24), datetime(2027, 12, 23, 23, 59, 59, tzinfo=BJ_TZ)) is False
@@ -282,7 +257,7 @@ def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
                             payment_appid, payment_mchid, unlock_date, quote_valid_until, order_expires_at,
                             created_at, updated_at
                         )
-                        VALUES ('BAD_PRICE', %s, 'u_inv', 'ci_bad_p', 'ORGANIC', 'v1', %s, 6, 1000, %s, %s, '2027-12-24', %s, %s, %s, %s)
+                        VALUES ('BAD_PRICE', %s, 'u_inv', 'ci_bad_p', 'ORGANIC', 'fixture_terms', %s, 6, 1000, %s, %s, '2027-12-24', %s, %s, %s, %s)
                         """,
                         (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now),
                     )
@@ -299,7 +274,7 @@ def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
                             payment_appid, payment_mchid, unlock_date, quote_valid_until, order_expires_at,
                             created_at, updated_at
                         )
-                        VALUES ('BAD_COMM', %s, 'u_inv', 'ci_bad_c', 'ORGANIC', 'v1', %s, 2, 1000, 300, 'FIXED_300_V1', TRUE, %s, %s, '2027-12-24', %s, %s, %s, %s)
+                        VALUES ('BAD_COMM', %s, 'u_inv', 'ci_bad_c', 'ORGANIC', 'fixture_terms', %s, 2, 1000, 300, 'FIXED_300_V1', TRUE, %s, %s, '2027-12-24', %s, %s, %s, %s)
                         """,
                         (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now),
                     )
@@ -314,10 +289,10 @@ def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
                         payment_appid, payment_mchid, unlock_date, quote_valid_until, order_expires_at,
                         pay_status, paid_at, write_deadline_at, created_at, updated_at
                     )
-                    VALUES ('OK_ORD', 'TX_OK', %s, 'u_inv', 'ci_ok', 'ORGANIC', 'v1', %s, 2, 1000, %s, %s, '2027-12-24', %s, %s, 'PAID', %s, %s, %s, %s)
+                    VALUES ('OK_ORD', 'TX_OK', %s, 'u_inv', 'ci_ok', 'ORGANIC', 'fixture_terms', %s, 2, 1000, %s, %s, '2027-12-24', %s, %s, 'PAID', %s, %s, %s, %s)
                     RETURNING id
                     """,
-                    (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now + timedelta(hours=24), now, now),
+                    (u, now, cfg.wx_appid, cfg.wxpay_mchid, now, now, now, now + timedelta(hours=72), now, now),
                 ).fetchone()["id"]
                 eid = conn.execute(
                     """
@@ -325,7 +300,7 @@ def test_pg_migrations_realm_guard_job_budget_and_db_invariants():
                     VALUES ('EXP_OK', %s, %s, 2, '2027-12-24', %s, %s, %s, %s)
                     RETURNING id
                     """,
-                    (oid, u, now, now + timedelta(hours=24), now, now),
+                    (oid, u, now, now + timedelta(hours=72), now, now),
                 ).fetchone()["id"]
                 conn.execute(
                     """

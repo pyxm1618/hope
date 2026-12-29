@@ -3,8 +3,8 @@
 // card tokens and wish text are not copied into new entries or storage.
 window.HopeMobile = (() => {
   const $ = id => document.getElementById(id);
-  const titles = {checkout:'许愿选购',home:'我的存折',orders:'订单售后',vendor:'我的摊位',
-    sent:'我送出的愿望',studio:'写愿望',invite:'领取邀请',gift:'收礼物',blessing:'留祝福',unlock:'到期开封',giftletter:'读礼物'};
+  const titles = {checkout:'许愿选购',home:'历史记录',orders:'订单售后',vendor:'我的摊位',
+    sent:'邀请记录',studio:'写愿望',invite:'领取邀请',unlock:'到期开封'};
   // WebKit can pan the visual viewport without resizing the layout viewport.
   const viewport=window.visualViewport;
   function fitViewport(){
@@ -19,7 +19,7 @@ window.HopeMobile = (() => {
       // A keyboard can obscure an already focused field inside a scrolling form.
       if(viewport.height<500)requestAnimationFrame(()=>{
         const input=document.activeElement;
-        if(!input?.matches('#view-blessing .paper :is(input,textarea),#input-sheet.hg-dialog #sheet-fields :is(input,textarea)'))return;
+        if(!input?.matches('#input-sheet.hg-dialog #sheet-fields :is(input,textarea)'))return;
         const panel=input.closest('.paper,#sheet-fields');
         const field=input.getBoundingClientRect(),area=panel.getBoundingClientRect();
         if(field.top<area.top||field.bottom>area.bottom)
@@ -132,7 +132,7 @@ window.HopeMobile = (() => {
     active().reload=reload;
     document.title=(titles[name]||'愿望')+' · 时光存折';
     for(const el of document.querySelectorAll('nav [data-nav]')){
-      const selected=el.dataset.nav===(['studio','sent','unlock','giftletter'].includes(name)?'home':name);
+      const selected=el.dataset.nav===(['studio','sent','unlock'].includes(name)?'home':name);
       if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
     }
     $('page-retry').onclick=retry;

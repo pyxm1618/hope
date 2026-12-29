@@ -10,7 +10,7 @@
   <link rel="preload" href="/h5/static/j/assets/folio/serif-regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/h5/static/j/assets/folio/serif-emphasis.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/h5/static/j/assets/folio/handwriting-core.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/h5/static/j/legacy.css">
+  <link rel="stylesheet" href="/h5/static/j/shared.css">
   <link rel="stylesheet" href="/h5/static/j/velvet-j.css">
   <link rel="stylesheet" href="/h5/static/j/suite.css">
   <link rel="stylesheet" href="/h5/static/j/shell.css">
@@ -43,19 +43,19 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <p id="page-wait" role="status">正在读取微信身份…</p>
     <aside id="page-feedback" role="alert" class="banner warn" hidden><span id="page-error"></span> <button id="page-retry" class="btn small" type="button">刷新当前页</button></aside>
-    <aside id="session-stop" data-design="44" class="card" hidden><div id="ff-recovery-material" aria-hidden="true"><svg class="ff-recovery-draft" viewBox="0 0 390 693" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fr-silk" x2="1" y2="1"><stop stop-color="#5e0a1a"/><stop offset=".55" stop-color="#852536"/><stop offset="1" stop-color="#480714"/></linearGradient><linearGradient id="fr-paper" x2="1" y2="1"><stop stop-color="#f1d9b8"/><stop offset=".35" stop-color="#fff0d9"/><stop offset="1" stop-color="#ecd1af"/></linearGradient><linearGradient id="fr-ribbon" x2="0" y2="1"><stop stop-color="#84182b"/><stop offset=".4" stop-color="#ac4350"/><stop offset="1" stop-color="#540916"/></linearGradient></defs><rect width="390" height="693" fill="url(#fr-silk)"/><path fill="#ccb08d" d="M24 108 366 76 389 645 42 683Z"/><path fill="#e5c7a4" d="M24 100 362 73 383 642 35 681Z"/><path fill="url(#fr-paper)" d="M6 139 357 96 384 623 10 660Q3 660 5 651Z"/><path fill="none" stroke="#dcbb91" stroke-width="1.5" d="M20 153 345 113 370 610 22 642Z"/><path fill="none" stroke="#f5e5cd" stroke-width="2" d="M22 157 341 116 367 607 24 638Z"/><path fill="url(#fr-ribbon)" d="M174 116Q257 17 312 40T390 126V159Q353 144 324 91 290 35 223 110Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M181 116Q262 25 312 45T387 133"/><path fill="url(#fr-ribbon)" d="M141 693Q215 617 269 606 339 591 390 635V668Q331 631 278 637 228 641 194 693Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M166 689Q255 601 313 609 359 613 388 643"/></svg></div><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>找回我的存折</h2><i class="recovery-sep" aria-hidden="true"></i><p id="session-message"></p><a id="session-reenter" href="/h5" hidden>重新进入</a><button id="copy-public-home" type="button" hidden>复制链接</button><p role="status" id="public-home-status"></p></div></aside>
+    <aside id="session-stop" data-design="44" class="card" hidden><div id="ff-recovery-material" aria-hidden="true"><svg class="ff-recovery-draft" viewBox="0 0 390 693" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fr-silk" x2="1" y2="1"><stop stop-color="#5e0a1a"/><stop offset=".55" stop-color="#852536"/><stop offset="1" stop-color="#480714"/></linearGradient><linearGradient id="fr-paper" x2="1" y2="1"><stop stop-color="#f1d9b8"/><stop offset=".35" stop-color="#fff0d9"/><stop offset="1" stop-color="#ecd1af"/></linearGradient><linearGradient id="fr-ribbon" x2="0" y2="1"><stop stop-color="#84182b"/><stop offset=".4" stop-color="#ac4350"/><stop offset="1" stop-color="#540916"/></linearGradient></defs><rect width="390" height="693" fill="url(#fr-silk)"/><path fill="#ccb08d" d="M24 108 366 76 389 645 42 683Z"/><path fill="#e5c7a4" d="M24 100 362 73 383 642 35 681Z"/><path fill="url(#fr-paper)" d="M6 139 357 96 384 623 10 660Q3 660 5 651Z"/><path fill="none" stroke="#dcbb91" stroke-width="1.5" d="M20 153 345 113 370 610 22 642Z"/><path fill="none" stroke="#f5e5cd" stroke-width="2" d="M22 157 341 116 367 607 24 638Z"/><path fill="url(#fr-ribbon)" d="M174 116Q257 17 312 40T390 126V159Q353 144 324 91 290 35 223 110Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M181 116Q262 25 312 45T387 133"/><path fill="url(#fr-ribbon)" d="M141 693Q215 617 269 606 339 591 390 635V668Q331 631 278 637 228 641 194 693Z"/><path fill="none" stroke="#c86970" stroke-width="1.1" d="M166 689Q255 601 313 609 359 613 388 643"/></svg></div><header class="ff-bar"><strong><i class="folio-mark"></i>时光存折</strong></header><div class="fa-paper"><h2>登录已过期</h2><i class="recovery-sep" aria-hidden="true"></i><p id="session-message"></p><a id="session-reenter" href="/h5" hidden>重新进入</a><button id="copy-public-home" type="button" hidden>复制链接</button><p role="status" id="public-home-status"></p></div></aside>
     <main id="page-views">
 
     <!-- 1. Landing & Checkout -->
     <section id="view-checkout" class="view" hidden>
       <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
 <article class="j-screen folio-front" data-j-page="01" data-design="02" id="j-front">
-        <header id="front-bar" class="folio-bar ui-bar"><span id="front-sound"></span><strong class="ui-brand"><i aria-hidden="true"></i>时光存折</strong><span class="ui-side"><button type="button" data-nav="home">我的存折</button></span></header>
+        <header id="front-bar" class="folio-bar ui-bar"><strong class="ui-brand"><i aria-hidden="true"></i>时光存折</strong><span class="ui-side"><button type="button" data-nav="home">历史记录</button></span></header>
         <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2><p>明年的你，最希望什么能成真？</p></div>
         <div class="folio-pair" data-art-status="loading" aria-hidden="true"></div>
         <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自和 AI 理清愿望，互写一句祝福。<br>明年拆开礼物，才知道对方写了什么。</p></div>
         <p id="j-refresh-notice" class="inline-status" role="status" hidden></p><div id="promo-banner" class="inline-status" hidden></div><div id="midnight-notice" class="inline-status" hidden></div>
-        <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button></footer>
+        <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button><span id="front-sound"></span></footer>
       </article>
       <article class="j-screen folio-order" id="j-order" data-j-page="02" data-design="03" aria-label="选择赠礼份数" hidden>
 
@@ -121,194 +121,41 @@
       <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>
     </section>
 
-    <!-- 2. My Wishes ("我的存折") -->
     <section id="view-home" class="view" hidden>
-      <header class="velvet-intro velvet-intro--archive">
-        <div class="velvet-intro__copy"><p class="velvet-kicker">写下的，留下的</p><h2>我的存折</h2></div>
-        <span class="velvet-thread" aria-hidden="true"></span>
-      </header>
       <div class="card velvet-paper velvet-archive">
-        <p class="velvet-field-note">换手机或删除聊天后，用原微信回到这里，就能找回愿望、便笺及收到的礼物。</p>
         <div id="my-wishes-list" class="stack"></div>
       </div>
-
-      <div class="card velvet-quiet">
-        <h3>再写一封</h3>
-        <div class="row">
-          <button id="btn-share-acquire" class="btn">分享给朋友来许愿（无佣）</button>
-          <button id="btn-renew-wish" class="btn">再次许愿</button>
-        </div>
-        <div id="share-acquire-out" class="muted small"></div>
-        <details class="velvet-terms">
-          <summary>隐私与记录</summary>
-          <button id="btn-delete-mine" class="btn danger" hidden>删除我的私密愿望内容</button>
-        </details>
-      </div>
     </section>
 
-    <!-- 3. Wish Studio (Handwritten / AI Guided / Share Sentence / Seal) -->
     <section id="view-studio" class="view" hidden>
-      <div class="card velvet-paper velvet-writing">
-        <header class="velvet-section-head">
-          <p class="velvet-kicker">给明年的一封信</p>
-          <h2>写下你的愿望</h2>
-        </header>
-        <p id="studio-meta" class="muted small"></p>
-
-        <div class="tabs">
-          <button id="tab-ai" class="tab active">AI 陪我想清楚</button>
-          <button id="tab-hand" class="tab">直接手写</button>
-        </div>
-
-        <div id="studio-ai-panel" class="velvet-letter velvet-letter--guide">
-          <div id="ai-opening">
-            <h3 id="ai-starter">明年这个时候，你最希望有什么不一样？</h3>
-            <button class="guide-link" id="btn-ai-starter">还没想好</button>
-          </div>
-          <div id="ai-log" class="chat-log" aria-live="polite"></div>
-          <div id="ai-options" class="chip-row"></div>
-          <textarea id="ai-input" aria-describedby="ai-data-notice" aria-label="你的想法或对问题的回答" rows="3" maxlength="500" placeholder="一句话，几个词，都可以"></textarea>
-          <div class="row">
-            <button id="btn-ai-send" class="btn primary">发送</button>
-            <button id="btn-ai-finish" class="btn">先试写一句</button>
-            <button id="btn-ai-own" class="guide-link">就用这句</button>
-          </div>
-          <p id="ai-data-notice" class="muted small">发送或试写时，AI 会收到相关问答。别写姓名、住址或联系方式。选「就用这句」可直接编辑，不发给 AI。</p>
-          <p id="ai-status" class="small" role="status" hidden></p>
-          <details id="ai-phrases" hidden>
-            <summary>从我说过的话里挑一句</summary>
-            <div id="ai-phrase-list"></div>
-          </details>
-        </div>
-
-        <div id="studio-draft-panel" class="velvet-letter velvet-letter--draft">
-          <h3 id="draft-heading">愿望正文</h3>
-          <div id="ai-analysis-box" class="notice-box" hidden></div>
-          <textarea id="draft-text" aria-label="愿望正文" rows="3" maxlength="500" placeholder="亲手写下这一句愿望……"></textarea>
-          <div class="row between">
-            <button class="guide-link" id="btn-ai-revise" hidden>还差一点</button>
-            <button class="guide-link" id="btn-ai-restart" hidden>换件事，重新想</button>
-          </div>
-          <button id="btn-save-draft" hidden>保存</button>
-          <div id="share-sentence-box" class="subcard">
-            <h4>自愿给同伴看一句（可选）</h4>
-            <p class="muted small">对方仅看到这一句并可当场回应；改稿时原分享与回应将失效，新稿默认私密。</p>
-            <div id="share-companions" class="row"></div>
-          </div>
-
-          <div id="incoming-shared-box" class="subcard" hidden>
-            <h4>同伴分享给你的一句</h4>
-            <div id="incoming-shared-list" class="stack"></div>
-          </div>
-
-          <div class="seal-box">
-            <p class="warn-text">封存后连本人也不能修改、追加或提前查看。到达开封日零点后免费打开。</p>
-            <button id="btn-confirm-seal" class="btn primary full">确认并封存</button>
-          </div>
-        </div>
-
-        <div id="studio-sealed-panel" class="velvet-receipt" hidden>
-          <span class="velvet-box-motion " id="seal-velvet-gift" aria-hidden="true">
-            <span class="velvet-box-base"></span><span class="velvet-box-paper"></span>
-            <span class="velvet-box-lid"></span><span class="velvet-box-tie"></span>
-          </span>
-          <h3>已封存</h3>
-          <p class="velvet-field-note">这是你的无正文纪念票。今夜的愿望，留到约好的那天。</p>
-          <p id="sealed-ticket-meta"></p>
-          <img id="sealed-ticket-img" class="qr-img" alt="纪念票二维码" />
-          <p class="muted small">长按上方图片保存纪念票。扫码进入固定首页，用原微信找回。</p>
-          <div class="subcard">
-            <h4>请更多朋友免费留祝福（不占名额）</h4>
-            <img id="blessing-qr-img" class="qr-img small" alt="免费祝福卡二维码" />
-            <p id="blessing-link" class="mono small"></p>
-          </div>
-        </div>
-      </div>
     </section>
 
-    <!-- 4. Sent Seats ("我送出的愿望") -->
     <section id="view-sent" class="view" hidden>
       <article class="j-screen additional j-friends free posted" data-j-page="09">
-        <header class="bar"><button class="back" data-nav="home"><i data-icon="back"></i>返回</button><h2>我送出的愿望</h2><span></span></header>
         <div id="sent-heading"></div>
         <div id="sent-seats-list"></div>
-        <div class="hint"><i data-icon="clock2" aria-hidden="true"></i><span id="sent-meta"></span></div>
-        <p class="explain">逾期未完成的部分失效，已生效的内容保留。</p>
-
       </article>
     </section>
 
     <!-- 5. Invite: previewing only ever reads the card; accepting is separate. -->
     <section id="view-invite" class="view" hidden>
-      <article id="invite-unbox" class="j-screen additional j-friends arrival">
-        <header class="bar"><button class="back" data-nav="home"><i data-icon="back"></i>返回</button><h2>一份邀请</h2><span></span></header>
-        <div class="paper">
-          <div class="ornament">一份私人的邀请</div>
-          <h3>今晚，许一个愿吧。</h3>
-          <div class="gift-stage"><div class="orbit"></div>
-            <span class="velvet-box-motion velvet-box-motion--invitation" id="invite-velvet-gift" aria-hidden="true">
-              <span class="velvet-box-base"></span><span class="velvet-box-paper"></span><span class="velvet-box-lid"></span><span class="velvet-box-tie"></span>
-            </span><i data-icon="star"></i><i data-icon="star"></i>
-          </div>
-          <p class="explain">看看朋友送来的愿望名额。</p>
-          <button id="velvet-preview-button" class="secondary velvet-preview-button" type="button" aria-pressed="false" aria-describedby="velvet-preview-hint" hidden>轻拉丝带</button>
-          <div class="seam"><i data-icon="floret"></i></div>
-          <p id="velvet-preview-hint" class="hint"><i data-icon="key"></i>预览礼盒不会领取名额。</p>
-        </div>
-        <footer class="actions">
-          <button id="btn-unbox-skip" class="primary">拆开礼物（可跳过动画）<i data-icon="arrow"></i></button>
-          <div class="j-invite-extra">
-            <button id="btn-unbox-sound" class="secondary" hidden>开启音效</button>
-          </div>
-        </footer>
-      </article>
       <div id="invite-detail" hidden></div>
     </section>
 
-    <!-- 6. Gift Claim Page -->
-    <section id="view-gift" class="view" hidden>
-      <div class="card velvet-paper">
-        <h2>朋友替你封存了一份愿望礼物</h2>
-        <div id="gift-detail"></div>
-      </div>
-    </section>
-
-    <!-- 7. Free Blessing Page -->
-    <section id="view-blessing" class="view" hidden>
-      <div class="card velvet-paper">
-        <h2>为朋友留一句免费祝福</h2>
-        <div id="blessing-detail"></div>
-      </div>
-    </section>
-
-    <!-- 8. Unlock Experience -->
+    <!-- Unlock Experience -->
     <section id="view-unlock" class="view" hidden>
-      <div class="card velvet-paper velvet-writing">
-        <header class="velvet-section-head">
-          <p class="velvet-kicker">如约见面</p><h2>到期开封</h2>
-        </header>
-        <div id="open-velvet-stage" hidden><span class="velvet-box-motion velvet-box-motion--opened" id="open-velvet-gift" aria-hidden="true">
-            <span class="velvet-box-base"></span><span class="velvet-box-paper"></span>
-            <span class="velvet-box-lid"></span><span class="velvet-box-tie"></span>
-          </span></div>
-        <div id="unlock-content" class="stack"></div>
-      </div>
+      <div id="unlock-content"></div>
     </section>
 
-    <!-- Opened gift letter: private content is mounted only after server authorization. -->
-    <section id="view-giftletter" class="view" hidden>
-      <div id="gift-letter-content"></div>
-    </section>
-
-    <!-- 9. Orders & After-Sales -->
+    <!-- Orders & After-Sales -->
     <section id="view-orders" class="view" hidden>
       <div class="card velvet-paper">
-        <h2>我的订单与售后申诉</h2>
+        <h2>订单与售后申诉</h2>
         <div id="orders-list" class="stack"></div>
       </div>
     </section>
 
-    <!-- 10. Vendor Activation & Dashboard -->
+    <!-- Vendor Activation & Dashboard -->
     <section id="view-vendor" class="view" hidden>
       <div class="card">
         <h2>摊主佣金中心</h2>
@@ -326,7 +173,6 @@
           <h3 id="share-card-title">专属卡片</h3>
           <p id="share-card-meta"></p>
           <p id="share-card-wechat-tip" hidden>在微信内可点右上角「发送给朋友」私发；也可复制链接。请勿发到朋友圈。</p>
-          <div class="velvet-invite-fresh" id="velvet-invite-fresh" hidden><span aria-hidden="true">✿</span> 邀请卡已生成，尚未发送</div>
           <img id="share-card-qr" class="qr-img" width="220" height="220" alt="分享卡片二维码" />
           <p id="share-card-url" class="mono small"></p>
           <p class="muted small">长按上方二维码图片即可保存或转发给朋友，也可复制链接私发。</p>

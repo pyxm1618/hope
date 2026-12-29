@@ -17,7 +17,6 @@ from .clock import (
     anniversary,
     order_deadline,
     end_of_bj_day_utc,
-    is_unlock_date_valid_for_paid_at,
 )
 from .ai_capacity import commitments, current_setting, lock_capacity
 from .config import (
@@ -290,7 +289,7 @@ def get_checkout_quote(
             "逾期未填写或未送出名额不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
             "可随时在订单页发起申诉，我们将逐单核实处理。"
             "保存、退出与停止服务：实际付款日次年同月同日北京时间零点免费开封（闰日对应 2 月 28 日），开封后不会在当天清空；服务存续期间可保留历史记录，"
-            "也可从「我的存折」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
+            "也可从「历史记录」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
             "如需要停止服务，将提前通知取回方式，并为未到期订单安排履约或售后。"
         ),
     }
@@ -339,7 +338,7 @@ def _require_same_checkout_qualification(
 
 def _quoted_unlock_date(order):
     # The signed-in buyer may replay the original quote after paying across midnight.
-    return anniversary(order["created_at"]) if order["product_version"] == 2 else order["unlock_date"]
+    return anniversary(order["created_at"])
 
 
 def _has_wish_capacity(conn, cfg: HopeSettings, now: datetime, new_seats: int = 0) -> bool:
@@ -352,6 +351,8 @@ def _has_wish_capacity(conn, cfg: HopeSettings, now: datetime, new_seats: int = 
 
 
 def _checkout_with_capacity(conn, row, cfg, clock):
+    if row["product_version"] != 2:
+        raise HTTPException(404, "订单不存在")
     if row["pay_status"] == "UNPAID":
         now = clock.now_utc()
         if row["order_expires_at"] <= now:
@@ -536,7 +537,7 @@ def create_order(
                 (buyer_user_id,counted_at,cfg.buyer_open_order_limit,
                  buyer_user_id,counted_at-timedelta(minutes=10),cfg.buyer_ten_minute_order_limit)).fetchone()
             if counts["open"] >= cfg.buyer_open_order_limit or counts["recent"] >= cfg.buyer_ten_minute_order_limit:
-                raise HTTPException(429,"新订单过多，请先到「我的订单」查看原单或稍后再试",headers={"Retry-After":"60"})
+                raise HTTPException(429,"新订单过多，请先到「订单」查看原单或稍后再试",headers={"Retry-After":"60"})
             if entry_source == "DIRECT_SCAN":
                 if not promo_entitlement_token:
                     raise HTTPException(400, "推广码资格无效，请重新扫描有效摊位码（不可自动转为自然单）")
@@ -756,7 +757,7 @@ def create_order(
                 if same_params:
                     return _checkout_with_capacity(conn, winner, cfg, clock)
                 raise HTTPException(409, f"该结账请求已关联订单 {winner['out_trade_no']}")
-        raise HTTPException(409, "结账请求并发冲突，请查看我的订单后重试")
+        raise HTTPException(409, "结账请求并发冲突，请查看订单后重试")
 
     return _send_frozen_prepay(pg, pay_gw, cfg, clock, order_row)
 
@@ -809,7 +810,7 @@ def buyer_checkout_view(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_id, 
     """Fresh, owned payment projection. Never changes or closes the original order."""
     with pg.transaction("api") as conn:
         row = conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
-            AND buyer_openid=%s FOR UPDATE""", (out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+            AND buyer_openid=%s AND product_version=2 FOR UPDATE""", (out_trade_no,buyer_user_id,buyer_openid)).fetchone()
         if not row:
             raise HTTPException(404,"找不到该笔原订单")
         if row["pay_status"] != "UNPAID":
@@ -874,7 +875,7 @@ def prepare_existing_order(pg, pay_gw, cfg, clock, *, out_trade_no, buyer_user_i
     """Explicit recovery only: existing owner, frozen payment request, no new order."""
     with pg.transaction("api") as conn:
         row=conn.execute("""SELECT * FROM orders WHERE out_trade_no=%s AND buyer_user_id=%s
-                         AND buyer_openid=%s FOR UPDATE""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
+                         AND buyer_openid=%s AND product_version=2 FOR UPDATE""",(out_trade_no,buyer_user_id,buyer_openid)).fetchone()
         if not row:
             raise HTTPException(404,"找不到该笔原订单")
         _require_frozen_channel(cfg,row,pay_gw)
@@ -917,7 +918,7 @@ def _send_frozen_prepay(pg, pay_gw, cfg, clock, order):
                 (safe_code, clock.now_utc(), out_trade_no),
             )
         raise HTTPException(
-            502, "暂未能发起微信支付，请先查看我的订单"
+            502, "暂未能发起微信支付，请先查看订单"
         ) from None
 
     now_save = clock.now_utc()
@@ -1083,10 +1084,6 @@ def confirm_payment_from_wx_payload(
                 verified_time = None
             if paid_at > receipt_bound + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
                 verified_time = None
-            if order["product_version"] == 1 and not is_unlock_date_valid_for_paid_at(order["unlock_date"], paid_at):
-                anomalies.append(
-                    f"UNLOCK_DATE_INVALID_FOR_PAID_AT:{order['unlock_date'].isoformat()}@{paid_at.astimezone(BJ_TZ).date().isoformat()}"
-                )
             if now >= order_deadline(order, paid_at):
                 anomalies.append("FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM")
             elif paid_at > receipt_bound + FIRST_CONFIRMATION_MAX_CLOCK_SKEW:
@@ -1207,7 +1204,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
     out_trade_no = order["out_trade_no"]
     assert paid_at is not None
     write_deadline_at = order_deadline(order, paid_at)
-    unlock_date = anniversary(paid_at) if order["product_version"] == 2 else order["unlock_date"]
+    unlock_date = anniversary(paid_at)
     conn.execute(
         """
         UPDATE orders

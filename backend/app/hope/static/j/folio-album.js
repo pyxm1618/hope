@@ -16,7 +16,7 @@ window.HopeAlbum=(()=>{
    decorate(node,[{opacity:0,translate:'0 14px'},{opacity:1,translate:'0 0'}],450,delay);
  }
  // Immutable same-origin public illustrations only. A slow/failed resource
- // cannot block reading, posting, reporting or returning to the archive.
+ // cannot block reading, posting or returning to the archive.
  const assetBase=new URL('assets/visual-c/',document.currentScript.src), decoded=new Map();
  const artFor={'27':['slip-box','slip-binding'],'28':['gift-open','arrival-trail','arrival-curl'],'29':['notebook-top','notebook-bottom'],'30':['wish-sheet'],'31':['gift-closed'],'32':['letter-paper','envelope','ribbon','ribbon-loop','letter-underlay','wax'],'33':['journal']};
  function prewarm(id,names=artFor[id]||[]){return Promise.all(names.map(name=>{
@@ -48,7 +48,7 @@ window.HopeAlbum=(()=>{
   }
   const editing=item.my_wish_status==='EDITING';
   const head=card.firstElementChild;
-  const reference=item.experience_no?(' · 存折尾号 '+String(item.experience_no).slice(-4)):'';
+  const reference=item.experience_no?(' · 记录尾号 '+String(item.experience_no).slice(-4)):'';
   const source=document.createElement('small');
   source.className='book-source';
   source.textContent=(item.is_buyer?'我买的':'朋友送的')+reference;
@@ -68,7 +68,7 @@ window.HopeAlbum=(()=>{
   };
   const saved=take('保存我的回访凭证'),remind=take('设置提醒');
   if(saved)saved.textContent='保存入口';
-  const invite=take('我的邀请')||take('历史邀请');
+  const invite=take('邀请记录');
   const receipt=main?.textContent.trim()==='查看纪念票'?main:null;
   if(receipt)main=null;
   const available=item.available_count||0,pending=item.awaiting_count||0,claimed=item.claimed_count||0;
@@ -104,7 +104,7 @@ window.HopeAlbum=(()=>{
   return card;
  }
  function archive(cards,h){
-  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'我的存折')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>');
+  const p=surface('27',bar('')+'<h2>'+(h.scoped?'这份礼物的记录':'历史记录')+'</h2><nav class="fa-tabs" aria-label="记录类型"></nav><div class="fa-records"></div>');
   p.classList.add('passbook');
   p.querySelector('.ff-actions').remove();
   if(h.back)window.HopeControls.back(p.querySelector('.ff-bar'),h.back,h.scoped?h.backLabel:'返回');
@@ -113,7 +113,7 @@ window.HopeAlbum=(()=>{
     const home=action('首页',h.homepage);
     home.classList.add('book-home');p.querySelector('.ff-bar').prepend(home);
   }
-  if(!h.scoped)top.append(action('我的订单',h.orders));
+  if(!h.scoped)top.append(action('订单',h.orders));
   const list=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
   if(h.scoped)tabs.remove();
   else for(const [key,label] of [['all','全部'],['own','我买的'],['gift','朋友送的']]){
@@ -127,13 +127,12 @@ window.HopeAlbum=(()=>{
     list.append(empty);
     if(h.offer&&h.initialFilter==='all')list.append(h.offer);
   }
-  if(h.history)list.append(action('历史邀请',h.history));
   if(h.extra&&!h.scoped)list.append(h.extra);
   return artwork(p,'27');
  }
  function arrival(v,h){
   const n=Number.isSafeInteger(v.unread_letters)&&v.unread_letters>0?v.unread_letters:0,p=surface('28',bar('')+'<div class="fc-return-hero"><h2>'+(F.today()===v.unlock_date?'一年了':'好久不见')+'，<br>你回来啦。</h2><p><time datetime="'+e(v.unlock_date)+'">'+e(shortDate(v.unlock_date))+'</time> · 开封日</p><i class="fc-arrival-art" aria-hidden="true"></i></div><div class="fa-arrival-note">'+(v.sealed_wish_id?'曾经写下的愿望，还在这里。':'朋友写给你的礼物，还在这里。')+(n?'<div>还有 <b>'+e(n)+'</b> 份写给你的祝福</div>':'')+'</div>',[action(v.sealed_wish_id?'打开我的愿望':'拆开收到的礼物',unpack,true)]);
-  p.querySelector('.ff-bar span').append(action('我的存折',h.back));
+  p.querySelector('.ff-bar span').append(action('历史记录',h.back));
   const source=p.querySelector('.fc-arrival-art');
   window.HopeParcel.preload();
   const still=new Image();still.alt='';
@@ -170,10 +169,9 @@ window.HopeAlbum=(()=>{
   function mount(id,html,buttons){++seq;busy=false;const p=surface(id,html,buttons);p.id='j-unlock-screen';root.replaceChildren(p);current=p;window.scrollTo(0,0);if(id==='31')return p;return artwork(p,id);}
   function wish(){if(!h.valid())return;if(!w)return list();const n=letters.filter(x=>!x.read).length;
     if(letters.length)prewarm('31',letters.length>1?['gift-closed','gift-closed-right']:['gift-closed']);const cmp=w.revisit_question&&w.revisit_old_answer&&w.revisit_valid!==false;
-    const keep=items.product_version!==2&&(w.original_input||w.qa_history?.length||(w.ai_analysis&&w.analysis_valid!==false));
     const html=bar('仅自己可见')+'<section class="fa-paper fa-wish"><div class="wish-scroll" tabindex="0"><small>'+e(F.anniversary(F.chinaDate(w.sealed_at),F.today())?'一年前写给自己':F.chinaDate(w.sealed_at)?F.chinaDate(w.sealed_at)+' 写给自己':'当时写给自己')+'</small><h2>'+clauses(w.final_wish)+'</h2>'+
       (cmp?'<div class="fa-compare"><div><b>'+(F.previousYear(F.chinaDate(w.sealed_at))?'去年的回答':'当时的回答')+'</b><p>'+e(w.revisit_old_answer)+'</p></div><div><b>'+(first?'今天的回答':'重答时的回答')+'</b><p>'+e(w.revisit_new_answer||'已跳过')+'</p></div></div>':'')+
-      (keep?'<details><summary>展开当时的对话</summary>'+(w.original_input?'<p>原话：'+e(w.original_input)+'</p>':'')+(w.qa_history||[]).map(t=>'<p>'+e(t.role==='AI_ASK'?'当时的提问：':t.role==='USER_FEEDBACK'?'你的补充：':'当时的记录：')+e(t.content)+'</p>').join('')+(w.ai_analysis&&w.analysis_valid!==false?'<p>当时的简析（AI 辅助）：'+e(w.ai_analysis)+'</p>':'')+'</details>':'')+'</div><div class="fc-page-actions"></div></section>';
+      '</div><div class="fc-page-actions"></div></section>';
     const page=mount('30',html,[]);
     window.HopeControls.back(page.querySelector('.ff-bar'),h.back,'返回历史记录');
     if(w.revisit_old_answer?.length>26||w.revisit_new_answer?.length>34)page.querySelector('.fa-compare')?.classList.add('expanded');
@@ -244,8 +242,6 @@ window.HopeAlbum=(()=>{
       ]);
       window.HopeControls.back(p.querySelector('.ff-bar'),list,'返回全部礼物');
 
-      const report=h.reportLetter(result.note_id);
-      report.className='ff-link fa-report';p.querySelector('.ff-actions').append(report);
       const paper=p.querySelector('.fa-letter-page');
       if(result.body.length>32||title.length>11||result.recipient_label?.length>5||result.body.split('\n').length>3)paper.classList.add('verbose');
       if(firstRead){

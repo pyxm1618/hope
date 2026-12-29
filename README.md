@@ -14,7 +14,7 @@
 - [本机恢复与隐私重放](Docs/local-recovery-rehearsal.md)
 
 
-## HOPE V1 本地运行（PostgreSQL + 微信 H5 + 独立后台任务）
+## HOPE 本地运行（PostgreSQL + 微信 H5 + 独立后台任务）
 
 1. 准备 PostgreSQL 数据库（生产目标 PostgreSQL 18；本地集成测试兼容 14–18）：
 ```sh
@@ -22,7 +22,7 @@ createdb hope_dev
 createdb hope_test
 ```
 
-2. 安装依赖并启动 HOPE V1 服务与后台 Worker。以下只监听本机并使用模拟环境；实际部署参数与凭据从受管环境注入，不提交到仓库。
+2. 安装依赖并启动 HOPE 服务与后台 Worker。以下只监听本机并使用模拟环境；实际部署参数与凭据从受管环境注入，不提交到仓库。
 ```sh
 cd backend
 python3 -m venv .venv
@@ -52,9 +52,9 @@ APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.
 
 ---
 
-## 原交易与分销底座（SQLite 兼容演示，与 HOPE V1 独立）
+## 原交易与分销底座（SQLite 兼容演示，与 HOPE 独立）
 
-原 `app.main:app` 仅保留给旧交易演示与历史小程序对照（见 `Docs/README.md`）。以下说明仅适用于旧交易底座（30% 比例分佣），**HOPE V1 一律使用固定 ¥3（300 分）分账与 PostgreSQL**。
+原 `app.main:app` 仅保留给旧交易演示与历史小程序对照（见 `Docs/README.md`）。以下说明仅适用于旧交易底座（30% 比例分佣），**HOPE 一律使用固定 ¥3（300 分）分账与 PostgreSQL**。
 
 ## 本机联调（不收真钱）
 
@@ -66,7 +66,7 @@ python -m venv .venv
 pip install -r requirements.txt
 PUBLIC_BASE_URL=http://127.0.0.1:8000 WX_CHANNEL=h5 MOCK_MODE=true uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-保持 `PUBLIC_BASE_URL=http://127.0.0.1:8000`。访问 `/admin`，生成新推广码。摊主在一个浏览器会话打开 `/q/{完整码}` 并阅读授权说明、确认领取；顾客在另一个浏览器会话打开同一个地址，选套餐、确认并模拟支付。扫码失败、码停用/过期或收款人未就绪不应退化成无佣订单。自然入口 `/h5`，分享拉新入口 `/h5/share`，续购入口 `/h5/renew`；后三者不携带摊主归因。`/h5/share` 不是领取别人已购礼物的兑换接口。来源由服务端在微信授权前保存并绑定到结账会话；静态推广码本身无法鉴别纸面扫码还是复制了同一条推广链接。只把不带推广码的分享入口用于站内拉新。
+保持 `PUBLIC_BASE_URL=http://127.0.0.1:8000`。访问 `/admin`，生成新推广码。摊主在一个浏览器会话打开 `/q/{完整码}` 并阅读授权说明、确认领取；顾客在另一个浏览器会话打开同一个地址，选套餐、确认并模拟支付。扫码失败、码停用/过期或收款人未就绪不应退化成无佣订单。自然入口 `/h5`，分享拉新入口 `/h5/share`，续购入口 `/h5/renew`；后三者不携带摊主归因。来源由服务端在微信授权前保存并绑定到结账会话；静态推广码本身无法鉴别纸面扫码还是复制了同一条推广链接。只把不带推广码的分享入口用于站内拉新。
 
 使用原小程序适配器时，另启 `WX_CHANNEL=mini` 的实例并配置单独数据库和入口域名。微信开发者工具导入仓库里的 `miniprogram`；开发版连接本机，体验版和正式版只连接配置的 HTTPS 地址。旧项目的普通二维码跳小程序规则只适用于旧小程序域名，不要为 H5 域名配置跳转。原有 `WX_CHANNEL` 未配置的部署继续按 mini 处理。
 

@@ -22,31 +22,23 @@ START=datetime(2026,12,24,20,tzinfo=BJ_TZ)
 # "raw cohort" has no production identities or customer information.
 def _publish(**changes):
     row=dict(buyer_total=80,companion_total=80,paid_total=80,buyer_sealed=30,
-        invited_sealed=20,gifted_sealed=0,due=0,opened=0,empty_companion=20,
+        invited_sealed=20,due=0,opened=0,empty_companion=20,
         expired_incomplete=50,buyer_expired=30,available=10,pending_claim=10,
         claimed=40,expired_unused=10,expired_unclaimed=10,claimed_editing=10,
-        claimed_expired=10,active_pairs=20,legacy_companion_total=0,
-        claimed_sealed=20,legacy_buyer_total=0)
+        claimed_expired=10,active_pairs=20,
+        claimed_sealed=20)
     row.update(changes)
     class SyntheticAggregates:
         def execute(self,*_args,**_kw):return self
         def fetchone(self):return row
     data=project_usage_for_connection(SyntheticAggregates(),START)
-    assert not {"buyer_total","companion_total","paid_total","legacy_companion_total","legacy_buyer_total","claimed_sealed"} & set(data)
+    assert not {"buyer_total","companion_total","paid_total","claimed_sealed"} & set(data)
     return data
 
-def test_v2_structural_pair_equivalence_does_not_hide_large_real_cohort():
+def test_structural_pair_equivalence_does_not_hide_large_real_cohort():
     row=_publish()
     assert row["active_pairs"]==row["invited_sealed"]==20
     assert row["claimed"]==40 and row["available"]==10 and row["expired_unused"]==10
-
-def test_mixed_sealed_aliases_cannot_reconstruct_legacy_singleton():
-    row=_publish(buyer_total=31,paid_total=31,companion_total=31,
-      buyer_sealed=0,buyer_expired=0,available=0,pending_claim=0,expired_unused=0,expired_unclaimed=0,
-      empty_companion=0,claimed=30,claimed_editing=10,claimed_expired=10,
-      active_pairs=10,claimed_sealed=10,invited_sealed=11,legacy_companion_total=1,expired_incomplete=10)
-    assert row["invited_sealed"] is None or (row["active_pairs"] is None and (
-      row["claimed"] is None or row["claimed_editing"] is None or row["claimed_expired"] is None))
 
 @pytest.mark.parametrize("remaining",[1,9,10])
 def test_financial_denominator_protects_buyer_partition(remaining):
@@ -105,66 +97,32 @@ def test_phone_rotation_verifies_identity_without_resubscribing(kind):
             assert post["phone_hash"]==new.hash_phone(phone) and new.decrypt_text(post["phone_encrypted"],aad=aad)==phone
             assert {k:v for k,v in post.items() if k not in ("phone_hash","phone_encrypted")}=={k:v for k,v in row.items() if k not in ("phone_hash","phone_encrypted")}
 
-def test_mixed_expired_complement_stays_hidden():
-    row=_publish(legacy_buyer_total=2,legacy_companion_total=2,buyer_total=82,
-                 paid_total=82,companion_total=82,expired_incomplete=52)
-    assert row["expired_incomplete"] is None
-
-
-def _make_order(pg,gw,cfg,clock,buyer,intent):
-    from app.hope.clock import anniversary
-    from app.hope.orders import create_order,confirm_payment_from_wx_payload
-    from tests.test_hope_m2_commerce import _wx_paid_payload
-    o=create_order(pg,gw,cfg,clock,buyer_user_id=buyer["id"],buyer_openid=buyer["openid"],
-         seat_count=2,unlock_date_str=anniversary(clock.now_utc()).isoformat(),checkout_intent=intent,
-         agreed_after_sales=True,entry_source="ORGANIC")
-    return confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid_payload(o,cfg,buyer["openid"],clock.now_bj()))["experience_id"]
-
-
-@pytest.mark.parametrize("mixed",[False,True])
-def test_usage_real_joint_seals_and_mixed_complement(mixed):
-    from tests.pg_test_helper import guide_test_wish,observed_draft_version
-    from tests.test_hope_m3_experiences import _buy_legacy_experience
+def test_usage_real_joint_seals_and_companion_counts():
+    from tests.pg_test_helper import invite_test_friend, seal_test_friend
     early=START-timedelta(days=4)
     with _setup(early) as (pg,gw,cfg,cipher,clock):
         cfg=replace(cfg,ai_day_attempt_budget=100000);pg.settings=cfg
         def person(name):
             with pg.transaction() as c:return resolve_or_create_user(c,cfg,openid=name,now=clock.now_utc())
-        def make(n,group,legacy=False):
+        def make(n,group):
             buyer=person("buyer-"+group+str(n));friend=person("friend-"+group+str(n))
-            eid=_buy_legacy_experience(pg,gw,cfg,clock,buyer,intent=group+str(n),unlock="2027-12-24")["experience_id"] if legacy else _make_order(pg,gw,cfg,clock,buyer,group+str(n))
-            if group=="unused" or group=="available":return
-            seat=ex.list_sent_seats(pg,clock,buyer_user_id=buyer["id"],experience_id=eid)["seats"][0]
-            inv=ex.create_self_write_invite(pg,cipher,clock,buyer_user_id=buyer["id"],seat_id=seat["seat_id"],sender_display_name='A',
-                    recipient_label='B',attached_note_body='合成祝愿',expected_seat_version=seat.get("seat_version"),confirmed_explicitly=True)
+            eid=_buy_paid(pg,gw,cfg,clock,buyer,intent=group+str(n))["experience_id"]
+            if group in ("unused","available"):return
+            inv=invite_test_friend(pg,cfg,clock,buyer["id"],eid)
             if group in ("pending","unclaimed"):return
             ex.confirm_claim_invite(pg,cipher,clock,token=inv["token"],claimer_user_id=friend["id"],claimer_display_name='B')
             if group in ("claimed_expired","claimed_editing"):return
-            sid=seat["seat_id"]
-            if legacy:
-                ex.save_wish_draft(pg,cipher,clock,user_id=friend["id"],seat_id=sid,wish_text='合成旧愿望')
-                ex.confirm_seal_wish(pg,cipher,clock,user_id=friend["id"],seat_id=sid,
-                    expected_draft_version=observed_draft_version(pg,sid),confirmed_explicitly=True)
-            else:
-                v=guide_test_wish(pg,cfg,clock,friend["id"],sid)
-                rv=ex.save_reply(pg,cipher,clock,user_id=friend["id"],seat_id=sid,invite_id=inv["invite_id"],
-                    expected_draft_version=v,expected_reply_version=0,body='合成回赠',signature='B')["reply_version"]
-                ex.confirm_seal_wish(pg,cipher,clock,user_id=friend["id"],seat_id=sid,expected_draft_version=v,
-                    expected_invite_id=inv["invite_id"],expected_reply_version=rv,confirmed_explicitly=True)
-        for group in (("claimed_expired",) if mixed else ("unused","unclaimed","claimed_expired")):
+            seal_test_friend(pg,cfg,clock,friend["id"],inv)
+        for group in ("unused","unclaimed","claimed_expired"):
             for n in range(10):make(n,group)
         clock.set(START)
-        for group in (("claimed_editing","sealed") if mixed else ("available","pending","claimed_editing","sealed")):
-            for n in range(20 if not mixed and group=="sealed" else 10):make(n,group)
-        if mixed:make(0,"legacy_sealed",legacy=True)
+        for group in ("available","pending","claimed_editing","sealed"):
+            for n in range(20 if group=="sealed" else 10):make(n,group)
         with pg.transaction() as c:
             data=project_usage_for_connection(c,clock.now_utc())
-            assert c.execute("SELECT count(*) n FROM sealed_notes WHERE status='BOUND'").fetchone()["n"]==(21 if mixed else 40)
-        if mixed:
-            assert data["invited_sealed"] is None
-        else:
-            assert data["active_pairs"]==data["invited_sealed"]==20
-            assert data["claimed"]==40
+            assert c.execute("SELECT count(*) n FROM sealed_notes WHERE status='BOUND'").fetchone()["n"]==40
+        assert data["active_pairs"]==data["invited_sealed"]==20
+        assert data["claimed"]==40
 
 
 @pytest.mark.skipif(__import__("os").getenv("HOPE_BROWSER_SMOKE")!="1",reason="requires local Chromium")
@@ -188,7 +146,9 @@ def test_completed_receipt_can_submit_another_request_on_real_mobile():
         # Completion itself voided the unclaimed card and released the seat.
         assert ex.preview_self_write_invite(pg,clock,token=old["token"],viewer_user_id=buyer["id"])["status"]=="REVOKED"
         with pytest.raises(HTTPException) as stale:
-            ex.revoke_self_write_invite(pg,clock,buyer_user_id=buyer["id"],seat_id=old["seat_id"],expected_seat_version=old["seat_version"])
+            ex.create_self_write_invite(pg,cipher,clock,buyer_user_id=buyer["id"],seat_id=old["seat_id"],
+                sender_display_name="A",recipient_label="B",attached_note_body="核对版本",
+                expected_seat_version=old["seat_version"],confirmed_explicitly=True)
         assert stale.value.status_code==409
         latest=invite(a,"新的独立私人备注")
         run("hope_pr11_repeat_privacy.cjs",HOPE_OLD_DELETE_RECEIPT=first["request_no"],

@@ -11,8 +11,10 @@ from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
 from app.hope.pg import MIGRATIONS_DIR, PgDatabase
 from app.hope.reporting import ReportQuery, read_report
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings, observed_draft_version
-from tests.test_hope_m3_experiences import _buy_legacy_experience, _setup
+from tests.pg_test_helper import (
+    isolated_test_schema, make_test_hope_settings, invite_test_friend, seal_test_friend, complete_test_erasure,
+)
+from tests.test_hope_m4_ai_sms_ops import _buy_paid, _setup
 
 START = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
 UNLOCKED = datetime(2027, 12, 24, 12, tzinfo=BJ_TZ)
@@ -86,52 +88,28 @@ def test_private_content_withdrawal_preserves_recipient_copy_and_deduplicates_su
                 for tag in ("buyer", "companion", "guest")
             )
             owner = conn.execute("SELECT * FROM users WHERE id=%s", (buyer,)).fetchone()
-        exp_id = _buy_legacy_experience(pg, gateway, cfg, clock, owner, seat_count=4)["experience_id"]
-        bound_seat, pending_seat, gift_seat = (
-            s["seat_id"] for s in lifecycle.list_sent_seats(pg, clock, buyer_user_id=buyer, experience_id=exp_id)["seats"]
-        )
-        def invite(seat):
-            return lifecycle.create_self_write_invite(pg, cipher, clock, buyer_user_id=buyer, seat_id=seat,
-                sender_display_name="写信人", attached_note_body="模拟便笺", buyer_private_memo="私人模拟备注")
-        bound = invite(bound_seat)
-        pending = invite(pending_seat)
-        lifecycle.confirm_claim_invite(pg, cipher, clock, token=bound["token"],
-            claimer_user_id=companion, claimer_display_name="同伴")
-        lifecycle.save_wish_draft(pg, cipher, clock, user_id=companion, seat_id=bound_seat, wish_text="同伴模拟愿望")
-        sealed = lifecycle.confirm_seal_wish(pg, cipher, clock, user_id=companion, seat_id=bound_seat,
-            expected_draft_version=observed_draft_version(pg, bound_seat), confirmed_explicitly=True)
-        def blessing():
-            return lifecycle.submit_free_blessing(pg, cipher, clock, blessing_card_token=sealed["blessing_card_token"],
-                author_user_id=buyer, author_display_name="祝福人", body="保留已送出的祝福", confirmed_recipient=True)
-        assert blessing() == blessing()
+        exp_id = _buy_paid(pg, gateway, cfg, clock, owner, seat_count=3)["experience_id"]
+        bound = invite_test_friend(pg, cfg, clock, buyer, exp_id, body="测试来信")
+        pending = invite_test_friend(pg, cfg, clock, buyer, exp_id, index=1)
+        lifecycle.confirm_claim_invite(pg, cipher, clock, token=bound["token"], claimer_user_id=companion)
+        seal_test_friend(pg, cfg, clock, companion, bound)
         seat = lifecycle.list_my_wishes(pg, clock, user_id=buyer)["items"][0]["my_seat_id"]
-        lifecycle.save_wish_draft(pg, cipher, clock, user_id=buyer, seat_id=seat, wish_text="模拟愿望")
-        active = lifecycle.share_sentence_with_companion(pg, cipher, clock, author_user_id=buyer, seat_id=seat,
-            target_user_id=companion, expected_draft_version=observed_draft_version(pg, seat))
-        gift = lifecycle.seal_gifted_wish(pg, cipher, clock, buyer_user_id=buyer, seat_id=gift_seat,
-            author_display_name="赠送人", recipient_label="收礼人", buyer_private_memo="试验备注", body="模拟赠言")
-        def apply():
-            return lifecycle.apply_for_gift_claim(pg, clock, card_token=gift["card_token"], applicant_user_id=guest)
-        assert apply() == apply()
-        lifecycle.delete_own_private_content(pg, clock, user_id=buyer, impact_acknowledged=True)
-        assert lifecycle.list_live_shared_sentences_for_target(pg, cipher, clock, viewer_user_id=companion, experience_id=exp_id) == []
-        with pytest.raises(HTTPException) as missing:
-            apply()
-        assert missing.value.status_code == 404
-        claim = lifecycle.confirm_claim_invite(pg, cipher, clock, token=pending["token"],
-            claimer_user_id=guest, claimer_display_name="后领取者")
-        assert not claim["attached_note_bound"]
+        lifecycle.save_wish_draft(pg, cipher, clock, user_id=buyer, seat_id=seat, wish_text="待删除的草稿")
+        assert complete_test_erasure(pg, clock, buyer, exp_id)["own_drafts"] == 1
+        with pytest.raises(HTTPException) as invalid:
+            lifecycle.confirm_claim_invite(pg, cipher, clock, token=pending["token"], claimer_user_id=guest)
+        assert invalid.value.status_code == 409
         with pg.transaction() as conn:
-            assert conn.execute("SELECT sentence_encrypted FROM shared_sentences WHERE id=%s",
-                (active["shared_sentence_id"],)).fetchone()["sentence_encrypted"] == ""
-            assert conn.execute("SELECT status,verify_code FROM gift_claim_requests").fetchone() == {
-                "status": "INVALIDATED", "verify_code": ""}
+            assert conn.execute("SELECT status,body_encrypted FROM sealed_notes WHERE attached_invite_id=%s",
+                                (pending["invite_id"],)).fetchone() == {"status": "UNDELIVERED_VOID", "body_encrypted": ""}
+            assert conn.execute("SELECT current_wish_encrypted FROM wish_drafts WHERE seat_id=%s",
+                                (seat,)).fetchone()["current_wish_encrypted"] == ""
         clock.set(UNLOCKED)
         received = lifecycle.open_experience_items(pg, cipher, clock, user_id=companion, experience_id=exp_id)
         note = received["received_notes"][0]
-        assert note["body"] == "模拟便笺"
-        assert [b["body"] for b in received["free_blessings"]] == ["保留已送出的祝福"]
-        assert not lifecycle.open_experience_items(pg, cipher, clock, user_id=guest, experience_id=exp_id)["received_notes"]
+        assert "body" not in note
+        assert lifecycle.read_letter(pg, cipher, clock, experience_id=exp_id, user_id=companion,
+                                     note_id=note["note_id"])["body"] == "测试来信"
         def report(reporter):
             return lifecycle.submit_content_report(pg, clock, reporter_user_id=reporter, target_type="SEALED_NOTE",
                 target_id=note["note_id"], reason="模拟举报")

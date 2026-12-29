@@ -120,14 +120,47 @@ def observed_draft_version(pg, seat_id: int) -> int:
         return int(row["draft_version"])
 
 
-def historical_order(pg, order, *, unlock=None):
-    """Fixture for a checkout already pending when version 2 was introduced."""
-    with pg.transaction("api") as conn:
-        row = conn.execute("""UPDATE orders SET product_version=1, after_sales_terms_version='HOPE_AFTERSALES_V2_2026',
-            unlock_date=COALESCE(%s,unlock_date) WHERE id=%s AND pay_status='UNPAID' RETURNING id""",
-            (unlock,order["order_id"])).fetchone()
-        assert row
-    return order
+def invite_test_friend(pg, cfg, clock, owner_id, eid, *, index=0, label="朋友", body="给朋友的祝愿", sender="买家"):
+    from app.hope.experiences import create_self_write_invite, list_sent_seats
+
+    seat = list_sent_seats(pg, clock, buyer_user_id=owner_id, experience_id=eid)["seats"][index]
+    return create_self_write_invite(
+        pg, cfg.build_cipher(), clock, buyer_user_id=owner_id, seat_id=seat["seat_id"],
+        expected_seat_version=seat["seat_version"], confirmed_explicitly=True,
+        sender_display_name=sender, recipient_label=label, attached_note_body=body,
+    )
+
+
+def seal_test_friend(pg, cfg, clock, user_id, invite, *, body="给买家的祝愿", signature="朋友"):
+    from app.hope.experiences import confirm_seal_wish, save_reply
+
+    cipher = cfg.build_cipher()
+    seat_id = invite["seat_id"]
+    version = guide_test_wish(pg, cfg, clock, user_id, seat_id)
+    reply = save_reply(
+        pg, cipher, clock, user_id=user_id, seat_id=seat_id, invite_id=invite["invite_id"],
+        expected_draft_version=version, expected_reply_version=0, body=body, signature=signature,
+    )
+    return confirm_seal_wish(
+        pg, cipher, clock, user_id=user_id, seat_id=seat_id, confirmed_explicitly=True,
+        expected_draft_version=version, expected_invite_id=invite["invite_id"],
+        expected_reply_version=reply["reply_version"],
+    )
+
+
+def complete_test_erasure(pg, clock, user_id, experience_id):
+    from app.hope.experiences import delete_own_private_content
+    from app.hope.privacy_cases import scoped_delete
+
+    request = delete_own_private_content(
+        pg, clock, user_id=user_id, experience_id=experience_id, impact_acknowledged=True,
+    )
+    assert request["status"] == "PENDING"
+    with pg.transaction() as conn:
+        result = scoped_delete(conn, uid=user_id, eid=experience_id, request_no=request["request_no"],
+                               now=clock.now_utc(), actor="fixture")
+    assert result["status"] == "COMPLETED"
+    return result
 
 
 def guide_test_wish(pg, cfg, clock, user_id, seat_id):

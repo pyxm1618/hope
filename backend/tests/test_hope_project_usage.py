@@ -8,9 +8,10 @@ import pytest
 from app.hope import experiences as experiences
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
-from tests.pg_test_helper import observed_draft_version
+from app.hope.config import ATTEMPTS_PER_PERSON
+from tests.pg_test_helper import invite_test_friend, seal_test_friend
 from tests.test_hope_h5_browser_smoke import local_browser_server
-from tests.test_hope_m3_experiences import _buy_legacy_experience
+from tests.test_hope_m4_ai_sms_ops import _buy_paid
 
 
 @pytest.mark.parametrize("browser",[False,pytest.param(True,marks=pytest.mark.skipif(
@@ -18,7 +19,7 @@ from tests.test_hope_m3_experiences import _buy_legacy_experience
     ids=["api","chromium"])
 def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browser):
     usage_url = "/api/hope/admin/reports/usage"
-    with local_browser_server() as (clock, run):
+    with local_browser_server(ai_day_attempt_budget=20 * ATTEMPTS_PER_PERSON) as (clock, run):
         app = run.app.state
         cfg, pg = app.hope_cfg, app.hope_pg
         cipher = cfg.build_cipher()
@@ -35,19 +36,12 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
                         resolve_or_create_user(con, cfg, openid=f"cumulative-usage-{n}-{k}", now=clock.now_utc())
                         for k in ("buyer", "guest")
                     ]
-                exp = _buy_legacy_experience(pg, app.hope_pay_gw, cfg, clock, buyer)["experience_id"]
-                invite_seat = experiences.list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]["seat_id"]
-                invite = experiences.create_self_write_invite(pg, cipher, clock, buyer_user_id=buyer["id"],
-                    seat_id=invite_seat, sender_display_name="模拟购者", recipient_label="模拟受邀者")
-                experiences.confirm_claim_invite(pg, cipher, clock, token=invite["token"],
-                    claimer_user_id=guest["id"], claimer_display_name="模拟受邀者")
-                own = experiences.list_my_wishes(pg, clock, user_id=buyer["id"])["items"][0]["my_seat_id"]
-                for identity, seat in ((buyer, own), (guest, invite_seat)):
-                    experiences.save_wish_draft(pg, cipher, clock, user_id=identity["id"], seat_id=seat, wish_text="仅用于验收的愿望")
-                    sealed = experiences.confirm_seal_wish(pg, cipher, clock, user_id=identity["id"], seat_id=seat,
-                        expected_draft_version=observed_draft_version(pg, seat), confirmed_explicitly=True)
-                    target = opened if identity is buyer else other
-                    target.append((identity["id"], sealed["sealed_wish_id"]))
+                exp = _buy_paid(pg, app.hope_pay_gw, cfg, clock, buyer)["experience_id"]
+                invite = invite_test_friend(pg, cfg, clock, buyer["id"], exp)
+                experiences.confirm_claim_invite(pg, cipher, clock, token=invite["token"], claimer_user_id=guest["id"])
+                sealed = seal_test_friend(pg, cfg, clock, guest["id"], invite)
+                opened.append((guest["id"], sealed["sealed_wish_id"]))
+                other.append((buyer["id"], exp))
                 if n == 8:
                     assert c.get(usage_url).json()["usage"] is None
             # An otherwise reportable cohort cannot disclose a 0 or other small cell.
@@ -67,7 +61,7 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
             assert "no-store" in {part.strip() for part in actual.headers["Cache-Control"].split(",")}
             assert set(actual.json()) == {"as_of", "timezone", "usage"}
             assert actual.json()["usage"] == {
-                "buyer_sealed":None,"invited_sealed":10,"gifted_sealed":None,"due":20,"opened":10,
+                "buyer_sealed":None,"invited_sealed":None,"due":20,"opened":10,
                 "empty_companion":None,"expired_incomplete":None,"open_rate":0.5,
                 "available":None,"pending_claim":None,"claimed":None,"expired_unused":None,
                 "expired_unclaimed":None,"claimed_editing":None,"claimed_expired":None,
@@ -87,8 +81,9 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
             assert consumer.get("/api/hope/vendor/reports/usage").status_code in (404, 422)
         if browser:
             run("hope_project_usage.cjs", HOPE_OPS_PASS=cfg.admin_password)
-        uid, wish_id = other[0]
-        experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id, revisit_action="SKIP")
+        uid, eid = other[0]
+        note = experiences.open_experience_items(pg, cipher, clock, user_id=uid, experience_id=eid)["received_notes"][0]
+        experiences.read_letter(pg, cipher, clock, user_id=uid, experience_id=eid, note_id=note["note_id"])
         # With 20 due and 11 opened, releasing both counts exposes 9 unopened.
         with httpx.Client(base_url=cfg.public_base_url, trust_env=False) as operator:
             assert operator.post("/api/hope/admin/login", headers=origin, json={"password": cfg.admin_password}).status_code == 200

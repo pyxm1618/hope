@@ -18,7 +18,7 @@
       const run = () => {
         clearTimeout(timer); document.removeEventListener('WeixinJSBridgeReady', run);
         window.WeixinJSBridge.invoke('getBrandWCPayRequest', params, r => {
-          if (r.err_msg === 'get_brand_wcpay_request:ok') resolve(); else reject(Error('支付未确认，请在我的订单中查看；不要重复付款。'));
+          if (r.err_msg === 'get_brand_wcpay_request:ok') resolve(); else reject(Error('支付未确认，请在订单中查看；不要重复付款。'));
         });
       };
       const timer = setTimeout(() => { document.removeEventListener('WeixinJSBridgeReady', run);
@@ -88,7 +88,7 @@
       message(status.pay_status === 'PAID' ? '订单已支付。' :
         status.pay_status === 'CLOSED' ? '上一笔订单已关闭，再次点击可开始新订单。' :
         status.pay_status === 'REFUNDED' ? '上一笔订单已退款。' :
-        '微信支付结果尚在确认中，请查看我的订单。');
+        '微信支付结果尚在确认中，请查看订单。');
     } catch(e) {message(e.message);} finally {busy=false;el('pay').disabled=false;}
   };
   el('orders').onclick = async () => {try {

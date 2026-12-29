@@ -9,7 +9,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from tests.pg_test_helper import historical_order, guide_test_wish
+from tests.pg_test_helper import complete_test_erasure, guide_test_wish, invite_test_friend
 from fastapi import HTTPException
 
 from app.hope.ai_guide import AIGuideService, AIProviderResult, MockAIGuideProvider
@@ -19,20 +19,11 @@ from app.hope.clock import BJ_TZ, Clock
 from app.hope.config import validate_hope_settings
 from app.hope.crypto import CryptoError
 from app.hope.experiences import (
-    apply_for_gift_claim,
     confirm_claim_invite,
-    confirm_gift_claim,
     confirm_seal_wish,
-    create_self_write_invite,
-    delete_own_private_content,
     get_or_init_draft,
-    list_live_shared_sentences_for_target,
     list_my_wishes,
-    list_sent_seats,
-    reissue_gift_card,
     save_wish_draft,
-    seal_gifted_wish,
-    share_sentence_with_companion,
 )
 from app.hope.jobs import claim_due_jobs, enqueue_job
 from app.hope.orders import confirm_payment_from_wx_payload, create_order, expire_and_close_order_job
@@ -81,7 +72,7 @@ def _wx_paid(o, cfg, openid, paid_bj):
 
 
 def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
-    """Tests B01 (close 503 keeps UNPAID & LOCKED), B04 (strict fields), B05 (>24h late first confirm -> ANOMALY_REVIEW)."""
+    """Tests B01 (close 503 keeps UNPAID & LOCKED), B04 (strict fields), B05 (>72h late first confirm -> ANOMALY_REVIEW)."""
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
         clock = Clock(start)
@@ -127,7 +118,7 @@ def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
             assert "APPID_MISMATCH" in r_b04["anomaly_reason"]
             assert "CURRENCY_MISMATCH" in r_b04["anomaly_reason"]
 
-            # B05: First confirmation arriving 25h after paid_at -> quarantined as ANOMALY_REVIEW, NO split queued!
+            # B05: First confirmation arriving 73h after paid_at -> quarantined as ANOMALY_REVIEW, NO split queued!
             o3 = create_order(
                 pg, pay_gw, cfg, clock, buyer_user_id=b["id"], buyer_openid=b["openid"],
                 seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_b05",
@@ -220,8 +211,8 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
             pg.close()
 
 
-def test_b07_b08_b09_b13_b14_gift_reissue_ai_staleness_and_concurrency():
-    """Tests B07 (invalidated gift claim + 1-per-person), B08 (stale AI & late tone rejected, AI change invalidates share), B09 (no sealed leak), B13 (concurrent enqueue), B14 (seal/delete serialization)."""
+def test_b07_b08_b09_b13_b14_claim_ai_staleness_and_concurrency():
+    """Seat exclusivity, late tone changes, seal privacy, job concurrency and approved erasure."""
     start = datetime(2026, 12, 24, 21, 0, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
         clock = Clock(start)
@@ -251,34 +242,22 @@ def test_b07_b08_b09_b13_b14_gift_reissue_ai_staleness_and_concurrency():
 
             # Create 3-seat experience
             o = create_order(pg, pay_gw, cfg, clock, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], seat_count=3, unlock_date_str="2027-12-24", checkout_intent="ci_exp3", agreed_after_sales=True, entry_source="ORGANIC")
-            historical_order(pg, o)
             paid = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o, cfg, buyer["openid"], start))
             exp_id = paid["experience_id"]
-            sent = list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp_id)["seats"]
-
-            # B07: Apply on card v1 -> buyer reissues card v2 -> old claim request MUST fail to confirm!
-            g1 = seal_gifted_wish(pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=sent[0]["seat_id"], author_display_name="兄", recipient_label="弟", buyer_private_memo="", body="礼物1")
-            c_old = apply_for_gift_claim(pg, clock, card_token=g1["card_token"], applicant_user_id=u2["id"], applicant_display_name="弟")
-            reissued = reissue_gift_card(pg, clock, buyer_user_id=buyer["id"], gift_id=g1["gift_id"])
-            with pytest.raises(HTTPException) as ei_inv:
-                confirm_gift_claim(pg, clock, buyer_user_id=buyer["id"], claim_request_id=c_old["claim_request_id"], verify_code=c_old["verify_code"])
-            assert ei_inv.value.status_code == 409
-
-            # Confirm on new card binds u2 -> u2 CANNOT also claim seat 3 (1 seat/gift per person per experience)!
-            c_new = apply_for_gift_claim(pg, clock, card_token=reissued["card_token"], applicant_user_id=u2["id"], applicant_display_name="弟")
-            confirm_gift_claim(pg, clock, buyer_user_id=buyer["id"], claim_request_id=c_new["claim_request_id"], verify_code=c_new["verify_code"])
-            inv3 = create_self_write_invite(pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=sent[1]["seat_id"], sender_display_name="兄")
+            inv = invite_test_friend(pg, cfg, clock, buyer["id"], exp_id)
+            confirm_claim_invite(pg, cipher, clock, token=inv["token"], claimer_user_id=u2["id"])
+            inv3 = invite_test_friend(pg, cfg, clock, buyer["id"], exp_id, index=1)
             with pytest.raises(HTTPException) as ei_dup_seat:
                 confirm_claim_invite(pg, cipher, clock, token=inv3["token"], claimer_user_id=u2["id"])
             assert ei_dup_seat.value.status_code == 409
 
-            # B08: Late tone rewrite after 24h deadline MUST be rejected!
+            # B08: Late tone rewrite after 72h deadline MUST be rejected!
             buyer_seat_id = list_my_wishes(pg, clock, user_id=buyer["id"])["items"][0]["my_seat_id"]
             save_wish_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id, wish_text="明年学会游泳")
 
             class SlowToneProvider(MockAIGuideProvider):
                 def rewrite_tone(self, *, wish_text: str, target_tone: str) -> AIProviderResult:
-                    clock.advance(hours=25)  # Crosses 24h deadline mid-flight!
+                    clock.advance(hours=73)  # Crosses 72h deadline mid-flight!
                     return super().rewrite_tone(wish_text=wish_text, target_tone=target_tone)
 
             ai_slow = AIGuideService(pg, cipher, cfg, clock, provider=SlowToneProvider())
@@ -288,13 +267,15 @@ def test_b07_b08_b09_b13_b14_gift_reissue_ai_staleness_and_concurrency():
 
             # Reset clock inside window, seal wish -> verify B09: get_or_init_draft NEVER returns EDITING or text!
             clock.set(start + timedelta(hours=1))
-            confirm_seal_wish(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id, confirmed_explicitly=True, expected_draft_version=observed_draft_version(pg, buyer_seat_id))
+            version = guide_test_wish(pg, cfg, clock, buyer["id"], buyer_seat_id)
+            confirm_seal_wish(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id,
+                              confirmed_explicitly=True, expected_draft_version=version)
             d_after = get_or_init_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id)
             assert d_after["status"] == "SEALED"
             assert "current_wish" not in d_after
 
             # B14: Delete wipes sealed wish cleanly
-            delete_own_private_content(pg, clock, user_id=buyer["id"], impact_acknowledged=True)
+            complete_test_erasure(pg, clock, buyer["id"], exp_id)
             assert get_or_init_draft(pg, cipher, clock, user_id=buyer["id"], seat_id=buyer_seat_id)["status"] == "DELETED"
         finally:
             pg.close()

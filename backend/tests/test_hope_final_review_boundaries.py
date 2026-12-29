@@ -17,7 +17,7 @@ from app.hope.crypto_migrate import _try_reencrypt
 from app.wechat_pay import WeChatPayGateway
 from tests.pg_test_helper import observed_draft_version,isolated_test_schema,make_test_hope_settings
 from tests.test_hope_m2_commerce import _env,_seed_bound_vendor
-from tests.test_hope_m3_experiences import _buy_legacy_experience
+from tests.pg_test_helper import complete_test_erasure, invite_test_friend, seal_test_buyer, seal_test_friend
 from tests.test_hope_financial_state import START,_buyer,_checkout,_wx_paid_payload,confirm_payment_from_wx_payload
 from tests.test_hope_wechat_reminder import setup,synthetic_provider,choice
 from tests.test_hope_wish_guidance import writer
@@ -75,24 +75,19 @@ def test_11_12():
         for i in range(10):
             with pg.transaction() as con:
                 b,g=[resolve_or_create_user(con,cfg,openid=f'synth_{i}_{k}',now=clock.now_utc()) for k in ('buyer','friend')]
-            eid=_buy_legacy_experience(pg,gw,cfg,clock,b)['experience_id']
-            seat=ex.list_my_wishes(pg,clock,user_id=b['id'])['items'][0]['my_seat_id']
-            people=[(b['id'],seat)]
+            eid=_buy_paid(pg,gw,cfg,clock,b)['experience_id']
+            seal_test_buyer(pg,cfg,clock,b['id'],eid)
             if i==0:
-                sid=ex.list_sent_seats(pg,clock,buyer_user_id=b['id'],experience_id=eid)['seats'][0]['seat_id']
-                inv=ex.create_self_write_invite(pg,cipher,clock,buyer_user_id=b['id'],seat_id=sid,sender_display_name='buyer',recipient_label='friend')
-                ex.confirm_claim_invite(pg,cipher,clock,token=inv['token'],claimer_user_id=g['id'],claimer_display_name='friend')
-                people.append((g['id'],sid))
-            for user,s in people:
-                ex.save_wish_draft(pg,cipher,clock,user_id=user,seat_id=s,wish_text='fixture')
-                ex.confirm_seal_wish(pg,cipher,clock,user_id=user,seat_id=s,expected_draft_version=observed_draft_version(pg,s),confirmed_explicitly=True)
+                inv=invite_test_friend(pg,cfg,clock,b['id'],eid)
+                ex.confirm_claim_invite(pg,cipher,clock,token=inv['token'],claimer_user_id=g['id'])
+                seal_test_friend(pg,cfg,clock,g['id'],inv)
         clock.set(datetime(2027,12,25,tzinfo=BJ_TZ))
         def read():
             with pg.transaction() as conn:
                 x=project_usage_for_connection(conn,clock.now_utc())
                 return {k:x[k] for k in ['due','buyer_sealed','invited_sealed']}|dict(actual=conn.execute('select count(*) n from sealed_wishes where not deleted_by_owner').fetchone()['n'])
         first=read();assert first['buyer_sealed'] is None and first['invited_sealed'] is None and first['due'] is None
-        ex.delete_own_private_content(pg,clock,user_id=b['id'],impact_acknowledged=True)
+        complete_test_erasure(pg,clock,b['id'],eid)
         second=read();assert second['actual']==10 and second['buyer_sealed'] is None
 
 def test_16_17():
@@ -106,7 +101,6 @@ def test_16_17():
         sid=seat['seat_id']
         with pg.transaction() as conn:v=conn.execute('select version from seats where id=%s',(sid,)).fetchone()['version']
         def make(who,version):return ex.create_self_write_invite(pg,cipher,clock,buyer_user_id=who['id'],seat_id=sid,expected_seat_version=version,sender_display_name='buyer',recipient_label='friend',attached_note_body='synthetic',confirmed_explicitly=True)
-        def revoke(who,version):return ex.revoke_self_write_invite(pg,clock,buyer_user_id=who['id'],seat_id=sid,expected_seat_version=version)
         def codes(f,n):
             a=[]
             for version in [n,n+1]:
@@ -115,12 +109,12 @@ def test_16_17():
             return a
         create=codes(make,v)
         invitation=make(b,v)
-        close=codes(revoke,v+1)
+        after_issue=codes(make,v+1)
         with pytest.raises(HTTPException) as denied:
-            revoke(b,v+1)
+            make(b,v+1)
         assert denied.value.status_code==409
         rc=ex.preview_self_write_invite(pg,clock,token=invitation['token'],viewer_user_id=g['id'])
-        assert create==[403,403] and close==[403,403]
+        assert create==[403,403] and after_issue==[403,403]
         assert rc['status']=='CLAIMABLE' and rc['recipient_label']=='friend'
 
 def test_26():

@@ -117,10 +117,6 @@ window.HopeJSound=(()=>{
     if(state==='loading'){off();return;}
     quiet();
   }
-  const brand=document.querySelector('#j-front .brand');
-  if(brand)brand.append(button(true));
-  const invite=document.getElementById('btn-unbox-sound');
-  if(invite)button(false,invite);
   document.getElementById('front-sound')?.append(button(true));
   window.addEventListener('pagehide',()=>off());
   document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});

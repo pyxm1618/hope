@@ -396,7 +396,7 @@
       $('ops-open-rate').replaceChildren(node('p','当前不披露。','op-hint'));
       return;
     }
-    const names=[['购买人自填','buyer_sealed'],['受邀人自填','invited_sealed'],['历史代写','gifted_sealed'],
+    const names=[['购买人自填','buyer_sealed'],['受邀人自填','invited_sealed'],
       ['可邀请','available'],['制卡待领','pending_claim'],['已领取','claimed'],['空置到期','expired_unused'],
       ['逾期未领','expired_unclaimed'],['领取后仍可写','claimed_editing'],['已领未封到期','claimed_expired'],
       ['买家未封到期','buyer_expired'],['生效祝愿对数','active_pairs'],['超时未完成','expired_incomplete']];

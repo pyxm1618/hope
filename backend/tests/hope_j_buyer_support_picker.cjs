@@ -32,7 +32,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.equal(new URL(p.url()).searchParams.get('ref'),ref);assert.equal(new URL(p.url()).searchParams.get('mode'),'progress');
     await p.getByText('还没有已提交的工单。',{exact:true}).waitFor();
     await p.getByRole('button',{name:'申请售后',exact:true}).waitFor();
-    await p.getByRole('button',{name:'我的订单',exact:true}).click();await list.waitFor();
+    await p.getByRole('button',{name:'订单',exact:true}).click();await list.waitFor();
    }
    assert.equal(await list.locator('input[value="'+E.OTHER+'"]').count(),0);
    await list.locator('.slip').filter({has:p.locator('input[value="'+E.PENDING+'"]')}).getByText('查看详情').click();

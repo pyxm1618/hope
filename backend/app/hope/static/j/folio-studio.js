@@ -1,7 +1,33 @@
 'use strict';
-/* Modern seats only. All authority, persisted answers and mutations are owned by
- * the host. data-design is the frozen reference ID; data-j-page is a legacy ID. */
+// The host owns authorization, draft versions and mutations.
 window.HopeFolioStudio=(({escape:e})=>{
+ const $=id=>document.getElementById(id);
+  const section = (id,page,cls,inner,handlers) => {
+    const view=$('view-'+id);
+    if(!view || view.hidden)return null;
+    let current=$('j-'+id+'-screen');
+    if(!current){
+      current=document.createElement('article');current.id='j-'+id+'-screen';view.append(current);
+    }
+    const changed=current.dataset.jPage!==page||current.className!=='j-screen '+cls;
+    current.className='j-screen '+cls;
+    current.dataset.jPage=page;delete current.dataset.design;
+    current.innerHTML=inner;
+    for(const input of current.querySelectorAll("textarea[maxlength]"))window.HopeText.bind(input,input.maxLength);
+    if(id==='studio'&&page!=='06')current.querySelector('.actions')?.classList.add('j-guide-actions');
+    for(const b of current.querySelectorAll('[data-j-act]')){
+      const handler=handlers[b.dataset.jAct];
+      if(handler)b.onclick=evt=>handler(current,evt,b);
+      else b.hidden=true;
+    }
+    current.removeAttribute('aria-busy');
+    if(changed){
+      window.scrollTo(0,0);
+      const title=current.querySelector('.bar h2')||current.querySelector('.paper h2');
+      if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
+    }
+    return current;
+  };
  const act=(id,label,kind='')=>'<button type="button" data-j-act="'+id+'" class="'+kind+'">'+label+'</button>';
  const ink=(id,label,value,placeholder)=>'<div class="ws-writing"><textarea class="ws-ink" id="'+id+'" aria-label="'+label+
    '" maxlength="500" rows="4" placeholder="'+placeholder+'" autocomplete="off" spellcheck="false">'+e(value)+'</textarea><span class="ws-wet" aria-hidden="true"></span></div>';
@@ -34,13 +60,13 @@ window.HopeFolioStudio=(({escape:e})=>{
    return status(message)+(p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      act('retry','重试','ws-primary')+act('reload','重新核对草稿','ws-primary')+
      act('hand',h.retry?'自己写':'继续写',h.retry||h.reload?'ws-link':'ws-primary')+
-     (h.retry||h.hand||h.reload?act('mine','我的存折 · 求助','ws-help'):act('mine','我的存折 · 求助','ws-primary')));
+     (h.retry||h.hand||h.reload?act('mine','历史记录 · 求助','ws-help'):act('mine','历史记录 · 求助','ws-primary')));
  }
  function start(section,p,h,paused){
    const consent=!paused&&h.ask?'<p id="folio-consent">点击即同意 DeepSeek 梳理本次愿望和问答。请勿填写个人信息。</p>':'';
    const action=p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      '<div class="ws-start-row">'+
-     act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','我的存折 · 求助','ws-link'):'');
+     act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
    const body=header()+
      '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3></div>'+
      (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.input||p.wish)+'</p></div>':
@@ -104,5 +130,10 @@ window.HopeFolioStudio=(({escape:e})=>{
    }
    return root;
  }
- return {opening:(s,p,h)=>start(s,p,h,false),questioning,ready,paused:(s,p,h)=>start(s,p,h,true)};
+ return {
+   opening:(p,h)=>start(section,p,h,false),
+   questioning:(p,h)=>questioning(section,p,h),
+   ready:(p,h)=>ready(section,p,h),
+   paused:(p,h)=>start(section,p,h,true),
+ };
 })({escape:v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});

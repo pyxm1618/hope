@@ -72,21 +72,16 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await d.getByText('已开启',{exact:true}).waitFor();assert.equal(saves,1);assert.equal(verifies,1);
   }else if(mode.startsWith('cancel')){
    await visit('receipt-cancel');let cancel,d;
-   if(mode==='cancel'){
-    await btn(p,'设置提醒').first().click();d=stage('16');cancel=btn(d,'取消短信提醒');
-   }else{
-    const more=p.getByLabel('更多操作').first();await more.waitFor();await more.click();
-    cancel=btn(p,'取消短信提醒').first();
-   }
+   await btn(p,'设置提醒').first().click();d=stage('16');cancel=btn(d,'取消短信提醒');
    await cancel.waitFor();fs.writeFileSync(path.join(process.env.HOPE_SYNC_DIR,'open'),'yes');
    for(let i=0;i<140&&!fs.existsSync(path.join(process.env.HOPE_SYNC_DIR,'ready'));i++)await new Promise(r=>setTimeout(r,50));
    assert(fs.existsSync(path.join(process.env.HOPE_SYNC_DIR,'ready')));
    await cancel.click();
-   if(mode==='cancel'){
+
     await d.getByRole('status').filter({hasText:/本次未取消.*已发送/}).waitFor();
     assert.equal(await d.getByText('已发送',{exact:true}).count(),1);
     assert.equal(await btn(d,'开启短信提醒').count(),0);
-   }else await p.locator('#toast').filter({hasText:/本次未取消/}).waitFor();
+
    assert.equal(deleteReceipt.cancelled,false);assert.equal(deleteReceipt.phone_purged,true);
   }else if(mode.startsWith('reply')){
    await visit('receipt-reply-receiver');await btn(p,'继续写').first().click();

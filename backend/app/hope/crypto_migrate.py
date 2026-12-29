@@ -99,12 +99,7 @@ def migrate_legacy_ciphertexts_to_field_aad(
         "drafts": 0,
         "ai_turns": 0,
         "sealed_wishes": 0,
-        "gifted_wishes": 0,
-        "gift_claim_requests": 0,
         "sealed_notes": 0,
-        "shared_sentences": 0,
-        "shared_responses": 0,
-        "free_blessings": 0,
         "wish_openings": 0,
         "wish_outcomes": 0,
         "sms_subscriptions": 0,
@@ -127,8 +122,8 @@ def migrate_legacy_ciphertexts_to_field_aad(
             # writers fail safely instead of restoring content that a deletion just erased.
             conn.execute("SET LOCAL lock_timeout = '5s'")
             conn.execute("""
-                LOCK TABLE ai_turns, distributors, experiences, free_blessings, gift_claim_requests, gifted_wishes,
-                    sealed_notes, sealed_wishes, seats, shared_responses, shared_sentences,
+                LOCK TABLE ai_turns, distributors, experiences,
+                    sealed_notes, sealed_wishes, seats,
                     sms_subscriptions, wish_drafts, wish_openings, wish_outcomes
                 IN EXCLUSIVE MODE
             """)
@@ -284,36 +279,6 @@ def migrate_legacy_ciphertexts_to_field_aad(
             if updates and apply_update(conn, "sealed_wishes", int(s["id"]), s, updates, now=now, has_updated_at=False):
                 counts["sealed_wishes"] += 1
 
-        # 5) gifted_wishes: `gift:{eid}:{sid}` -> `gifted_wishes:{eid}:{sid}:body`
-        for g in conn.execute("SELECT * FROM gifted_wishes WHERE body_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, g["body_encrypted"],
-                legacy_aads=[f"gift:{g['experience_id']}:{g['seat_id']}"],
-                new_aad=f"gifted_wishes:{g['experience_id']}:{g['seat_id']}:body",
-            )
-            if changed and apply_update(conn, "gifted_wishes", int(g["id"]), g, {"body_encrypted": new_ct}, now=now):
-                counts["gifted_wishes"] += 1
-
-        # A claim's ciphertext and HMAC must rotate together. Preserve the
-        # currently issued six-digit code, failed-attempt budget and expiry.
-        # Expired/invalidated requests cannot verify; historical backups
-        # still require their original key rings, as described in the runbook.
-        for q in conn.execute("""SELECT id,gifted_wish_id,applicant_user_id,card_token,verify_code,verify_code_encrypted
-              FROM gift_claim_requests WHERE status='PENDING' AND expires_at>%s""",(now,)).fetchall():
-            salt = f"gift-verify:{q['gifted_wish_id']}:{q['applicant_user_id']}:{q['card_token']}"
-            try:
-                plain=cipher.decrypt_text(q["verify_code_encrypted"],aad=salt)
-                if not plain or not cipher.verify_code_hash(plain,salt,q["verify_code"]):
-                    raise CryptoError("活动礼物核对凭据不一致")
-                expected=cipher.hash_code(plain,salt)
-                encrypted,changed=_try_reencrypt(cipher,q["verify_code_encrypted"],legacy_aads=[],new_aad=salt)
-            except CryptoError:
-                raise CryptoError("活动礼物核对凭据未能验证；请保留原钥并核对或重签有效申请") from None
-            if changed or expected!=q["verify_code"]:
-                if apply_update(conn,"gift_claim_requests",int(q["id"]),q,
-                       {"verify_code":expected,"verify_code_encrypted":encrypted},now=now,has_updated_at=False):
-                    counts["gift_claim_requests"]+=1
-
         # 6) sealed_notes: `note:{eid}:{sender}:{recip}` / `note_inv:{inv}` -> `sealed_notes:...:body`
         for n in conn.execute("SELECT * FROM sealed_notes WHERE body_encrypted <> ''").fetchall():
             if n["status"] == "BOUND" and n["recipient_user_id"] is not None:
@@ -327,36 +292,6 @@ def migrate_legacy_ciphertexts_to_field_aad(
             new_ct, changed = _try_reencrypt(cipher, n["body_encrypted"], legacy_aads=[old_aad], new_aad=new_aad)
             if changed and apply_update(conn, "sealed_notes", int(n["id"]), n, {"body_encrypted": new_ct}, now=now):
                 counts["sealed_notes"] += 1
-
-        # 7) shared_sentences: `share:{sid}:{target}:{ver}` -> `shared_sentences:{sid}:{target}:{ver}:sentence`
-        for ss in conn.execute("SELECT * FROM shared_sentences WHERE sentence_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, ss["sentence_encrypted"],
-                legacy_aads=[f"share:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}"],
-                new_aad=f"shared_sentences:{ss['seat_id']}:{ss['target_user_id']}:{ss['draft_version']}:sentence",
-            )
-            if changed and apply_update(conn, "shared_sentences", int(ss["id"]), ss, {"sentence_encrypted": new_ct}, now=now):
-                counts["shared_sentences"] += 1
-
-        # 8) shared_responses: `sresp:{ss_id}:{resp_uid}` -> `shared_responses:{ss_id}:{resp_uid}:body`
-        for sr in conn.execute("SELECT * FROM shared_responses WHERE body_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, sr["body_encrypted"],
-                legacy_aads=[f"sresp:{sr['shared_sentence_id']}:{sr['responder_user_id']}"],
-                new_aad=f"shared_responses:{sr['shared_sentence_id']}:{sr['responder_user_id']}:body",
-            )
-            if changed and apply_update(conn, "shared_responses", int(sr["id"]), sr, {"body_encrypted": new_ct}, now=now):
-                counts["shared_responses"] += 1
-
-        # 9) free_blessings: `blessing:{sw_id}:{author_uid}` -> `free_blessings:{sw_id}:{author_uid}:body`
-        for fb in conn.execute("SELECT * FROM free_blessings WHERE body_encrypted <> ''").fetchall():
-            new_ct, changed = _try_reencrypt(
-                cipher, fb["body_encrypted"],
-                legacy_aads=[f"blessing:{fb['sealed_wish_id']}:{fb['author_user_id']}"],
-                new_aad=f"free_blessings:{fb['sealed_wish_id']}:{fb['author_user_id']}:body",
-            )
-            if changed and apply_update(conn, "free_blessings", int(fb["id"]), fb, {"body_encrypted": new_ct}, now=now, has_updated_at=False):
-                counts["free_blessings"] += 1
 
         # 10) wish_openings: `open:{sw_id}:{uid}` -> `wish_openings:{sw_id}:{uid}:new_answer`
         for wo in conn.execute("SELECT * FROM wish_openings WHERE revisit_new_answer_encrypted <> ''").fetchall():

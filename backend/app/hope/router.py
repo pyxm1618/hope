@@ -54,42 +54,30 @@ from .auth import (
     set_secure_cookie,
     validate_return_path,
 )
-from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_blessing_qr_png, render_return_qr_png, render_share_card_qr_png
-from .clock import Clock, is_unlocked
+from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_qr_png, render_return_qr_png, render_share_card_qr_png
+from .clock import Clock
 from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
-    apply_for_gift_claim,
     confirm_claim_invite,
-    confirm_gift_claim,
     confirm_seal_wish,
     create_self_write_invite,
     delete_own_private_content,
     get_or_init_draft,
-    list_live_shared_sentences_for_target,
     list_my_wishes,
     list_sent_seats,
-    open_experience_items, open_response_page,
+    open_experience_items,
     read_letter,
     open_my_wish,
-    preview_blessing_card,
-    preview_gift_card,
     preview_self_write_invite,
     record_wish_outcome,
-    reissue_gift_card,
-    respond_to_shared_sentence,
     restart_wish_topic,
     previous_question,
-    revoke_self_write_invite,
     save_wish_draft,
     save_unsent_input,
     edit_invitation_draft,
     save_reply,
-    seal_gifted_wish,
-    send_sealed_note,
-    share_sentence_with_companion,
     submit_content_report,
-    submit_free_blessing,
 )
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
 from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
@@ -173,27 +161,6 @@ class ClaimInviteReq(BaseModel):
     claimer_display_name: str = ""
 
 
-class SendNoteReq(BaseModel):
-    recipient_user_id: int
-    sender_display_name: str = ""
-    body: str = Field(min_length=1, max_length=1000)
-
-
-class SealGiftReq(BaseModel):
-    author_display_name: str = ""
-    recipient_label: str = ""
-    buyer_private_memo: str = ""
-    body: str = Field(min_length=1, max_length=1000)
-
-
-class ApplyGiftReq(BaseModel):
-    applicant_display_name: str = ""
-
-
-class ConfirmGiftClaimReq(BaseModel):
-    verify_code: str = Field(min_length=4, max_length=12)
-
-
 class UnsentInputReq(BaseModel):
     stage: Literal["opening", "questioning", "feedback"]
     text: str = Field(max_length=500)
@@ -249,15 +216,6 @@ class AIToneReq(BaseModel):
     target_tone: str
 
 
-class ShareSentenceReq(BaseModel):
-    target_user_id: int
-    expected_draft_version: int = Field(ge=1)
-
-
-class RespondSharedReq(BaseModel):
-    body: str = Field(min_length=1, max_length=500)
-
-
 class ReplyReq(BaseModel):
     partial: bool = Field(default=False,strict=True)
     invite_id: int = Field(gt=0)
@@ -270,16 +228,8 @@ class ReplyReq(BaseModel):
 class ConfirmSealReq(BaseModel):
     expected_reply_version: int | None = None
     expected_invite_id: int | None = None
-    expected_target_ids: list[int] = Field(default_factory=list)
     confirmed_explicitly: bool = False
     expected_draft_version: int = Field(ge=1)
-    final_wish_override: str | None = None
-
-
-class SubmitBlessingReq(BaseModel):
-    author_display_name: str = ""
-    body: str = Field(min_length=1, max_length=500)
-    confirmed_recipient: bool = False
 
 
 class OpenWishReq(BaseModel):
@@ -310,7 +260,7 @@ class ReportReq(BaseModel):
 
 
 class DeleteMineReq(BaseModel):
-    experience_id: int | None = None
+    experience_id: int = Field(gt=0)
     impact_acknowledged: bool = False
 
 
@@ -430,7 +380,7 @@ def create_hope_app(
             finally:
                 pg.close()
 
-    app = FastAPI(title="HOPE 跨年愿望 V1", docs_url="/docs" if cfg.mock_mode else None,
+    app = FastAPI(title="时光存折", docs_url="/docs" if cfg.mock_mode else None,
                   redoc_url="/redoc" if cfg.mock_mode else None,
                   openapi_url="/openapi.json" if cfg.mock_mode else None, lifespan=_lifespan)
     app.state.hope_cfg = cfg
@@ -551,22 +501,19 @@ def create_hope_app(
         return _oauth_entry("RENEWAL", return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5/c/{token}")
-    def entry_invite(token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
+    def entry_invite(request: Request, token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
         if not SAFE_TOKEN_RE.fullmatch(token):
             raise HTTPException(400, "邀请卡参数无效")
+        if not (cfg.mock_mode and mock_openid) and "micromessenger" not in request.headers.get("user-agent", "").lower():
+            try:
+                _current_user(request)
+            except HTTPException as exc:
+                if exc.status_code != 401:
+                    raise
+                # Keep the private link out of the recovery page and clipboard.
+                return RedirectResponse("/h5/app#view=invite", status_code=303, headers=SECURITY_HEADERS)
+            return RedirectResponse(f"/h5/app#view=invite&token={token}", status_code=303, headers=SECURITY_HEADERS)
         return _oauth_entry("INVITE", return_to=f"/h5/app?view=invite&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
-
-    @app.get("/h5/g/{token}")
-    def entry_gift(token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
-        if not SAFE_TOKEN_RE.fullmatch(token):
-            raise HTTPException(400, "礼物卡参数无效")
-        return _oauth_entry("GIFT", return_to=f"/h5/app?view=gift&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
-
-    @app.get("/h5/b/{token}")
-    def entry_blessing(token: str, mock_openid: str = Query(default="")) -> RedirectResponse:
-        if not SAFE_TOKEN_RE.fullmatch(token):
-            raise HTTPException(400, "祝福卡参数无效")
-        return _oauth_entry("BLESSING", return_to=f"/h5/app?view=blessing&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5/activate")
     def code_activation_page(request: Request) -> Response:
@@ -728,7 +675,7 @@ def create_hope_app(
         target = validate_return_path(str(flow.get("return_to", "/h5/app")))
         # Keep the credential in the signed OAuth flow until the callback. The
         # final browser handoff uses a fragment, not an HTTP query parameter.
-        private_target = re.fullmatch(r"/h5/app\?view=(invite|gift|blessing|vendor_activate)&token=([A-Za-z0-9_-]{8,96})", target)
+        private_target = re.fullmatch(r"/h5/app\?view=(invite|vendor_activate)&token=([A-Za-z0-9_-]{8,96})", target)
         if private_target:
             view, token = private_target.groups()
             target = f"/h5/app#view={view}&token={token}"
@@ -760,9 +707,7 @@ def create_hope_app(
             "hope-studio.js",
             "hope-gifts.js",
             "hope-outcome.js",
-            "assets/giving/paper-slip.webp",
             "assets/giving/silk.webp",
-            "assets/giving/slip.webp",
             *(f"assets/giving/tie{frame:02d}.webp" for frame in range(1, 22)),
             *(f"assets/studio/ribbon-{frame:02d}.webp" for frame in range(1, 25)),
             "assets/velvet/back.webp",
@@ -809,8 +754,6 @@ def create_hope_app(
             "assets/folio-b/present-mini.webp",
             "assets/folio-b/private-present.webp",
             "assets/folio-b/quill.webp",
-            "assets/folio-b/revoke.webp",
-            "assets/folio-b/revoke-frame.webp",
             "assets/folio-b/claimed-slip.webp",
             "assets/folio-b/sprig.webp",
             "assets/folio-b/floret.webp",
@@ -842,12 +785,12 @@ def create_hope_app(
             "assets/visual-c/wish-sheet.webp",
             "assets/folio/folio-letter-ribbon.webp", "assets/folio/folio-lifted-page.webp", "assets/folio/anniversary.webp", "assets/folio/history-lock.webp", "assets/folio/intro-art.webp", "assets/folio/family.webp", "assets/folio/lock-top.webp", "assets/folio/lock-bottom.webp", "assets/folio/lock-left.webp", "assets/folio/lock-right.webp", "folio.js", "assets/folio/pen.webp", "assets/folio/gift-corner.webp", "assets/folio/gift-single.webp", "assets/folio/gift-arrival.webp", "assets/folio/envelopes.webp", "assets/folio/closed-envelope.webp", "assets/folio/ribbon.webp", "assets/folio/seal.webp", "assets/folio/small-box.webp", "assets/folio/envelope-tab.webp", "folio-studio.js", "assets/folio/open-box.webp", "assets/folio/mark.webp", "assets/folio/pair.webp", "assets/folio/friend.webp",
             "assets/folio/parents.webp", "assets/folio/custom.webp",
-            "velvet-j.css", "suite.css", "shell.css", "legacy.css", "icons.js", "load.js", "native-share.js", "autosave.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
-            "assets/marks.svg", "assets/grain.svg", "assets/postmark.svg", "assets/sash.webp", "assets/OFL.txt",
+            "velvet-j.css", "suite.css", "shell.css", "shared.css", "icons.js", "load.js", "native-share.js", "autosave.js", "checkout.js", "motion.js", "motion.css", "sound.js", "assets/hope.mp3",
+            "assets/marks.svg", "assets/grain.svg", "assets/sash.webp", "assets/OFL.txt",
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
         }
-    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-journey.js", "j-journey.css", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
+    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js"
     }
@@ -986,7 +929,7 @@ def create_hope_app(
         expiry = order.get("order_expires_at")
         ms = max(0, int((datetime.fromisoformat(expiry) - seen).total_seconds() * 1000)) if expiry else 0
         eligible = order["pay_status"] == "UNPAID" and bool(order.get("pay_params")) and ms > 0
-        if order["pay_status"] == "UNPAID" and order.get("product_version") == 2:
+        if order["pay_status"] == "UNPAID":
             from .clock import anniversary
             order["cashier_unlock_date"] = anniversary(seen).isoformat()
         return {**order, "cashier_evaluated_at": seen.isoformat(), "cashier_eligible": eligible,
@@ -1048,7 +991,7 @@ def create_hope_app(
         with pg.transaction("api") as conn:
             # The cursor uses an already visible order number, is anchored to
             # this buyer, and is immutable even if newer orders are inserted.
-            conditions = ["o.buyer_user_id = %s"]
+            conditions = ["o.buyer_user_id = %s", "o.product_version=2"]
             params: list[Any] = [buyer]
             if before is not None:
                 anchor = conn.execute("""SELECT created_at,id FROM orders
@@ -1131,7 +1074,7 @@ def create_hope_app(
     @app.get("/api/hope/orders/{out_trade_no}")
     def api_get_order(out_trade_no: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         with pg.transaction("api") as conn:
-            row = conn.execute("SELECT buyer_user_id,pay_status FROM orders WHERE out_trade_no = %s", (out_trade_no,)).fetchone()
+            row = conn.execute("SELECT buyer_user_id,pay_status FROM orders WHERE out_trade_no = %s AND product_version=2", (out_trade_no,)).fetchone()
             if row is None:
                 raise HTTPException(404, "订单不存在")
             if int(row["buyer_user_id"]) != int(user["uid"]):
@@ -1252,17 +1195,9 @@ def create_hope_app(
         return _json_no_store(list_my_wishes(pg,app_clock,user_id=int(user["uid"]),
                                            experience_id=experience_id,offset=offset,purchase=purchase))
 
-    def _gift_qr_url(gift_id: int, token: str) -> str:
-        revision = hashlib.sha256(token.encode("ascii")).hexdigest()[:24]
-        return f"/api/hope/cards/gift/{gift_id}/qr.png?revision={revision}"
-
     @app.get("/api/hope/experiences/{experience_id}/sent")
     def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         result = list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id, cipher=cipher)
-        for seat in result["seats"]:
-            gift = seat["gift"]
-            if gift and gift["active_card_token"] and not gift["is_bound"]:
-                gift["qr_png_url"] = _gift_qr_url(gift["gift_id"], gift["active_card_token"])
         return _json_no_store(result)
 
     @app.post("/api/hope/seats/{seat_id}/invite")
@@ -1285,10 +1220,6 @@ def create_hope_app(
         res["qr_png_url"] = f"/api/hope/cards/invite/{res['invite_id']}/qr.png"
         return _json_no_store(res)
 
-    @app.post("/api/hope/seats/{seat_id}/invite/revoke")
-    def api_revoke_invite(seat_id: int, expected_seat_version: int | None = None, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(revoke_self_write_invite(pg, app_clock, buyer_user_id=int(user["uid"]), seat_id=seat_id, expected_seat_version=expected_seat_version))
-
     @app.get("/api/hope/invites/{token}")
     def api_preview_invite(token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(preview_self_write_invite(pg, app_clock, token=token, viewer_user_id=int(user["uid"])))
@@ -1303,73 +1234,6 @@ def create_hope_app(
                 token=token,
                 claimer_user_id=int(user["uid"]),
                 claimer_display_name=req.claimer_display_name,
-            )
-        )
-
-    @app.post("/api/hope/experiences/{experience_id}/notes")
-    def api_send_note(experience_id: int, req: SendNoteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            send_sealed_note(
-                pg,
-                cipher,
-                app_clock,
-                experience_id=experience_id,
-                sender_user_id=int(user["uid"]),
-                recipient_user_id=req.recipient_user_id,
-                sender_display_name=req.sender_display_name,
-                body=req.body,
-            )
-        )
-
-    @app.post("/api/hope/seats/{seat_id}/gift")
-    def api_seal_gift(seat_id: int, req: SealGiftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        res = seal_gifted_wish(
-            pg,
-            cipher,
-            app_clock,
-            buyer_user_id=int(user["uid"]),
-            seat_id=seat_id,
-            author_display_name=req.author_display_name,
-            recipient_label=req.recipient_label,
-            buyer_private_memo=req.buyer_private_memo,
-            body=req.body,
-        )
-        res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/g/{res['card_token']}"
-        res["qr_png_url"] = _gift_qr_url(res["gift_id"], res["card_token"])
-        return _json_no_store(res)
-
-    @app.post("/api/hope/gifts/{gift_id}/reissue")
-    def api_reissue_gift(gift_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        res = reissue_gift_card(pg, app_clock, buyer_user_id=int(user["uid"]), gift_id=gift_id)
-        res["share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/g/{res['card_token']}"
-        res["qr_png_url"] = _gift_qr_url(res["gift_id"], res["card_token"])
-        return _json_no_store(res)
-
-    @app.get("/api/hope/gifts/card/{card_token}")
-    def api_preview_gift(card_token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(preview_gift_card(pg, app_clock, card_token=card_token, viewer_user_id=int(user["uid"])))
-
-    @app.post("/api/hope/gifts/card/{card_token}/apply")
-    def api_apply_gift(card_token: str, req: ApplyGiftReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            apply_for_gift_claim(
-                pg,
-                app_clock,
-                card_token=card_token,
-                applicant_user_id=int(user["uid"]),
-                applicant_display_name=req.applicant_display_name,
-            )
-        )
-
-    @app.post("/api/hope/gifts/claims/{claim_request_id}/confirm")
-    def api_confirm_gift(claim_request_id: int, req: ConfirmGiftClaimReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            confirm_gift_claim(
-                pg,
-                app_clock,
-                buyer_user_id=int(user["uid"]),
-                claim_request_id=claim_request_id,
-                verify_code=req.verify_code,
             )
         )
 
@@ -1480,39 +1344,6 @@ def create_hope_app(
             )
         )
 
-    @app.post("/api/hope/seats/{seat_id}/share")
-    def api_share_sentence(seat_id: int, req: ShareSentenceReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            share_sentence_with_companion(
-                pg,
-                cipher,
-                app_clock,
-                author_user_id=int(user["uid"]),
-                seat_id=seat_id,
-                target_user_id=req.target_user_id,
-                expected_draft_version=req.expected_draft_version,
-            )
-        )
-
-    @app.get("/api/hope/experiences/{experience_id}/shared-live")
-    def api_live_shared(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            {"items": list_live_shared_sentences_for_target(pg, cipher, app_clock, viewer_user_id=int(user["uid"]), experience_id=experience_id)}
-        )
-
-    @app.post("/api/hope/shared/{shared_sentence_id}/respond")
-    def api_respond_shared(shared_sentence_id: int, req: RespondSharedReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            respond_to_shared_sentence(
-                pg,
-                cipher,
-                app_clock,
-                responder_user_id=int(user["uid"]),
-                shared_sentence_id=shared_sentence_id,
-                body=req.body,
-            )
-        )
-
     @app.post("/api/hope/seats/{seat_id}/seal")
     def api_confirm_seal(seat_id: int, req: ConfirmSealReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         res = confirm_seal_wish(
@@ -1522,36 +1353,12 @@ def create_hope_app(
             user_id=int(user["uid"]),
             seat_id=seat_id,
             confirmed_explicitly=req.confirmed_explicitly,
-            expected_target_ids=req.expected_target_ids,
             expected_reply_version=req.expected_reply_version,
             expected_invite_id=req.expected_invite_id,
-            final_wish_override=req.final_wish_override,
             expected_draft_version=req.expected_draft_version,
         )
         res["ticket_png_url"] = f"/api/hope/tickets/{res['sealed_wish_id']}/png"
-        if res["blessing_card_token"]:
-            res["blessing_share_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/b/{res['blessing_card_token']}"
-            res["blessing_qr_url"] = f"/api/hope/cards/blessing/{res['sealed_wish_id']}/qr.png"
         return _json_no_store(res)
-
-    @app.get("/api/hope/blessings/{token}")
-    def api_preview_blessing(token: str, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(preview_blessing_card(pg, app_clock, blessing_card_token=token))
-
-    @app.post("/api/hope/blessings/{token}")
-    def api_submit_blessing(token: str, req: SubmitBlessingReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            submit_free_blessing(
-                pg,
-                cipher,
-                app_clock,
-                blessing_card_token=token,
-                author_user_id=int(user["uid"]),
-                author_display_name=req.author_display_name,
-                body=req.body,
-                confirmed_recipient=req.confirmed_recipient,
-            )
-        )
 
     @app.post("/api/hope/wishes/{sealed_wish_id}/open")
     def api_open_wish(sealed_wish_id: int, req: OpenWishReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1573,17 +1380,11 @@ def create_hope_app(
                                            user_id=int(user["uid"]), note_id=note_id))
 
     @app.get("/api/hope/experiences/{experience_id}/open-items")
-    def api_open_items(experience_id:int,blessing_after:int=Query(0,ge=0),
+    def api_open_items(experience_id:int,
                        user:dict[str,Any]=Depends(_current_user))->JSONResponse:
         return _json_no_store(
-            open_experience_items(pg,cipher,app_clock,user_id=int(user["uid"]),experience_id=experience_id,blessing_after=blessing_after)
+            open_experience_items(pg,cipher,app_clock,user_id=int(user["uid"]),experience_id=experience_id)
         )
-
-    @app.get("/api/hope/experiences/{experience_id}/shared/{sentence_id}/opened-responses")
-    def api_open_responses(experience_id:int,sentence_id:int,after:int=Query(...,gt=0),
-                           user:dict[str,Any]=Depends(_current_user))->JSONResponse:
-        return _json_no_store(open_response_page(pg,cipher,app_clock,user_id=int(user["uid"]),
-                      experience_id=experience_id,sentence_id=sentence_id,after=after))
 
     @app.post("/api/hope/wishes/{sealed_wish_id}/outcome")
     def api_record_outcome(sealed_wish_id: int, req: RecordOutcomeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
@@ -1608,10 +1409,8 @@ def create_hope_app(
         with pg.transaction("api") as conn:
             if not can_save_return_card(conn,experience_id,int(user["uid"]),app_clock.now_utc(),reminder=reminder):
                 raise HTTPException(404,"该微信没有可回访的凭证")
-            row=conn.execute("SELECT e.experience_no,e.unlock_date,o.product_version FROM experiences e JOIN orders o ON o.id=e.order_id WHERE e.id=%s",(experience_id,)).fetchone()
+            row=conn.execute("SELECT experience_no,unlock_date FROM experiences WHERE id=%s",(experience_id,)).fetchone()
         home = f"{cfg.public_base_url.rstrip('/')}/h5"
-        if not reminder and row["product_version"]==1:
-            return Response(render_share_card_qr_png(url=home,header="时光存折 · 回访凭证",subtitle="用原微信回来查看你的记录"),media_type="image/png",headers=SECURITY_HEADERS)
         if reminder:
             return Response(render_share_card_qr_png(url=home,header="时光存折 · 开封提醒",
                 subtitle=f"开封日：{row['unlock_date'].isoformat()} 00:00（北京时间）"),media_type="image/png",headers=SECURITY_HEADERS)
@@ -1624,7 +1423,7 @@ def create_hope_app(
         _budget_read(user["uid"],"card-render",45)
         with pg.transaction("api") as conn:
             sw = conn.execute(
-                "SELECT owner_user_id, ticket_no, unlock_date, remaining_days_at_seal, deleted_by_owner FROM sealed_wishes WHERE id = %s",
+                "SELECT w.owner_user_id,w.ticket_no,w.unlock_date,w.remaining_days_at_seal,w.deleted_by_owner FROM sealed_wishes w JOIN experiences e ON e.id=w.experience_id JOIN orders o ON o.id=e.order_id WHERE w.id=%s AND o.product_version=2",
                 (sealed_wish_id,),
             ).fetchone()
             if sw is None or sw["deleted_by_owner"]:
@@ -1647,71 +1446,50 @@ def create_hope_app(
     ) -> Response:
         _budget_read(user["uid"],"card-render",45)
         base = cfg.public_base_url.rstrip("/")
-        if kind in ("invite", "gift", "blessing"):
+        if kind == "invite":
             # Never issue a private image from a URL that carries a claim token.
             raise HTTPException(404, "请从原记录重新打开卡片")
         if token:
             raise HTTPException(400, "公开卡片不含私人标识")
         if kind == "product_intro":
-            png = render_compact_blessing_qr_png(url=f"{base}/h5/share")
+            png = render_compact_qr_png(url=f"{base}/h5/share")
         elif kind == "return_entry":
             png = render_return_qr_png(url=f"{base}/h5")
         elif kind == "home_reminder":
             png = render_share_card_qr_png(url=f"{base}/h5", header="时光存折 开封提醒卡",
-                                          subtitle="微信扫码进入「我的存折」")
+                                          subtitle="微信扫码进入「历史记录」")
         else:
             raise HTTPException(400, "不支持的卡片类型")
         return Response(png, media_type="image/png", headers=SECURITY_HEADERS)
 
-    @app.get("/api/hope/cards/{kind}/{resource_id}/qr.png")
+    @app.get("/api/hope/cards/invite/{resource_id}/qr.png")
     def api_private_card_qr_png(
-        kind: Literal["invite", "gift", "blessing"],
         resource_id: int,
         compact: bool = Query(default=False),
-        revision: str = Query(default=""),
         user: dict[str, Any] = Depends(_current_user),
     ) -> Response:
         _budget_read(user["uid"], "card-render", 45)
-        base, uid, now = cfg.public_base_url.rstrip("/"), int(user["uid"]), app_clock.now_utc()
+        base, uid = cfg.public_base_url.rstrip("/"), int(user["uid"])
         if not 0 < resource_id <= 2**63 - 1:
             raise HTTPException(404, "这张卡不可导出")
         with pg.transaction("api") as conn:
-            if kind == "invite":
-                row = conn.execute("SELECT token FROM seat_invites WHERE id=%s AND sender_user_id=%s",
+            row = conn.execute("SELECT token FROM seat_invites WHERE id=%s AND sender_user_id=%s",
                                    (resource_id, uid)).fetchone()
-                token = row["token"] if row else None
-            elif kind == "gift":
-                row = conn.execute("""SELECT active_card_token FROM gifted_wishes
-                    WHERE id=%s AND author_user_id=%s AND recipient_user_id IS NULL
-                    AND active_card_expires_at>%s AND body_encrypted<>''""", (resource_id, uid, now)).fetchone()
-                token = row["active_card_token"] if row else None
-                if token and revision != hashlib.sha256(token.encode("ascii")).hexdigest()[:24]:
-                    token = None
-            else:
-                row = conn.execute("""SELECT blessing_card_token,unlock_date FROM sealed_wishes
-                    WHERE id=%s AND owner_user_id=%s AND NOT deleted_by_owner""", (resource_id, uid)).fetchone()
-                token = row["blessing_card_token"] if row and not is_unlocked(row["unlock_date"], now) else None
+            token = row["token"] if row else None
         if not token or not SAFE_TOKEN_RE.fullmatch(token):
             raise HTTPException(404, "这张卡不可导出")
-        if kind == "invite":
-            from .cards import render_invite_qr_png
-            from .clock import BJ_TZ
-            invite = preview_self_write_invite(pg, app_clock, token=token, viewer_user_id=uid)
-            if invite["status"] != "SELF_SENDER":
-                raise HTTPException(404, "这张邀请卡不可导出")
-            url = f"{base}/h5/c/{token}"
-            if compact:
-                png = render_compact_blessing_qr_png(url=url)
-            else:
-                deadline = datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
-                png = render_invite_qr_png(url=url, sender=invite["sender_display_name"], deadline=deadline,
-                                          unlock_date=invite["unlock_date"])
+        from .cards import render_invite_qr_png
+        from .clock import BJ_TZ
+        invite = preview_self_write_invite(pg, app_clock, token=token, viewer_user_id=uid)
+        if invite["status"] != "SELF_SENDER":
+            raise HTTPException(404, "这张邀请卡不可导出")
+        url = f"{base}/h5/c/{token}"
+        if compact:
+            png = render_compact_qr_png(url=url)
         else:
-            prefix = {"gift": "g", "blessing": "b"}[kind]
-            url = f"{base}/h5/{prefix}/{token}"
-            header = {"gift": "时光存折 · 愿望礼物卡", "blessing": "时光存折 · 免费祝福卡"}[kind]
-            png = (render_compact_blessing_qr_png(url=url) if kind == "blessing" and compact else
-                   render_share_card_qr_png(url=url, header=header, subtitle="这是私密卡片，请用微信打开"))
+            deadline = datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")
+            png = render_invite_qr_png(url=url, sender=invite["sender_display_name"], deadline=deadline,
+                                      unlock_date=invite["unlock_date"])
         return Response(png, media_type="image/png", headers=SECURITY_HEADERS)
 
     # ---------------- SMS Reminders, Reports & Privacy Deletion ----------------
@@ -1796,8 +1574,6 @@ def create_hope_app(
                 impact_acknowledged=req.impact_acknowledged, experience_id=req.experience_id,
             )
         )
-        if req.experience_id is None and not cfg.mock_mode:
-            response.delete_cookie(h5_session_cookie_name(cfg),path="/",secure=True,httponly=True,samesite="lax")
         return response
 
     # ---------------- Vendor & Admin Operations ----------------

@@ -33,8 +33,6 @@ ALLOWED_ENTRIES = {
     "SHARE",
     "RENEWAL",
     "INVITE",
-    "GIFT",
-    "BLESSING",
     "VENDOR_ACTIVATE",
 }
 

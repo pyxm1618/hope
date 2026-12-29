@@ -55,10 +55,6 @@ def test_same_name_management_uses_real_invitation_not_seat_number():
     with local_browser_server() as (clock, run):
         s = run.app.state
         owner, exp, cards = three_invites(s, clock)
-        with pytest.raises(ex.HTTPException) as denied:
-            ex.revoke_self_write_invite(s.hope_pg, clock, buyer_user_id=owner["id"], seat_id=cards[0]["seat_id"],
-                                        expected_seat_version=cards[0]["seat_version"])
-        assert denied.value.status_code == 409
         run("hope_frontend_invite_identity.cjs", HOPE_IDENTITY_MODE="manage", HOPE_EXP=str(exp))
         rows = ex.list_sent_seats(s.hope_pg, clock, buyer_user_id=owner["id"], experience_id=exp)["seats"]
         assert rows[0]["invite_id"] == cards[0]["invite_id"] and rows[0]["active_invite_token"]

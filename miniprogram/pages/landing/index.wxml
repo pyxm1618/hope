@@ -75,7 +75,7 @@
           <view class="muted">商品：{{lastOrder.product_title}}</view>
           <view class="row-between" style="margin-top: 20rpx; gap: 16rpx;">
             <button class="btn-outline flex-btn" bindtap="refreshLastOrder">刷新状态</button>
-            <button class="btn-primary flex-btn" bindtap="goMyOrders">查看我的订单</button>
+            <button class="btn-primary flex-btn" bindtap="goMyOrders">查看订单</button>
           </view>
         </view>
       </view>
@@ -86,11 +86,11 @@
       <view style="color:#b91c1c;font-weight:600;">{{errorMsg}}</view>
     </view>
 
-    <!-- 买家通用底部入口（仅“我的订单”，绝不向顾客暴露任何分销入口） -->
+    <!-- 买家通用底部入口（仅“订单”，绝不向顾客暴露任何分销入口） -->
     <view class="card">
       <view class="row-between" bindtap="goMyOrders">
         <view>
-          <view style="font-weight:600;">我的订单与已购权益</view>
+          <view style="font-weight:600;">订单</view>
           <view class="muted">查看购买记录及权益有效期</view>
         </view>
         <text class="arrow">查看 ›</text>

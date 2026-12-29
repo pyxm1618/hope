@@ -526,7 +526,7 @@ def test_f10_f13_f22_f23_f24_f32_f33(tmp_path: Path):
         assert client.post("/api/distributor/notify-preference", headers=dh, json={"enabled": False}).status_code == 200
         assert client.get("/api/distributor/dashboard", headers=dh).json()["notify_enabled"] is False
 
-        # F23: 我的订单分页（105 笔全部可翻页访问）+ CSV 流式导出不截断 + B27 LF 转义
+        # F23: 订单分页（105 笔全部可翻页访问）+ CSV 流式导出不截断 + B27 LF 转义
         now_iso = utc_now_iso()
         with app2.state.db.session() as conn:
             for i in range(105):

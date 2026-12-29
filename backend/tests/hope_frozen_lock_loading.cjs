@@ -16,7 +16,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    const action=archive.getByRole('button',{name:/查看纪念票|查看已锁礼盒/}).first();
    if(!await action.isVisible())await archive.getByText('更多操作',{exact:true}).first().click();
    await action.click();
-   const lock=p.locator('[data-design="15"] .ff-lock-complete');await lock.waitFor();
+   const lock=p.locator('[data-design="15"]:has(.ff-opening-date) .ff-lock-complete');await lock.waitFor();
    const loading=await lock.evaluate(x=>{const a=x.querySelector('.ff-lock-draft'),t=x.querySelector('time'),ar=a.getBoundingClientRect(),tr=t.getBoundingClientRect();return{state:x.dataset.artStatus,draft:getComputedStyle(a).visibility,img:Number(getComputedStyle(x.querySelector('img')).opacity),date:t.textContent,y:(tr.y+tr.height/2-ar.y)/ar.height,x:(tr.x+tr.width/2-ar.x)/ar.width,box:[ar.x,ar.y,ar.width,ar.height]}});
    assert.equal(loading.state,'loading');assert.equal(loading.draft,'visible');assert.equal(loading.img,0);assert.equal(loading.date,'2027.12.24');assert(loading.x>.42&&loading.x<.55&&loading.y>.64&&loading.y<.76);
    assert(await p.getByRole('button',{name:'设置提醒',exact:true}).isEnabled());

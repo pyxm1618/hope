@@ -55,8 +55,8 @@ class PublicUi:
         self.payloads = {name: css(name) if name.endswith(".css") else raw[name] for name in raw}
         # Preserve the exact base-layer ordering while removing the three dependent
         # network discoveries. No unused-style or frozen-style deletion.
-        if "j/legacy.css" in self.payloads:
-            self.payloads["j/legacy.css"] = b"@layer base {\n" + b"\n".join(
+        if "j/shared.css" in self.payloads:
+            self.payloads["j/shared.css"] = b"@layer base {\n" + b"\n".join(
                 css(key) for key in ("styles.css", "velvet.css", "velvet-motion.css")) + b"\n}"
         # Include actual transformed CSS in the fingerprint, not only the
         # original files: a future renderer change cannot reuse old URLs.

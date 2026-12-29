@@ -46,7 +46,7 @@ def test_public_asset_versions_and_no_store_html():
             assert c.get(film.replace(film.split("/")[4], "0"*24)).status_code == 404
             assert c.get(film, headers={"Range":"bytes=999999999-"}).status_code == 416
             assert c.get("/h5/media/daylight.mp4", headers={"Range":"bytes=0-31"}).content == response.content
-            base = c.get(bundle+"j/legacy.css")
+            base = c.get(bundle+"j/shared.css")
             assert "@import" not in base.text and base.text.startswith("@layer base")
             assert c.get(bundle+"index.html").status_code == 404
             assert c.get("/api/hope/session").headers["cache-control"].startswith("no-store")
@@ -148,25 +148,6 @@ def test_v2_invitation_editor_draft_and_input_boundaries(mode):
         run("hope_gift_draft_boundaries.cjs", HOPE_GIFT_DRAFT_CASE=mode)
 
 
-@pytest.mark.parametrize("mode", ("invite", "gift"))
-def test_v1_legacy_memo_bounds_preserve_original_contract(mode):
-    import os
-
-    from app.hope.auth import resolve_or_create_user
-    from tests.test_hope_h5_browser_smoke import local_browser_server
-    from tests.test_hope_m3_experiences import _buy_legacy_experience
-
-    if os.getenv("HOPE_BROWSER_SMOKE") != "1":
-        pytest.skip("requires isolated local Chromium")
-    with local_browser_server() as (clock, run):
-        state = run.app.state
-        with state.hope_pg.transaction() as conn:
-            user = resolve_or_create_user(conn, state.hope_cfg, openid="legacy-memo-"+mode, now=clock.now_utc())
-        exp = _buy_legacy_experience(state.hope_pg, state.hope_pay_gw, state.hope_cfg, clock, user)
-        run("hope_legacy_memo_boundaries.cjs", HOPE_LEGACY_MEMO_MODE=mode,
-            HOPE_LEGACY_MEMO_EXP=str(exp["experience_id"]))
-
-
 @pytest.mark.parametrize("mode", ("alert", "difference", "case", "inventory"))
 def test_operator_text_boundaries_real_api(mode):
     import os
@@ -176,7 +157,7 @@ def test_operator_text_boundaries_real_api(mode):
     from app.hope.bill_reconcile import apply_bill
     from app.hope.clock import BJ_TZ
     from tests.test_hope_h5_browser_smoke import local_browser_server
-    from tests.test_hope_m3_experiences import _buy_legacy_experience
+    from tests.test_hope_m4_ai_sms_ops import _buy_paid
     from tests.test_hope_operator_bills import _txfile
 
     if os.getenv("HOPE_BROWSER_SMOKE") != "1":
@@ -201,7 +182,7 @@ def test_operator_text_boundaries_real_api(mode):
         elif mode == "case":
             with pg.transaction() as conn:
                 user = resolve_or_create_user(conn,cfg,openid="operator-text-fixture",now=clock.now_utc())
-            order = _buy_legacy_experience(pg,state.hope_pay_gw,cfg,clock,user)
+            order = _buy_paid(pg,state.hope_pay_gw,cfg,clock,user)
             args["HOPE_OPERATOR_CASE_ORDER"] = str(order["out_trade_no"])
         run("hope_operator_text_boundaries.cjs", HOPE_OPERATOR_TEXT_MODE=mode,
             HOPE_OPS_PASS=cfg.admin_password, **args)

@@ -30,7 +30,9 @@
 #view-checkout #j-front .folio-front-letter{margin:0;padding:0}
 #view-checkout #j-front .folio-front-letter h3{font:400 5.79cqi/1.35 "Hope Folio Hand",KaiTi,var(--book);letter-spacing:-.012em;padding-left:.25em}
 #view-checkout #j-front .folio-front-letter p{font:600 max(13px,3.6cqi)/1.75 var(--book);letter-spacing:.13em;margin:4.3cqi 0 0}
-#view-checkout #j-front .folio-action{margin:auto 7.2cqi 0;padding-top:2.5cqi}
+#view-checkout #j-front .folio-action{margin:auto 7.2cqi 0;padding-top:2.5cqi;display:flex;align-items:center;gap:2.5cqi}
+#view-checkout #j-front .folio-action #j-confirm{flex:1;min-width:0}
+#view-checkout.folio-choosing #front-sound{display:none}
 #view-checkout :is(#j-front,#j-order) .folio-primary,
 #view-checkout #pay-result .j-purchase-actions button,
 #view-checkout #j-order[data-payment-state="WAITING"] .j-payment-message{

@@ -1,13 +1,13 @@
 # HOPE 共用控件
 
-适用于顾客 H5、摊主与运营界面。沿用原生 JavaScript 和各端现有的表单、校验和业务回调。样式入口为 `backend/app/hope/static/j/controls.css`，在页面特有样式之前注册层，让控件的必要约束优先于旧版画面选择器。
+适用于顾客 H5、摊主与运营界面。沿用原生 JavaScript 和各端现有的表单、校验和业务回调。样式入口为 `backend/app/hope/static/j/controls.css`，在页面特有样式之前注册层，让控件的必要约束优先于页面选择器。
 
 ## 入口与调用
 
 |职责|接入点|约定|
 |---|---|---|
-|顶栏、品牌、返回|HopeControls.bar / back / sheetBack / legacy|左栏返回，中间品牌，右栏预留。无可信上级不显示返回。旧单标题和业务状态留在下一行。影片、卡面和印章是内容。|
-|更多、局部操作|HopeControls.context / recordMenu|页面工具随视图清空。撤回只出现在获准操作的记录中，仍需核对对象和二次确认。|
+|顶栏、品牌、返回|HopeControls.bar / back / sheetBack|左栏返回，中间品牌，右栏预留。无可信上级不显示返回。订单标题和业务状态留在下一行。影片、卡面和印章是内容。|
+|更多、局部操作|HopeControls.context / recordMenu|页面工具随视图清空。从「邀请记录」点整条记录查看原卡或领取信息。|
 |按钮、底部操作|HopeControls.button、HopeFolio.action、j-mine、controls.css|通栏操作按宽高适配 50 或 44px，返回实际点击范围至少 44px。局部更正不能代替导航。保留原生按钮和禁用语义。|
 |弹窗、长任务、反馈|HopeMobile.form / HopeControls.task / HopeOpsDialog.form|短确认、通知和短表单使用相同居中样式。编辑工作区用 task，信纸及卡片沿用全屏内容。字段错误与未决状态留在原流程。|
 |输入与选择|HopeMobile.form、HopeText、ChoiceGroup 对应的原生 radio 或单选组|复用字段校验、输入计数与组合输入处理，圈选保留原有装饰。授权框仍由用户主动勾选。|

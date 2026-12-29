@@ -27,14 +27,14 @@
   letter-spacing: .09em !important;
 }
 .hope-j :is(.folio-bar button,.ff-bar button,.ws-brand button,.hg-mast button,
-            .hg-back,.hg-view:not(.hg-40) #sheet-cancel,.hg-pair .hg-edit,
+            .hg-back,.hg-view #sheet-cancel,.hg-pair .hg-edit,
             .hg-view footer .ff-link:not(.ff-main),.ws-tools button) {
   font: var(--secondary) !important;
   letter-spacing: 0 !important;
 }
 .hope-j :is(#j-confirm,#j-show-terms,#btn-pay,.ws-primary,.passbook .book-action,.book-pending button,
             .ff-surface .ff-main,.hg-view .ff-main,.hg-view .hg-share,
-            .hg-view:not(.hg-40) #sheet-submit,#copy-public-home,.journal-page #save) {
+            .hg-view #sheet-submit,#copy-public-home,.journal-page #save) {
   font: var(--primary) !important;
   letter-spacing: .06em !important;
 }

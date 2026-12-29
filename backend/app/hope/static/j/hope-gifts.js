@@ -64,7 +64,6 @@ window.HopeGiftArt=(()=>{
  function fieldsMarkup(id,opt){
    if(id==='18')return sprig+slot(0)+count;
    if(id==='19')return '<div class="hg-parcel">'+pic('giving/silk','hg-silk')+label('送给谁','hg-who',0)+label('我的落款','hg-from',1)+'</div><p class="hg-error" role="alert" hidden></p>';
-   if(id==='23')return pic('giving/slip','hg-slip')+label('我的落款','hg-sign',0);
    if(id==='24')return sprig+'<div class="hg-salute">送给 <span>'+e(opt.inviter)+'</span></div>'+slot(0)+
       '<div class="hg-signature">'+count+'<label>'+slot(1)+nib+'</label></div>';
    return '';
@@ -85,7 +84,7 @@ window.HopeGiftArt=(()=>{
        window.HopeText.validate(el);
        if(isLetter)box.querySelector('.hg-count').textContent=n?n+' / '+max:'最多 '+max+' 字';
        else {
-         const width=id==='19'?(i?139:212):id==='23'?204:232;
+         const width=id==='19'?(i?139:212):232;
          const size=Math.min(id==='19'?(i?32:36):37,width/Math.max(1,n));
          el.style.setProperty('--ink-size',size);
          if(id==='19'&&i===1){
@@ -259,15 +258,11 @@ window.HopeGiftArt=(()=>{
  }
  async function form(id,text,fields,button,description,opt){
    const dlg=by('input-sheet'),form=by('sheet-form'),row=by('sheet-cancel').parentNode;
-   if(['17','23','40'].includes(id)){
-     const detail=id==='17'?'还有 '+opt.count+' 份礼物可以送。\n':
-       id==='40'&&opt.number?'邀请 #'+opt.number+'\n':'';
-     const dates=id==='23'?'\n先许自己的愿，再给赠礼的人写一句祝福。\n'+F.due(opt.deadline)+' 前锁上礼盒\n'+F.date(opt.opening)+' 拆礼物':
-       id==='40'&&F.due(opt.deadline)?'\n'+F.due(opt.deadline)+' 截止':'';
-     const pending=window.HopeMobile.form(text,fields,button,detail+description+dates,opt.commit);
+   if(id==='17'){
+     const detail='还有 '+opt.count+' 份礼物可以送。\n';
+     const pending=window.HopeMobile.form(text,fields,button,detail+description,opt.commit);
      dlg.dataset.design=id;
      by('sheet-cancel').textContent=opt.back;
-     if(id==='23')by('sheet-fields').firstElementChild.classList.add('hg-sign');
      try{return await pending}finally{delete dlg.dataset.design;by('sheet-cancel').textContent='取消';}
    }
    const root=stage(id);
@@ -330,19 +325,19 @@ window.HopeGiftArt=(()=>{
    book.classList.add('hg-view','hg-full');book.dataset.design='26';
    const head=by('sent-heading'),left=data.available_count;
    head.innerHTML=mast()+ '<div class="hg-dispatch">'+pic('envelopes','hg-bundle')+
-     (left?'<h2>还有<b>'+e(left)+'</b>份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>我的邀请</h2>')+'</div>'+
+     (left?'<h2>还有<b>'+e(left)+'</b>份<br>礼物可以送</h2><p>想起谁，就送给谁。</p>':'<h2>邀请记录</h2>')+'</div>'+
      (left?action('写祝福，送礼物','ff-main'):'')+
      '<p class="hg-due">'+(data.write_window_ended?'填写期已结束':'朋友需在 '+e(F.due(data.write_deadline_at))+' 前领取并锁上礼盒。')+'</p>'+
      sep+'<h3>邀请记录</h3>';
    window.HopeControls.back(head.querySelector('header'),home,'返回历史记录');
    const rows=by('sent-seats-list');
    if(left)head.querySelector('.ff-main').onclick=()=>rows.querySelector('[data-available=true] .ff-record-action')?.click();
-   if(!data.seats.some(s=>s.invite_id))head.querySelector('h3').hidden=true;
+   if(!left||!data.seats.some(s=>s.invite_id))head.querySelector('h3').hidden=true;
    head.classList.toggle('hg-all-sent',!left);
    reveal(head.querySelector('h2'),10);
    for(const [i,row] of [...rows.querySelectorAll('[data-available=false]')].entries())reveal(row,12,80+i*60);
  }
- function arrival({target,info,claim,studio,home,checkout}){
+ function arrival({target,info,claim,home,checkout}){
    const expired=info.status==='EXPIRED',canClaim=info.status==='CLAIMABLE',id=expired?'41':'22';
    const page=stage(id);
    page.dataset.design=id;page.dataset.jPage=expired?'31':'13';
@@ -355,13 +350,13 @@ window.HopeGiftArt=(()=>{
      page.innerHTML=mast()+'<div class="hg-given">'+pic('arrival-silk','hg-trail')+
        '<h2>有一句祝福，<br>'+(window.HopeFolio.nextYear(info.unlock_date)?'明年':'开封日')+'才能读到。</h2><div class="hg-names"><p>送给<span>'+e(info.recipient_label)+'</span></p>'+
        '<p>来自<span>'+e(info.sender_display_name)+'</span></p></div>'+pic('arrival','hg-arrival','系着酒红绒带的密封礼盒')+'</div>'+
-       '<h3>这份礼物，已经为你付好了。</h3><p>和 AI 聊聊自己的愿望，再回赠对方一句祝福。<br>你的愿望只有你能看。</p>'+sep+
+       '<h3>这份礼物，已经为你付好了。</h3>'+sep+
        F.dates(info.write_deadline_at,info.unlock_date);
      page.querySelector('.hg-mast').classList.add('ff-bar');
      page.classList.toggle('hg-long',Math.max(info.recipient_label.length,info.sender_display_name.length)>4);
    }
    const foot=document.createElement('footer');
-   foot.append(window.HopeFolio.action(expired?'重新购买':canClaim?'立即领取':'继续写这份愿望',expired?()=>checkout():canClaim?claim:studio,true));
+   foot.append(window.HopeFolio.action(expired?'重新购买':'立即领取',expired?()=>checkout():claim,true));
    if(canClaim)foot.append(window.HopeFolio.action('暂不领取',home));
    page.append(foot);
    target.replaceChildren(page);target.hidden=false;

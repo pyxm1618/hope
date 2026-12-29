@@ -87,7 +87,7 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
  .ui-bar .ui-brand {font-size:15px!important}
 }
 /* Single modal shell. Full-screen editing, artwork and playback remain pages. */
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form)[open] {
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form)[open] {
   position:fixed!important;inset:0!important;margin:auto!important;box-sizing:border-box!important;
   width:min(350px,calc(100vw - 32px))!important;max-width:none!important;
   height:fit-content!important;max-height:calc(100dvh - 40px)!important;
@@ -95,19 +95,19 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
   border:1px solid #d3bd9d!important;border-radius:18px!important;
   outline:0!important;padding:20px!important;box-shadow:0 12px 52px #2c131923!important;
 }
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form)::backdrop {background:#21121a80!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(h2,#sheet-title) {font:600 22px/1.4 var(--ui-font)!important;text-align:center!important;margin:0 0 12px!important;overflow-wrap:anywhere!important;color:var(--ui-red)!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) form {display:block!important;background:none!important;margin:0!important;padding:0!important;height:auto!important;max-height:none!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(p,#sheet-note) {font:400 16px/1.6 var(--ui-font)!important;text-align:left!important;margin:8px 0!important;max-height:38dvh!important;overflow:auto!important;white-space:pre-line!important;overflow-wrap:anywhere!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) .row {display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:10px!important;position:sticky!important;bottom:0!important;background:var(--ui-paper)!important;padding-top:12px!important;margin:0!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(.row button,.j-close) {width:100%!important;flex:1 1 0!important;min-width:0!important;min-height:44px!important;height:auto!important;font:600 15px/1.4 var(--ui-font)!important;letter-spacing:0!important;white-space:normal!important;border:1px solid var(--ui-red)!important;background:var(--ui-paper)!important;border-radius:24px!important;padding:6px!important;color:var(--ui-red)!important;margin:0!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(button[type=submit],.j-close) {background:var(--ui-red)!important;color:white!important}
-:is(#input-sheet:not(.hg-dialog,.ff-dialog,.j-friends-overlay,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(input:not([type=radio],[type=checkbox]),textarea,select) {width:100%!important;font-size:16px!important;min-height:44px!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form)::backdrop {background:#21121a80!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(h2,#sheet-title) {font:600 22px/1.4 var(--ui-font)!important;text-align:center!important;margin:0 0 12px!important;overflow-wrap:anywhere!important;color:var(--ui-red)!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) form {display:block!important;background:none!important;margin:0!important;padding:0!important;height:auto!important;max-height:none!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(p,#sheet-note) {font:400 16px/1.6 var(--ui-font)!important;text-align:left!important;margin:8px 0!important;max-height:38dvh!important;overflow:auto!important;white-space:pre-line!important;overflow-wrap:anywhere!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) .row {display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:10px!important;position:sticky!important;bottom:0!important;background:var(--ui-paper)!important;padding-top:12px!important;margin:0!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(.row button,.j-close) {width:100%!important;flex:1 1 0!important;min-width:0!important;min-height:44px!important;height:auto!important;font:600 15px/1.4 var(--ui-font)!important;letter-spacing:0!important;white-space:normal!important;border:1px solid var(--ui-red)!important;background:var(--ui-paper)!important;border-radius:24px!important;padding:6px!important;color:var(--ui-red)!important;margin:0!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(button[type=submit],.j-close) {background:var(--ui-red)!important;color:white!important}
+:is(#input-sheet:not(.hg-dialog,.ff-dialog,.ui-task),.j-modal,.ops-prompt,.op-codes-form) :is(input:not([type=radio],[type=checkbox]),textarea,select) {width:100%!important;font-size:16px!important;min-height:44px!important}
 [hidden] {display:none!important}
 }
 @layer controls {
-.ui-legacy {color:var(--ivory,#fff8e8)!important;margin-top:-12px!important}
-.ui-legacy + .bar {margin-block:0 8px!important;min-height:34px!important;padding-right:0!important}
+.ui-masthead {color:var(--ivory,#fff8e8)!important;margin-top:-12px!important}
+.ui-masthead + .bar {margin-block:0 8px!important;min-height:34px!important;padding-right:0!important}
 #j-front .ui-bar {margin-top:-14px!important}
 }
 @layer controls {
@@ -122,7 +122,7 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
 .ui-task #sheet-fields textarea {min-height:clamp(100px,32dvh,320px)!important;font-size:18px!important}
 .ui-task #sheet-form>.row {display:flex!important;width:100%!important;margin-top:auto!important;position:sticky!important;bottom:0!important;background:var(--ui-paper)!important;padding-bottom:max(16px,env(safe-area-inset-bottom))!important}
 .ui-task #sheet-submit {width:100%!important;min-height:var(--ui-height)!important;color:white!important;background:var(--ui-red)!important;border-radius:999px!important}
-#view-sent article[data-design="26"]>.ui-legacy {display:none!important}
+#view-sent article[data-design="26"]>.ui-masthead {display:none!important}
 :where(.j-screen,.ui-task,.ops-prompt,.j-modal) :where(input,textarea,select,button):focus-visible {
  outline:2px solid #b48449;outline-offset:2px
 }
@@ -141,7 +141,8 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
 }
 
 @layer controls {
-#front-sound{grid-area:1/1!important;justify-self:center!important}
+#front-sound{flex:none}
+#front-sound:empty{display:none}
 #front-sound .j-sound{display:grid!important;place-items:center!important;background:none!important;color:var(--ui-red)!important;width:44px!important;height:44px!important}
 #front-sound .j-sound svg{width:20px!important;height:20px!important}
 #front-sound .j-sound span{display:none!important}
@@ -158,14 +159,14 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
 }
 
 @layer controls {
-#share-card-modal:not(.hg-dialog,.j-friends-overlay)[open] {
+#share-card-modal:not(.hg-dialog)[open] {
   background:#fff8ed!important;padding:20px!important;border-radius:18px!important;
   width:min(352px,92vw)!important;max-height:90dvh!important;color:var(--ui-ink)!important;text-align:center;
 }
-#share-card-modal:not(.hg-dialog,.j-friends-overlay) h3{color:var(--ui-red)!important;font:600 20px/1.4 var(--ui-font)!important}
-#share-card-modal:not(.hg-dialog,.j-friends-overlay) .row {display:flex!important;gap:10px}
-#share-card-modal:not(.hg-dialog,.j-friends-overlay) .row button{flex:1;min-height:44px;border-radius:25px;border:1px solid var(--ui-red);color:var(--ui-red)}
-#share-card-modal:not(.hg-dialog,.j-friends-overlay) .row #btn-copy-card{background:var(--ui-red);color:var(--ui-paper)}
+#share-card-modal:not(.hg-dialog) h3{color:var(--ui-red)!important;font:600 20px/1.4 var(--ui-font)!important}
+#share-card-modal:not(.hg-dialog) .row {display:flex!important;gap:10px}
+#share-card-modal:not(.hg-dialog) .row button{flex:1;min-height:44px;border-radius:25px;border:1px solid var(--ui-red);color:var(--ui-red)}
+#share-card-modal:not(.hg-dialog) .row #btn-copy-card{background:var(--ui-red);color:var(--ui-paper)}
 #view-studio .ws-ready.ws-editing .ws-writing:has(#j-wish[data-size=s]){background:none!important}
 #view-studio .ws-ready.ws-editing .ws-writing{border-bottom:none!important}
 #view-studio .ws-ready.ws-editing #j-wish{scroll-padding-block:6px!important}

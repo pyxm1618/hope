@@ -36,13 +36,12 @@ from app.hope.ai_guide import MockAIGuideProvider
 from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from app.hope.sms import MockSmsProvider
-from tests.pg_test_helper import historical_order, make_test_hope_settings
+from tests.pg_test_helper import make_test_hope_settings
 
 START = datetime(2026, 12, 24, 21, 30, tzinfo=BJ_TZ)
 OPEN = datetime(2027, 12, 24, 0, 5, tzinfo=BJ_TZ)
 OWNER = "wx_synthetic_owner"
 FRIEND = "wx_synthetic_companion"
-STRANGER = "wx_synthetic_no_access"
 OWNER_TEXT = "仅合成数据：明年冬夜和妈妈去看海"
 FRIEND_TEXT = "仅合成数据：完成第一次公开独奏"
 PHONE = "13800000000"
@@ -219,12 +218,21 @@ def load(app, cfg, orders, clients):
 
 
 def seal(client, headers, seat, text):
-    draft = f"/api/hope/seats/{seat}/draft"
-    version = body(client.get(draft))["draft_version"]
-    version = body(client.put(draft, headers=headers, json={"wish_text": text, "expected_draft_version": version}))["draft_version"]
-    return body(client.post(f"/api/hope/seats/{seat}/seal", headers=headers, json={
-        "confirmed_explicitly": True, "expected_draft_version": version,
+    path = f"/api/hope/seats/{seat}"
+    draft = body(client.get(path + "/draft"))
+    guided = body(client.post(path + "/ai/turn", headers=headers, json={
+        "expected_draft_version":draft["draft_version"], "request_id":"guide-rehearsal",
+        "processing_consent":True, "processing_provider":"deepseek",
+        "user_input":text, "finish_now":True,
     }))
+    require(guided["candidate_wish"] == text, "Unexpected synthetic guidance")
+    seal_body = {"confirmed_explicitly": True, "expected_draft_version": guided["draft_version"]}
+    if draft.get("invite_id"):
+        reply = body(client.put(path + "/reply",headers=headers,json={
+            "expected_draft_version":guided["draft_version"], "expected_reply_version":draft["reply_version"],
+            "invite_id":draft["invite_id"], "body":"祝一切顺利", "signature":"合成同伴"}))
+        seal_body.update(expected_invite_id=draft["invite_id"], expected_reply_version=reply["reply_version"])
+    return body(client.post(path + "/seal", headers=headers, json=seal_body))
 
 
 def build_seed(app, cfg, sms):
@@ -248,13 +256,13 @@ def build_seed(app, cfg, sms):
         buyer, bh = context(app, cfg, OWNER, f"/q/{batch['code']}")
         friend = None
         try:
-            direct = order(buyer, bh, "ci_synthetic_main", seats=3)
-            historical_order(app.state.hope_pg, direct)
+            direct = order(buyer, bh, "ci_synthetic_main", seats=2)
             exp, _ = mock_confirmation(buyer, bh, direct["out_trade_no"])
             mine = body(buyer.get("/api/hope/wishes/mine"))["items"][0]["my_seat_id"]
             sent = body(buyer.get(f"/api/hope/experiences/{exp}/sent"))["seats"]
             invitations = [body(buyer.post(f"/api/hope/seats/{seat['seat_id']}/invite", headers=bh, json={
-                "recipient_label": "合成收件人", "sender_display_name": "合成发送人",
+                "recipient_label": "合成收件人", "sender_display_name": "合成发送人", "confirmed_explicitly":True,
+                "expected_seat_version":seat["seat_version"], "attached_note_body":"祝你每天开心",
             }))["token"] for seat in sent]
             owner_wish = seal(buyer, bh, mine, OWNER_TEXT)
             friend, fh = context(app, cfg, FRIEND, f"/h5/c/{invitations[0]}")
@@ -282,7 +290,7 @@ def build_seed(app, cfg, sms):
                 )
             require(not sms.sent_reminders, "Rehearsal unexpectedly attempted reminder delivery")
             return dict(exp=exp, owner=owner_wish["sealed_wish_id"], friend=friend_wish["sealed_wish_id"],
-                        revoked_seat=sent[1]["seat_id"], revoked_token=invitations[1], sms=sub["subscription_id"])
+                        sms=sub["subscription_id"])
         finally:
             buyer.close()
             if friend is not None:
@@ -290,7 +298,7 @@ def build_seed(app, cfg, sms):
 
 
 def build_current_seed(app, cfg):
-    # Same buyer as the legacy order, a different contract and a pending request.
+    # Second purchase by the same buyer, with its own pending privacy request.
     buyer, headers = context(app, cfg, OWNER)
     try:
         new_order = order(buyer, headers, "ci_synthetic_current")
@@ -336,30 +344,32 @@ def confirm_source_privacy(app, cfg, ids, backup_at, clock):
     with app.state.hope_pg.transaction() as c:
         sub=c.execute("""SELECT s.id,s.created_at,s.version,s.user_id,u.created_at AS user_at
                          FROM sms_subscriptions s JOIN users u ON u.id=s.user_id WHERE s.id=%s""",(ids["sms"],)).fetchone()
-        inv=c.execute("""SELECT i.id,i.created_at,i.seat_version AS version,i.sender_user_id AS user_id,u.created_at AS user_at
-                         FROM seat_invites i JOIN users u ON u.id=i.sender_user_id
-                         WHERE i.seat_id=%s AND i.status='ACTIVE'""",(ids["revoked_seat"],)).fetchone()
+        exp=c.execute("SELECT created_at FROM experiences WHERE id=%s",(ids["exp"],)).fetchone()
         owner=c.execute("""SELECT u.id,u.created_at FROM sealed_wishes w JOIN users u ON u.id=w.owner_user_id
                            WHERE w.id=%s""",(ids["friend"],)).fetchone()
     buyer, bh = context(app, cfg, OWNER)
     friend, fh = context(app, cfg, FRIEND)
     try:
         body(buyer.delete(f"/api/hope/experiences/{ids['exp']}/sms-reminder", headers=bh))
-        body(buyer.post(f"/api/hope/seats/{ids['revoked_seat']}/invite/revoke", headers=bh, json={}))
-        receipt = body(friend.post("/api/hope/privacy/delete-mine", headers=fh, json={"impact_acknowledged": True}))
-        require(receipt["status"] == "COMPLETED" and receipt["deleted_sealed_wishes"] == 1,
-                "Post-backup synthetic deletion was not applied")
+        receipt = body(friend.post("/api/hope/privacy/delete-mine", headers=fh, json={
+            "impact_acknowledged":True,"experience_id":ids["exp"]}))
+        from app.hope.privacy_cases import scoped_delete
+        with app.state.hope_pg.transaction() as conn:
+            result=scoped_delete(conn,uid=owner["id"],eid=ids["exp"],request_no=receipt["request_no"],
+                                 now=clock.now_utc(),actor="SYNTHETIC-ONLY")
+            require(result["status"]=="COMPLETED" and result["own_seals"]==1,"Missing per-purchase receipt")
         def event(action, row, target=False):
             e={"event_id":str(uuid4()),"action":action,"confirmed_at":clock.now_utc().isoformat()}
             if target:
                 e.update(user_id=row["user_id"],user_created_at=row["user_at"].isoformat(),target_id=row["id"],
                          target_created_at=row["created_at"].isoformat(),target_version=row["version"])
             else:
-                e.update(user_id=row["id"],user_created_at=row["created_at"].isoformat(),deletion_receipt=receipt["request_no"])
+                e.update(user_id=row["id"],user_created_at=row["created_at"].isoformat(),deletion_receipt=receipt["request_no"],
+                         target_id=ids["exp"],target_created_at=exp["created_at"].isoformat(),request_created_at=clock.now_utc().isoformat())
             return e
         return {"version":1,"scope":"hope-privacy-recovery","backup_id":"synthetic-rehearsal",
                 "realm":cfg.realm_key,"backup_at":backup_at.isoformat(),"through":clock.now_utc().isoformat(),
-                "events":[event("CANCEL_SMS",sub,True),event("REVOKE_INVITE",inv,True),event("DELETE_OWN",owner)]}
+                "events":[event("CANCEL_SMS",sub,True),event("DELETE_EXPERIENCE",owner)]}
     finally:
         buyer.close()
         friend.close()
@@ -389,7 +399,7 @@ def replay_signed_manifest(local, folder, doc):
     signature.write_bytes(key.sign(raw+b" "))
     require(run("--apply")[0]!=0,"Unverified signature did not stop replay")
     conflicting=json.loads(raw)
-    conflicting["events"][1]["target_version"]+=1
+    conflicting["events"][0]["target_version"]+=1
     wrong=json.dumps(conflicting,separators=(",",":")).encode()
     manifest.write_bytes(wrong)
     signature.write_bytes(key.sign(wrong))
@@ -397,30 +407,25 @@ def replay_signed_manifest(local, folder, doc):
     with psycopg.connect(local.dsn(local.restore)) as c:
         require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0]==0,
                 "Rejected replay leaked partial mutations or audit rows")
-    # The restored buyer has both products. A signed legacy account-wide
-    # deletion must roll back earlier operations in the same manifest.
+    # Replaying the receipt against the other purchase must fail atomically.
     with psycopg.connect(local.dsn(local.restore)) as c:
-        mixed = c.execute("""SELECT d.user_id,u.created_at,d.request_no FROM deletion_requests d
-            JOIN users u ON u.id=d.user_id WHERE d.status='PENDING' AND d.experience_id IS NOT NULL""").fetchone()
-        require(mixed is not None, "Missing pending scoped request")
-    for receipt, reason in ((mixed[2], "原删除回执冲突"),
-                            ("DEL20261224214000ABCD1234", "旧删除事件涉及新版体验")):
-        unsafe = json.loads(raw)
-        unsafe["events"][-1].update(user_id=mixed[0], user_created_at=mixed[1].isoformat(), deletion_receipt=receipt)
-        encoded = json.dumps(unsafe,separators=(",",":")).encode()
-        manifest.write_bytes(encoded)
-        signature.write_bytes(key.sign(encoded))
-        rejected = subprocess.run([*command, "--apply"],env=env,capture_output=True,text=True,timeout=60)
-        require(rejected.returncode == 2 and reason in rejected.stderr, "Unsafe legacy replay was not refused")
-        with psycopg.connect(local.dsn(local.restore)) as c:
-            require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0] == 0,
-                    "Mixed-account replay did not roll back")
+        pending=c.execute("SELECT request_no FROM deletion_requests WHERE status='PENDING'").fetchone()
+    require(pending is not None,"Missing pending scoped request")
+    unsafe=json.loads(raw)
+    unsafe["events"][-1]["deletion_receipt"]=pending[0]
+    encoded=json.dumps(unsafe,separators=(",",":")).encode()
+    manifest.write_bytes(encoded)
+    signature.write_bytes(key.sign(encoded))
+    require(run("--apply")[0]!=0,"Receipt for another purchase accepted")
+    with psycopg.connect(local.dsn(local.restore)) as c:
+        require(c.execute("SELECT count(*) FROM privacy_recovery_replayed").fetchone()[0]==0,
+                "Cross-purchase replay did not roll back")
     manifest.write_bytes(raw)
     signature.write_bytes(key.sign(raw))
     code,out=run("--apply")
-    require(code==0 and json.loads(out).get("applied")==3,"Signed recovery replay failed")
+    require(code==0 and json.loads(out).get("applied")==2,"Signed recovery replay failed")
     code,out=run("--apply")
-    require(code==0 and json.loads(out).get("already_applied")==3,"Signed recovery replay was not idempotent")
+    require(code==0 and json.loads(out).get("already_applied")==2,"Signed recovery replay was not idempotent")
 
 
 def check_restored(app, cfg, sms, clock, ids):
@@ -439,13 +444,6 @@ def check_restored(app, cfg, sms, clock, ids):
         ).fetchone()
         require(reminder["status"] == "CANCELLED" and reminder["phone_encrypted"] == "" and reminder["version"] > 1,
                 "Reminder cancellation and phone purge were not restored")
-    stranger, _ = context(app, cfg, STRANGER)
-    try:
-        revoke = stranger.get(f"/api/hope/invites/{ids['revoked_token']}")
-        require(revoke.status_code in (403, 404, 410) or revoke.json().get("status") == "REVOKED",
-                "Revoked invite appeared valid after replay")
-    finally:
-        stranger.close()
     buyer, bh = context(app, cfg, OWNER)
     try:
         current = ids["current"]
@@ -532,7 +530,7 @@ def main() -> None:
                               "local_dump_seconds": round(dump_s, 3), "local_restore_seconds": round(restore_s, 3),
                               "replay_and_verify_seconds": round(monotonic() - post_restore_start, 3),
                               "restored": {"orders": len(finances[0]), "in_flight_splits": len(finances[1]),
-                                           "refunds": len(finances[2]), "privacy_replay": 3, "current_pending_preserved": True},
+                                           "refunds": len(finances[2]), "privacy_replay": 2, "current_pending_preserved": True},
                               "external_calls": 0, "production_acceptance": False}, ensure_ascii=False))
 
 

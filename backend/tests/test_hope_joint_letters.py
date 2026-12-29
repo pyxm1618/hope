@@ -100,8 +100,6 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
         )
         seats = invitations()["seats"]
         first = create(seats[0], 1)
-        denied("issued card is final", lambda: ex.revoke_self_write_invite(
-            pg, clock, buyer_user_id=owner, seat_id=first["seat_id"], expected_seat_version=first["seat_version"]))
         assert invitations()["available_count"] == 2
         denied("issued card cannot be replaced", lambda: create(invitations()["seats"][0], 9))
         cards = [first] + [create(row, pos + 2) for pos, row in enumerate(seats[1:])]
@@ -168,7 +166,7 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
             )
             assert sealed["sealed_wish_id"] == again[
                 "sealed_wish_id"
-            ] and not sealed.get("blessing_card_token")
+            ]
             assert count(owner) == idx and count(uid) == 1
         code(owner)
         clock.set(start + timedelta(hours=72))
@@ -229,35 +227,32 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
         )
 
 
-def test_mixed_archive_deletion_is_scoped_even_on_legacy_only_page():
-    from tests.test_hope_m3_experiences import _buy_legacy_experience
+def test_archive_deletion_stays_scoped_on_a_later_page():
     from tests.test_hope_m4_ai_sms_ops import _buy_paid
     from tests.pg_test_helper import seal_test_buyer
 
     with _env(datetime(2026, 12, 24, 20, tzinfo=BJ_TZ)) as (pg, gateway, cfg, clock):
         with pg.transaction() as conn:
             owner, stranger = [resolve_or_create_user(conn, cfg, openid=name, now=clock.now_utc())
-                               for name in ("mixed_archive", "legacy_archive")]
+                               for name in ("paged_archive", "other_archive")]
         uid = owner["id"]
-        old = _buy_legacy_experience(pg, gateway, cfg, clock, owner, intent="old_private")["experience_id"]
-        theirs = _buy_legacy_experience(pg, gateway, cfg, clock, stranger, intent="other_private")["experience_id"]
-        assert ex.list_my_wishes(pg, clock, user_id=uid)["can_delete_all_private_content"]
+        old = _buy_paid(pg, gateway, cfg, clock, owner, intent="old_private")["experience_id"]
+        theirs = _buy_paid(pg, gateway, cfg, clock, stranger, intent="other_private")["experience_id"]
         clock.advance(seconds=5)
-        modern = _buy_paid(pg, gateway, cfg, clock, owner, intent="modern_private")["experience_id"]
-        for user, eid in [(uid, old), (uid, modern), (stranger["id"], theirs)]:
+        recent = _buy_paid(pg, gateway, cfg, clock, owner, intent="recent_private")["experience_id"]
+        for user, eid in [(uid, old), (uid, recent), (stranger["id"], theirs)]:
             seal_test_buyer(pg, cfg, clock, user, eid)
 
-        legacy_page = ex.list_my_wishes(pg, clock, user_id=uid, offset=1, limit=1)
-        assert [r["experience_id"] for r in legacy_page["items"]] == [old]
-        assert not legacy_page["can_delete_all_private_content"]
-        assert not ex.list_my_wishes(pg, clock, user_id=uid, experience_id=old)["can_delete_all_private_content"]
-        assert ex.list_my_wishes(pg, clock, user_id=stranger["id"])["can_delete_all_private_content"]
+        older_page = ex.list_my_wishes(pg, clock, user_id=uid, offset=1, limit=1)
+        assert [r["experience_id"] for r in older_page["items"]] == [old]
+        assert ex.list_my_wishes(pg, clock, user_id=uid, experience_id=old)["items"][0]["experience_id"] == old
+        assert ex.list_my_wishes(pg, clock, user_id=stranger["id"])["items"][0]["experience_id"] == theirs
 
         def request(eid=None):
             return ex.delete_own_private_content(pg, clock, user_id=uid, impact_acknowledged=True, experience_id=eid)
 
-        denied("mixed whole-account deletion", request)
-        denied("another owner's legacy record", lambda: request(theirs))
+        denied("missing experience", request)
+        denied("another owner's record", lambda: request(theirs))
         with pg.transaction() as conn:
             before = conn.execute("SELECT * FROM sealed_wishes ORDER BY id").fetchall()
         receipt = request(old)

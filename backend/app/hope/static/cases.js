@@ -202,7 +202,7 @@
         [vendor?j.label(refLabel):!items.length?j.label('订单尾号 '+ref.slice(-4)):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
         [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary('申请售后',submitNow):refreshButton,
           vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',
-            j.secondary('我的订单',backToList),empty?refreshButton:more)],
+            j.secondary('订单',backToList),empty?refreshButton:more)],
         vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);
     }
     if(!vendor)screen.querySelector('.ui-bar .ui-back').setAttribute('aria-label','返回原单');
@@ -385,7 +385,7 @@
     }
   }
   $('back').href= staff ? '/h5/admin#ops-cases' : vendor ? '/vendor' : '/h5/app?view=orders';
-  $('scope').textContent=staff?(selectedCase?'指定工单 '+selectedCase+' · ':'项目方处理台'):vendor?'我的摊位订单反馈':'我的订单售后';
+  $('scope').textContent=staff?(selectedCase?'指定工单 '+selectedCase+' · ':'项目方处理台'):vendor?'我的摊位订单反馈':'订单售后';
   if(selectedCase){const all=text('a','查看全部工单');all.href='/h5/cases?role=admin';$('scope').append(all);}
   $('refresh').onclick=()=>{if(!csrf){location.reload();return;}refresh();};
   $('filter').onchange=()=>{offset=0; refresh();};

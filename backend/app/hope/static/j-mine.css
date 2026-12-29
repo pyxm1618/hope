@@ -157,43 +157,6 @@
   .hope-j .purchases .j-purchase-detail {font-size:13px}
 }
 
-/* Keep the reference's two ink-lined rows. The Get button expands its pointer
-   area above/below the visible tag, without colliding with the next row. */
-.hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code) {
-  margin:0;padding:0;border:0;border-radius:3px;min-width:0;min-height:38px;
-  background:transparent;color:var(--wine);text-align:right;
-  font:inherit;font-weight:400;letter-spacing:inherit;
-}
-.hope-j .j-sms-reminder :is(.j-sms-phone,.j-sms-code)::placeholder {color:var(--wine);opacity:1}
-.hope-j .j-sms-reminder .j-sms-phone {width:min(192px,70%)}
-.hope-j .j-sms-reminder .j-sms-code {width:min(95px,100%);flex:1 1 auto}
-.hope-j .j-sms-reminder .j-code-input {max-width:76%;min-height:41px}
-.hope-j .j-sms-reminder .j-code-input:has(.j-sms-code:not([hidden])) {gap:7px}
-.hope-j .j-sms-reminder .j-code-input > .tag {
-  position:relative;min-height:0;font:400 12px/1.6 var(--body);letter-spacing:inherit;
-}
-.hope-j .j-sms-reminder .j-code-input > .tag::after {
-  content:'';position:absolute;inset:-8.5px 0;
-}
-.hope-j .j-sms-reminder .j-sms-status:empty {
-  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
-}
-
-/* The recorded outcomes keep the design's inline checkmark and lined paper,
-   with actual buttons and a resizable, editable private field. */
-.hope-j .j-outcome-form .outcomes > button {
-  display:block;text-align:center;font:inherit;letter-spacing:inherit;
-}
-.hope-j .j-outcome-form .message textarea {
-  display:block;margin:18px 0 0;padding:0;border:0;border-radius:0;
-  width:100%;height:70px;min-height:70px;
-  color:#641e24;font:19px/35px var(--hand);letter-spacing:.35px;
-  background:repeating-linear-gradient(transparent 0 34px,#e0cbb0b8 34px 35px);
-}
-@container (max-width:365px) {
-  .hope-j .j-outcome-form .message textarea {font-size:17px}
-}
-
 /* Customer order details and support retain the original paper spacing,
    independent of real long IDs, optional notices and secondary actions. */
 .j-screen .j-customer-tools {
@@ -272,14 +235,6 @@
   .j-customer-complaint .j-case-compact-no {display:block}
 }
 
-/* Preserve comfortable editing without the browser grip on supported WebViews:
-   longer reflections grow the paper naturally. Older WebViews still resize. */
-@supports (field-sizing:content) {
-  .hope-j .j-outcome-form .message textarea {
-    field-sizing:content;height:auto;min-height:70px;resize:none;
-  }
-}
-
 /* A block flow avoids an extra inline baseline below the complaint label.
    The full order-number disclosure still has the same visible trigger. */
 .j-customer-complaint .j-case-ref > summary {display:flex;width:fit-content;margin-inline:auto}
@@ -297,7 +252,7 @@
 .j-case-original summary::before {content:'';position:absolute;inset:-8px -6px}
 .j-case-original > p {overflow-wrap:anywhere;white-space:pre-wrap}
 
-/* Retain the reference's centred "我的订单" while the real refresh/new-case
+/* Retain the reference's centred "订单" while the real refresh/new-case
    disclosure uses the available space at the right. Open or narrow forms
    can wrap the native controls freely. */
 @container (min-width:320px) {
@@ -322,19 +277,6 @@
 @container (min-width:320px) and (max-width:365px) {
   .hope-j .archive .j-archive-tools:has(> .secondary) > .j-privacy:not([open]) > summary {
     font-size:12px;gap:5px;
-  }
-}
-
-/* Keep real verification feedback beside its fields. A short success
-   message uses at most one line, capped by the paper's 16px minimum gap.
-   Wrapped text, larger fonts and non-success feedback stay in flow. */
-.hope-j .j-sms-reminder .fieldline + .j-sms-code-block {margin-top:-14px}
-.hope-j .j-sms-reminder .j-sms-code-block .j-sms-status {
-  font-size:12px;line-height:1.3333;color:var(--sienna);overflow-wrap:anywhere;
-}
-@supports (margin-bottom:1lh) {
-  @container (min-width:320px) {
-    .hope-j .j-sms-reminder .j-sms-status[data-sms-fit] {margin-block-end:max(-1lh,-16px)}
   }
 }
 

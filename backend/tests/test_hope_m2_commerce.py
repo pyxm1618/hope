@@ -509,8 +509,8 @@ def test_new_checkout_crosses_midnight_before_insert_but_not_at_entry(monkeypatc
             assert not conn.execute("SELECT id FROM orders WHERE checkout_intent='midnight_lock_wait'").fetchone()
 
 
-@pytest.mark.parametrize("version, hours, unlock", [(1, 24, "2029-06-15"), (2, 72, "2029-02-28")])
-def test_checkout_crosses_into_leap_day_preserves_order_contract(version, hours, unlock):
+def test_checkout_crosses_into_leap_day_preserves_order_contract():
+    hours, unlock = 72, "2029-02-28"
     start = datetime(2028, 2, 28, 23, 58, tzinfo=BJ_TZ)
     with _env(start) as (pg, gateway, cfg, clock):
         with pg.transaction("api") as conn:
@@ -519,9 +519,6 @@ def test_checkout_crosses_into_leap_day_preserves_order_contract(version, hours,
                              seat_count=2, unlock_date_str="2029-02-28", checkout_intent="leap",
                              agreed_after_sales=True, entry_source="ORGANIC")
         assert order["product_version"] == 2
-        if version == 1:
-            with pg.transaction("api") as conn:
-                conn.execute("UPDATE orders SET product_version=1, unlock_date=%s WHERE id=%s", (unlock, order["order_id"]))
         paid = start + timedelta(minutes=3)
         clock.set(paid + timedelta(hours=hours - 1))
         result = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(order, cfg, buyer["openid"], paid))

@@ -47,7 +47,7 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     assert.equal(await p.locator('[data-design="43"]').count(),0);
     assert(await p.locator('#btn-pay').isHidden());
     assert.equal(await pending.getByRole('button',{name:'核对原单'}).count(),0);
-    assert.equal(await pending.getByRole('button',{name:'我的订单'}).count(),1);
+    assert.equal(await pending.getByRole('button',{name:'订单'}).count(),1);
     const primary=await pending.getByRole('button',{name:'查询结果'}).boundingBox();assert(primary.height>=44&&primary.y+primary.height<=(w===320?693:844));
     const openRef=pending.locator('.j-pending-reference > summary');await openRef.press('Enter');
     await pending.getByText('2 人 · ¥10',{exact:true}).waitFor();

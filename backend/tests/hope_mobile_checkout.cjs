@@ -93,7 +93,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
        assert.equal(await pending.locator('.j-pending-reference span').count(),0);
        assert.doesNotMatch(await pending.innerText(),/undefined|NaN|¥—/);
        await p.locator('#j-order[data-payment-state="DELAYED"]').waitFor({timeout:12000});
-       assert(await action(p,'查询结果').isEnabled());assert(await action(p,'我的订单').isEnabled());
+       assert(await action(p,'查询结果').isEnabled());assert(await action(p,'订单').isEnabled());
        assert(await p.locator('#btn-pay').isHidden());
        assert.equal(await action(p,'核对原单').count(),0);
      }finally{release();}

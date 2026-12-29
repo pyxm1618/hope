@@ -26,11 +26,11 @@ window.HopeFolio=(()=>{
    return row=>counts.get(name(row))>1&&Number.isSafeInteger(row.invite_id)&&row.invite_id>0?'邀请 #'+row.invite_id:'';
  }
  // Before opening day the service deliberately returns zero unread
- // letters. Only an unlocked V2 record without a personal wish can use
+ // letters. Only an unlocked record without a personal wish can use
  // the actual unread/total counts as its own opening progress.
  function letterProgress(item){
    const total=item.received_notes_count,unread=item.unread_letters;
-   if(item.product_version!==2||!item.is_unlocked||item.sealed_wish_id||!Number.isSafeInteger(total)||total<=0||
+   if(!item.is_unlocked||item.sealed_wish_id||!Number.isSafeInteger(total)||total<=0||
       !Number.isSafeInteger(unread)||unread<0||unread>total)return null;
    return unread===total?'first':unread===0?'read':'remaining';
  }
@@ -112,7 +112,7 @@ window.HopeFolio=(()=>{
  }
  function surface(id,html,buttons=[]){
 
-  prepare(id);const page=document.createElement('article');page.className='j-screen ff-surface';page.dataset.design=id;const legacy={'15':'06','27':'21','28':'23','29':'07','30':'08','31':'08','32':'08','33':'24'}[id];if(legacy)page.dataset.jPage=legacy;page.innerHTML=html;
+  prepare(id);const page=document.createElement('article');page.className='j-screen ff-surface';page.dataset.design=id;const pageId={'15':'06','27':'21','28':'23','29':'07','30':'08','31':'08','32':'08','33':'24'}[id];if(pageId)page.dataset.jPage=pageId;page.innerHTML=html;
   for(const lock of page.querySelectorAll('.ff-lock-complete')){
     const img=lock.querySelector('img');
     img.decode().then(()=>{lock.dataset.artStatus='ready'},()=>{lock.dataset.artStatus='unavailable'});

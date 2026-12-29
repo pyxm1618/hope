@@ -17,7 +17,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     await panel.getByText('项目累计 · 按份去重',{exact:true}).waitFor();
     await panel.getByText('50%',{exact:true}).waitFor();
     await panel.getByText('20 份',{exact:true}).waitFor();
-    assert.equal(await panel.getByText('10 份',{exact:true}).count(),2);
+    assert.equal(await panel.getByText('10 份',{exact:true}).count(),1);
     assert.equal(await panel.getByText('不披露',{exact:true}).count(),12);
     assert.equal(await panel.getByRole('button',{name:/导出|下载|筛选/}).count(),0);
   }finally{await browser.close();}

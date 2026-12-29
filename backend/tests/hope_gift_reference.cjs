@@ -100,17 +100,12 @@ require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].shar
 const pendingMom=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈妈',exact:true})});
 assert.equal(await pendingMom.locator('.invite-row-link').count(),1);
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
-await q.getByRole('button',{name:'立即领取'}).click();await shot(q,'23');
-assert.equal(await q.locator('#sheet-fields input').inputValue(),name);
-await q.locator('#sheet-cancel').click();
-await q.getByRole('button',{name:'立即领取'}).click();
-await q.locator('#sheet-fields input').fill('宁宁');
-await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
+await q.getByRole('button',{name:'立即领取'}).click();await q.locator('#j-idea').waitFor();
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();
 await q.locator('.ws-option').first().click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
 await q.locator('.ws-option').nth(1).click();await q.locator('#j-wish').waitFor();await q.locator('#j-wish').fill(privateWish);await q.locator('[data-j-act=seal]:visible').click();
-assert.equal(await q.locator('#sheet-fields input').inputValue(),'宁宁');
+assert.equal(await q.locator('#sheet-fields input').inputValue(),name);
 await q.locator('#sheet-fields textarea').fill(reply);await q.locator('#sheet-fields input').fill(name);await shot(q,'24');await q.locator('#sheet-submit').click();await shot(q,'25');
 assert.equal(await q.locator('.hg-pair h3').nth(1).textContent(),'写给'+sender);
 const jump=q.locator('.hg-jump');
@@ -130,7 +125,7 @@ if(small){
 await q.getByRole('button',{name:'修改祝福'}).click();
 assert.equal(await q.locator('#sheet-fields input').inputValue(),name);assert.equal(await q.locator('#sheet-fields textarea').inputValue(),reply);await q.locator('#sheet-submit').click();
 await q.locator('[data-design="25"]:visible').waitFor();await q.getByRole('button',{name:'修改愿望'}).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await q.locator('[data-design="24"]:visible').waitFor();assert.equal(await q.locator('#sheet-fields input').inputValue(),name);await q.locator('#sheet-submit').click();await q.locator('[data-design="25"]:visible').waitFor();
-await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-design="15"]').waitFor();await p.goto(origin+'/h5/app?view=home');const nav=p.locator('[data-design="27"]').getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const extra=p.getByText('更多操作',{exact:true});if(await extra.isVisible())await extra.click();}await nav.click();await shot(p,'26');assert.equal(await p.locator('.ff-record[data-claimed=true]').getByRole('button',{name:'撤回邀请'}).count(),0);assert.match(await p.locator('#sent-heading').innerText(),/2\s*份/);if(!small){
+await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-design="15"]').waitFor();await p.goto(origin+'/h5/app?view=home');const nav=p.locator('[data-design="27"]').getByRole('button',{name:/^(邀请记录|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const extra=p.getByText('更多操作',{exact:true});if(await extra.isVisible())await extra.click();}await nav.click();await shot(p,'26');assert.equal(await p.locator('.ff-record[data-claimed=true]').getByRole('button',{name:'撤回邀请'}).count(),0);assert.match(await p.locator('#sent-heading').innerText(),/2\s*份/);if(!small){
   // In the frozen mixed-seat state both actual displayed Chinese names use
   // the same real embedded face/weight, not merely the same CSS declaration.
   const cdp=await p.context().newCDPSession(p);

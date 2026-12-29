@@ -32,7 +32,7 @@ def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
     svc = AIGuideService(pg, cipher, cfg, clock)
     first = svc.submit_turn(**who, request_id="start", user_input="我想换工作，就这么写")
     assert first["type"] == "draft"
-    # In-progress records created before the migration may still carry the legacy flag.
+    # A draft marked finished can still be revised until the user seals it.
     with pg.transaction() as conn:
         conn.execute("UPDATE wish_drafts SET ai_finished = true WHERE seat_id = %s", (who["seat_id"],))
     question = svc.submit_turn(**who, request_id="reject", user_input="不对", observed_step=first["guide_step"])
@@ -64,7 +64,7 @@ def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
     opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"],
                           revisit_action="SKIP")
     assert opened["final_wish"] == wording and opened["revisit_old_answer"] != "不对"
-    assert not opened["original_input"] and not opened["qa_history"]
+    assert {"original_input", "qa_history"}.isdisjoint(opened)
     with pg.transaction() as conn:
         assert conn.execute(
             "SELECT 1 FROM ai_turns WHERE seat_id=%s AND (content_encrypted<>'' OR metadata_encrypted<>'' OR options_encrypted<>'')",
@@ -252,8 +252,7 @@ def test_daily_gate_stops_new_external_calls_without_growing_unanswered_history(
     assert result["my_phrases"] == ["想多点自己的时间"] and result["status"] == "EDITING"
 
 
-@pytest.mark.parametrize("save_before_seal", [False, True])
-def test_manual_topic_change_does_not_revisit_abandoned_answer(writer, save_before_seal):
+def test_manual_topic_change_does_not_revisit_abandoned_answer(writer):
     pg, cipher, cfg, clock, who = writer
     svc = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider(fail_mode="always_ask"))
     svc.submit_turn(**who, request_id="first-manual-topic", user_input="想换工作")
@@ -262,20 +261,20 @@ def test_manual_topic_change_does_not_revisit_abandoned_answer(writer, save_befo
     )
     assert candidate["type"] == "draft" and candidate["revisit_question_turn_id"]
     new_wish = "我想陪外婆学剪纸"
-    version = candidate["draft_version"]
-    if not save_before_seal:
-        with pytest.raises(HTTPException, match="保存正文"):
-            confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
-                              expected_draft_version=version, final_wish_override=new_wish)
-    version = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=version,
+    previous_version = candidate["draft_version"]
+    version = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=previous_version,
                                   wish_text=new_wish)["draft_version"]
+    with pytest.raises(HTTPException) as stale:
+        confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
+                          expected_draft_version=previous_version)
+    assert stale.value.status_code == 409
     sealed = confirm_seal_wish(pg, cipher, clock, **who, confirmed_explicitly=True,
                                expected_draft_version=version)
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
     opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
     assert opened["final_wish"] == new_wish
     assert opened["stage"] == "OPENED" and opened["revisit_status"] == "NO_QUESTION"
-    assert not opened["ai_analysis"]
+    assert "ai_analysis" not in opened
 
 @pytest.mark.parametrize("has_prior_draft,try_old_again", [(True, False), (True, True), (False, False)])
 def test_resumed_hand_edit_keeps_current_context_and_replay_uses_only_new_answer(writer, has_prior_draft, try_old_again):
@@ -455,6 +454,10 @@ def test_fiftieth_attempt_unlocks_only_manual_completion(writer, mode):
                       expected_draft_version=saved["draft_version"])
     assert get_or_init_draft(pg, cipher, clock, **who)["status"] == "SEALED"
     assert provider.call_count == 50
+    with pg.transaction() as conn:
+        label = conn.execute("SELECT ai_assisted_label FROM sealed_wishes WHERE seat_id=%s",
+                             (who["seat_id"],)).fetchone()["ai_assisted_label"]
+        assert label == draft["guide_received"]
 
 
 def test_flash_max_fifty_valid_turns_and_separate_tone(writer, monkeypatch):

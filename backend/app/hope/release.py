@@ -90,7 +90,6 @@ def verify_runtime_table_privileges(conn, *, role: str) -> None:
 
     expected = {
         "api": {
-            "gift_claim_confirmation_windows": ("SELECT","INSERT","UPDATE"),
             "hope_h5_sessions": ("SELECT","INSERT","UPDATE","DELETE"),
             "hope_high_cost_windows": ("SELECT","INSERT","UPDATE"),
         },
@@ -103,6 +102,10 @@ def verify_runtime_table_privileges(conn, *, role: str) -> None:
             if has is not True:
                 raise RuntimeError("runtime table privilege missing")
     if role=="worker":
+        for column in ("id","product_version"):
+            if not conn.execute("SELECT has_column_privilege(current_user,'public.orders',%s,'SELECT')",
+                                (column,)).fetchone()[0]:
+                raise RuntimeError("runtime order scope privilege missing")
         # PostgreSQL requires UPDATE on at least one column for SELECT FOR
         # UPDATE. Require the documented, narrowly scoped expiry-column grant.
         for table, _, column in CLEANUP_TARGETS:

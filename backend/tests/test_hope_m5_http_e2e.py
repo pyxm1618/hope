@@ -15,7 +15,7 @@ from app.hope.clock import BJ_TZ, Clock
 from app.hope.router import create_hope_app
 from app.hope.sms import MockSmsProvider
 from app.hope.worker import run_worker_cycle
-from tests.pg_test_helper import historical_order, isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
 
 
 def _enter(client: TestClient, path: str, openid: str) -> dict:
@@ -52,20 +52,19 @@ def test_prepay_records_only_allowlisted_provider_code(monkeypatch):
                     "return_entry_saved": True, "agreed_after_sales":True,
                 })
             assert result.status_code == 502
-            assert result.json() == {"detail":"暂未能发起微信支付，请先查看我的订单"}
+            assert result.json() == {"detail":"暂未能发起微信支付，请先查看订单"}
             with app.state.hope_pg.transaction("api") as conn:
                 row = conn.execute("SELECT pay_status,prepay_error FROM orders WHERE checkout_intent=%s",
                                    ("ci_provider_fixture",)).fetchone()
             assert row == {"pay_status":"UNPAID","prepay_error":"SYSTEM_ERROR"}
 
 
-def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
+def test_full_hope_http_e2e_lifecycle(monkeypatch):
     """
     Full HTTP end-to-end verification across separate WeChat browser clients:
     Admin -> Vendor private activation -> Buyer scans QR -> Pays ¥15 (3 seats) ->
-    Fixed ¥3 split executes -> Buyer uses AI & seals -> Seat 2 async self-write + mutual notes ->
-    Seat 3 gifted wish delayed 1 year -> Free blessing -> Next-year unlock (delete chat / new browser) ->
-    Revisit question -> Side-by-side compare -> Outcome -> Vendor dashboard -> Admin reconciliation.
+    Fixed ¥3 split, two guided wishes, joint letters, and anniversary opening in a new browser.
+    Revisit question, private letter report, vendor dashboard and admin reconciliation.
     """
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
     with isolated_test_schema() as dsn:
@@ -81,8 +80,6 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             TestClient(app, base_url=cfg.public_base_url) as vendor_c,
             TestClient(app, base_url=cfg.public_base_url) as xiaolin_c,
             TestClient(app, base_url=cfg.public_base_url) as aning_c,
-            TestClient(app, base_url=cfg.public_base_url) as sister_c,
-            TestClient(app, base_url=cfg.public_base_url) as friend_c,
             TestClient(app, base_url=cfg.public_base_url) as stranger_c,
         ):
             # Health & static H5 SPA assets
@@ -167,8 +164,6 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
                 "return_entry_saved": True, "agreed_after_sales":True,"terms_version":"prior"})
             assert resumed.json()["out_trade_no"] == ord_res["out_trade_no"]
 
-
-            historical_order(app.state.hope_pg, ord_res)
             pay_res = xiaolin_c.post(
                 f"/api/hope/mock/pay-success/{ord_res['out_trade_no']}",
                 headers=_csrf(lin_sess),
@@ -177,28 +172,23 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             assert pay_res["pay_status"] == "PAID"
             exp_id = pay_res["experience_id"]
 
-            # 4) Xiaolin sends seat 2 invite + sealed note to Aning, seals seat 3 as gifted wish for Sister
+            # 4) Invite one friend and leave the other seat unused.
             sent = xiaolin_c.get(f"/api/hope/experiences/{exp_id}/sent").json()["seats"]
             assert len(sent) == 2
             inv = xiaolin_c.post(
                 f"/api/hope/seats/{sent[0]['seat_id']}/invite",
                 headers=_csrf(lin_sess),
-                json={"sender_display_name": "小林", "recipient_label": "阿宁", "attached_note_body": "等你登台，我坐第一排"},
+                json={"sender_display_name": "小林", "recipient_label": "阿宁", "attached_note_body": "等你登台，我坐第一排",
+                      "confirmed_explicitly": True, "expected_seat_version": sent[0]["seat_version"]},
             ).json()
             invite_png=xiaolin_c.get(inv["qr_png_url"])
             assert invite_png.content[:8] == b"\x89PNG\r\n\x1a\n"
             with Image.open(BytesIO(invite_png.content)) as card:
                 assert card.info["Sender"] == "小林"
-                assert card.info["DeadlineBeijing"].startswith("2026-12-25")
+                assert card.info["DeadlineBeijing"].startswith("2026-12-27")
                 assert card.info["UnlockDateBeijing"] == "2027-12-24"
                 assert "等你登台" not in str(card.info)
             assert stranger_c.get(inv["qr_png_url"]).status_code == 401
-
-            gift = xiaolin_c.post(
-                f"/api/hope/seats/{sent[1]['seat_id']}/gift",
-                headers=_csrf(lin_sess),
-                json={"author_display_name": "小林", "recipient_label": "妹妹", "body": "我希望你明年拿到理想 offer！"},
-            ).json()
 
             # 5) Xiaolin uses AI to refine own wish & seals it
             lin_mine = xiaolin_c.get("/api/hope/wishes/mine").json()["items"][0]
@@ -211,10 +201,18 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
                 stale = xiaolin_c.post(f"/api/hope/seats/{lin_seat_id}/ai/{route}",
                     headers=_csrf(lin_sess), json={"request_id":"stale", "expected_draft_version":other_tab_version, **arguments})
                 assert stale.status_code == 422
+            withheld = xiaolin_c.post(
+                f"/api/hope/seats/{lin_seat_id}/ai/turn",
+                headers=_csrf(lin_sess),
+                json={"processing_provider":"deepseek", "request_id":"no-consent",
+                      "expected_draft_version":other_tab_version, "user_input":"未同意发送的内容"},
+            )
+            assert withheld.status_code == 400 and ai_prov.call_count == 0
+            assert xiaolin_c.get(initial_ai_draft_url).json()["draft_version"] == other_tab_version
             t1 = xiaolin_c.post(
                 f"/api/hope/seats/{lin_seat_id}/ai/turn",
                 headers=_csrf(lin_sess),
-                json={"processing_provider":"deepseek", "request_id": "t1", "expected_draft_version": other_tab_version, "user_input": "想换工作，也想有时间陪家人"},
+                json={"processing_provider":"deepseek", "processing_consent":True, "request_id": "t1", "expected_draft_version": other_tab_version, "user_input": "想换工作，也想有时间陪家人"},
             ).json()
             assert t1["type"] == "ask"
             assert t1["draft_version"] == other_tab_version + 1
@@ -226,7 +224,7 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             t2 = xiaolin_c.post(
                 f"/api/hope/seats/{lin_seat_id}/ai/turn",
                 headers=_csrf(lin_sess),
-                json={"processing_provider":"deepseek", "request_id": "t2", "expected_draft_version": t1["draft_version"], "user_input": "能保住周末就不换了，答应带妈妈去看海", "finish_now": True},
+                json={"processing_provider":"deepseek", "processing_consent":True, "request_id": "t2", "expected_draft_version": t1["draft_version"], "user_input": "能保住周末就不换了，答应带妈妈去看海", "finish_now": True},
             ).json()
             assert t2["type"] == "draft"
             lin_seal = xiaolin_c.post(
@@ -239,30 +237,18 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             assert t_png.status_code == 200 and t_png.content[:8] == b"\x89PNG\r\n\x1a\n"
             assert "看海".encode("utf-8") not in t_png.content
 
-            # 6) Friend leaves a free blessing on Xiaolin's blessing card
-            fr_sess = _enter(friend_c, f"/h5/b/{lin_seal['blessing_card_token']}", "wx_friend_ny")
-            assert friend_c.post(
-                f"/api/hope/blessings/{lin_seal['blessing_card_token']}",
-                headers=_csrf(fr_sess),
-                json={"author_display_name": "老周", "body": "祝一路顺风！", "confirmed_recipient": True},
-            ).status_code == 200
-
-            # 7) Next day noon: Aning opens invite, claims seat, leaves mutual note, seals handwritten wish
+            # 6) Aning opens the invitation and writes a wish and a reply the next day.
             clock.set(datetime(2026, 12, 25, 12, 0, 0, tzinfo=BJ_TZ))
             ning_sess = _enter(aning_c, f"/h5/c/{inv['token']}", "wx_aning")
             assert aning_c.get(f"/api/hope/invites/{inv['token']}").json()["status"] == "CLAIMABLE"
             claim = aning_c.post(
                 f"/api/hope/invites/{inv['token']}/claim",
                 headers=_csrf(ning_sess),
-                json={"claimer_display_name": "阿宁"},
+                json={},
             ).json()
-            assert claim["attached_note_bound"] is True
-
-            assert aning_c.post(
-                f"/api/hope/experiences/{exp_id}/notes",
-                headers=_csrf(ning_sess),
-                json={"recipient_user_id": lin_sess["user_id"], "sender_display_name": "阿宁", "body": "感谢你的支持！"},
-            ).status_code == 200
+            assert claim["seat_id"] == sent[0]["seat_id"]
+            assert aning_c.post(f"/api/hope/invites/{inv['token']}/claim",
+                                headers=_csrf(ning_sess), json={}).json()["idempotent"]
             draft_url = f"/api/hope/seats/{claim['seat_id']}/draft"
             old = aning_c.get(draft_url).json()["draft_version"]
             assert aning_c.put(draft_url, headers=_csrf(ning_sess),
@@ -272,19 +258,25 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             current = aning_c.get(draft_url).json()
             assert current["current_wish"] == "完成第一次个人独奏"
             assert aning_c.post(f"/api/hope/seats/{claim['seat_id']}/seal", headers=_csrf(ning_sess),
-                json={"confirmed_explicitly": True, "final_wish_override": "旧设备原稿", "expected_draft_version": old}).status_code == 409
+                json={"confirmed_explicitly": True, "expected_draft_version": old}).status_code == 409
             assert aning_c.post(f"/api/hope/seats/{claim['seat_id']}/seal", headers=_csrf(ning_sess),
-                json={"confirmed_explicitly": True, "expected_draft_version": current["draft_version"],
-                      "expected_target_ids": [lin_sess["user_id"]]}).status_code == 409
+                json={"confirmed_explicitly": True, "expected_draft_version": current["draft_version"]}).status_code == 409
             assert aning_c.post(f"/api/hope/seats/{claim['seat_id']}/ai/turn", headers=_csrf(ning_sess),
-                json={"processing_provider":"deepseek", "request_id": "stale-tab-ai", "user_input": "旧稿", "expected_draft_version": old}).status_code == 409
+                json={"processing_provider":"deepseek", "processing_consent":True, "request_id": "stale-tab-ai", "user_input": "旧稿", "expected_draft_version": old}).status_code == 409
             assert aning_c.post(f"/api/hope/seats/{claim['seat_id']}/ai/tone", headers=_csrf(ning_sess),
                 json={"processing_provider":"deepseek", "request_id": "stale-tab-tone", "target_tone": "gentle", "expected_draft_version": old}).status_code == 409
             assert aning_c.get(draft_url).json()["draft_version"] == current["draft_version"]
+            guided = aning_c.post(f"/api/hope/seats/{claim['seat_id']}/ai/turn", headers=_csrf(ning_sess),
+                json={"processing_provider":"deepseek", "processing_consent":True, "request_id":"ning-guide", "user_input":"完成第一次个人独奏",
+                      "expected_draft_version":current["draft_version"], "finish_now":True}).json()
+            assert guided["type"] == "draft"
+            reply = aning_c.put(f"/api/hope/seats/{claim['seat_id']}/reply", headers=_csrf(ning_sess),
+                json={"invite_id":inv["invite_id"], "expected_reply_version":0,
+                      "expected_draft_version":guided["draft_version"], "body":"感谢你的支持！", "signature":"阿宁"}).json()
             ning_seal = aning_c.post(
-                f"/api/hope/seats/{claim['seat_id']}/seal",
-                headers=_csrf(ning_sess),
-                json={"confirmed_explicitly": True, "expected_draft_version": aning_c.get(f"/api/hope/seats/{claim['seat_id']}/draft").json()["draft_version"]},
+                f"/api/hope/seats/{claim['seat_id']}/seal", headers=_csrf(ning_sess),
+                json={"confirmed_explicitly": True, "expected_draft_version":guided["draft_version"],
+                      "expected_reply_version":reply["reply_version"], "expected_invite_id":inv["invite_id"]},
             ).json()
 
             # Worker executes fixed ¥3 split on ¥15 order!
@@ -303,7 +295,7 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             lin_s2 = _enter(xiaolin_c, "/h5", "wx_xiaolin")
             ning_s2 = _enter(aning_c, "/h5", "wx_aning")
 
-            # Xiaolin first open -> gets ONLY revisit question -> answers -> sees full wish + note + blessing!
+            # Xiaolin first sees the revisit question and opens the wish after answering.
             lin_step1 = xiaolin_c.post(
                 f"/api/hope/wishes/{lin_seal['sealed_wish_id']}/open",
                 headers=_csrf(lin_s2),
@@ -320,42 +312,31 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             assert lin_step2["stage"] == "OPENED"
             assert lin_step2["revisit_new_answer"] == "已经休假带妈妈去看海啦"
 
-            lin_items = xiaolin_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
-            assert lin_items["received_notes"][0]["body"] == "感谢你的支持！"
-            assert lin_items["free_blessings"][0]["body"] == "祝一路顺风！"
+            def read_letter(client, session):
+                items = client.get(f"/api/hope/experiences/{exp_id}/open-items").json()["received_notes"]
+                assert len(items) == 1 and "body" not in items[0]
+                note_id = items[0]["note_id"]
+                response = client.post(f"/api/hope/experiences/{exp_id}/letters/{note_id}/read",
+                                       headers=_csrf(session), json={})
+                assert response.status_code == 200
+                return note_id, response.json()["body"]
 
-            # Xiaolin reissues gifted wish card to Sister on unlock day -> short code confirm -> Sister opens!
-            reissued = xiaolin_c.post(f"/api/hope/gifts/{gift['gift_id']}/reissue", headers=_csrf(lin_s2), json={}).json()
-            sis_sess = _enter(sister_c, f"/h5/g/{reissued['card_token']}", "wx_sister")
-            apply_res = sister_c.post(
-                f"/api/hope/gifts/card/{reissued['card_token']}/apply",
-                headers=_csrf(sis_sess),
-                json={"applicant_display_name": "妹妹"},
-            ).json()
-            assert xiaolin_c.post(
-                f"/api/hope/gifts/claims/{apply_res['claim_request_id']}/confirm",
-                headers=_csrf(lin_s2),
-                json={"verify_code": apply_res["verify_code"]},
-            ).json()["can_open_immediately"] is True
-            sis_items = sister_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
-            assert sis_items["gifts"][0]["body"] == "我希望你明年拿到理想 offer！"
+            note_id, body = read_letter(xiaolin_c, lin_s2)
+            assert body == "感谢你的支持！"
 
-            # Aning opens handwritten wish directly & reads Xiaolin's note
             ning_open = aning_c.post(
                 f"/api/hope/wishes/{ning_seal['sealed_wish_id']}/open",
                 headers=_csrf(ning_s2),
                 json={},
             ).json()
             assert ning_open["stage"] == "OPENED" and ning_open["revisit_status"] == "NO_QUESTION"
-            ning_items = aning_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()
-            assert ning_items["received_notes"][0]["body"] == "等你登台，我坐第一排"
+            assert read_letter(aning_c, ning_s2)[1] == "等你登台，我坐第一排"
 
             return_card = f"/api/hope/experiences/{exp_id}/return-card.png"
-            assert sister_c.get(return_card).content.startswith(b"\x89PNG")
+            assert xiaolin_c.get(return_card).content.startswith(b"\x89PNG")
             assert aning_c.get(return_card).content.startswith(b"\x89PNG")
-            blessing = xiaolin_c.get(f"/api/hope/experiences/{exp_id}/open-items").json()["free_blessings"][0]
             assert xiaolin_c.post("/api/hope/reports",headers=_csrf(lin_s2),json={
-                "target_type":"FREE_BLESSING","target_id":blessing["blessing_id"],"reason":"合成测试举报",
+                "target_type":"SEALED_NOTE","target_id":note_id,"reason":"合成测试举报",
             }).status_code == 200
 
             # Stranger scanning /h5 sees ZERO wishes and gets 403 on ticket/wish!
@@ -408,12 +389,12 @@ def test_full_hope_v1_http_e2e_lifecycle(monkeypatch):
             assert summary["gross_fen"]==1500 and summary["refund_fen"]==1000
             assert summary["reference_balance_fen"]==200 and summary["promotion"]["converted_visits"]==1
             assert summary["expected_fen"] == summary["settled_fen"]+summary["processing_fen"]+summary["verify_fen"]
-            legacy=admin_c.get("/api/hope/admin/reconciliation?day=2026-12-24",headers=admin_h).json()
-            assert legacy["orders"]["gross_paid_fen"] == summary["gross_fen"]
-            assert legacy["orders"]["expected_split_fen"] == legacy["splits"]["actual_split_fen"] == 300
-            assert legacy["refunds"]["total_refunded_fen"] == summary["refund_fen"]
-            assert legacy["exceptions"][0]["review_status"] == "PAYMENT_REVIEW"
-            assert legacy["orders"]["paid_orders"] == summary["paid_count"] == 1
+            daily_totals=admin_c.get("/api/hope/admin/reconciliation?day=2026-12-24",headers=admin_h).json()
+            assert daily_totals["orders"]["gross_paid_fen"] == summary["gross_fen"]
+            assert daily_totals["orders"]["expected_split_fen"] == daily_totals["splits"]["actual_split_fen"] == 300
+            assert daily_totals["refunds"]["total_refunded_fen"] == summary["refund_fen"]
+            assert daily_totals["exceptions"][0]["review_status"] == "PAYMENT_REVIEW"
+            assert daily_totals["orders"]["paid_orders"] == summary["paid_count"] == 1
             with app.state.hope_pg.transaction("api") as conn:
                 conn.execute("UPDATE orders SET pay_status='REFUNDED' WHERE id=%s", (oid,))
             refunded = admin_c.get("/api/hope/admin/reconciliation?day=2026-12-24",headers=admin_h).json()
@@ -555,7 +536,7 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
     """
     Covers remaining Tech §7 edge cases:
     - Out-of-order CLOSED notify after PAID never regresses state
-    - Paid order with invalid unlock_date for actual paid_at -> ANOMALY_REVIEW (no silent date mutation, no auto split)
+    - An unexpected currency is quarantined before payout.
     - Worker crash mid-split (status=PROCESSING) recovers by querying original out_order_no, NEVER creating a second split
     - Cross-vendor QR swap never alters prior order's distributor snapshot
     """
@@ -572,8 +553,8 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
 
         with (
             TestClient(app, base_url=cfg.public_base_url) as admin_c,
-            TestClient(app, base_url=cfg.public_base_url) as v1_c,
-            TestClient(app, base_url=cfg.public_base_url) as v2_c,
+            TestClient(app, base_url=cfg.public_base_url) as vendor_a_c,
+            TestClient(app, base_url=cfg.public_base_url) as vendor_b_c,
             TestClient(app, base_url=cfg.public_base_url) as buyer_c,
         ):
             tok = admin_c.post("/api/hope/admin/login", headers={"Origin": cfg.public_base_url}, json={"password": cfg.admin_password}).json()["csrf_token"]
@@ -584,39 +565,38 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
                 json={"batch_name": "EDGE", "prefix": "ED", "count": 2},
             ).json()["items"]
 
-            s_v1 = _enter(v1_c, f"/h5/vendor/activate/{batch[0]['activation_token']}", "wx_v1")
-            assert v1_c.post(
+            s_vendor_a = _enter(vendor_a_c, f"/h5/vendor/activate/{batch[0]['activation_token']}", "wx_vendor_a")
+            assert vendor_a_c.post(
                 "/api/hope/vendor/activate",
-                headers=_csrf(s_v1),
-                json={"activation_token": batch[0]["activation_token"], "display_name": "V1", "real_name": "甲"},
+                headers=_csrf(s_vendor_a),
+                json={"activation_token": batch[0]["activation_token"], "display_name": "Vendor A", "real_name": "甲"},
             ).status_code == 200
             assert admin_c.post(f"/api/hope/admin/promo-codes/{batch[0]['code']}/attest", headers=admin_h,json={"evidence_ref":"TEST-VERIFIED"}).status_code == 200
 
-            s_v2 = _enter(v2_c, f"/h5/vendor/activate/{batch[1]['activation_token']}", "wx_v2")
-            assert v2_c.post(
+            s_vendor_b = _enter(vendor_b_c, f"/h5/vendor/activate/{batch[1]['activation_token']}", "wx_vendor_b")
+            assert vendor_b_c.post(
                 "/api/hope/vendor/activate",
-                headers=_csrf(s_v2),
-                json={"activation_token": batch[1]["activation_token"], "display_name": "V2", "real_name": "乙"},
+                headers=_csrf(s_vendor_b),
+                json={"activation_token": batch[1]["activation_token"], "display_name": "Vendor B", "real_name": "乙"},
             ).status_code == 200
             assert admin_c.post(f"/api/hope/admin/promo-codes/{batch[1]['code']}/attest", headers=admin_h,json={"evidence_ref":"TEST-VERIFIED"}).status_code == 200
 
-            # 1) Buyer scans V1 and creates order 1 -> swaps to scan V2 -> order 1 STILL belongs to V1!
-            b_v1 = _enter(buyer_c, f"/q/{batch[0]['code']}", "wx_b_edge")
+            # 1) Buyer scans Vendor A and creates order 1 -> swaps to scan Vendor B -> order 1 STILL belongs to Vendor A!
+            b_vendor_a = _enter(buyer_c, f"/q/{batch[0]['code']}", "wx_b_edge")
             o1 = buyer_c.post(
                 "/api/hope/orders",
-                headers=_csrf(b_v1),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v1_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
+                headers=_csrf(b_vendor_a),
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_a_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
 
-            historical_order(app.state.hope_pg, o1, unlock="2027-06-24")
-            b_v2 = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
+            b_vendor_b = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
             o2 = buyer_c.post(
                 "/api/hope/orders",
-                headers=_csrf(b_v2),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_v2_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
+                headers=_csrf(b_vendor_b),
+                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_b_ord", "terms_version":AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
             ).json()
 
-            # Order 1 paid at 2026-12-25 00:00:05 with unlock_date=2027-06-24 (< 6 months from Dec 25!) -> ANOMALY_REVIEW!
+            # The currency does not match the order. Keep the original vendor for review.
             res_anom = confirm_payment_from_wx_payload(
                 app.state.hope_pg,
                 cfg,
@@ -628,12 +608,12 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
                     "transaction_id": "TX_ANOM_001",
                     "trade_state": "SUCCESS",
                     "payer": {"openid": "wx_b_edge"},
-                    "amount": {"total": 1000, "payer_total": 1000, "currency": "CNY"},
+                    "amount": {"total": 1000, "payer_total": 1000, "currency": "USD"},
                     "success_time": datetime(2026, 12, 25, 0, 0, 5, tzinfo=BJ_TZ).isoformat(),
                 },
             )
             assert res_anom["pay_status"] == "ANOMALY_REVIEW"
-            assert "UNLOCK_DATE_INVALID_FOR_PAID_AT" in res_anom["anomaly_reason"]
+            assert "CURRENCY_MISMATCH" in res_anom["anomaly_reason"]
 
             # Order 2 paid normally -> out-of-order CLOSED notify MUST NOT regress PAID!
             confirm_payment_from_wx_payload(
@@ -662,29 +642,29 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             )
             assert out_of_order["pay_status"] == "PAID"
 
-            # Verify V1 & V2 snapshots untouched (O1 -> wx_v1, O2 -> wx_v2)
+            # Verify Vendor A & Vendor B snapshots untouched (O1 -> wx_vendor_a, O2 -> wx_vendor_b)
             with app.state.hope_pg.transaction("api") as conn:
                 r1 = conn.execute("SELECT distributor_openid FROM orders WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()
                 r2 = conn.execute("SELECT distributor_openid FROM orders WHERE out_trade_no = %s", (o2["out_trade_no"],)).fetchone()
-                assert r1["distributor_openid"] == "wx_v1"
-                assert r2["distributor_openid"] == "wx_v2"
+                assert r1["distributor_openid"] == "wx_vendor_a"
+                assert r2["distributor_openid"] == "wx_vendor_b"
                 # Anomaly order MUST NOT have a split intent!
                 assert conn.execute("SELECT COUNT(*) AS c FROM profit_sharing_intents WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()["c"] == 0
 
             # 2) Simulate worker crash mid-split (intent stuck in PROCESSING after lease expires)
             route="/api/hope/vendor/reports/orders?start=2026-12-24&end=2026-12-25"
-            v1_report=v1_c.get(route).json()
-            v2_report=v2_c.get(route).json()
+            vendor_a_report=vendor_a_c.get(route).json()
+            vendor_b_report=vendor_b_c.get(route).json()
             with app.state.hope_pg.transaction("api") as conn:
                 ref1,ref2=[str(conn.execute("SELECT vendor_case_ref FROM orders WHERE out_trade_no=%s",
                                            (o["out_trade_no"],)).fetchone()["vendor_case_ref"]) for o in (o1,o2)]
-            assert [row["case_ref"] for row in v1_report["items"]]==[ref1]
-            assert [row["case_ref"] for row in v2_report["items"]]==[ref2]
-            assert o1["out_trade_no"] not in str(v1_report) and o2["out_trade_no"] not in str(v2_report)
-            assert not v1_c.get(route+"&search="+ref2).json()["items"]
-            assert v1_report["summary"]["paid_count"]==0 and v1_report["summary"]["anomaly_count"]==1
-            assert v2_report["summary"]["paid_count"]==1
-            assert v2_report["summary"]["promotion"]["converted_visits"]==1
+            assert [row["case_ref"] for row in vendor_a_report["items"]]==[ref1]
+            assert [row["case_ref"] for row in vendor_b_report["items"]]==[ref2]
+            assert o1["out_trade_no"] not in str(vendor_a_report) and o2["out_trade_no"] not in str(vendor_b_report)
+            assert not vendor_a_c.get(route+"&search="+ref2).json()["items"]
+            assert vendor_a_report["summary"]["paid_count"]==0 and vendor_a_report["summary"]["anomaly_count"]==1
+            assert vendor_b_report["summary"]["paid_count"]==1
+            assert vendor_b_report["summary"]["promotion"]["converted_visits"]==1
             # Recovery MUST call query_profitsharing on SAME out_order_no and NEVER call request_profitsharing again!
             clock.advance(seconds=70)
             with app.state.hope_pg.transaction("worker") as conn:
@@ -699,7 +679,7 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
                 out_order_no=out_order_no,
                 transaction_id="TX_O2_001",
                 receiver_type="PERSONAL_OPENID",
-                account="wx_v2",
+                account="wx_vendor_b",
                 amount=300,
             )
             req_called = []

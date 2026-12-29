@@ -103,22 +103,17 @@ def test_worker_provider_failure_reschedules_and_continues(monkeypatch, exhauste
     assert r["jobs"][0]["error"] == "WORKER_JOB_ERROR" and closed == [2]
     assert scheduled == ["WORKER_JOB_ERROR"] and escalated == (["WORKER_JOB_ERROR"] if exhausted else [])
 
-def test_prebound_gift_recipient_can_subscribe_and_open_on_the_agreed_date():
-    from app.hope.experiences import (apply_for_gift_claim, confirm_gift_claim, list_sent_seats, seal_gifted_wish)
+def test_joint_letter_recipient_can_subscribe_and_open_on_the_agreed_date():
+    from app.hope.experiences import confirm_claim_invite, read_letter
+    from tests.pg_test_helper import invite_test_friend, seal_test_friend
     with _setup(datetime(2026, 12, 24, 21, tzinfo=BJ_TZ)) as (pg, pay, cfg, cipher, clock):
         with pg.transaction("api") as conn:
-            buyer, recipient = [resolve_or_create_user(conn, cfg, openid="gift_" + role, now=clock.now_utc())
+            buyer, recipient = [resolve_or_create_user(conn, cfg, openid="letter_" + role, now=clock.now_utc())
                                 for role in ("buyer", "recipient")]
-        exp = _buy_paid(pg, pay, cfg, clock, buyer, intent="early-gift-test", legacy=True)["experience_id"]
-        seat = list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]["seat_id"]
-        gift = seal_gifted_wish(pg, cipher, clock, buyer_user_id=buyer["id"], seat_id=seat,
-                                author_display_name="测试赠送人", recipient_label="测试接收人",
-                                buyer_private_memo="", body="下次一起去看看花")
-        pending = apply_for_gift_claim(pg, clock, card_token=gift["card_token"],
-                                       applicant_user_id=recipient["id"], applicant_display_name="同伴")
-        bound = confirm_gift_claim(pg, clock, buyer_user_id=buyer["id"],
-                                   claim_request_id=pending["claim_request_id"], verify_code=pending["verify_code"])
-        assert not bound["can_open_immediately"]
+        exp = _buy_paid(pg, pay, cfg, clock, buyer, intent="early-letter-test")["experience_id"]
+        inv = invite_test_friend(pg, cfg, clock, buyer["id"], exp, body="下次一起去看看花")
+        confirm_claim_invite(pg, cipher, clock, token=inv["token"], claimer_user_id=recipient["id"])
+        seal_test_friend(pg, cfg, clock, recipient["id"], inv)
         with pytest.raises(HTTPException) as early:
             open_experience_items(pg, cipher, clock, user_id=recipient["id"], experience_id=exp)
         assert early.value.status_code == 403 and "2027-12-24" in early.value.detail
@@ -129,7 +124,9 @@ def test_prebound_gift_recipient_can_subscribe_and_open_on_the_agreed_date():
                                       code=provider.sent_codes["13800000001"])
         clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
         opened = open_experience_items(pg, cipher, clock, user_id=recipient["id"], experience_id=exp)
-        assert [(g["role"], g["body"]) for g in opened["gifts"]] == [("RECIPIENT", "下次一起去看看花")]
+        assert len(opened["received_notes"]) == 1
+        assert read_letter(pg, cipher, clock, experience_id=exp, user_id=recipient["id"],
+                           note_id=opened["received_notes"][0]["note_id"])["body"] == "下次一起去看看花"
 
 
 def test_last_daily_slot_is_reserved_once_across_two_eligible_accounts():
@@ -195,10 +192,10 @@ def test_migration_clears_only_obsolete_verification_ciphertext(tmp_path):
             with pg.transaction("api") as conn:
                 now = clock.now_utc()
                 buyer = resolve_or_create_user(conn, cfg, openid="migration_fixture", now=now)
-                # Seed a historical paid order and its experience directly.
+                # Seed a paid order and its experience directly.
                 # Current checkout code intentionally requires later migrations.
                 exp_id = conn.execute("""
-                    WITH historical_order AS (
+                    WITH migration_order AS (
                         INSERT INTO orders (
                             out_trade_no, transaction_id, buyer_user_id, buyer_openid, checkout_intent,
                             entry_source, after_sales_terms_version, after_sales_agreed_at,
@@ -209,7 +206,7 @@ def test_migration_clears_only_obsolete_verification_ciphertext(tmp_path):
                             'migration_order','migration_transaction',%(buyer_id)s,%(openid)s,'migration_fixture',
                             'ORGANIC','migration_terms',%(now)s,2,1000,1000,%(appid)s,%(mchid)s,
                             '2027-12-24',%(now)s + interval '15 minutes',%(now)s + interval '15 minutes','PAID',
-                            %(now)s,%(now)s,%(now)s + interval '24 hours',%(now)s,%(now)s
+                            %(now)s,%(now)s,%(now)s + interval '72 hours',%(now)s,%(now)s
                         ) RETURNING id,buyer_user_id,seat_count,unlock_date,paid_at,write_deadline_at
                     )
                     INSERT INTO experiences (
@@ -217,7 +214,7 @@ def test_migration_clears_only_obsolete_verification_ciphertext(tmp_path):
                         paid_at,write_deadline_at,created_at,updated_at
                     ) SELECT 'migration_experience',id,buyer_user_id,seat_count,unlock_date,
                              paid_at,write_deadline_at,%(now)s,%(now)s
-                      FROM historical_order RETURNING id
+                      FROM migration_order RETURNING id
                     """, {"buyer_id": buyer["id"], "openid": buyer["openid"], "now": now,
                           "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid}).fetchone()["id"]
                 conn.execute("""INSERT INTO sms_verifications
