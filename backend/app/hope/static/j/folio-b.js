@@ -10,6 +10,7 @@ window.HopeGiftFolio=(()=>{
   41:['expired'],42:['intro','corner-fold']
  };
  const ink={
+  20:'待生成邀请卡预览一起许个愿吧这份我已经付好了各自许个愿再给对方留一句祝福前锁上礼盒拆礼物',
   21:'返回只发给这位朋友邀请卡已做好一起许个愿吧这份我已经付好了各自许个愿再给对方留一句祝福前锁上礼盒拆礼物长按识别免费收下请只私发给对方不要发到群里第一个符合条件并确认收下的人会收到这份礼物怎么私发邀请卡复制邀请链接打开完整原图',
   22:'举报有一句祝福明年才能读到送给来自这份礼物已经为你付好了和 AI 聊聊自己的愿望再回赠对方一句祝福你的愿望只有你能看前锁上礼盒拆礼物立即领取暂不领取继续写这份愿望',
   26:'还有份礼物可以送想起谁就送给谁我的邀请历史记录朋友需在前领取并锁上礼盒写祝福送礼物邀请记录查看邀请卡撤回邀请写祝愿邀请朋友我的备注待领取已领取已使用可送出已撤回填写期已结束前领取并写完',
@@ -39,10 +40,13 @@ window.HopeGiftFolio=(()=>{
    const jobs=['paper','velvet','floret','folio/mark',...files[id]].map(warm);
    if(document.fonts?.load){
      const rowInk=rows.map(s=>(s.display_label??'')+(s.usage_status??'')).join('');
-     const words='时光存折年月日0123456789：:，。？·—— '+(ink[id]||'')+labels+rowInk;
+     const words='时光存折年月日0123456789：:，。？·—— '+(ink[id]||'')+(typeof labels==='string'?labels:'')+rowInk;
      const faces=['400 20px XiSong','600 20px XiSong'];
      if(['18','19','20','21','23','24','25','26'].includes(id))faces.push('400 24px XiHand');
-     if(id==='26')faces.push('400 20px "Hope Folio Serif"','600 20px "Hope Folio Serif"');
+     if(window.HopeType && (id==='20'||id==='21')){
+       if(labels.recipient)jobs.push(window.HopeType.loadFamily('XiSong',labels.recipient,600));
+       if(labels.sender)jobs.push(window.HopeType.loadFamily('LongCang','—  '+labels.sender,400));
+     }
      for(const font of faces)jobs.push(document.fonts.load(font,words));
    }
    let expiry;
@@ -93,6 +97,7 @@ function drawInvite(canvas, {recipient, sender, number, deadline, opening}, gift
   const gold=linear(0,0,360,390,...foil);
   const burgundy='#810e1c',ink='#502718';
   const type=(text,x,y,size,maxWidth,color,weight=600,face='XiSong',anchor='center')=>{
+    face=window.HopeType?.readyFamily(face,text,weight) || 'system-ui';
     c.font=weight+' '+size+'px '+face+', "Songti SC", serif';
     const measured=c.measureText(text).width;
     if (measured>maxWidth) c.font=weight+' '+(size*maxWidth/measured)+'px '+face+', "Songti SC", serif';
@@ -191,7 +196,7 @@ function drawInvite(canvas, {recipient, sender, number, deadline, opening}, gift
   type(recipient,175,66,24.5,279,burgundy);
   type('一起许个愿吧。',184,94,22.5,275,burgundy);
   type('这份我已经付好了。',183,244,18.5,280,burgundy);
-  type('—  '+sender,288,265,19.6,262,ink,400,'XiHand','right');
+  type('—  '+sender,288,265,19.6,262,ink,400,'LongCang','right');
   ruling(280,8,147);
   type('各自许个愿，再给对方留一句祝福。',181,297,14.3,288,ink);
   ruling(313,8,147);
@@ -233,7 +238,8 @@ function drawIntro(canvas, art, qr) {
     c.stroke(typeof path==='string'?new Path2D(path):path);
   };
   const type=(str,x,y,sz,track,color,weight=600)=>{
-    c.font=weight+' '+sz+'px XiSong, "Songti SC", serif';
+    const face=window.HopeType?.readyFamily('XiSong',str,weight) || 'system-ui';
+    c.font=weight+' '+sz+'px '+face+', serif';
     c.textBaseline='middle'; c.textAlign='left';
     c.fillStyle=color;
     for (const ch of str) {

@@ -6,12 +6,12 @@
 
 .title {
   font-size: 30rpx;
-  font-weight: 700;
+  font-weight: 600;
   color: #111827;
 }
 
 .amount {
   font-size: 32rpx;
-  font-weight: 800;
+  font-weight: 600;
   color: #111827;
 }

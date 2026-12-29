@@ -130,7 +130,7 @@
 .hope-j #page-views .fa-letter>span{width:42%;transform:rotate(-4deg);align-self:center;flex:none}
 .hope-j #page-views .fa-letter small{display:block;transform:rotate(4deg);margin-top:1.8cqi;line-height:1.5}
 .hope-j #page-views .fa-letter strong{font-size:13.2cqi}
-.hope-j #page-views .fa-letter[data-long-name] strong{font-size:max(19px,5.85cqi)}
+.hope-j #page-views .fa-letter[data-long-name] strong{font-size:max(17px,5.45cqi)}
 .hope-j #page-views .single .fa-letter{flex-direction:column;gap:3cqi}
 .hope-j #page-views .single .fa-letter .fc-gift{width:62cqi}
 .hope-j #page-views .single .fa-letter>span{width:77%}
@@ -188,15 +188,15 @@
 .hope-j #page-views .passbook .fa-record [data-art]{position:absolute;width:22cqi;height:23cqi;right:-1cqi;top:3px}
 .hope-j #page-views .passbook .writing .fa-record [data-art]{background:url(assets/visual-c/gift-open.webp) center/contain no-repeat}
 .hope-j #page-views .passbook .fa-record .book-source{font:13px/1.5 var(--c-serif);letter-spacing:.03em;color:#805539}
-.hope-j #page-views .passbook .fa-record>span{color:#80152a;font:650 clamp(19px,5.42cqi,25px)/1.4 var(--c-serif);margin:7px 0}
-.hope-j #page-views .passbook[data-design="27"] .fa-record h3{font:500 max(14px,3.82cqi)/1.5 var(--c-serif);margin:0;letter-spacing:.01em}
+.hope-j #page-views .passbook .fa-record>span{color:#80152a;font:600 clamp(19px,5.42cqi,25px)/1.4 var(--c-serif);margin:7px 0}
+.hope-j #page-views .passbook[data-design="27"] .fa-record h3{font:400 max(14px,3.82cqi)/1.5 var(--c-serif);margin:0;letter-spacing:.01em}
 .hope-j #page-views .passbook .fa-slip p{font:14px/1.6 var(--c-serif);color:#775037;margin:6px 0}
 .hope-j #page-views .passbook .fa-slip .book-gifts{border-top:1px dashed #d5bb97;padding-top:12px;color:#61301d;font-size:16px}
 .hope-j #page-views .passbook .fa-slip .book-action,.hope-j #page-views .passbook .book-pending button{
   display:block;width:100%;border-radius:27px;min-height:48px;background:linear-gradient(115deg,#9f182d,#7e081c);
   color:#fff4dd;font:600 18px/1.4 var(--c-serif);text-decoration:none;margin:16px 0 3px;border:0}
 .hope-j #page-views .passbook .book-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-around;gap:0 10px}
-.hope-j #page-views .passbook .book-tools :is(button,summary){text-decoration:none;min-height:44px;font:500 15px/1.45 var(--c-serif);padding:10px 1px;letter-spacing:0}
+.hope-j #page-views .passbook .book-tools :is(button,summary){text-decoration:none;min-height:44px;font:400 15px/1.45 var(--c-serif);padding:10px 1px;letter-spacing:0}
 .hope-j #page-views .passbook .book-tools summary{list-style:none;text-align:center}
 .hope-j #page-views .passbook .book-tools summary:after{content:' ﹀';font-size:11px}
 .hope-j #page-views .passbook .book-tools details[open] summary:after{content:' ︿'}

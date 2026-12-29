@@ -2,7 +2,7 @@
    Until it decodes the original inline SVG remains the visible backing. */
 .hope-j #session-stop[data-design="44"][data-recovery-kind="consumer"]:not([hidden]){
   --unit:min(.25641cqi,.1443svh);
-  --f-serif:XiSong,"Hope Folio Serif",STSong,serif;
+  --f-serif:XiSong,STSong,serif;
   display:grid;grid-template-columns:100%;place-items:center;justify-content:center;min-height:100svh;min-height:100dvh;
   margin:0;padding:0;border-radius:0;background:#67071c;
 }
@@ -65,14 +65,14 @@
 
 /* 16. One optional reminder sheet; reserve space for either independent choice. */
 .hope-j dialog.ff-remind[data-design="16"]{
-  --f-serif:XiSong,"Hope Folio Serif",STSong,serif;
+  --f-serif:XiSong,STSong,serif;
   --scale:min(.25641vw,1.12px);
   color:#502815;letter-spacing:.045em;gap:0;
   width:min(100vw,438px);max-width:100vw;min-height:min(69svh,536px);
   padding:11px min(6.1vw,27px) max(14px,var(--hope-safe-bottom));
   border-radius:26px 26px 0 0;background:linear-gradient(130deg,#fff5ed,#fff7ef 56%,#fdf1e7);
   box-shadow:0 -8px 30px #46201616;overscroll-behavior:contain;
-  font:500 max(14px,calc(16 * var(--scale)))/1.5 var(--f-serif);
+  font:400 max(14px,calc(16 * var(--scale)))/1.5 var(--f-serif);
 }
 .hope-j dialog.ff-remind[data-design="16"] .ff-handle{height:5px;width:48px;margin:0 auto 18px;background:#d7baa8}
 .hope-j dialog.ff-remind[data-design="16"] h2{
@@ -91,7 +91,7 @@
 .hope-j dialog.ff-remind[data-design="16"] .ff-outline{color:#8b1021;border-color:#a71c30}
 .hope-j dialog.ff-remind[data-design="16"]>.ff-link,
 .hope-j dialog.ff-remind[data-design="16"] section>.ff-link:not(.ff-outline){
-  min-height:44px;font:500 max(15px,calc(17 * var(--scale)))/1.4 var(--f-serif);letter-spacing:.08em;
+  min-height:44px;font:400 max(15px,calc(17 * var(--scale)))/1.4 var(--f-serif);letter-spacing:.08em;
 }
 .hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label{border-bottom:1px solid #a99587}
 .hope-j dialog.ff-remind[data-design="16"] .ff-remind-sms-form label:focus-within{border-color:#8b1021}

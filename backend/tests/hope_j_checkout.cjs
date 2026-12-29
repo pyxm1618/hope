@@ -58,7 +58,9 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    else{assert(await p.locator('#j-studio-screen #j-idea').isVisible());}
    console.log(JSON.stringify({w,errs,external,assets}));
    assert.deepEqual(errs,[]);assert.deepEqual(external,[]);assert(assets.every(x=>x[1]===200));
-   assert(assets.some(x=>x[0]==='body.woff2'&&x[2]==='font/woff2'));
+   // Business UI uses system sans. The purchase surface uses the shipped serif.
+   assert(assets.some(x=>x[0]==='serif-emphasis.woff2'&&x[2]==='font/woff2'));
+   assert(!assets.some(x=>x[0]==='body.woff2'));
    await ctx.close();
   }
  }finally{await browser.close();}

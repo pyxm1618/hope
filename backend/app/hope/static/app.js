@@ -2441,7 +2441,7 @@
     const imageUrl=cardImageUrl(qrUrl);
     if(!imageUrl){toast("图片暂不可用，请从原记录重新打开。");return;}
     if(design?.frozen&&!staged){
-      return prepareGiftShare('21',qrUrl,(design.recipient||'')+(design.sender||'')).then(ready=>{
+      return prepareGiftShare('21',qrUrl,{recipient:design.recipient,sender:design.sender}).then(ready=>{
         if(ready)showShareCard(title,qrUrl,shareUrl,info,invitation,design,ready);
       });
     }
@@ -2497,7 +2497,9 @@
     finally{clearTimeout(timer);if(indicated&&current())mobile.wait('');}
   }
   async function giftForm(id,...args){
-    if(!await giftReady(id))return null;
+    // The preview canvas needs the fonts for these two labels before its first paint.
+    const draft=id==='20'?args[args.length-1].draft:null;
+    if(!await giftReady(id,[],draft?{recipient:draft.recipient,sender:draft.sender}:''))return null;
     return window.HopeGiftArt.form(id,...args);
   }
   async function loadSentSeats(expId) {

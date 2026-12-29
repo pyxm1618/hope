@@ -1,0 +1,104 @@
+/* Shared text roles, loaded after the historical page styles. Only type
+   properties belong here. Compact type scales with the existing phone width. */
+.hope-j {
+  --book-face: XiSong, "Songti SC", "Noto Serif CJK SC", serif;
+  --display: var(--book-face);
+  --hand: XiHand, "Kaiti SC", var(--book-face);
+  --title-size: clamp(25px, 8.21vw, 32px);
+  --sheet-size: clamp(21px, 6.67vw, 26px);
+  --copy-size: clamp(14px, 4.11vw, 16px);
+  --small-size: clamp(13px, 3.59vw, 14px);
+  --action-size: clamp(18px, 5.39vw, 21px);
+  --letter-size: clamp(18px, 5.65vw, 22px);
+  --copy: 400 var(--copy-size)/1.65 var(--book-face);
+  --secondary: 400 var(--copy-size)/1.4 var(--book-face);
+  --primary: 600 var(--action-size)/1.25 var(--book-face);
+  --brand: 600 var(--copy-size)/1.35 var(--book-face);
+}
+.hope-j :is(#view-orders, #view-vendor, #view-vendor-activate) {
+  --display: var(--body);
+  --hand: var(--body);
+}
+
+/* The same masthead and navigation appear in independent modal roots. */
+.hope-j :is(.folio-bar>span,.ff-bar>strong,.ws-mark,.hg-mast>strong,
+            .journal-page header .brand,[data-studio-tone] header strong) {
+  font: var(--brand) !important;
+  letter-spacing: .09em !important;
+}
+.hope-j :is(.folio-bar button,.ff-bar button,.ws-brand button,.hg-mast button,
+            .hg-back,.hg-view:not(.hg-40) #sheet-cancel,.hg-pair .hg-edit,
+            .hg-view footer .ff-link:not(.ff-main),.ws-tools button) {
+  font: var(--secondary) !important;
+  letter-spacing: 0 !important;
+}
+.hope-j :is(#j-confirm,#j-show-terms,#btn-pay,.ws-primary,.passbook .book-action,.book-pending button,
+            .ff-surface .ff-main,.hg-view .ff-main,.hg-view .hg-share,
+            .hg-view:not(.hg-40) #sheet-submit,#copy-public-home,.journal-page #save) {
+  font: var(--primary) !important;
+  letter-spacing: .06em !important;
+}
+.hope-j :is(#j-front .folio-front-head p,#j-front .folio-front-letter p,
+            .wish-studio:not(.typing) .ws-intro p,.hg-18 #sheet-note,.hg-19 #sheet-note,.hg-23 #sheet-note,.hg-23>p:not(.ff-dates),
+            .hg-24 #sheet-note,.hg-22>p:not(.ff-dates),.ff-remind section p:not(.ff-remind-date),
+            #session-message) {
+  font: var(--copy) !important;
+  letter-spacing: .02em !important;
+}
+.hope-j :is(.hg-17,.hg-20,.hg-25) #sheet-note {
+  font-family: var(--book-face) !important;
+  font-weight: 400 !important;
+}
+.hope-j :is(.hg-view #sheet-title,#input-sheet:not([data-design]) #sheet-title) {
+  font-family: var(--book-face) !important;
+  font-weight: 600 !important;
+}
+.hope-j .hg-view:is(.hg-17,.hg-18,.hg-19,.hg-20,.hg-23,.hg-24) #sheet-title {
+  font-size: var(--sheet-size) !important;
+}
+.hope-j :is(.hg-plate>span,.ws-deadline,.hg-count,.hg-due) {
+  font-family: var(--book-face) !important;
+  font-size: var(--small-size) !important;
+}
+.hope-j :is(.wish-studio:not(.typing) .ws-intro h3,.wish-studio:not(.typing) .ws-ready h3,.ws-original h3,.journal-page h1,
+            .fa-wish:not(.long) h2,[data-design="27"] h2) {
+  font-size: var(--title-size) !important;
+  font-weight: 600 !important;
+}
+.hope-j :is(#j-review,.ws-consent) {
+  font: 400 clamp(14px, 3.85vw, 15px)/1.6 var(--body) !important;
+}
+.hope-j :is(.hg-18 textarea,.hg-24 textarea,.hg-pair:not(.hg-lengthy) p,
+            .fa-letter-page:not(.verbose) p,.ws-original p,#j-wish:not([data-size=s])) {
+  font-size: var(--letter-size) !important;
+  font-weight: 400 !important;
+}
+.hope-j :is(.hg-pair.hg-lengthy p,.fa-letter-page.verbose p,.hg-letter p) {
+  font-size: clamp(17px, 5.13vw, 20px) !important;
+}
+.hope-j .ws-writing textarea { -webkit-text-stroke: 0 !important; }
+.hope-j :is(.hg-signed,.fa-letter-page>strong) {
+  font-size: clamp(22px, 7.18vw, 28px) !important;
+  font-weight: 400 !important;
+}
+.hope-j .fa-letter-page.verbose>strong { font-size: var(--letter-size) !important; }
+
+/* Keep the existing compact keyboard and split-action type scales. */
+.hope-j #j-studio-screen .ws-decline:not([hidden]) + .ws-primary { font-size: max(16px, 4.18cqw) !important; }
+.compact-input .hope-j .hg-23 #sheet-title { font-size: 20px !important; }
+.compact-input .hope-j .hg-23 #sheet-submit { font-size: 16px !important; }
+.hope-j .stub h3 { font-family: var(--book-face); font-weight: 600; }
+.hope-j :is(.ff-actions .ff-link:not(.ff-main),.journal-page #later,.ws-decline) {
+  font-weight: 400 !important;
+  font-family: var(--book-face) !important;
+}
+
+/* A missing character or failed font page switches the whole run.
+   Layered important rules outrank the unlayered type roles above. */
+@layer whole-run {
+.hope-j [data-typeface="LongCang"] { font-family: LongCang, var(--body) !important; }
+.hope-j [data-typeface="XiHand"] { font-family: XiHand, var(--body) !important; }
+.hope-j [data-typeface="XiSong"] { font-family: var(--book-face) !important; }
+.hope-j [data-font-missing],
+.hope-j [data-typeface="system-ui"] { font-family: system-ui, sans-serif !important; }
+}

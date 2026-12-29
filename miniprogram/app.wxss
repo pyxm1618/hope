@@ -7,6 +7,10 @@ page {
   box-sizing: border-box;
 }
 
+button, input, textarea {
+  font-family: inherit;
+}
+
 .container {
   padding: 28rpx;
 }

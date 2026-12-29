@@ -29,24 +29,6 @@ window.HopeAlbum=(()=>{
    prewarm(id,names).then(images=>{clearTimeout(timer);page.dataset.artState=images.every(Boolean)?'ready':'unavailable';notice.remove();});
    return page;
  }
- // No partial or three-glyph specimen rendering. Only select the local
- // signature face if its real cmap covers the complete name. Fallback and
- // long names remain live, unaltered text; no private text leaves this tab.
- const faceCoverage=new WeakMap();
- function thinSignature(node){
-   const name=node.textContent,chars=Array.from(name),family='Hope Album Signature';
-   if(!document.fonts||!name.trim())return;
-   const faces=[...document.fonts].filter(f=>f.family.replace(/["']/g,'')===family);
-   const ranges=faces.flatMap(f=>{
-     if(!faceCoverage.has(f)){const r=f.unicodeRange.split(',').flatMap(x=>{const m=/^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/i.exec(x.trim());
-       return m?[[parseInt(m[1],16),parseInt(m[2]||m[1],16)]]:[];});faceCoverage.set(f,r);}return faceCoverage.get(f);});
-   if(!chars.every(c=>ranges.some(([a,b])=>a<=c.codePointAt(0)&&c.codePointAt(0)<=b)))return;
-   document.fonts.load('400 48px "'+family+'"',name).then(loaded=>{
-      if(node.isConnected&&loaded.length&&loaded.every(f=>f.status==='loaded')){
-        node.classList.add('fc-signature-face');if(chars.length<=4)node.classList.add('fc-fine-signature');
-      }
-   }).catch(()=>{});
- }
  function archiveCard(item,state,when,info,main,rest,meta){
   const letters=F.letterProgress(item);
   if(item.is_unlocked&&item.has_unlockable_content&&letters!=='remaining'&&letters!=='read')prewarm('28');
@@ -216,7 +198,7 @@ window.HopeAlbum=(()=>{
     if(count===1)p.classList.add('single');
     if(title.length>10)p.classList.add('long');
     if(count>2)p.classList.add('many');
-    letters.forEach((l,index)=>{const b=action('',()=>read(l));b.className='fa-letter';b.dataset.read=String(l.read);if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+sender(l)+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 '+(index%2?'260':'247')+'" aria-hidden="true" focusable="false"><use href="#fc-gift-draft'+(index%2?'-right':'')+'"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+(inviteRef(l)?e(inviteRef(l))+'<br>':'')+(l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);lift(b,105*index);thinSignature(b.querySelector('strong'));
+    letters.forEach((l,index)=>{const b=action('',()=>read(l));b.className='fa-letter';b.dataset.read=String(l.read);if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+sender(l)+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 '+(index%2?'260':'247')+'" aria-hidden="true" focusable="false"><use href="#fc-gift-draft'+(index%2?'-right':'')+'"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+(inviteRef(l)?e(inviteRef(l))+'<br>':'')+(l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);lift(b,105*index);
       // Each gift keeps its own in-place placeholder until its real image
       // decodes. Failure of one asset cannot erase the other or a true date.
       const box=b.querySelector('.fc-gift'),name=giftNames[index%2];

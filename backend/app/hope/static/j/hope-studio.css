@@ -1,6 +1,6 @@
 /* The writing desk is scoped to modern journeys. All sizes below use its own width. */
 #view-studio #j-studio-screen.wish-studio {
- --wine:#850d1b;--deep:#710815;--ink:#532a17;--ui:"PingFang SC","Microsoft YaHei",sans-serif;
+ --wine:#850d1b;--deep:#710815;--ink:#532a17;--ui:var(--body);
  --serif:XiSong,"Songti SC","STSong",serif;--brush:XiHand,"Kaiti SC","STKaiti",var(--serif);
  --t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px);
  --quick:cubic-bezier(.19,.76,.2,1);
@@ -93,7 +93,7 @@
 #view-studio #j-studio-screen.wish-studio .folio-echo[tabindex="0"]{overscroll-behavior:contain;touch-action:pan-y;outline-offset:2px}
 #view-studio #j-studio-screen.wish-studio .folio-echo[data-size="l"]{max-height:2.66em}
 #view-studio #j-studio-screen.wish-studio .ws-said span:first-child,
-#view-studio #j-studio-screen.wish-studio .ws-said span:last-child{color:#f0be77;align-self:center;display:block;font:500 6.06cqw/1 var(--serif);flex:none}
+#view-studio #j-studio-screen.wish-studio .ws-said span:last-child{color:#f0be77;align-self:center;display:block;font:400 6.06cqw/1 var(--serif);flex:none}
 #view-studio #j-studio-screen.wish-studio .ws-said span:first-child{translate:0 -28%;margin-left:-1.2cqw}
 #view-studio #j-studio-screen.wish-studio .ws-said span:last-child{translate:0 32%}
 #view-studio #j-studio-screen.wish-studio .ws-question{position:relative;flex:none}
@@ -283,7 +283,7 @@ position:fixed;inset:0;margin:auto;overflow:hidden;container-type:size;isolation
 #input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-title:after{transform:rotate(180deg)}
 #input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields{margin:4.1026cqw 0 0;border:none;padding:0;display:block;order:1;width:100%;flex:0 0 auto}
 #input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields fieldset{display:flex;align-items:center;justify-content:center;gap:0;padding:0}
-#input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields fieldset em{font:500 3.8462cqw/1.32 var(--song);color:#865134;letter-spacing:.09em}
+#input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields fieldset em{font:400 3.8462cqw/1.32 var(--song);color:#865134;letter-spacing:.09em}
 #input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields fieldset label{position:relative;display:flex;justify-content:center;align-items:center;width:35.1282cqw;height:21.0256cqw;color:#4d2217;letter-spacing:.07em;text-indent:.07em;min-height:0;margin:0;padding:0;border:none;background:none;cursor:pointer}
 #input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields fieldset label>span{font:400 11.0256cqw/1.28 var(--hand);position:relative;white-space:nowrap}
 #input-sheet.ff-dialog[data-design="36"][data-studio-tone] #sheet-fields fieldset input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;z-index:1;cursor:pointer}

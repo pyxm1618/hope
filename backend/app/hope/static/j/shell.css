@@ -119,7 +119,7 @@ body:not([data-j-customer]) .j-sound {display:none}
 :is(#input-sheet:not(.j-friends-overlay,.j-guide-sheet), #share-card-modal:not(.j-friends-overlay),
     .j-more, .j-unlock-extra, .j-live-shares, nav[aria-label="愿望记录分页"], nav[aria-label="订单记录分页"],
     .j-vendor-recovery) button.btn, #page-retry.btn {
-  border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer; font:revert-layer;
+  border: revert-layer; background: revert-layer; padding: revert-layer; color: revert-layer; font:revert-layer; font-family:var(--body);
 }
 /* Narrowly restore the paper action perimeter after the velvet reset. */
 .hope-j [data-j-page="21"] button.j-live-reply,

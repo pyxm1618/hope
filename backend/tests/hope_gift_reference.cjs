@@ -8,7 +8,12 @@ const newP=async()=>{const q=await b.newPage({viewport,hasTouch:true,isMobile:tr
 await q.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.push(r.request().url());return r.abort()}return r.continue()});q.on('pageerror',e=>errors.push(e.message));q.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/sms/verify-code'))phone.push(1);if(r.method()==='POST'&&r.url().endsWith('/api/hope/orders'))orders.push(1)});return q;};
 const shot=async(q,id)=>{await q.locator('[data-design="'+id+'"]:visible').first().waitFor();
  if(['18','24'].includes(id))assert(await q.locator('#sheet-fields textarea').evaluate(t=>parseFloat(getComputedStyle(t).fontSize)>=16),'short-width native input must be at least 16px');
- if(id==='26')assert(await q.locator('[data-design="26"]:visible').evaluate(el=>{const ink=[el.querySelector('#sent-heading'),...el.querySelectorAll('.ff-record h4,.ff-record .fb-status,.ff-record-action')].map(n=>n?.innerText||'').join('');return [400,600].every(w=>document.fonts.check(w+' 20px "Hope Folio Serif"',ink));}),'the rendered invitation list font ranges are ready at first visibility');
+ if(id==='26')assert(await q.locator('[data-design="26"]:visible').evaluate(el=>{
+   const heading=el.querySelector('#sent-heading h2');
+   const family=getComputedStyle(heading).fontFamily.split(',')[0].trim();
+   const ink=[el.querySelector('#sent-heading'),...el.querySelectorAll('.ff-record h4,.ff-record .fb-status,.ff-record-action')].map(n=>n?.innerText||'').join('');
+   return family==='XiSong' && [400,600].every(w=>document.fonts.check(w+' 20px '+family,ink));
+ }),'the rendered invitation list font ranges are ready at first visibility');
  await q.evaluate(async()=>{await Promise.allSettled([...document.querySelectorAll('.hg-view')].flatMap(el=>el.getAnimations({subtree:true})).map(a=>a.finished));});
  await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await q.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
 const p=await newP(),arrivals=[],exports=[];p.on('request',r=>{const url=new URL(r.url());if(url.pathname.startsWith('/api/hope/cards/'))exports.push(url);});p.on('response',async r=>{if(r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url())&&r.ok())arrivals.push(await r.json())});

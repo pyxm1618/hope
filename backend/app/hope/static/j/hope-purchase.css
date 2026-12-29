@@ -1,6 +1,6 @@
 /* 02, 03 and original-order feedback share one customer purchase surface. */
 #view-checkout{
-  --ox:#850d1b;--cocoa:#512511;--book:XiSong,"Hope Folio Serif",STSong,serif;
+  --ox:#850d1b;--cocoa:#512511;--book:XiSong,STSong,serif;
   --curve:cubic-bezier(.22,.67,.2,1);
   --u:min(.25641cqi,.1455svh);
 }
@@ -76,7 +76,7 @@
 #view-checkout #j-included{padding-top:2.2cqi}
 #view-checkout .folio-stepper,#view-checkout .j-payment-total{display:flex;align-items:center;justify-content:center;gap:0;color:var(--ox);font:600 5.65cqi/1.5 var(--book);height:max(48px,15.1cqi);letter-spacing:.055em;margin:0}
 #view-checkout #j-qty{font:inherit;width:42.8cqi}
-#view-checkout .folio-stepper button{position:relative;width:48px;font:400 6.3cqi/1 Arial;letter-spacing:0}
+#view-checkout .folio-stepper button{position:relative;width:48px;font:400 6.3cqi/1 var(--book);letter-spacing:0}
 #view-checkout .folio-stepper button:before{content:none}
 #view-checkout .folio-stepper button:after{content:"";position:absolute;inset:0;margin:auto;width:8.2cqi;height:8.2cqi;border-radius:50%;border:2px solid currentColor}
 #view-checkout #j-order #btn-pay:disabled{background:#ead8c7;color:#765345;opacity:1;box-shadow:none}
@@ -84,8 +84,6 @@
 #view-checkout #j-checkout-source{color:#82533d;font:13px/1.5 var(--body)}
 #view-checkout #j-checkout-source:empty{display:none}
 #view-checkout .folio-legal{min-height:40px}
-/* The same sheet expands only while the customer reviews and agrees. */
-#view-checkout #j-review{font:400 max(14px,3.72cqi)/1.6 "PingFang SC","Microsoft YaHei",sans-serif;text-align:left}
 #view-checkout #j-review .j-opening{text-align:center;font:600 max(14px,4.22cqi)/1.5 var(--book);color:var(--ox);margin-bottom:6px;padding:6px 0;border-block:1px solid #e3c9af95}
 #view-checkout .j-agreement{display:flex;align-items:center;justify-content:space-between}
 #view-checkout #j-review label{display:flex;align-items:center;justify-content:start;min-height:44px;gap:7px;flex-wrap:nowrap;cursor:pointer;font:inherit}
@@ -142,23 +140,23 @@
   height:fit-content;max-height:calc(var(--screen,100svh) - 18px);
   overflow-y:auto;overscroll-behavior:contain;border:1px solid #d0af84;
   border-radius:23px;background:#fff7ed;color:#573223;padding:20px 20px 16px;
-  text-align:center;font:14px/1.55 -apple-system,"PingFang SC",sans-serif;
+  text-align:center;font:400 14px/1.55 var(--body);
   box-shadow:0 16px 54px #36091255
 }
 #j-review::backdrop{background:#2b0814a8}
 .hope-j #j-review #entry-back{position:absolute;top:5px;right:5px;background:none;width:44px;height:44px;font:26px/1 serif;color:#76243b}
-.hope-j #j-review h3{font:600 23px/1.4 "Songti SC",serif;color:#831127;outline:none;margin:0 14px 6px}
+.hope-j #j-review h3{font:600 23px/1.4 var(--book-face);color:#831127;outline:none;margin:0 14px 6px}
 .hope-j #j-review p{margin:0}
 .hope-j #j-review .entry-picture{margin:10px auto 0;width:min(100%,clamp(165px,34svh,238px));aspect-ratio:1;background:white;display:grid;place-items:center;box-shadow:0 5px 15px #62300014;border-radius:10px}
 .hope-j #j-review #entry-qr{width:100%;display:block;pointer-events:auto;-webkit-touch-callout:default;user-select:auto;-webkit-user-select:auto}
 .hope-j #j-review [hidden]{display:none!important}
 .hope-j #j-review #entry-retry{color:#88142a;padding:12px;background:#fff5e1}
-.hope-j #j-review label.folio-consent{display:flex;align-items:center;justify-content:center;gap:9px;font:600 17px/1.5 "PingFang SC",sans-serif;min-height:46px;color:#87142c}
+.hope-j #j-review label.folio-consent{display:flex;align-items:center;justify-content:center;gap:9px;font:600 17px/1.5 var(--body);min-height:46px;color:#87142c}
 .hope-j #j-review label.folio-consent input{appearance:auto;width:20px;height:20px;accent-color:#86122b}
 .hope-j #j-review #entry-quote>p:not(.j-opening){text-align:left;font-size:14px}
 .hope-j #j-review .j-agreement{display:flex;align-items:center;justify-content:center;gap:0;font-size:14px}
 .hope-j #j-review #j-service{background:none;font-size:14px;color:#8c1126;min-height:44px;padding:0}
-.hope-j #j-review #btn-pay{font:600 19px/1.2 "Songti SC",serif;border-radius:28px;width:100%;min-height:48px;background:#8c1126;color:#fff6e4}
+.hope-j #j-review #btn-pay{font:var(--primary);border-radius:28px;width:100%;min-height:48px;background:#8c1126;color:#fff6e4}
 .hope-j #j-review #btn-pay:disabled{background:#ead8c7;color:#765345}
 @media(max-height:630px){
   .hope-j #j-review[open]{padding:12px 14px;font-size:13px}

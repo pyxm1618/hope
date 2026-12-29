@@ -21,6 +21,10 @@ const readCalls=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('
 await p.getByRole('button',{name:/拆朋友的礼物/}).click();await shot('31');assert.equal(readCalls.length,0);assert(!(await stage('31').innerText()).includes('愿你一直有喜欢的生活'));
 await p.locator('.fa-letter').first().click();await shot('32');assert.equal(readCalls.length,1);assert((await stage('32').innerText()).includes('愿你一直有喜欢的生活'));assert.equal(await stage('32').getByRole('button',{name:/拆开.*的礼物/}).count(),0);
 await p.getByRole('button',{name:'记下后来的事'}).click();await shot('33');const journal=stage('33');
+assert.deepEqual(await journal.locator('header .brand').evaluate(el=>{
+ const s=getComputedStyle(el);
+ return [s.fontFamily.split(',')[0],s.fontWeight];
+}),['XiSong','600']);
 // A short viewport can be a landscape phone, even with the keyboard closed.
 const originalSize=p.viewportSize();
 for(const [width,height] of [[430,500],[390,499],[568,320],[667,375]]){
