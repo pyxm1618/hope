@@ -138,6 +138,15 @@ def render_invite_qr_png(*, url: str, sender: str, deadline: str, unlock_date: s
     return buf.getvalue()
 
 
+def render_return_qr_png(*, url: str) -> bytes:
+    """Keep a four-module quiet zone even when the return code is on artwork."""
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=12, border=4)
+    qr.add_data(url)
+    buf = io.BytesIO()
+    qr.make_image(fill_color="black", back_color="#fcf3ea").save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def render_compact_blessing_qr_png(*, url: str) -> bytes:
     """Render a screen-sized preview without resampling a printed card."""
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=2, border=4)

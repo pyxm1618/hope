@@ -1326,7 +1326,7 @@
       sent:buyer?()=>loadSentSeats(buyer.experience_id):null,
       history:history?()=>loadSentSeats(history.experience_id):null,canSubscribe:data.items.some(canSubscribe),
       offer:pending.length?null:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('去许愿',loadCheckout),extra,back:resumed?homeBack:mobile.parentView?.()==='checkout'?mobile.back:null,
-      backLabel:resumed?'全部历史记录':null,scoped:resumed}));
+      homepage:()=>loadCheckout({reverifiedQuote:true}),backLabel:resumed?'全部历史记录':null,scoped:resumed}));
   }
 
   function reminderSettings(item){
@@ -1509,8 +1509,10 @@
     },(message,retry)=>{
       const status=$('j-unsaved');
       if(!status||!current())return;
-      status.hidden=false;status.textContent=message;
-      if(message==='已保存'&&state.stage==='ready'&&!textTrim($('draft-text').value))status.textContent='';
+      if(message==='已保存'||message==='保存中…'){
+        status.hidden=true;status.textContent='';status.dataset.saved=String(message==='已保存');return;
+      }
+      status.dataset.saved='false';status.hidden=false;status.textContent=message;
       if(retry){
         const button=document.createElement('button');button.type='button';button.textContent='重试';
         button.onclick=retry;status.append(' ',button);
@@ -1543,9 +1545,9 @@
     };
     const advance=(root,finish=false)=>{
       capture(root);
-      const consent=root.querySelector('#ws-consent');
+      const consent=root.querySelector('#folio-consent');
       if(consent&&!current.consented){
-        if(consent.hidden||!current.input.trim())return;
+        if(!current.input.trim()){root.querySelector('#j-idea').focus();return;}
         current.consented=true;
       }
       $('ai-input').value=current.input;
@@ -1601,27 +1603,17 @@
     };
     if(current.modern&&stage==='ready')window.HopeParcel?.preload();
     const needsGuide=current.modern&&!current.guideReceived&&!current.exhausted;
-    const status=needsGuide&&!guideAvailable?'尚未完成梳理，暂时无法继续。请从原单求助。':stage==='paused'?current.failure?.message:current.message;
+    const status=current.exhausted&&stage==='ready'&&!current.candidate?'AI 就陪你梳理到这里。\n接下来，用自己的话写下愿望吧。':needsGuide&&!guideAvailable?'尚未完成梳理，暂时无法继续。请从原单求助。':stage==='paused'?current.failure?.message:current.message;
     const canGuide=guideAvailable&&!guideBusy&&!current.needsReload;
     const h={
-      entry:()=>showShareCard('保存入口','/api/hope/cards/qr.png?kind=return_entry',new URL('/h5',location.origin).href,'长按保存图片。用原微信扫一扫，从相册选图即可回来。'),
       mine:()=>loadHome(),orders:()=>loadOrders(current.paidOrder?.out_trade_no||''),
       invite:current.gifts>0?()=>loadSentSeats(activeExpId):null,
-      earlier:current.history.length?async root=>{
-        capture(root);
-        const last=[...current.history].reverse().find(t=>t[0]==='你说');
-        if(!last||!isCurrent())return;
-        const [revised]=await mobile.form('更正上一答',[field('上次你说',{long:true,max:500,required:true,value:last[1]})],
-          '带回这次对话','更正会作为新的补充，不会改写已经发送的回答。你确认发送前不会调用 AI。',null,{task:true})||[];
-        if(!isCurrent()||!revised||revised===last[1])return;
-        const correction=revised;
-        if(current.input?.trim()&&current.input.trim()!==last[1]&&
-          !await decide('替换这次未发送的输入？','本次尚未发送的内容会被替换。','替换'))return;
-        if(!isCurrent())return;
-        if(current.input?.trim())rememberPhrase(current.input.trim());
-        current.selectedAnswer=null;current.input=correction;current.revisingPrevious=true;
-        show(stage==='ready'?'feedback':'questioning');
-        $('j-followup')?.focus();
+      earlier:current.modern&&stage==='questioning'&&current.followups>1&&!guideBusy?async()=>{
+        const seat=activeSeatId,exp=activeExpId;
+        await api('/api/hope/seats/'+seat+'/ai/previous','POST',{
+          expected_step:guideStep,expected_draft_version:seenVersion,revision:current.unsentRevision
+        },undefined,'inline');
+        if(isCurrent())await openStudio(seat,exp);
       }:null,
       back:async root=>{
         capture(root);
@@ -1684,8 +1676,17 @@
       for(const key of ['orders','invite','earlier','back','ask','finish','hand','feedback','audience','seal','restart','phrase','keep','mine']){
         const run=h[key];
         if(run)h[key]=async(...args)=>{
-          if(current.saveQueue.dirty()&&!await current.saveQueue.flush())return;
-          if(isCurrent()&&!guideBusy&&args[0]?.isConnected!==false)return run(...args);
+          if(current.sending)return;
+          current.sending=true;
+          const choices=args[0]?.querySelector?.('.ws-options');
+          if(choices)choices.inert=true;
+          try{
+            if(current.saveQueue.dirty()&&!await current.saveQueue.flush())return;
+            if(isCurrent()&&!guideBusy&&args[0]?.isConnected!==false)return await run(...args);
+          }finally{
+            if(choices)choices.inert=false;
+            current.sending=false;
+          }
         };
       }
     }
@@ -1795,21 +1796,18 @@
             '<h3 class="ff-opening-date">'+F.e(F.longDate(item.unlock_date))+'</h3><p>'+(item.is_unlocked?'这份礼物已经可以拆开。':'这份礼物就能拆开了。')+'</p>',[]);
           const bar=newPage.querySelector('.ff-bar span');window.HopeControls.back(bar.parentNode,loadHome,'返回历史记录');
           const foot=newPage.querySelector('footer');
-          if(item.can_save_return_card){const b=F.action('保存入口',save);b.classList.add('ff-save-ticket');foot.before(b);}
           if(!item.is_unlocked&&item.has_unlockable_content){const caption=document.createElement('p');caption.className='ff-remind-caption';caption.textContent='怕'+future+'忘了？我们可以提醒你。';foot.append(caption,F.action('设置提醒',settings,true));}
           if(count>0)foot.append(F.action('送礼物给朋友　还剩 '+count+' 份',invite));
           newPage.id='j-studio-screen';newPage.dataset.jPage='06';root.replaceWith(newPage);
           if(celebrate&&!res.idempotent&&!item.is_unlocked){
             await sealing;
             if(!valid()||stopped||parked)return;
-            // Only one automatic prompt. The save and reminder actions stay on the page.
             if(count>0&&valid()){
               const yes=await giftForm('17','这份礼物，你想送给谁？',[],'写祝福',
                 '朋友需在 '+window.HopeGiftFolio.due(item.write_deadline_at)+' 前写完愿望并锁上礼盒。',{back:'稍后再送',count,opening:item.unlock_date});
               if(yes&&valid())return loadSentSeats(expId);
               return;
             }
-            if(valid()&&item.can_save_return_card&&await decide('请保存回访凭证','开封日 '+item.unlock_date+'，长按保存后可用原微信扫一扫找回。','保存入口')&&valid())save();
           }
           return;
         }
@@ -1896,11 +1894,11 @@
     guideStep=d.guide_step||0;
     guideAvailable=d.guide_available!==false&&d.guide_runtime_available!==false;
     if(journey)jStudio={
-      paidOrder,gifts:0,modern:d.product_version===2,guideReceived:d.guide_received,exhausted:d.guide_exhausted,inviteId:d.invite_id,inviter:d.inviter,
-      reply:d.reply||{},claimSignature:d.claim_signature,replyVersion:d.reply_version,replyEdit:null,replyUncertain:false,consented:false,
+      paidOrder,gifts:0,followups:d.followup_count,modern:d.product_version===2,guideReceived:d.guide_received,exhausted:d.guide_exhausted,inviteId:d.invite_id,inviter:d.inviter,
+      reply:d.reply||{},claimSignature:d.claim_signature,replyVersion:d.reply_version,replyEdit:null,replyUncertain:false,consented:!!d.guide_received,
       stage:d.guide_exhausted||d.product_version===2&&d.guide_received&&d.mode==='HANDWRITTEN'?'ready':d.product_version===2&&!d.guide_received?'opening':d.pending_question&&guideAvailable?'questioning':d.current_wish?'ready':'opening',
       candidate:d.ai_candidate||'',phrases:[],message:guideAvailable?'':d.guide_available===false
-        ?d.product_version===2?'':'梳理次数用完了。你的话还在，可以自己改完。':(d.product_version===2&&!d.guide_received?'AI 暂不可用。可先写下想法，稍后再试。':'AI 暂不可用，还可以用原话或自己写。'),
+        ?d.product_version===2?'':'AI 就陪你梳理到这里。接下来，用自己的话写下愿望吧。':(d.product_version===2&&!d.guide_received?'AI 暂不可用。可先写下想法，稍后再试。':'AI 暂不可用，还可以用原话或自己写。'),
       starter:0,
       input:!d.guide_exhausted&&d.product_version===2&&!d.guide_received?(d.current_wish||d.original_input||''):'',previous:[...(d.recent_guide_history||[])].reverse().find(t=>['USER_INITIAL','USER_ANSWER','USER_FEEDBACK'].includes(t.role))?.content||d.original_input||'',question:d.pending_question?.question||'',
       options:d.pending_question?.options||[],echoLabel:d.followup_count>1?'你最初说':'你刚才说',
@@ -2176,7 +2174,7 @@
           current.history.push(['AI 提问',res.question]);
           current.history=current.history.slice(-8);
           current.editorContext=!!editorText;
-          Object.assign(current,{stage:'questioning',selectedAnswer:null,question:res.question,options:res.options||[],
+          Object.assign(current,{stage:'questioning',followups:res.followup_count,selectedAnswer:null,question:res.question,options:res.options||[],
             previous:text||current.previous,echoLabel:'你刚才说',input:newerInput,failure:null});
         }
       }else if(res.type==='draft'){
@@ -2221,7 +2219,7 @@
         guideStatus('');
       }else if(!guideAvailable&&res.type==='ask'&&current){
         current.stage='paused';
-        current.failure={message:'梳理次数用完了。你的话还在，接下来自己写吧。',retry:false};
+        current.failure={message:'AI 就陪你梳理到这里。接下来，用自己的话写下愿望吧。',retry:false};
       }else if(!guideAvailable&&res.type==='draft'){
         guideStatus('');
       }
@@ -2628,26 +2626,17 @@
           if(data.product_version===2)bShow.textContent='查看邀请卡';
           bShow.dataset.seatMain='card';row.append(bShow);
 
-          const bRev = document.createElement('button');
-          bRev.className = 'btn small'; bRev.textContent = '撤回邀请';
-          bRev.onclick = async () => {
-            const epoch=viewEpoch;
-            const revoke=()=>api('/api/hope/seats/'+s.seat_id+'/invite/revoke'+
-              (data.product_version===2?'?expected_seat_version='+s.seat_version:''),'POST',{});
-            if(data.product_version===2){
-              const accepted=await giftForm('40','要撤回给'+s.display_label+'的邀请吗？',[],'确认撤回',
-                '原卡和祝福都会作废。截止前可重写祝福，送给别人。',{back:'保留邀请',recipient:s.display_label,
-                  deadline:data.write_deadline_at,number:inviteRef?s.invite_id:null,commit:revoke});
-              if(!accepted||epoch!==viewEpoch)return;
-            }else{
+          if(data.product_version!==2){
+            const revoke=document.createElement('button');
+            revoke.className='btn small';revoke.textContent='撤回邀请';
+            revoke.onclick=async()=>{
+              const epoch=viewEpoch;
               if(!await decide('撤回邀请','这张旧卡及其中的祝愿会立即作废。','撤回')||epoch!==viewEpoch)return;
-              await revoke();
-            }
-            toast('已撤回邀请并作废旧卡及旧祝愿');
-            return loadSentSeats(expId);
-          };
-          row.append(data.product_version===2?
-            window.HopeControls.recordMenu(s.display_label+(inviteRef?' · '+inviteRef:''),bRev):bRev);
+              await api('/api/hope/seats/'+s.seat_id+'/invite/revoke','POST',{});
+              if(epoch===viewEpoch)return loadSentSeats(expId);
+            };
+            row.append(revoke);
+          }
         }
 
         const bGift = document.createElement('button');
@@ -2721,7 +2710,18 @@
       if(data.product_version===2){
         card.classList.add('ff-record');card.dataset.available=String(!!s.available);card.dataset.claimed=String(!!s.is_used);
         for(const a of row.querySelectorAll('button')){a.className='ff-record-action';if(inviteRef)a.setAttribute('aria-label',a.textContent+' · '+s.display_label+' · '+inviteRef);}
-        card.querySelector('.hg-controls').append(row);
+        if(s.is_used){
+          const read=window.HopeControls.button('查看领取记录',()=>inform('已领取',
+            s.display_label+' 已领取这份礼物。'+(inviteRef?'\n'+inviteRef:'')+'\n开封日 '+s.unlock_date));
+          row.append(read);
+        }
+        const detail=row.querySelector('button');
+        if(!s.available&&detail){
+          detail.className='invite-row-link';
+          detail.setAttribute('aria-label',detail.textContent+' · '+s.display_label+(inviteRef?' · '+inviteRef:''));
+          detail.textContent='›';
+          card.append(detail);
+        }else card.querySelector('.hg-controls').append(row);
       }else friends.arrangeSeatActions(card,row);
       return card;
     }));

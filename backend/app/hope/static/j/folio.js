@@ -190,12 +190,12 @@ window.HopeFolio=(()=>{
    const wxOnce=wx?.mode==='one_time',wxAvailable=wx?.available===true;
    const wxReady=wxAvailable&&(wxOnce||wx.following===true);
    const wxLabel=enabled?(wxReady?'已开启':'已记录选择'):'';
-   const wxMessage=enabled?(wxReady?'拆礼物当天提醒一次。':'目前无法确认能否发送。请保存入口，也可选择短信提醒。'):
-     !wx?'微信提醒未核实，请重新打开设置核对。':!wxAvailable?'微信提醒暂未开放。请保存入口，也可选择短信提醒。':
-     wxOnce?'无需关注，确认一次即可。':'服务号通知，须关注并单独同意。';
+   const wxMessage=enabled?(wxReady?'开封当天，服务号会提醒你一次。':'目前无法确认能否发送。请保存下方二维码，也可选择短信提醒。'):
+     !wx?'微信提醒未核实，请重新打开设置核对。':!wxAvailable?'微信提醒暂未开放。请保存下方二维码，也可选择短信提醒。':
+     wxOnce?'无需关注，开封当天由服务号提醒。':'关注服务号并开启后，开封当天会收到提醒。';
    d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">'+(nextYear(item.unlock_date)?'明年，提醒我拆礼物':'开封日，提醒我拆礼物')+'</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
      '<section><h3>微信提醒 <small>'+e(wxLabel)+'</small></h3><p>'+e(wxMessage)+'</p></section>'+
-     '<section><h3>短信提醒 <small>'+e(smsLabel[sms]??'暂未核实')+'</small></h3><p>仅在拆礼物当天发一次。</p></section>';
+     '<section><h3>短信提醒 <small>'+e(smsLabel[sms]??'暂未核实')+'</small></h3><p>开封当天，发一条短信提醒你。</p></section>';
    const [wechat,sm]=d.querySelectorAll('section');wechat.className='ff-remind-wx';sm.className='ff-remind-sms';
    if(expanded&&enabled){if(wxReady)wechat.classList.add('ff-compact');}else if(wx&&(enabled||wxAvailable))wechat.append(action(enabled?'取消微信提醒':'开启微信提醒',()=>sync(async()=>{
      await controls.wechat();if(!valid())return;
@@ -216,6 +216,24 @@ window.HopeFolio=(()=>{
      fields.onsubmit=evt=>{evt.preventDefault();confirm.click()};fields.append(confirm);sm.append(fields);
    }
    if(info){const status=document.createElement('p');status.setAttribute('role','status');status.textContent=info;d.append(status);}
+   const wxIcon='<path fill="currentColor" d="M15 5C7 5 2 10 2 16c0 4 2 7 6 9l-1 5 6-3c1 .2 2 .3 3 .3C11 19 18 11 28 11 26 7 21 5 15 5Z"/><path fill="currentColor" d="M27 13c-6 0-11 4-11 10s5 10 11 10l3-.4 5 2-1-4c3-2 5-4 5-8 0-6-5-10-12-10Z"/><g fill="#901326"><circle cx="10" cy="13" r="1.6"/><circle cx="19" cy="13" r="1.6"/><circle cx="24" cy="20" r="1.4"/><circle cx="31" cy="20" r="1.4"/></g>';
+   const smsIcon='<path d="M11 5h18a8 8 0 0 1 8 8v10a8 8 0 0 1-8 8H17l-8 5v-6a8 8 0 0 1-6-7V13a8 8 0 0 1 8-8Z" stroke="currentColor" stroke-width="2.5" fill="none"/><g fill="currentColor"><circle cx="13" cy="18" r="2"/><circle cx="20" cy="18" r="2"/><circle cx="27" cy="18" r="2"/></g>';
+   for(const [section,icon] of [[wechat,wxIcon],[sm,smsIcon]]){
+     section.querySelector(':scope > button')?.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 40 40">'+icon+'</svg>');
+   }
+   d.insertAdjacentHTML('beforeend','<div class="return-slip"><div class="return-rule" aria-hidden="true">✦</div>'+
+     '<strong>记得截图保存二维码，方便找回</strong><div class="return-scene"><img alt="时光存折回访二维码"></div></div>');
+   const codeImage=d.querySelector('.return-scene img');
+   const loadCode=()=>{
+     codeImage.hidden=false;
+     codeImage.src='/api/hope/cards/qr.png?kind=return_entry';
+   };
+   codeImage.onerror=()=>{
+     codeImage.hidden=true;
+     const retry=action('重新加载二维码',()=>{retry.remove();loadCode();});
+     codeImage.after(retry);
+   };
+   loadCode();
    d.insertAdjacentHTML('afterbegin',bar());
    window.HopeControls.back(d.querySelector('header'),()=>{if(expanded){expanded=false;phone=code=askedFor='';info='';draw()}else stop()},expanded?'暂不开启短信':enabled||smsOn?'完成':'暂不设置');
    syncGet();if(busy)for(const b of d.querySelectorAll('button,input'))b.disabled=true;

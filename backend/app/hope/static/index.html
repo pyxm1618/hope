@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <link rel="stylesheet" href="/h5/static/j/gift-review.css">
   <link rel="stylesheet" href="/h5/static/j/controls.css">
 <title>时光存折</title>
   <link rel="preload" href="/h5/static/j/assets/folio/serif-regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -76,16 +77,17 @@
             </div>
             <dialog id="j-review" aria-labelledby="entry-title" hidden>
               <button id="entry-back" type="button" aria-label="返回修改">×</button>
-              <h3 id="entry-title" tabindex="-1">先保存回访二维码</h3>
-              <p>长按保存到相册。关掉页面后，<br>用原微信扫一扫，从相册选图找回。</p>
-              <div class="entry-picture"><img id="entry-qr" alt="时光存折回访二维码" hidden>
+              <header class="ui-bar"><strong class="ui-brand"><i aria-hidden="true"></i>时光存折</strong></header>
+              <h3 id="entry-title" tabindex="-1">请截图保存二维码，方便找回</h3>
+              <div class="entry-picture">
+                <img id="entry-qr" alt="时光存折回访二维码" hidden>
                 <span id="entry-loading" role="status">正在加载二维码…</span>
-                <button id="entry-retry" type="button" hidden>加载失败，点此重试</button></div>
-              <label class="folio-consent"><input type="checkbox" autocomplete="off" id="agree-terms" disabled>已保存</label>
+                <button id="entry-retry" type="button" hidden>加载失败，点此重试</button>
+              </div>
+              <p id="save-hint" aria-live="polite">不保存，可能找不回这份愿望</p>
+              <label class="folio-consent" id="entry-saved"><input type="checkbox" autocomplete="off" id="agree-terms" aria-describedby="save-hint" disabled>已保存</label>
               <div id="entry-quote">
-                <p class="j-opening">预计 <time data-date></time> 免费开封</p>
                 <p id="j-quote-notice" role="status" hidden></p>
-                <p>付款后共用 <span id="j-hours"></span> 小时，逾期未完成的部分失效，不自动退款。付款后不能加人，锁上后不能修改或提前看。</p>
                 <label class="folio-consent" id="dup-warn-wrap" hidden><input type="checkbox" id="confirm-dup">我刚买过，确认再买一份</label>
               </div>
               <p id="entry-original" hidden></p>
@@ -106,8 +108,9 @@
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
       <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">购买规则</h2>
         <div class="j-terms-body">
+          <p class="j-opening">预计 <time data-date></time> 免费开封</p>
           <h3>购买后多久写完？</h3>
-          <p>付款后大家共用 72 小时。每人须和 AI 梳理愿望，送礼双方互写祝福。晚领不顺延。</p>
+          <p>付款后大家共用 <span id="j-hours"></span> 小时。付款后不能加人，锁上后不能修改或提前看。每人须和 AI 梳理愿望，送礼双方互写祝福。晚领不顺延。</p>
           <h3>可以退款吗？</h3>
           <p>不支持自助无理由退款，逾期未完成的部分不自动退款。误扣、重复扣款或未按约交付，可从原订单申请售后。</p>
           <h3>什么时候打开？</h3>

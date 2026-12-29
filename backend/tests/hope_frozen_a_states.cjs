@@ -23,11 +23,11 @@ const shot=async(id)=>{
 };
 await p.goto(origin+'/h5?mock_openid=fixture-owner');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
 await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=parents]').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();await stage('08').waitFor();
-assert.match(await p.locator('.folio-gift-link').innerText(),/2\s*份/);await shot('08-empty');await p.locator('#j-idea').fill('我想换工作。');await shot('08-filled-unconsented');await p.locator('[data-j-act=ask]:visible').click();await p.getByRole('button',{name:'确认许愿',exact:true}).waitFor();await shot('08-filled-consented');
+assert.match(await p.locator('.folio-gift-link').innerText(),/2\s*份/);await shot('08-empty');await p.locator('#j-idea').fill('我想换工作。');await shot('08-filled-unconsented');assert(await p.locator('#folio-consent').isVisible());
 await p.route('**/api/hope/seats/*/ai/turn',r=>r.fulfill({status:503,contentType:'application/json',body:'{"detail":"模拟暂时不可用"}'}),{times:1});await act('ask');await stage('38').waitFor();await shot('38-retry');await act('retry');
 await p.getByRole('heading',{name:'最近哪一刻，你特别想辞职？',exact:true}).waitFor();await shot('11-1-options');
-await p.locator('[name=j-answer]').first().check();await act('ask');await p.getByRole('heading',{name:'如果周末不用加班，你还想换工作吗？',exact:true}).waitFor();await shot('11-2-options');
-await p.locator('[name=j-answer]').first().check();await act('ask');await p.getByRole('heading',{name:'如果周末能自己安排，你最想做什么？',exact:true}).waitFor();await p.locator('#j-followup').fill('我答应带妈妈去看海，可每次都要加班，已经推了好几次了。');await shot('11-3-free');
+await p.locator('.ws-option').first().click();await p.getByRole('heading',{name:'如果周末不用加班，你还想换工作吗？',exact:true}).waitFor();await shot('11-2-options');
+await p.locator('.ws-option').first().click();await p.getByRole('heading',{name:'如果周末能自己安排，你最想做什么？',exact:true}).waitFor();await p.locator('#j-followup').fill('我答应带妈妈去看海，可每次都要加班，已经推了好几次了。');await shot('11-3-free');
 await act('ask');await stage('13').waitFor();await p.locator('#j-wish').fill('');await shot('13-empty');assert(await p.locator('[data-j-act=seal]').isDisabled());
 const wish='我想留出一个周末，\n陪妈妈去看海。';await Promise.all([p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/draft')),p.locator('#j-wish').fill(wish)]);await shot('13-filled');
 assert.equal(await stage('13').locator('[data-j-act=tone],.ws-phrases').count(),0);

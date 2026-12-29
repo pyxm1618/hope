@@ -71,13 +71,13 @@ const file=await download;
 assert(require('node:fs').readFileSync(await file.path()).equals(Buffer.from(master,'base64')),'private card saves the displayed PNG');
 await p.locator('#btn-close-card').click();
 assert.equal(await p.locator('#share-card-modal canvas').count(),0);
-await p.getByRole('button',{name:'查看邀请卡',exact:true}).click();
+await p.getByRole('button',{name:/查看邀请卡/}).click();
 await print.locator('canvas').waitFor();
 assert(await print.locator('canvas').evaluate((c,original)=>c.toDataURL().split(',')[1]===original,master),'reopened card matches the original');
 await p.locator('#btn-close-card').click();
 if(small){
   await p.route('**/api/hope/cards/invite/*/qr.png?compact=1',r=>r.abort(),{times:1});
-  await p.getByRole('button',{name:'查看邀请卡',exact:true}).click();
+  await p.getByRole('button',{name:/查看邀请卡/}).click();
   await p.locator('#share-card-modal .hg-fallback').waitFor();
   assert.equal(await p.locator('#share-card-modal canvas,#share-card-modal a[download]').count(),0);
   await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied');}}}));
@@ -86,11 +86,9 @@ if(small){
   assert(await p.locator('#share-card-url').evaluate((n,url)=>n.textContent===url,card.share_url));
   await p.locator('#btn-close-card').click();
 }
-await p.locator('.ui-record-menu summary').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();
-await p.locator('#input-sheet[data-design="40"]').waitFor();
-assert((await p.locator('#sheet-title').textContent()).includes(name));
-assert.equal(await p.locator('#sheet-cancel').textContent(),'保留邀请');
-await p.locator('#sheet-cancel').click();
+assert.equal(await p.locator('.ui-record-menu').count(),0);
+await p.locator('.invite-row-link').first().waitFor();
+// No withdraw action on issued cards.
 // A separate unused invitation is still pending when the 72 hour window closes.
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill('妈妈');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
@@ -100,7 +98,7 @@ const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-
 if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const pendingMom=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈妈',exact:true})});
-await pendingMom.locator('.ui-record-menu summary').click();await pendingMom.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
+assert.equal(await pendingMom.locator('.invite-row-link').count(),1);
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 await q.getByRole('button',{name:'立即领取'}).click();await shot(q,'23');
 assert.equal(await q.locator('#sheet-fields input').inputValue(),name);
@@ -108,10 +106,10 @@ await q.locator('#sheet-cancel').click();
 await q.getByRole('button',{name:'立即领取'}).click();
 await q.locator('#sheet-fields input').fill('宁宁');
 await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
-await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();await q.getByRole('button',{name:'确认许愿',exact:true}).waitFor();await q.locator('[data-j-act=ask]:visible').click();
-await q.locator('[name=j-answer]').first().check();await q.locator('[data-j-act=ask]:visible').click();
+await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();
+await q.locator('.ws-option').first().click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
-await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=ask]:visible').click();await q.locator('#j-wish').waitFor();await q.locator('#j-wish').fill(privateWish);await q.locator('[data-j-act=seal]:visible').click();
+await q.locator('.ws-option').nth(1).click();await q.locator('#j-wish').waitFor();await q.locator('#j-wish').fill(privateWish);await q.locator('[data-j-act=seal]:visible').click();
 assert.equal(await q.locator('#sheet-fields input').inputValue(),'宁宁');
 await q.locator('#sheet-fields textarea').fill(reply);await q.locator('#sheet-fields input').fill(name);await shot(q,'24');await q.locator('#sheet-submit').click();await shot(q,'25');
 assert.equal(await q.locator('.hg-pair h3').nth(1).textContent(),'写给'+sender);
@@ -161,13 +159,10 @@ const same=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈�
 assert.equal(await same.count(),2);
 assert.match(await p.locator('#sent-heading').innerText(),/1\s*份/);
 const pending=same.filter({hasText:'邀请 #'+arrivals[2].invite_id});
-await pending.locator('.ui-record-menu summary').click();await pending.getByRole('button',{name:'撤回邀请'}).click();
-await p.locator('#input-sheet[data-design="40"]').waitFor();
-assert((await p.locator('#input-sheet').innerText()).includes('邀请 #'+arrivals[2].invite_id));
-const refreshed=p.waitForResponse(r=>r.url().endsWith('/sent')&&r.ok());
-await p.locator('#sheet-submit').click();await refreshed;
-await p.locator('#sent-heading .ff-main').waitFor();
-assert.match(await p.locator('#sent-heading').innerText(),/2\s*份/);
-assert.equal(await same.count(),1);
+await pending.locator('.invite-row-link').click();
+await p.locator('#share-card-modal [data-design="21"]').waitFor();
+assert.equal(await p.locator('#share-card-url').textContent(),arrivals[2].share_url);
+await p.locator('#btn-close-card').click();
+assert.equal(await same.count(),2);
 assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1;});

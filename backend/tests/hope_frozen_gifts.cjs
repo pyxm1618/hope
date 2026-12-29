@@ -22,7 +22,9 @@ await p.locator('#sheet-fields textarea').fill(wish);await p.locator('#sheet-sub
 await p.locator('#sheet-fields input').nth(0).fill(name);await p.locator('#sheet-fields .hg-from textarea').fill(sender);await p.locator('#sheet-submit').click();await shot(p,'20');
 assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
 await p.locator('#sheet-submit').click();await shot(p,'21');assert.match(await p.locator('.ff-private-notice').innerText(),/请只私发给对方，不要发到群里。\s*第一个符合条件并确认收下的人，会收到这份礼物。/);await p.getByText('怎么私发邀请卡',{exact:true}).click();assert(await p.getByText(/粘贴并发送/).isVisible());await p.getByText('怎么私发邀请卡',{exact:true}).click();assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
-await p.locator('#btn-close-card').click();await p.locator('.ui-record-menu summary').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
+await p.locator('#btn-close-card').click();assert.equal(await p.locator('.ui-record-menu').count(),0);
+await p.locator('.invite-row-link').first().waitFor();
+// No withdraw action on issued cards.
 // A separate unused invitation is still pending when the 72 hour window closes.
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill('晚到的朋友');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
@@ -36,10 +38,10 @@ assert.equal(await q.locator('#j-navigation').count(),0);
 assert.equal(await q.getByRole('button',{name:'举报邀请卡'}).count(),1);
 await q.keyboard.press('Escape');
 await q.getByRole('button',{name:'立即领取'}).click();await shot(q,'23');await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
-await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();await q.getByRole('button',{name:'确认许愿',exact:true}).waitFor();await q.locator('[data-j-act=ask]:visible').click();
-await shot(q,'11');const evidence=async(label)=>{await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/11-'+label+'.png'})};await evidence('first-options');await q.locator('[name=j-answer]').first().check();await q.locator('[data-j-act=ask]:visible').click();
+await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();
+await shot(q,'11');const evidence=async(label)=>{await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/11-'+label+'.png'})};await evidence('first-options');await q.locator('.ws-option').first().click();
 await q.getByRole('heading',{name:'为了实现这个愿望，有没有哪样东西是你绝对不愿意牺牲的？',exact:true}).waitFor();
-await evidence('second-options');await q.locator('[name=j-answer]').nth(1).check();await q.locator('[data-j-act=ask]:visible').click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
+await evidence('second-options');await q.locator('.ws-option').nth(1).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
 assert.deepEqual(await typeOf(q.locator('#sheet-note')),readNotice);
 await q.locator('#sheet-fields textarea').fill(wish);await q.locator('#sheet-fields input').fill(name);await q.locator('#sheet-submit').click();await shot(q,'25');
 const editWish=await typeOf(q.locator('.hg-pair #sheet-cancel'));

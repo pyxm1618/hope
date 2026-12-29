@@ -96,6 +96,7 @@ def test_11_12():
         second=read();assert second['actual']==10 and second['buyer_sealed'] is None
 
 def test_16_17():
+    import pytest
     with _env(START) as (pg,gw,cfg,clock):
         cipher=cfg.build_cipher()
         b,_=_buyer(pg,gw,cfg,clock)
@@ -115,10 +116,12 @@ def test_16_17():
         create=codes(make,v)
         invitation=make(b,v)
         close=codes(revoke,v+1)
-        revoke(b,v+1)
+        with pytest.raises(HTTPException) as denied:
+            revoke(b,v+1)
+        assert denied.value.status_code==409
         rc=ex.preview_self_write_invite(pg,clock,token=invitation['token'],viewer_user_id=g['id'])
         assert create==[403,403] and close==[403,403]
-        assert rc['status']=='REVOKED' and not {'sender_display_name','recipient_label','unlock_date','invite_id','write_deadline_at'} & rc.keys()
+        assert rc['status']=='CLAIMABLE' and rc['recipient_label']=='friend'
 
 def test_26():
     with _env(START) as (pg,gw,cfg,clock):

@@ -590,3 +590,42 @@ def test_provider_reuses_connections_without_forwarding_cookies(monkeypatch):
     assert len(requests) == 2 and all("cookie" not in req.headers for req in requests)
     provider.close()
     assert clients[0].is_closed
+
+
+def test_previous_question_restores_answer_and_keeps_usage(writer):
+    from app.hope.experiences import previous_question
+
+    pg, cipher, cfg, clock, who = writer
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=MockAIGuideProvider())
+    first = svc.submit_turn(**who, request_id="one", user_input="希望有更多时间陪家人")
+    second = svc.submit_turn(**who, request_id="two", user_input="之前的回答")
+    assert first["type"] == second["type"] == "ask"
+    draft = get_or_init_draft(pg, cipher, clock, **who)
+    observed = dict(expected_draft_version=draft["draft_version"], expected_step=draft["guide_step"],
+                    revision=draft["unsent_revision"])
+    with pytest.raises(HTTPException) as other:
+        previous_question(pg, cipher, clock, **(who | {"user_id": who["user_id"] + 1}), **observed)
+    assert other.value.status_code == 403
+    with pytest.raises(HTTPException) as stale:
+        previous_question(pg, cipher, clock, **who, **(observed | {"revision": observed["revision"] + 1}))
+    assert stale.value.status_code == 409
+
+    previous_question(pg, cipher, clock, **who, **observed)
+    with pytest.raises(HTTPException) as replay:
+        previous_question(pg, cipher, clock, **who, **observed)
+    assert replay.value.status_code == 409
+    restored = get_or_init_draft(pg, cipher, clock, **who)
+    assert restored["pending_question"]["question"] == first["question"]
+    assert restored["pending_question"]["options"] == first["options"]
+    assert restored["unsent"]["text"] == "之前的回答"
+    assert restored["followup_count"] == 1
+    assert restored["write_deadline_at"] == draft["write_deadline_at"]
+    with pg.transaction() as conn:
+        assert conn.execute("SELECT guide_attempts FROM ai_seat_budgets WHERE seat_id=%s",
+                            (who["seat_id"],)).fetchone()["guide_attempts"] == 2
+    result = svc.submit_turn(**who, request_id="new", user_input="每周日一起吃饭",
+                             observed_step=restored["guide_step"], observed_draft_version=restored["draft_version"])
+    assert result["followup_count"] == 2
+    history = get_or_init_draft(pg, cipher, clock, **who)["recent_guide_history"]
+    assert "之前的回答" not in [t["content"] for t in history]
+    assert "每周日一起吃饭" in [t["content"] for t in history]

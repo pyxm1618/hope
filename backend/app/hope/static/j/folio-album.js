@@ -109,6 +109,10 @@ window.HopeAlbum=(()=>{
   p.querySelector('.ff-actions').remove();
   if(h.back)window.HopeControls.back(p.querySelector('.ff-bar'),h.back,h.scoped?h.backLabel:'返回');
   const top=p.querySelector('.ff-bar span');
+  if(!h.back&&h.homepage){
+    const home=action('首页',h.homepage);
+    home.classList.add('book-home');p.querySelector('.ff-bar').prepend(home);
+  }
   if(!h.scoped)top.append(action('我的订单',h.orders));
   const list=p.querySelector('.fa-records'),tabs=p.querySelector('.fa-tabs');
   if(h.scoped)tabs.remove();

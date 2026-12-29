@@ -166,6 +166,8 @@ window.HopeJCheckout=(()=>{
     $('j-minus').disabled=locked||idx<=0;
     $('j-plus').disabled=locked||idx<0||idx>=opts.length-1;
     $('j-show-terms').disabled=locked||!tier||!allowPurchase;
+    const hint=saved.checked?'请再次确保真的已经保存到相册':'不保存，可能找不回这份愿望';
+    if($('save-hint').textContent!==hint)$('save-hint').textContent=hint;
     $('btn-pay').disabled=!ready()||(!resume&&($('j-show-terms').disabled||
       terms.duplicate_purchase_warning&&!$('confirm-dup').checked));
     const count=tier?.giftable_count;
@@ -178,8 +180,8 @@ window.HopeJCheckout=(()=>{
     if(!resume)$('entry-price').textContent=fd(tier?.amount_fen);
     one('[data-price]').textContent=fd(tier?.amount_fen);
     const date=$('unlock-date').value;
-    gate.querySelector('[data-date]').textContent=date?date.replaceAll('-','.'):'待核对';
-    gate.querySelector('[data-date]').dateTime=date;
+    one('[data-date]').textContent=date?date.replaceAll('-','.'):'待核对';
+    one('[data-date]').dateTime=date;
   }
   $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
   $('agree-terms').onchange=$('confirm-dup').onchange=redraw;

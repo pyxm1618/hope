@@ -98,19 +98,13 @@ def test_joint_letters_eligibility_idempotency_and_privacy():
                 expected_draft_version=observed_draft_version(pg, ownseat),
             ),
         )
-        old = create(invitations()["seats"][0], 9)
-        assert invitations()["available_count"] == 2
-        ex.revoke_self_write_invite(
-            pg,
-            clock,
-            buyer_user_id=owner,
-            seat_id=old["seat_id"],
-            expected_seat_version=old["seat_version"],
-        )
-        assert invitations()["available_count"] == 3
-        denied("old withdrawn card", lambda: claim(old, 4))
         seats = invitations()["seats"]
-        cards = [create(row, pos + 1) for pos, row in enumerate(seats)]
+        first = create(seats[0], 1)
+        denied("issued card is final", lambda: ex.revoke_self_write_invite(
+            pg, clock, buyer_user_id=owner, seat_id=first["seat_id"], expected_seat_version=first["seat_version"]))
+        assert invitations()["available_count"] == 2
+        denied("issued card cannot be replaced", lambda: create(invitations()["seats"][0], 9))
+        cards = [first] + [create(row, pos + 2) for pos, row in enumerate(seats[1:])]
         assert invitations()["available_count"] == 0
         clock.set(start + timedelta(hours=70))
         for idx, card in enumerate(cards, 1):

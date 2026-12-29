@@ -29,8 +29,10 @@ await p.goto(base+'/h5?mock_openid=folio-multi-buyer');await stage('27').waitFor
 if(phase==='sent'){
 const a=stage('27');let nav=a.getByRole('button',{name:/^(我的邀请|历史邀请|送礼物给朋友)$/}).first();if(!await nav.isVisible()){const details=a.getByText('更多操作',{exact:true});if(await details.isVisible())await details.click();}await nav.click();await stage('26').waitFor();await shot('26','26-mixed');
 const records=await stage('26').innerText();assert(records.includes('阿宁')&&records.includes('妈妈')&&records.includes('待领朋友'));assert.equal(await stage('26').getByRole('button',{name:'撤回邀请',exact:true}).count(),0);
-await stage('26').locator('.ui-record-menu summary').click();
-assert.equal(await stage('26').getByRole('button',{name:'撤回邀请',exact:true}).count(),1);
+await stage('26').locator('[data-claimed=true] .invite-row-link').first().click();
+await p.locator('#input-sheet').waitFor();
+assert.match(await p.locator('#sheet-note').innerText(),/已领取/);
+assert.equal(await p.locator('#share-card-modal').isVisible(),false);
 }else{
  if(phase==='gift-degraded'){
    await stage('27').getByRole('button',{name:'打开',exact:true}).click();await stage('28').waitFor();await stage('28').getByRole('button',{name:'打开我的愿望'}).click();

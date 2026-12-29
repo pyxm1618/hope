@@ -54,7 +54,7 @@ from .auth import (
     set_secure_cookie,
     validate_return_path,
 )
-from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_blessing_qr_png, render_share_card_qr_png
+from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_blessing_qr_png, render_return_qr_png, render_share_card_qr_png
 from .clock import Clock, is_unlocked
 from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
@@ -79,6 +79,7 @@ from .experiences import (
     reissue_gift_card,
     respond_to_shared_sentence,
     restart_wish_topic,
+    previous_question,
     revoke_self_write_invite,
     save_wish_draft,
     save_unsent_input,
@@ -215,6 +216,12 @@ class SaveDraftReq(BaseModel):
     wish_text: str = Field(max_length=500)
     original_input: str | None = None
     mode: str | None = None
+
+
+class PreviousQuestionReq(BaseModel):
+    expected_draft_version: int = Field(ge=1)
+    expected_step: int = Field(ge=1)
+    revision: int = Field(ge=0)
 
 
 class RestartTopicReq(BaseModel):
@@ -738,7 +745,7 @@ def create_hope_app(
     # Content-address the *public UI bundle only*. Keep unversioned resources, HTML,
     # return credentials, user-specific QR images and every API response uncached.
     j_public = {
-            "controls.js", "controls.css", "hope-type.css", "typography.css", "typography.js", "type-pages.css",
+            "controls.js", "controls.css", "gift-review.css", "assets/reminder-art.webp", "assets/entry-art.webp", "hope-type.css", "typography.css", "typography.js", "type-pages.css",
             *(f"assets/type/{face}-{page:02}.woff2"
               for face, count in (("regular", 40), ("emphasis", 40), ("signature", 8))
               for page in range(count)),
@@ -1407,6 +1414,11 @@ def create_hope_app(
         return _json_no_store(save_reply(pg, cipher, app_clock, seat_id=seat_id, user_id=int(user["uid"]),
                                          **req.model_dump()))
 
+    @app.post("/api/hope/seats/{seat_id}/ai/previous")
+    def api_previous_question(seat_id: int, req: PreviousQuestionReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        return _json_no_store(previous_question(pg, cipher, app_clock, seat_id=seat_id, user_id=int(user["uid"]),
+                                               **req.model_dump()))
+
     @app.post("/api/hope/seats/{seat_id}/ai/restart")
     def api_restart_topic(seat_id: int, req: RestartTopicReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
         return _json_no_store(restart_wish_topic(
@@ -1643,8 +1655,7 @@ def create_hope_app(
         if kind == "product_intro":
             png = render_compact_blessing_qr_png(url=f"{base}/h5/share")
         elif kind == "return_entry":
-            png = render_share_card_qr_png(url=f"{base}/h5", header="时光存折 · 我的存折",
-                                           subtitle="用原微信扫一扫，从相册选取这张图继续")
+            png = render_return_qr_png(url=f"{base}/h5")
         elif kind == "home_reminder":
             png = render_share_card_qr_png(url=f"{base}/h5", header="时光存折 开封提醒卡",
                                           subtitle="微信扫码进入「我的存折」")

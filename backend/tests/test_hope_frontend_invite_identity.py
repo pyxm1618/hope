@@ -55,16 +55,14 @@ def test_same_name_management_uses_real_invitation_not_seat_number():
     with local_browser_server() as (clock, run):
         s = run.app.state
         owner, exp, cards = three_invites(s, clock)
-        # Reissue one card first, so actual invitation identifiers deliberately
-        # differ from seat numbers or list indices. The visible ID must be the
-        # new active invitation, not its revoked predecessor.
-        ex.revoke_self_write_invite(s.hope_pg, clock, buyer_user_id=owner["id"], seat_id=cards[0]["seat_id"],
-            expected_seat_version=next(s0["seat_version"] for s0 in ex.list_sent_seats(s.hope_pg,clock,buyer_user_id=owner["id"],experience_id=exp)["seats"] if s0["seat_id"]==cards[0]["seat_id"]))
-        cards[0] = invite(s, clock, owner, exp, "小李")
+        with pytest.raises(ex.HTTPException) as denied:
+            ex.revoke_self_write_invite(s.hope_pg, clock, buyer_user_id=owner["id"], seat_id=cards[0]["seat_id"],
+                                        expected_seat_version=cards[0]["seat_version"])
+        assert denied.value.status_code == 409
         run("hope_frontend_invite_identity.cjs", HOPE_IDENTITY_MODE="manage", HOPE_EXP=str(exp))
         rows = ex.list_sent_seats(s.hope_pg, clock, buyer_user_id=owner["id"], experience_id=exp)["seats"]
         assert rows[0]["invite_id"] == cards[0]["invite_id"] and rows[0]["active_invite_token"]
-        assert rows[1]["available"] and rows[1]["invite_id"] is None
+        assert not rows[1]["available"] and rows[1]["invite_id"] == cards[1]["invite_id"]
         assert rows[2]["invite_id"] == cards[2]["invite_id"] and rows[2]["active_invite_token"]
 
 

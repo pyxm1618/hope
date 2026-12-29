@@ -43,28 +43,18 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    for(const row of same){
     const ref='邀请 #'+row.invite_id,card=cards.filter({hasText:ref});
     assert.equal(await card.count(),1);assert.match(await card.locator('.hg-who small').innerText(),new RegExp('^邀请 #'+row.invite_id+'$'));
-    await card.locator('.ui-record-menu summary').click();
-    assert.equal(await btn(card,'撤回邀请 · 小李 · '+ref).count(),1);
-    await btn(card,'撤回邀请 · 小李 · '+ref).click();
-    const dialog=st('40');await dialog.waitFor();assert.match(await dialog.innerText(),new RegExp('邀请 #'+row.invite_id+'(?:\\s|$)'));
-    const other=same.find(x=>x!==row);assert.doesNotMatch(await dialog.innerText(),new RegExp('邀请 #'+other.invite_id+'(?:\\s|$)'));
-    await btn(dialog,'保留邀请').click();
+    assert.equal(await btn(card,'查看邀请卡 · 小李 · '+ref).count(),1);
+    assert.equal(await card.locator('.ui-record-menu').count(),0);
    }
    const only=st('26').locator('.ff-record').filter({hasText:unique.display_label});
-   assert.doesNotMatch(await only.innerText(),/邀请 #/);await only.locator('.ui-record-menu summary').click();assert.equal(await btn(only,'撤回邀请').count(),1);
+   assert.doesNotMatch(await only.innerText(),/邀请 #/);assert.equal(await only.locator('.invite-row-link').count(),1);
    const chosen=same[1],ref='邀请 #'+chosen.invite_id,card=cards.filter({hasText:ref});
    await btn(card,'查看邀请卡 · 小李 · '+ref).click();const share=st('21');await share.waitFor();
    assert.match(await share.locator('.hg-print').getAttribute('aria-label'),new RegExp('邀请 '+chosen.invite_id+'，小李'));
    assert(requests.some(r=>r.method==='GET'&&r.path==='/api/hope/cards/invite/'+chosen.invite_id+'/qr.png'&&r.query==='?compact=1'));
    await p.locator('#btn-close-card').click();await inBounds();
-   await card.locator('.ui-record-menu summary').click();await btn(card,'撤回邀请 · 小李 · '+ref).click();await st('40').waitFor();
-   const result=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/invite/revoke'));
-   await btn(st('40'),'确认撤回').click();const res=await result;assert.equal(res.status(),200);
-   assert.match(new URL(res.url()).pathname,new RegExp('/seats/'+chosen.seat_id+'/invite/revoke$'));
-   await p.waitForFunction(()=>[...document.querySelectorAll('#sent-seats-list .ff-record:not([data-available=true])')].filter(x=>x.innerText.includes('小李')).length===1);
-   const fresh=await sent();assert.equal(fresh.find(x=>x.seat_id===chosen.seat_id).available,true);
-   const keep=fresh.find(x=>x.seat_id===same[0].seat_id);assert.equal(keep.invite_id,same[0].invite_id);
-   assert.doesNotMatch(await cards.filter({hasText:'小李'}).filter({visible:true}).first().innerText(),/邀请 #/);
+   assert.deepEqual(await sent(),rows);
+   assert.equal(await st('26').getByRole('button',{name:/撤回/}).count(),0);
   }else if(mode==='letters'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');await btn(st('27'),'打开').click();await btn(st('28'),'打开我的愿望').click();
    // The mock direct-plan wish has no outstanding revisit question.

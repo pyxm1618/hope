@@ -31,7 +31,9 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    assert(await p.locator('#unlock-date').evaluate(input=>input.readOnly));await p.locator('#j-confirm').tap();
    await p.locator('[data-scene=friend]').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
    await p.locator('#j-show-terms').click();
-   assert.match(await p.locator('#j-order time[data-date]').innerText(),/2027\.12\.31/);
+   await p.locator('#j-service').tap();
+   assert.match(await p.locator('#j-terms time[data-date]').innerText(),/2027\.12\.31/);
+   await p.locator('#j-terms .j-close').tap();
    if(w!==430){
     // A stale or unknowable payment is still the original order. Withhold the local
     // mock acknowledgement; no actual provider request can leave this browser.

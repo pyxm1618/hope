@@ -708,7 +708,7 @@ class AIGuideService:
                 "retry_original_request": retry_original_request,
                 "retry_new_request":retry_new_request,
                 "error_code": error_code,
-                "message": "梳理次数用完了。你的话还在，接下来自己写吧。" if exhausted else message,
+                "message": "AI 就陪你梳理到这里。接下来，用自己的话写下愿望吧。" if exhausted else message,
                 "preserved_input": orig_plain,
                 "current_wish": self.cipher.decrypt_text(dr["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")),
                 "draft_version": expected_draft_version,
@@ -861,7 +861,7 @@ class AIGuideService:
                             self.cipher.encrypt_text(user_input[:500],aad=_draft_aad(seat_id,"current_wish")),
                             now,draft["id"])).fetchone()
                 messages={"AI_DAILY_BUDGET":"AI 暂不可用，可以先用自己的话写下愿望。",
-                          "AI_SEAT_BUDGET":"这份愿望的 AI 用量已用完，还可以挑一句原话继续写。",
+                          "AI_SEAT_BUDGET":"AI 就陪你梳理到这里。接下来，用自己的话写下愿望吧。",
                           "AI_BUSY":"当前使用人数较多，你可以直接手写愿望或稍后重试。"}
                 return self._safe_fallback_response(user_id=user_id,seat_id=seat_id,
                     orig_plain=self.cipher.decrypt_text(draft["original_input_encrypted"],aad=_draft_aad(seat_id,"original_input")) or user_input,

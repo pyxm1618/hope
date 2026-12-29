@@ -370,8 +370,8 @@ def revoke_self_write_invite(
         if int(exp["buyer_user_id"]) != int(buyer_user_id):
             raise HTTPException(403, "仅购买人可撤回邀请")
         now = clock.now_utc()
-        if exp["product_version"] == 2 and expected_seat_version != seat["version"]:
-            raise HTTPException(409, "邀请已变化，请重新核对原卡")
+        if exp["product_version"] == 2:
+            raise HTTPException(409, "邀请发出后不能撤回或换人")
         _check_write_window(exp, now)
 
         if seat["status"] == "CLAIMED":
@@ -1387,6 +1387,45 @@ def invalidate_active_shares_in_tx(conn: Any, *, seat_id: int, reason: str, now:
         )
         return True
     return False
+
+
+def previous_question(pg, cipher, clock, *, seat_id, user_id, expected_step, expected_draft_version, revision):
+    """Reopen the preceding question with its answer. Keep all usage and deadline accounting."""
+    with pg.transaction("api") as conn:
+        _acquire_user_privacy_barrier(conn, user_id)
+        seat = conn.execute("SELECT * FROM seats WHERE id=%s FOR UPDATE", (seat_id,)).fetchone()
+        if not seat or seat["holder_user_id"] != user_id or seat["status"] != "CLAIMED" or seat["mode"] != "SELF_WRITE":
+            raise HTTPException(403, "请用原微信打开这份愿望")
+        exp = _require_experience(conn, seat["experience_id"])
+        _require_joint_wish_possible(conn, seat_id, user_id)
+        draft = conn.execute("SELECT * FROM wish_drafts WHERE seat_id=%s AND owner_user_id=%s FOR UPDATE",
+                             (seat_id, user_id)).fetchone()
+        now = clock.now_utc()
+        _check_write_window(exp, now)
+        if (exp["product_version"] != 2 or not draft or draft["status"] != "EDITING" or
+                (draft["draft_version"], draft["unsent_revision"]) != (expected_draft_version, revision)):
+            raise HTTPException(409, "草稿已变化，请重新打开")
+        if conn.execute("SELECT 1 FROM ai_seat_budgets WHERE seat_id=%s AND (lease_until>%s OR guide_attempts>=%s)",
+                        (seat_id, now, MAX_GUIDE_ATTEMPTS)).fetchone():
+            raise HTTPException(409, "暂时无法返回上一题")
+        recent = conn.execute("""SELECT id,role,step_no,content_encrypted,followup_index FROM ai_turns
+            WHERE seat_id=%s AND draft_id=%s ORDER BY step_no DESC LIMIT 3 FOR UPDATE""",
+            (seat_id, draft["id"])).fetchall()
+        if ([row["role"] for row in recent] != ["AI_ASK", "USER_ANSWER", "AI_ASK"]
+                or recent[0]["step_no"] != expected_step):
+            raise HTTPException(409, "对话已变化，请重新打开")
+        current, answer, previous = recent
+        restored = cipher.decrypt_text(answer["content_encrypted"], aad=f"ai_turns:{seat_id}:{answer['step_no']}:content")
+        version = expected_draft_version + 1
+        unsent = cipher.encrypt_json({"step": previous["step_no"], "version": version, "stage": "questioning",
+                                      "text": restored}, aad=_draft_aad(seat_id, "unsent"))
+        # Only the verified answer and its dependent follow-up are superseded.
+        conn.execute("DELETE FROM ai_turns WHERE seat_id=%s AND draft_id=%s AND id IN (%s,%s)",
+                     (seat_id, draft["id"], answer["id"], current["id"]))
+        conn.execute("""UPDATE wish_drafts SET draft_version=%s, followup_count=%s, slots_encrypted='',
+                     unsent_encrypted=%s, unsent_revision=unsent_revision+1, updated_at=%s WHERE id=%s""",
+                     (version, previous["followup_index"], unsent, now, draft["id"]))
+        return {"draft_version": version, "guide_step": previous["step_no"]}
 
 
 def restart_wish_topic(

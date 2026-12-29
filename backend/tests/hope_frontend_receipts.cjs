@@ -108,7 +108,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     await btn(reply,'返回愿望').first().click();
     assert.equal(await p.locator('.ws-more,[data-j-act=restart]:visible,[data-j-act=feedback]:visible').count(),0);
     await p.fill('#j-wish','我已经想清楚，想每天坚持早睡。');
-    await p.locator('#j-unsaved').filter({hasText:'已保存'}).waitFor();
+    await p.locator('#j-unsaved[data-saved=true]').waitFor({state:'attached'});
     if(mode.startsWith('reply-reload')){
       await p.goto(base+'/h5/app?view=home');await btn(p,'继续写').first().click();
       assert.equal(await p.inputValue('#j-wish'),'我已经想清楚，想每天坚持早睡。');

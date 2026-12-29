@@ -114,8 +114,8 @@ def test_invite_image_exports_are_bound_to_the_sender_and_active_original():
             assert public.status_code == 200 and public.content.startswith(b"\x89PNG")
             author = _enter(c, "/h5", "qr-fixture-author")
             assert c.post(f"/api/hope/seats/{row['seat_id']}/invite/revoke", headers=_csrf(author),
-                          params={"expected_seat_version":seat()["seat_version"]}, json={}).status_code == 200
-            assert c.get(image).status_code == 404 and c.get(image+"?compact=1").status_code == 404
+                          params={"expected_seat_version":seat()["seat_version"]}, json={}).status_code == 409
+            assert c.get(image).status_code == 200 and c.get(image+"?compact=1").status_code == 200
 
 
 def test_local_booking_year_and_model_redaction():

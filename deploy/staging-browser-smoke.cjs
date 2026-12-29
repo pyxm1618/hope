@@ -109,10 +109,8 @@ async function main() {
     await enterStudio();
     const opening = page.locator('article[data-j-page="03"]:visible');
     await opening.locator('#j-idea').fill('我想保留每周一起吃饭的时间，就这么写');
-    await opening.getByRole('button', {name:'帮我理一理'}).tap();
     assert.equal(modelPosts, 0);
-    await opening.getByRole('button',{name:'确认许愿',exact:true}).waitFor();
-    await opening.getByRole('button', {name:'确认许愿'}).tap();
+    await opening.getByRole('button', {name:'帮我理一理'}).tap();
     const draft = page.locator('article[data-j-page="05"]:visible');
     await draft.locator('#j-wish').waitFor();
     await draft.locator('#j-wish').fill('每周三晚上我想和家人一起吃饭');
