@@ -157,8 +157,9 @@
 #view-studio #j-studio-screen.wish-studio .resume-chat:active,
 #view-studio #j-studio-screen.wish-studio .answer-back:active,
 #view-studio #j-studio-screen.wish-studio .write-wish:active{opacity:.65}
-#view-studio #j-studio-screen.wish-studio.typing .write-wish,
-#view-studio #j-studio-screen.wish-studio .ws-conversation:has(#j-followup:focus) .write-wish{display:none}
+#view-studio #j-studio-screen.wish-studio.typing .write-wish{display:none}
+/* Keep the answer controls in place between touchstart, textarea blur and click. */
+#view-studio #j-studio-screen.wish-studio .ws-conversation:has(#j-followup:focus) .write-wish{visibility:hidden}
 #view-studio #j-studio-screen.wish-studio .wish-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none}
 #view-studio #j-studio-screen.wish-studio .wish-heading:has(.resume-chat) h3{font-size:clamp(20px,6.28cqw,28px)!important;letter-spacing:0}
 #view-studio #j-studio-screen.wish-studio .wish-heading .resume-chat{flex:none;min-height:44px;font-size:clamp(14px,4cqw,17px);gap:.32em;white-space:nowrap}

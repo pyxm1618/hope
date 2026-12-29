@@ -15,7 +15,7 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     page.on('request',r=>requests.push(new URL(r.url())));
-    await page.goto(origin+'/h5/admin#ops-codes');
+    await page.goto(origin+'/previous-admin#ops-codes');
     await page.locator('#admin-password').fill(process.env.HOPE_OPS_PASS);
     await page.locator('#admin-login button').click();
     const panel=page.locator('[data-panel=ops-codes]');
@@ -195,13 +195,13 @@ const [a,b1,b2,vendor,batchA]=['HOPE_CODES_A','HOPE_CODES_B1','HOPE_CODES_B2','H
     // The second action exercises the original idempotent server response.
     const staleTab=await page.context().newPage();
     await staleTab.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-    await staleTab.goto(origin+'/h5/admin#ops-cases');
+    await staleTab.goto(origin+'/previous-admin#ops-cases');
     await staleTab.locator('#ops-refunds-tools > summary').click();
     const staleRefund=staleTab.locator('#admin-refunds .subcard').filter({hasText:process.env.HOPE_QUEUE_REFUND});
     await staleRefund.getByRole('button',{name:action,exact:true}).waitFor();
     const reportsTab=await operator.newPage();reportsTab.setDefaultTimeout(8000);
     await reportsTab.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-    await reportsTab.goto(origin+'/h5/admin#ops-payments');
+    await reportsTab.goto(origin+'/previous-admin#ops-payments');
     const orderRef=process.env.HOPE_QUEUE_ORDER;
     const payments=reportsTab.locator('#ops-report-payments');
     const query=reportsTab.locator('#ops-toolbar-payments form');

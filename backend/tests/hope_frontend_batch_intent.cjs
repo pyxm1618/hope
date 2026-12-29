@@ -19,7 +19,7 @@ try{
    if(mode==='inflight-edit'){await paused;return r.fulfill({response:actual});}
    return r.abort('failed');
  });
- await p.goto(base+'/h5/admin');await p.locator('#admin-password').fill(env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
+ await p.goto(base+'/previous-admin');await p.locator('#admin-password').fill(env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
  await p.locator('a[href="#ops-codes"]').first().click();await p.getByText('生成一批码',{exact:true}).click();
  const form=p.locator('#codes-create'),submit=form.getByRole('button',{name:'批量生成'}),notice=p.locator('#codes-create-status');
  const a={name:'核对甲组',location:'北门',prefix:'AA',count:1},b={name:'核对乙组',location:'南门',prefix:'BB',count:3};

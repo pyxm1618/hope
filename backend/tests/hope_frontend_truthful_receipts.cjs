@@ -7,7 +7,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const p=await br.newPage({viewport:{width:1440,height:980},locale:'zh-CN',timezoneId:'Asia/Shanghai'});p.setDefaultTimeout(9000);
   const errors=[];p.on('pageerror',e=>errors.push(e.message));
   await p.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
-  await p.goto(base+'/h5/admin');await p.locator('#admin-password').fill(process.env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
+  await p.goto(base+'/previous-admin');await p.locator('#admin-password').fill(process.env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
   const resp=(path,pred=()=>true)=>p.waitForResponse(r=>{const u=new URL(r.url());return u.pathname===path&&pred(u.searchParams,r.request().method())});
   const rpt='/api/hope/admin/reports/orders',day='2026-12-24';
   const pane=p.locator('#ops-report-payments>div>div[role=status]').first();

@@ -12,6 +12,8 @@
 <script defer src="/h5/static/j/asset-map.js"></script>
 <script defer src="/h5/static/j/icons.js"></script>
 <script defer src="/h5/static/code_activation.js"></script>
+<link rel="stylesheet" href="/h5/static/legal.css">
+<script defer src="/h5/static/legal.js"></script>
 </head>
 <body class="j-standalone"><main class="j-standalone-main">
 <article class="j-screen additional vendor records j-stall-activation" data-j-page="33">
@@ -29,7 +31,8 @@
     <p id="status" class="j-status" role="status"></p>
   </div>
   <footer class="actions">
-    <label class="consent j-activation-consent" id="consent" hidden><input type="checkbox" id="agree">我同意用本微信登记该码分账</label>
+    <div class="legal-row"><a href="/h5/legal/vendor-v1" data-legal>摊主推广协议</a><a href="/h5/privacy" data-legal>隐私政策</a></div>
+    <label class="consent j-activation-consent" id="consent" hidden><input type="checkbox" id="agree">我同意推广协议并登记本微信分账</label>
     <button id="apply" class="primary" disabled hidden>同意分账，出示核对码</button>
     <div class="j-activation-actions">
       <button type="button" id="retry" class="secondary" hidden>刷新申请状态</button>

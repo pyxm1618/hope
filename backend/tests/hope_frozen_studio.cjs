@@ -49,6 +49,8 @@ assert(await p.locator('.write-wish').isHidden());
 const unsent='这是还没发出的回答';
 await p.locator('#j-followup').fill(unsent);
 await p.locator('.answer-back').tap();
+await p.locator('.answer-own').waitFor();
+assert(await p.locator('#j-followup').isHidden());
 assert.equal(await p.locator('.ws-question').textContent(),pending);
 await act('earlier');
 await p.locator('#sheet-cancel').click();

@@ -34,7 +34,8 @@
   let staffLast=null,staffRowsLive=false;
   // Per-page and per-author receipt only; never persist private input or
   // carry it across identity/order/role. A response loss is not a rejection.
-  let pendingSubmission=null;
+  let pendingSubmission=null,merchantRefunds=[];
+  let refundConsultation=role==='buyer'&&args.get('mode')==='submit'&&args.get('consult')==='1';
   const authorRole=vendor?'VENDOR':'BUYER';
   const receiptContract=window.HopeSupportReceipt;
   const validReceipt=(item,submission)=>receiptContract.direct(item,authorRole,submission.reason,submission.message);
@@ -83,8 +84,14 @@
       return time;
     };
     const rows=[];
+    let previous=false;
     for(let i=0;i<entries.length;i++){
       const entry=entries[i], adjacent=entries[i+1];
+      if(entry.kind==='STATUS'&&(entry.body==='PRIOR_CONSULTATION'||entry.body.startsWith('PRIOR_REVIEW: '))){
+        previous=true;
+        rows.push({tile:j.sub(entry.body==='PRIOR_CONSULTATION'?'此前退款咨询':'此前申诉 · '+entry.body.slice('PRIOR_REVIEW: '.length)),previous});
+        continue;
+      }
       // One operations update may save its status and public response in
       // separate events. Present them together only if they are adjacent
       // and share the same visible Beijing minute, preserving both facts.
@@ -98,7 +105,7 @@
           j.node('p','',renderTime(status,true),'　'+visibleStatus(status)),
           j.node('p','',renderTime(message,true),'　项目方公开回复'));
         const tile=j.node('div','info',j.node('b','',renderTime(entry),'　'+visibleStatus(status)),j.node('p','',message.body),update);
-        rows.push({tile,officialReply:true});i++;continue;
+        rows.push({tile,previous,officialReply:true});i++;continue;
       }
       const label=entry.kind==='STATUS'?visibleStatus(entry):
         entry.actor_role==='BUYER'&&i===entries.length-1?'收到申诉':entry.actor_role==='ADMIN'?'项目方留言':'买家留言';
@@ -112,21 +119,61 @@
         j.node('p','','关联订单 '+orderRef),j.node('p','j-case-original-message',text)):j.node('p','',text);
       if(historicalOriginal)detail.firstElementChild.setAttribute('aria-label','查看原始申诉与关联订单');
       rows.push({tile:j.node('div','info',j.node('b','',renderTime(entry),'　'+label),detail),
-        officialReply:entry.actor_role==='ADMIN'&&entry.kind==='MESSAGE'});
+        previous,officialReply:entry.actor_role==='ADMIN'&&entry.kind==='MESSAGE'});
     }
-    const latestReply=rows.find(x=>x.officialReply);
-    const keep=rows.filter((x,i)=>i<2||x===latestReply), earlier=rows.filter(x=>!keep.includes(x));
+    const latestReply=rows.find(x=>!x.previous&&x.officialReply);
+    const keep=rows.filter((x,i)=>!x.previous&&(i<2||x===latestReply)), earlier=rows.filter(x=>!keep.includes(x));
     const history=earlier.length?j.node('details','j-case-history',
       j.node('summary','','查看较早的 '+earlier.length+' 条记录'),j.node('div','events',earlier.map(x=>x.tile))):null;
     return [j.node('div','events',keep.map(x=>x.tile)),history];
   }
+  function replyBox(j, item, live){
+    const input=j.node('textarea','');
+    input.placeholder='写回复';input.setAttribute('aria-label','写回复');input.rows=2;
+    input.maxLength=300;input.required=true;
+    const send=j.node('button','primary','发送');
+    send.type='submit';
+    const feedback=j.node('p','explain');
+    feedback.setAttribute('role','status');
+    const box=j.node('form','j-case-follow',input,send,feedback);
+    box.onsubmit=async event=>{
+      event.preventDefault();
+      if(!live()||busy||send.disabled)return;
+      const body=input.value.trim();
+      if(!body){feedback.textContent='请填写回复。';return;}
+      send.disabled=true;input.readOnly=true;
+      try{
+        await verify();
+        if(!live()||!box.isConnected)return;
+        const receipt=await request('/api/hope/cases/'+encodeURIComponent(item.case_no)+'/messages',{message:body});
+        if(!live()||!box.isConnected)return;
+        if(receipt.case_no!==item.case_no||!receipt.entries.some(e=>e.kind==='MESSAGE'&&e.actor_role===authorRole&&e.body===body))
+          throw Error('未能确认回复');
+        displayed=receiptRows(displayed,receipt);
+        layout(displayed,true);
+      }catch(e){
+        if(!live()||!box.isConnected)return;
+        feedback.textContent=e.status===409?'申诉已结束，请刷新。':'回复未确认，请刷新查看。';
+        send.disabled=false;input.readOnly=false;
+      }
+    };
+    return box;
+  }
   function layout(items=[],authorized=false){
     if(!j)return;
+    if(authorized && mode==='progress' && items.length && args.get('mode')==='submit'){
+      args.set('mode','progress');
+      args.delete('consult');
+      history.replaceState(history.state,'',location.pathname+'?'+args.toString());
+    }
     const refLabel=authorized?(vendor?'查询编号 ':'订单 ')+ref:'只显示本人的记录';
     const old=main.querySelector('.j-screen');
     const form=$('submit-case'), back=$('back'), notice=$('notice'), refreshButton=$('refresh'), cards=$('cases');
     if(!form||!back||!notice||!refreshButton||!cards)return;
     const submit=$('case-send');
+    // Keep an open consultation a message across refreshes and settlement.
+    if(mode!=='submit')refundConsultation=false;
+    const consulting=!vendor&&authorized&&(refundConsultation||merchantRefunds.some(r=>r.status!=='已退款'));
     const reason=$('reason'),input=$('message');
     const generation=sessionEpoch, live=()=>generation===sessionEpoch&&canAct();
     const backToList=()=>{ if(live())location.href=back.href; };
@@ -140,6 +187,7 @@
     const focusRefresh=!!old&&!vendor&&document.activeElement===refreshButton;
     let screen;
     if(mode==='submit'&&authorized){
+      refundConsultation=consulting;
       const choices=Object.entries(reasons).map(([value,title])=>{
         const b=j.button(title,()=>{
           if(!live()||pendingSubmission||busy)return;
@@ -160,8 +208,9 @@
         summary.replaceChildren(j.label(j.node('span','j-case-caption','订单 ',
           j.node('span','j-case-compact-no',ref.slice(0,2)+'…'+ref.slice(-8)))));
       }
-      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':'申请售后',null,[
-        reference,j.node('h3','',vendor?'发生了什么？':'选择原因'),form,
+      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':consulting?'咨询退款':'申请售后',null,[
+        reference,consulting&&j.sub('留言不会重复退款，也不影响原退款进度。'),
+        j.node('h3','',vendor?'发生了什么？':'选择原因'),form,
         j.sub(vendor?'会附上这笔推广订单的查询编号。请勿填写密码、验证码、银行卡号或愿望内容。':'请勿填写密码、验证码、银行卡号或愿望内容。'),vendor&&j.hint('提交后可在原订单里跟进。'),notice],
         [submit,vendor&&j.secondary('查看处理进度',progress)],vendor?'records':'records j-customer-complaint',backToOrder);
       cards.hidden=true;refreshButton.hidden=true;
@@ -171,11 +220,13 @@
       form.hidden=true;
       cards.hidden=false;refreshButton.hidden=false;
       cards.replaceChildren();
+      if(!vendor&&authorized)cards.append(...merchantRefunds.map(j.merchantRefund));
       for(const x of items){
-        const title=!vendor&&x.status==='IN_REVIEW'?'已受理':statusText[x.status]||x.status;
         const entries=[...x.entries].reverse();
+        const answered=x.status!=='CLOSED'&&entries.find(e=>e.kind==='MESSAGE')?.actor_role==='ADMIN';
+        const title=answered?'已回复':!vendor&&x.status==='IN_REVIEW'?'已受理':statusText[x.status]||x.status;
         const defaultHeading=x.status==='CLOSED'?'本工单已关闭。':x.status==='SUBMITTED'?'我们已收到你的反馈。':'我们正在核对原单。';
-        const heading=!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
+        const heading=answered?'可以继续留言。':!vendor&&x.status==='WAITING_EXTERNAL'?'正在等待外部核实结果。':defaultHeading;
         const finance=x.appeal_no?j.sub('财务申诉　'+x.appeal_no+' · '+appealText(x.appeal_status)):null;
         const receipt=vendor?j.sub('受理编号　'+x.case_no):j.idDisclosure(x.case_no,'受理编号','explain j-case-context',
           '受理编号　'+(x.case_no.length>16?x.case_no.slice(0,4)+'…'+x.case_no.slice(-8):x.case_no));
@@ -185,9 +236,9 @@
           return j.block(j.dateTime(e.created_at).slice(11)+'　'+who,statusText[e.body]||e.body);
         }))]:buyerTimeline(entries,x.reason,ref);
         cards.append(j.node('section','j-case-item',j.label(title),j.node('h3','',heading),receipt,
-          ...timeline,vendor&&finance));
+          ...timeline,vendor&&finance,authorized&&!pendingSubmission&&x.status!=='CLOSED'&&replyBox(j,x,live)));
       }
-      if(!items.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
+      if(!items.length&&!merchantRefunds.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
       const canSubmit=authorized&&!pendingSubmission;
       const empty=!items.length&&canSubmit;
       if(!vendor){
@@ -200,7 +251,7 @@
       const side=vendor?refreshButton:null;
       screen=j.screen(vendor?36:28,vendor?'反馈进度':'售后进度',side,
         [vendor?j.label(refLabel):!items.length?j.label('订单尾号 '+ref.slice(-4)):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
-        [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary('申请售后',submitNow):refreshButton,
+        [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary(consulting?'咨询退款':'申请售后',submitNow):refreshButton,
           vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',
             j.secondary('订单',backToList),empty?refreshButton:more)],
         vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);
@@ -222,7 +273,7 @@
     $('cases').replaceChildren();$('message').value='';$('submit-case').hidden=true;
     $('refresh').disabled=true;
     $('notice').textContent=message;
-    pendingSubmission=null;busy=false;displayed=[];if(j)layout([],false);
+    pendingSubmission=null;merchantRefunds=[];refundConsultation=false;busy=false;displayed=[];if(j)layout([],false);
   }
   async function verify(){
     if(!csrf)return;
@@ -299,7 +350,7 @@
       for (const k of Object.keys(statusText).filter(k=>k!=='REOPENED')) {
         const o = text('option',statusText[k]); o.value=k; o.selected=k===item.status; status.append(o);
       }
-      card.append(status,button('更新工单进度（不改变资金状态）',()=>act({action:'STATUS',status:status.value})),
+      card.append(status,button('更新工单进度（不改变资金状态）',()=>act({action:'STATUS',status:status.value,last_public_id:item.last_public_id})),
         button('分派',async()=>{const result=await window.HopeOpsDialog.form('分派工单',[{label:'经办人',max:64}],'确认分派');if(result&&live())await act({action:'ASSIGN',assignee:result[0]});}),
         button('公开回复',async()=>{const result=await window.HopeOpsDialog.form('公开回复',[{label:'回复内容',long:true,max:1000}],'发送回复','此回复申诉人可见。请勿输入支付凭据或个人信息。');if(result&&live())await act({action:'REPLY',message:result[0]});}),
         button('内部备注',async()=>{const result=await window.HopeOpsDialog.form('内部备注',[{label:'备注内容',long:true,max:1000}],'保存备注','仅运营可见。勿粘贴支付凭据或私密正文。');if(result&&live())await act({action:'NOTE',message:result[0]});}));
@@ -324,6 +375,7 @@
       if (id !== epoch) return;
       if(document.hidden)return;
       if(!staff&&!vendor){
+        merchantRefunds=data.merchant_refunds||[];
         if(![1,2].includes(data.product_version))throw Error('无法核实原订单版本');
         window.HopeText.bind($('message'),data.product_version===2?300:1000);
       }else if(vendor)window.HopeText.bind($('message'),1000);
@@ -396,7 +448,7 @@
     e.preventDefault();
     if(staff||busy||pendingSubmission||!canAct())return;
     if(!window.HopeText.check($('message')))return;
-    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),receipt:null,before:null,sent:false};
+    const generation=sessionEpoch,submission={reason:$('reason').value,message:window.HopeText.trim($('message').value),refundConsultation,receipt:null,before:null,sent:false};
     pendingSubmission=submission;busy=true;updateSubmitControls();
     const stillOwned=()=>!locked&&pendingSubmission===submission&&generation===sessionEpoch;
     try {
@@ -406,7 +458,8 @@
       if(!stillOwned())return;
       submission.before=receiptContract.baseline(before.items,authorRole,submission.reason);
       submission.sent=true;
-      const receipt=await request(url,{reason:submission.reason,message:submission.message});
+      const receipt=await request(url,{reason:submission.reason,message:submission.message,
+        ...(submission.refundConsultation?{refund_consultation:true}:{})});
       if(!stillOwned())return;
       if(!validReceipt(receipt,submission))throw Error('无法确认工单回执');
       // Render the confirmed receipt immediately; do not depend on the

@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window, remaining_days_to_unlock
 from .ai_capacity import current_setting, lock_capacity
 from .config import MAX_GUIDE_ATTEMPTS
+from . import agreements
 from .crypto import FieldCipher
 from .jobs import enqueue_job
 from .pair_state import UNAVAILABLE_PAIRS_SQL
@@ -47,7 +48,7 @@ def _seal_aad(seat_id: int, owner_user_id: int, field: str) -> str:
 
 def _require_experience(conn: Any, experience_id: int) -> dict[str, Any]:
     exp = conn.execute(
-        """SELECT e.*, o.product_version FROM experiences e JOIN orders o ON o.id=e.order_id
+        """SELECT e.*, o.product_version, o.after_sales_terms_version FROM experiences e JOIN orders o ON o.id=e.order_id
            WHERE e.id=%s AND o.product_version=2""", (experience_id,),
     ).fetchone()
     if exp is None:
@@ -306,7 +307,8 @@ def preview_self_write_invite(
             return {"server_now":now.isoformat(),"product_version":2,"status":"REVOKED","reason":"这张邀请已不可领取，请联系赠礼人。"}
         if int(inv["sender_user_id"]) == int(viewer_user_id):
             return {**base, "status": "SELF_SENDER", "reason": "这是你自己发出的邀请卡，请转发给朋友领取"}
-        return {**base, "status": "CLAIMABLE"}
+        return {**base, "status": "CLAIMABLE",
+                "purchase_edition": agreements.PURCHASE_EDITION.get(exp["after_sales_terms_version"])}
 
 
 def confirm_claim_invite(
@@ -317,6 +319,7 @@ def confirm_claim_invite(
     token: str,
     claimer_user_id: int,
     claimer_display_name: str = "",
+    accepted_terms: str | None = None,
 ) -> dict[str, Any]:
     """Global lock order: seats -> seat_invites (matches cleanup_expired_experience!)."""
     claimer_display_name = claimer_display_name.strip()
@@ -394,6 +397,8 @@ def confirm_claim_invite(
             """,
             (claimer_user_id, now, now, inv["id"]),
         )
+        if accepted_terms == agreements.AFTER_SALES_TERMS_VERSION:
+            agreements.record_acceptance(conn, now, claimer_user_id, "purchase-v5", "INVITE", inv["id"], "claim")
         if personal_deadline is not None:
             enqueue_job(
                 conn,

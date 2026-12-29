@@ -63,7 +63,7 @@ window.HopeFolioStudio=(({escape:e})=>{
      (h.retry||h.hand||h.reload?act('mine','历史记录 · 求助','ws-help'):act('mine','历史记录 · 求助','ws-primary')));
  }
  function start(section,p,h,paused){
-   const consent=!paused&&h.ask?'<p id="folio-consent">点击即同意 DeepSeek 梳理本次愿望和问答。请勿填写个人信息。</p>':'';
+   const consent=!paused&&h.ask?'<p id="folio-consent">草稿自动保存。点击即同意将本次愿望和问答发给 AI，请勿填写隐私。查看<a href="/h5/privacy" data-legal>隐私政策</a>。</p>':'';
    const action=p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      '<div class="ws-start-row">'+
      act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
@@ -88,7 +88,7 @@ window.HopeFolioStudio=(({escape:e})=>{
    const earlier=h.earlier?act('earlier','上一题'):'';
    const body='<canvas class="ws-silk" aria-hidden="true"></canvas>'+header(earlier)+
      '<div class="ws-said"><span aria-hidden="true">「</span><blockquote class="folio-echo ws-ink">'+e(p.previous)+'</blockquote><span aria-hidden="true">」</span></div>'+
-     '<div class="ws-conversation"><h3 tabindex="-1" class="ws-question'+(Array.from(p.question).length>20?' ws-long':'')+'" aria-label="'+e(p.question)+'">'+questionTitle(p.question)+'</h3>'+
+     '<div class="ws-conversation"><span class="ai-mark">AI 生成</span><h3 tabindex="-1" class="ws-question'+(Array.from(p.question).length>20?' ws-long':'')+'" aria-label="'+e(p.question)+'">'+questionTitle(p.question)+'</h3>'+
      '<div class="ws-responses">'+
        '<div class="ws-options"><p class="answer-hint">点选一个回答，AI 会接着问</p>'+choices.map(option).join('')+
          '<button type="button" class="answer-own">'+pen+'自己回答<small hidden>草稿</small></button></div>'+
@@ -134,7 +134,7 @@ window.HopeFolioStudio=(({escape:e})=>{
    const when=p.date?'<time datetime="'+e(p.date)+'">'+e(p.date.replace(/^(\d{4})-0?(\d{1,2})-0?(\d{1,2})$/,'$1年$2月$3日'))+'</time>':'开封日';
    const title=p.when==='明年'?'给明年的自己':'给未来的自己';
    const html=header()+'<div class="ws-ready ws-editing">'+
-     '<div class="wish-heading"><h3>'+title+'</h3>'+
+     '<div class="wish-heading"><h3>'+title+(p.aiDraft?'<small class="ai-mark">AI 生成，请核对</small>':'')+'</h3>'+
        (h.resume?act('resume',chat+'继续和 AI 聊','resume-chat'):'')+'</div>'+ink('j-wish','愿望正文',p.wish,'写下你的愿望…')+
      '<div class="ws-box" aria-hidden="true"></div>'+
      '<span id="j-unsaved" role="status" aria-live="polite"></span>'+

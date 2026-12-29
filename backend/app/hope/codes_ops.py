@@ -11,6 +11,7 @@ from datetime import timedelta
 from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
 
+from . import agreements
 from .admin import _gen_unguessable_suffix
 from .auth import reserved_pilot_code
 from .code_inventory_facts import INVENTORY_FACTS, INVENTORY_SCOPE
@@ -209,9 +210,11 @@ def apply(pg, clock, *, token, user_id, secret):
             raise HTTPException(404,"邀请无效或已失效")
         # Derive a stable display code so retrying never stores or changes plaintext.
         short = _proof(secret,inv["id"],f"applicant:{token}:{user_id}")[:10].upper()
-        conn.execute("""INSERT INTO code_activation_applications(invite_id,user_id,short_digest,created_at)
-            VALUES (%s,%s,%s,%s) ON CONFLICT(invite_id,user_id) DO NOTHING""",
-            (inv["id"],user_id,_proof(secret,inv["id"],short),now))
+        application = conn.execute("""INSERT INTO code_activation_applications(invite_id,user_id,short_digest,created_at)
+            VALUES (%s,%s,%s,%s) ON CONFLICT(invite_id,user_id) DO NOTHING RETURNING id""",
+            (inv["id"],user_id,_proof(secret,inv["id"],short),now)).fetchone()
+        if application:
+            agreements.record_acceptance(conn, now, user_id, "vendor-v1", "CODE_APPLICATION", application["id"], "invite")
         return {"code":c["code"],"short_code":short,"expires_at":inv["expires_at"],"server_now":now}
 
 
@@ -446,6 +449,7 @@ def bind_stall(pg, clock, gateway, *, code, user_id, activation_code, secret):
                     VALUES (%s,%s,%s,%s) RETURNING id,user_id)
                     SELECT app.id,app.user_id,u.openid FROM app JOIN users u ON u.id=app.user_id""",
                     (inv["id"], user_id, _proof(secret, inv["id"], f"consent:{user_id}"), now)).fetchone()
+                agreements.record_acceptance(conn, now, user_id, "vendor-v1", "CODE_APPLICATION", candidate["id"], "bind")
                 attempt = _start_registration(conn, candidate, now, actor, code, evidence, "USER")
     except UniqueViolation as exc:
         raise HTTPException(409, "当前微信正在绑定其他编号。") from exc

@@ -10,7 +10,9 @@ import psycopg
 from fastapi import HTTPException
 
 from ..wechat_pay import PayResult, WeChatPayError, WeChatPayGateway
+from . import agreements
 from .auth import reserved_pilot_code
+from .code_inventory_facts import NORMAL_PAUSE_SQL
 from .clock import (
     BJ_TZ,
     Clock,
@@ -288,14 +290,7 @@ def get_checkout_quote(
         "promo_message": promo_message,
         "vendor_label": vendor_label,
         "duplicate_purchase_warning": duplicate_warning,
-        "after_sales_notice": (
-            "付款后 30 天内，请写完自己的愿望，并让朋友领取礼物。每位朋友从领取起有 7 天写完愿望和回赠。每人须与 AI 梳理愿望。封存后不可更改，不支持自助无理由退款。"
-            "逾期未领取或未完成的部分失效，不自动退款。如遇重复扣款、误扣、系统故障、未按约交付或依法应处理的情形，"
-            "可随时在订单页发起申诉，我们将逐单核实处理。"
-            "保存、退出与停止服务：实际付款日次年同月同日北京时间零点免费开封（闰日对应 2 月 28 日），开封后不会在当天清空；服务存续期间可保留历史记录，"
-            "也可从「历史记录」申请删除自己的私密内容。无法代删他人独立记录，交易记录依法留存。"
-            "如需要停止服务，将提前通知取回方式，并为未到期订单安排履约或售后。"
-        ),
+        "after_sales_notice": agreements.SUMMARY,
     }
 
 
@@ -383,6 +378,7 @@ def create_order(
     confirm_duplicate_purchase: bool = False,
     quote_day: str | None = None,
     terms_version: str | None = None,
+    displayed_terms_version: str | None = None,
     return_entry_saved: bool = False,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
@@ -444,8 +440,14 @@ def create_order(
     def check_quote(at: datetime) -> None:
         # Existing settled/prepay recovery returns above. Every HTTP creation,
         # including commits after lock contention, requires current disclosure.
+        # Older pages echo the latest quote even though their embedded terms
+        # never change. Require the independent edition from the rendered page.
+        if terms_version is not None and displayed_terms_version != AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "用户协议已更新，请刷新整个页面后重新确认。",
+                                headers={"X-Hope-Error": "CHECKOUT_PAGE_CHANGED"})
         if terms_version is not None and terms_version != AFTER_SALES_TERMS_VERSION:
-            raise HTTPException(409, "保存及退出说明已更新，请重新确认",headers={"X-Hope-Error":"CHECKOUT_TERMS_CHANGED"})
+            raise HTTPException(409, "用户协议已更新，请刷新整个页面后重新确认。",
+                                headers={"X-Hope-Error": "CHECKOUT_TERMS_CHANGED"})
         if quote_day is not None and quote_day != at.astimezone(BJ_TZ).date().isoformat():
             raise HTTPException(409, "报价日期已变更，请重新确认日期及售价",headers={"X-Hope-Error":"CHECKOUT_QUOTE_CHANGED"})
         if unlock_date != anniversary(at):
@@ -723,6 +725,8 @@ def create_order(
                 (_prepay_contract(order_row,cfg.base),order_row["id"]),
             ).fetchone()
             order_id = int(order_row["id"])
+            if terms_version == AFTER_SALES_TERMS_VERSION:
+                agreements.record_acceptance(conn, now, buyer_user_id, "purchase-v5", "ORDER", order_id, "checkout")
 
             if entitlement_id is not None:
                 conn.execute(
@@ -782,7 +786,7 @@ def _original_prepay_gate(conn, row, clock: Clock, cfg: HopeSettings) -> tuple[d
         return now, "REVIEW_ONLY"
     if qualification_id is not None:
         if not conn.execute(
-            """SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
+            f"""SELECT 1 FROM promo_entitlements e JOIN promo_codes p ON p.id=e.promo_code_id
             JOIN distributors d ON d.id=e.distributor_id
             WHERE e.id=%(qualification)s AND e.status='LOCKED' AND e.locked_order_id=%(order)s
             AND e.entry_type='DIRECT_SCAN' AND e.buyer_user_id=%(buyer_id)s AND e.buyer_openid=%(buyer)s
@@ -793,12 +797,7 @@ def _original_prepay_gate(conn, row, clock: Clock, cfg: HopeSettings) -> tuple[d
             AND d.openid=e.distributor_openid AND p.distributor_openid=e.distributor_openid
             AND e.distributor_openid=%(seller)s AND d.status='ACTIVE'
             AND d.receiver_added AND d.identity_verified
-            AND (p.paused_at IS NULL OR EXISTS (
-                SELECT 1 FROM audit_events a WHERE a.event_type='CODE_PAUSE'
-                AND a.actor_type='ADMIN' AND a.resource_type='PROMO_CODE' AND a.resource_id=p.code
-                AND a.created_at=p.paused_at
-                AND a.metadata_json->>'version'=p.inventory_version::text
-                AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'))
+            AND (p.paused_at IS NULL OR {NORMAL_PAUSE_SQL})
             """,
             {"qualification":row["promo_entitlement_id"],"order":row["id"],"buyer_id":row["buyer_user_id"],
              "buyer":row["buyer_openid"],"code":row["promo_code"],"now":now,
@@ -958,6 +957,7 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked
         "order_id": int(row["id"]),
         "product_version": row["product_version"],
         "claim_write_days": claim_write_days(row),
+        "purchase_edition": agreements.PURCHASE_EDITION.get(row["after_sales_terms_version"]),
         "quote_valid_until": row["quote_valid_until"].isoformat(),
         "out_trade_no": row["out_trade_no"],
         "pay_status": row["pay_status"],
@@ -1033,6 +1033,13 @@ def confirm_payment_from_wx_payload(
             and order["write_deadline_at"] is None and trade_state == "SUCCESS"
         )
         if order["pay_status"] in ("PAID", "REFUNDED", "ANOMALY_REVIEW") and not upgrading_cash_evidence:
+            # A second, complete receipt for the same late payment can supply
+            # its missing amount. Never replay checkout or fulfillment here.
+            if trade_state == "SUCCESS" and _late_payment(order) and can_verify_original(order):
+                _require_frozen_channel(cfg, order)
+                customer = _matching_payer_total(resource, order)
+                if customer is not None:
+                    _record_late_amount(conn, order, customer, now, "SYSTEM", source)
             exp = conn.execute("SELECT id, experience_no FROM experiences WHERE order_id = %s", (order["id"],)).fetchone()
             return {
                 "out_trade_no": out_trade_no,
@@ -1458,21 +1465,64 @@ def expire_and_close_order_job(
             return "CLOSED"
         return row["pay_status"] if row else "MISSING"
 
+def _late_payment(order):
+    return (order["pay_status"] == "ANOMALY_REVIEW"
+            and "PAYMENT_AFTER_LOCAL_CLOSE" in order["anomaly_reason"].split(";")
+            and order["channel_payment_verified"] and order["write_deadline_at"] is None)
+
+
+def _original_proof_scope(order):
+    return bool((order["pay_status"] == "PAID" or _late_payment(order))
+                and order["transaction_id"] and order["buyer_openid"] and order["paid_at"]
+                and not order["historical_payment_clock_review"])
+
+
+def can_verify_original(order):
+    """Eligibility to obtain evidence does not depend on inclusion in a sales report."""
+    return _original_proof_scope(order) and (
+        not order["channel_payment_verified"] or order["payer_total_fen"] is None
+        or order["first_confirmed_at"] is None)
+
+
+def _matching_payer_total(data, order):
+    amount = data.get("amount") if isinstance(data.get("amount"), dict) else {}
+    payer = data.get("payer") if isinstance(data.get("payer"), dict) else {}
+    gross, customer = amount.get("total"), amount.get("payer_total")
+    if (data.get("trade_state") != "SUCCESS"
+            or data.get("out_trade_no") != order["out_trade_no"]
+            or data.get("appid") != order["payment_appid"] or data.get("mchid") != order["payment_mchid"]
+            or data.get("transaction_id") != order["transaction_id"] or payer.get("openid") != order["buyer_openid"]
+            or _parse_wx_rfc3339(data.get("success_time")) != order["paid_at"]
+            or amount.get("currency") != order["currency"] or order["currency"] != "CNY"
+            or type(gross) is not int or gross != order["amount_fen"]
+            or type(customer) is not int or not 0 <= customer <= gross
+            or (order["payer_total_fen"] is not None and order["payer_total_fen"] != customer)):
+        return None
+    return customer
+
+
+def _record_late_amount(conn, order, customer, now, actor_type, actor_id):
+    # Called under the order lock. Quarantine and all payment jobs stay unchanged.
+    conn.execute("UPDATE orders SET payer_total_fen=%s, updated_at=%s WHERE id=%s",
+                 (customer, now, order["id"]))
+    conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,created_at)
+                    VALUES(%s,%s,'LATE_PAYMENT_AMOUNT_VERIFIED','ORDER',%s,'MATCHED_ORIGINAL_CHANNEL_PROOF',%s)""",
+                 (actor_type, actor_id, order["out_trade_no"], now))
+
+
 def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
     """Explicit operator backfill of payment *proof*, with no new financial action."""
     facts=("out_trade_no","payment_appid","payment_mchid","buyer_openid","transaction_id",
-           "paid_at","amount_fen","payer_total_fen","currency")
+           "paid_at","amount_fen","currency","pay_status","anomaly_reason")
     with pg.transaction("api") as conn:
         order=conn.execute("SELECT * FROM orders WHERE out_trade_no=%s",(out_trade_no,)).fetchone()
         if not order:
             raise HTTPException(404,"找不到原订单")
         _require_frozen_channel(cfg,order,pay_gw)
-        if order["pay_status"]!="PAID":
-            raise HTTPException(409,"不属于历史已付原单的核对范围")
-        if order["channel_payment_verified"] and order["payer_total_fen"] is not None:
-            return {"status":"ALREADY_VERIFIED"}
-        if not order["transaction_id"] or not order["buyer_openid"] or not order["paid_at"]:
+        if not _original_proof_scope(order):
             raise HTTPException(409,"缺少可复核的原交易记录，保持待核，不可退款")
+        if not can_verify_original(order):
+            return {"status":"ALREADY_VERIFIED"}
         snapshot=tuple(order[key] for key in facts)
     try:
         res=pay_gw.query_order(out_trade_no=out_trade_no)
@@ -1482,22 +1532,20 @@ def verify_legacy_paid_order(pg,pay_gw,cfg,clock,*,out_trade_no,operator_id):
     if res.http_status!=200 or not isinstance(data,dict) or data.get("trade_state")!="SUCCESS":
         raise HTTPException(409,"暂未核实原交易，保持待核，不可退款")
     _assert_query_identity(data,order)
-    amount=data.get("amount") if isinstance(data.get("amount"),dict) else {}
-    payer=data.get("payer") if isinstance(data.get("payer"),dict) else {}
-    paid=_parse_wx_rfc3339(data.get("success_time"))
-    gross,customer=amount.get("total"),amount.get("payer_total")
-    if (data.get("transaction_id")!=order["transaction_id"] or payer.get("openid")!=order["buyer_openid"]
-        or paid!=order["paid_at"] or amount.get("currency")!=order["currency"] or order["currency"]!="CNY"
-        or type(gross) is not int or gross!=order["amount_fen"] or type(customer) is not int or not 0<=customer<=gross
-        or (order["payer_total_fen"] is not None and customer!=order["payer_total_fen"])):
+    customer = _matching_payer_total(data, order)
+    if customer is None:
         raise HTTPException(409,"渠道实付凭证与历史原单不一致，保持待核，不可退款")
     with pg.transaction("api") as conn:
         current=conn.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(order["id"],)).fetchone()
-        if not current or current["pay_status"]!="PAID" or tuple(current[key] for key in facts)!=snapshot:
+        if (not current or not _original_proof_scope(current) or tuple(current[key] for key in facts)!=snapshot
+                or current["payer_total_fen"] not in (order["payer_total_fen"],customer)):
             raise HTTPException(409,"原单状态已变更，请重新核实")
-        if current["channel_payment_verified"] and current["payer_total_fen"] is not None:
+        if not can_verify_original(current):
             return {"status":"ALREADY_VERIFIED"}
         now=clock.now_utc()
+        if _late_payment(current):
+            _record_late_amount(conn,current,customer,now,"ADMIN",operator_id)
+            return {"status":"VERIFIED_ORIGINAL"}
         conn.execute("""UPDATE orders SET channel_payment_verified=TRUE,payer_total_fen=%s,
             first_confirmed_at=COALESCE(first_confirmed_at,%s),updated_at=%s WHERE id=%s""",
             (customer,now,now,current["id"]))

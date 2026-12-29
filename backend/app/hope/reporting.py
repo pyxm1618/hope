@@ -41,6 +41,9 @@ class ReportQuery(BaseModel):
     payout: Literal["PROCESSING","VERIFY","SETTLED","CANCELLED","NONE"] | None = None
     event: Literal["PAYMENT","SPLIT","REFUND"] | None = None
     search: str | None = Field(default=None,max_length=128)
+    simple: bool = False
+    all_dates: bool = False
+    stall: str | None = Field(default=None, max_length=80)
     undated: bool = False
     crossday: bool = False
     sort: Literal["recent","paid_count","gross","verify"] = "recent"
@@ -100,6 +103,13 @@ def _order_base(paid_verified_sql: str) -> str:
 
 ORDER_CONFIRMED_CASH = f"(o.channel_payment_verified OR {ORDER_FULFILLMENT_VERIFIED})"
 ORDER_BASE = _order_base(ORDER_CONFIRMED_CASH)
+# A channel payment with an unknown date remains searchable but cannot be
+# recognized in a sales period, including an unbounded one.
+DESK_ORDER_BASE = _order_base("""(o.channel_payment_verified AND o.paid_at<=%(asof)s
+    AND o.first_confirmed_at<=%(asof)s AND NOT o.historical_payment_clock_review) IS TRUE""")
+DESK_ORDER_BASE += " AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s"
+REVIEW_AMOUNT_SQL = """coalesce(sum(amount_fen) FILTER(WHERE NOT paid_verified
+    AND (channel_payment_verified OR payment IN ('PAID','REFUNDED','ANOMALY_REVIEW'))),0) AS review_fen"""
 ORDER_VENDOR_BASE = _order_base(f"({ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY})")
 
 
@@ -159,6 +169,13 @@ def _scope(q: ReportQuery, params: dict, conn, user) -> str:
         if value is not None:
             params[name] = value
             parts.append(f"b.{name} = %({name})s")
+    if q.stall:
+        params["stall"]=q.stall.strip()
+        parts.append("""(b.vendor_id::text=%(stall)s OR EXISTS (
+          SELECT 1 FROM promo_codes pc LEFT JOIN distributors dist ON dist.id=b.vendor_id
+          WHERE pc.code=b.code AND (pc.label=%(stall)s OR
+            strpos(lower(pc.delivery_note),lower(%(stall)s))>0 OR
+            strpos(lower(dist.display_name),lower(%(stall)s))>0)))""")
     if q.search:
         params["search"]=q.search
         parts.append("b.case_ref=%(search)s" if user is not None else """(b.case_ref=%(search)s OR b.order_no=%(search)s OR b.transaction_id=%(search)s OR b.split_no=%(search)s
@@ -284,8 +301,31 @@ def _snapshot_reply(c, q, view, user, actor, token, blob, offset, export, now):
     w=csv.writer(io_buf)
     def when(ts):
         return _csv_value(datetime.fromisoformat(ts)) if ts else ""
+    if q.simple and not user and view == "orders":
+        states={"PAID":"已支付","UNPAID":"待支付","CLOSED":"已关闭","REFUNDED":"已退款","ANOMALY_REVIEW":"付款待核",
+                "SETTLED":"已到账","PROCESSING":"处理中","NONE":"不计佣","VERIFY":"待核实","CANCELLED":"已取消"}
+        def yuan(fen):
+            return f"{fen/100:.2f}" if fen is not None else "待核实"
+        w.writerow(["统计截至（北京时间）","开始日","结束日（含）","摊位筛选","状态筛选","导出行数"])
+        first=blob["from"] and datetime.fromisoformat(blob["from"]).astimezone(BJ_TZ).date()
+        last=blob["to"] and datetime.fromisoformat(blob["to"]).astimezone(BJ_TZ).date()-timedelta(days=1)
+        w.writerow([when(blob["as_of"]),first or "全部日期",last or "",_csv_value(q.code or q.stall or ""),
+                    states.get(q.payment,"全部"),len(rows)])
+        w.writerow(["原单号","付款时间（北京时间）","摊位编号","摊位备注","摊主编号","订单状态",
+                    "订单金额（元）","顾客实付（元）","成功退款（元）","退款中（元）","应分佣金（元）","分账状态","预计结余（元）"])
+        for r in rows:
+            verified=r["paid_verified"]
+            w.writerow([_csv_value(r["order_no"]),when(r["paid_at"]),_csv_value(r["stall_label"] or ""),
+                        _csv_value(r["stall_name"]),r["vendor_id"] or "",states.get(r["payment"],"待核实"),
+                        yuan(r["amount_fen"]),yuan(r["customer_fen"]) if verified else "未确认",yuan(r["refund_fen"]),
+                        yuan(r["pending_fen"]),yuan(r["expected_fen"]) if verified else "未计入",states.get(r["payout"],"待核实"),
+                        yuan(r["amount_fen"]-r["refund_fen"]-r["expected_fen"]) if verified else "未计入"])
+        return Response(io_buf.getvalue().encode("utf-8-sig"),media_type="text/csv; charset=utf-8",
+                        headers={**NO_STORE,"Content-Disposition":'attachment; filename="hope_orders.csv"'})
     w.writerow(["统计截至(北京时间)", "生效开始（含，北京时间）", "生效结束（不含，北京时间）", "生效范围", "原筛选条件", "导出行数"])
     scope = "该订单全周期（含跨日）" if blob.get("range_mode")=="ORDER_LIFETIME" else "所选时段"
+    if q.all_dates:
+        scope="全部日期"
     undated = view=="funds" and q.undated
     w.writerow([when(blob["as_of"]),"" if undated else when(blob["from"]),"" if undated else when(blob["to"]),
                 "待核日期（不按日期筛选）" if undated else scope,_csv_value(q.model_dump_json()),len(rows)])
@@ -449,6 +489,10 @@ def read_project_usage(pg: PgDatabase, clock: Clock) -> dict[str, Any]:
 
 
 def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=None, snapshot=None):
+    if (q.simple or q.all_dates or q.stall) and (user is not None or view != "orders"):
+        raise HTTPException(422, "仅运营订单支持按摊位或全部日期查单")
+    if q.all_dates and any((q.start, q.end, q.from_time, q.to_time)):
+        raise HTTPException(422, "全部日期不需要起止时间")
     p = _bound(q,clock)
     filter_key=json.dumps([q.model_dump(mode="json"),view],sort_keys=True)
     principal=_principal(user,actor)
@@ -487,6 +531,9 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 raise HTTPException(422,"快照与筛选条件不匹配")
             return _snapshot_reply(c,q,view,user,actor,token,existing["payload"],offset,export,p["asof"])
         order_base = ORDER_VENDOR_BASE if user is not None else ORDER_BASE
+        if view=="orders" and user is None and (q.simple or q.all_dates):
+            order_base=DESK_ORDER_BASE
+            p.update(mch=pg.settings.wxpay_mchid,app=pg.settings.wx_appid)
         base="WITH b AS ("+order_base+"), scoped AS (SELECT * FROM b WHERE "+filt+")"
         if view=="orders":
             identifier="case_ref" if user else "order_no"
@@ -506,6 +553,18 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 COALESCE(sum(expected_fen) FILTER(WHERE paid_verified AND payout='VERIFY'),0) AS verify_fen,
                 COALESCE(sum(absorbed_fen) FILTER(WHERE paid_verified),0) AS absorbed_fen"""
             window="moment >= %(from)s AND moment < %(until)s AND (NOT paid_verified OR first_confirmed_at<=%(asof)s)"
+            if q.all_dates:
+                window="TRUE"  # Keep undated rows visible. Recognition is independent of filtering.
+            if user is None:
+                source = """SELECT s.*, COALESCE(reserved.amount,0) AS pending_fen, pc.label AS stall_label,
+                       coalesce(nullif(pc.delivery_note,''),nullif(d.display_name,''),'') AS stall_name
+                  FROM (""" + source + """) s
+                  LEFT JOIN promo_codes pc ON pc.code=s.code
+                  LEFT JOIN distributors d ON d.id=s.vendor_id
+                  LEFT JOIN LATERAL (SELECT sum(r.requested_fen) AS amount FROM refunds r
+                     WHERE r.order_id=s.id AND (r.status IN ('PENDING','PROCESSING','UNKNOWN_PENDING_QUERY')
+                     OR (r.status='ABNORMAL' AND r.external_dispatched))) reserved ON TRUE"""
+                summary += ", COALESCE(sum(pending_fen),0) AS pending_fen, " + REVIEW_AMOUNT_SQL
         elif view=="codes":
             source=CODES_ROWS + _code_predicate(p)
             fields=("code","label","batch","batch_id","vendor_id","code_status","delivered_at","bound_at","vendor_name",
@@ -553,7 +612,7 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
                 window+=" AND event_type=%(event)s"
         base+=", src AS ("+source+"), filtered AS (SELECT * FROM src WHERE "+window+") "
         agg=dict(c.execute(base+"SELECT count(*) AS rows, "+summary+" FROM filtered",p).fetchone())
-        if view in ("orders","codes"):
+        if not q.simple and view in ("orders","codes"):
             agg["promotion"]=_promotion_totals(c,p,q) if q.source in (None,"DIRECT_SCAN") else None
         if user and view=="orders":
             agg.pop("absorbed_fen",None)
@@ -573,11 +632,16 @@ def read_report(pg, clock, q, view, user=None, cursor=None, export=False, actor=
         # Only expose the confirmation boolean on the seller's own row; do not
         # add channel identifiers/evidence or change CSV/commission accounting.
         presentation = (("paid_verified","quoted_commission_fen") if user else ("channel_payment_verified", "paid_verified","quoted_commission_fen","absorbed_fen")) if view=="orders" else ()
+        if view=="orders" and user is None:
+            presentation += ("pending_fen","stall_name","stall_label")
         rows=c.execute(base+"SELECT moment,"+",".join(dict.fromkeys(("row_id",*fields,*presentation)))+
             " FROM filtered ORDER BY "+sort+" moment DESC NULLS LAST,row_id DESC LIMIT "+str(MAX_EXPORT),p).fetchall()
         lifetime = view=="funds" and q.crossday
         undated = view=="funds" and q.undated
         basis = "该订单全周期（含跨日）；原日期仅作记录" if lifetime else "北京时间；同一快照中的汇总、分页与导出一致"
+        if q.all_dates:
+            start=end=None
+            basis="全部日期，按原单统计"
         blob=jsonable_encoder({"basis":"待核日期；原日期不参与筛选" if undated else basis,
             "range_mode":"UNDATED" if undated else "ORDER_LIFETIME" if lifetime else "PERIOD",
             "as_of":p["asof"],"from":None if lifetime or undated else start,"to":None if lifetime or undated else end,

@@ -82,15 +82,14 @@
 #view-checkout .folio-stepper button:before{content:none}
 #view-checkout .folio-stepper button:after{content:"";position:absolute;inset:0;margin:auto;width:8.2cqi;height:8.2cqi;border-radius:50%;border:2px solid currentColor}
 #view-checkout #j-order #btn-pay:disabled{background:#ead8c7;color:#765345;opacity:1;box-shadow:none}
-#view-checkout .j-legal-line{display:flex;align-items:center;justify-content:center;gap:8px;min-height:max(42px,11.25cqi)}
+#view-checkout .j-legal-line{min-height:max(44px,11.25cqi)}
+#j-review[open] ~ .j-legal-line{visibility:hidden}
 #view-checkout #j-checkout-source{color:#82533d;font:13px/1.5 var(--body)}
 #view-checkout #j-checkout-source:empty{display:none}
 #view-checkout .folio-legal{min-height:40px}
 #view-checkout #j-review .j-opening{text-align:center;font:600 max(14px,4.22cqi)/1.5 var(--book);color:var(--ox);margin-bottom:6px;padding:6px 0;border-block:1px solid #e3c9af95}
-#view-checkout .j-agreement{display:flex;align-items:center;justify-content:space-between}
 #view-checkout #j-review label{display:flex;align-items:center;justify-content:start;min-height:44px;gap:7px;flex-wrap:nowrap;cursor:pointer;font:inherit}
 #view-checkout #j-review input{flex:none;width:18px;height:18px;accent-color:var(--ox)}
-#view-checkout #j-review .folio-legal{font:inherit}
 #view-checkout #j-order[data-payment-state] :is(#tier-list button,#j-edit-order){opacity:1}
 #view-checkout #pay-result{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-height:36cqi}
 #view-checkout #pay-result .j-payment-total{height:11cqi;font-size:5.4cqi}
@@ -156,8 +155,6 @@
 .hope-j #j-review label.folio-consent{display:flex;align-items:center;justify-content:center;gap:9px;font:600 17px/1.5 var(--body);min-height:46px;color:#87142c}
 .hope-j #j-review label.folio-consent input{appearance:auto;width:20px;height:20px;accent-color:#86122b}
 .hope-j #j-review #entry-quote>p:not(.j-opening){text-align:left;font-size:14px}
-.hope-j #j-review .j-agreement{display:flex;align-items:center;justify-content:center;gap:0;font-size:14px}
-.hope-j #j-review #j-service{background:none;font-size:14px;color:#8c1126;min-height:44px;padding:0}
 .hope-j #j-review #btn-pay{font:var(--primary);border-radius:28px;width:100%;min-height:48px;background:#8c1126;color:#fff6e4}
 .hope-j #j-review #btn-pay:disabled{background:#ead8c7;color:#765345}
 @media(max-height:630px){

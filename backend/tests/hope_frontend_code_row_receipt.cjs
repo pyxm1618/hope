@@ -6,7 +6,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 try{
  const p=await br.newPage({viewport:{width:1440,height:945}});p.setDefaultTimeout(8000);
  await p.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
- await p.goto(base+'/h5/admin');await p.locator('#admin-password').fill(env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
+ await p.goto(base+'/previous-admin');await p.locator('#admin-password').fill(env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
  const session=await(await p.request.get(base+'/api/hope/admin/session')).json(),headers={Origin:base,'X-CSRF-Token':session.csrf_token};
  const path='/api/hope/admin/codes';
  const make=async (name,prefix)=>{const r=await p.request.post(base+path,{headers,data:{request_id:'local-'+prefix+'-request',name,location:'合成位置',prefix,count:1}});assert(r.ok());return (await r.json()).items[0].code};
