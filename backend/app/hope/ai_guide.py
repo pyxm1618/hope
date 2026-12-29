@@ -541,6 +541,7 @@ class AIGuideService:
     def _reserve_attempt(
         self, *, seat_id: int, user_id: int, draft_id: int, expected_version: int,
         expected_step: int, operation: str, token: str, retry: bool = False,
+        answer_revision: int | None = None,
     ) -> str | None:
         """Lock order is seat -> draft -> seat budget -> day budget; no network inside the transaction."""
         with self.pg.transaction("api") as conn:
@@ -554,6 +555,7 @@ class AIGuideService:
             now = self.clock.now_utc()
             if (
                 draft is None or draft["status"] != "EDITING" or draft["draft_version"] != expected_version
+                or (answer_revision is not None and draft["unsent_revision"] != answer_revision)
                 or step != expected_step or not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"])
                 or (operation == "tone" and draft["tone_switch_used"])
             ):
@@ -877,7 +879,12 @@ class AIGuideService:
                     error_code=unavailable,message=messages[unavailable],retryable=(unavailable=="AI_BUSY"),retry_original_request=has_user_turn,conn=conn)
             if not is_within_write_window(exp["paid_at"], self.clock.now_utc(), exp["write_deadline_at"]):
                 raise HTTPException(403,"填写期已结束")
-            if user_input and not has_user_turn:
+            # A failed follow-up must leave the question and any independent
+            # unsent response intact. Commit the answer together with a valid
+            # next question. No database lock is held during the external call.
+            answer_revision = (draft["unsent_revision"]
+                               if question_only and initial_turn and not has_user_turn else None)
+            if user_input and not has_user_turn and answer_revision is None:
                 next_step = latest + 1
                 latest = next_step
                 is_initial = initial_turn is None
@@ -952,12 +959,14 @@ class AIGuideService:
             # This is supplied only on explicit AI actions; never add it to
             # the actual Q&A or offer it as an answer to replay next year.
             edited = strip_pii(edited)[:MAX_HISTORY_TURN_CHARS]
+            recent_count = (MAX_HISTORY_TURNS - int(initial_turn is not None)
+                            - int(bool(edited)) - int(answer_revision is not None))
             recent = conn.execute(
                 """
                 SELECT * FROM ai_turns WHERE seat_id = %s AND step_no <> %s
                 ORDER BY step_no DESC LIMIT %s
                 """,
-                (seat_id, initial_turn["step_no"] if initial_turn else 0, MAX_HISTORY_TURNS - int(initial_turn is not None) - int(bool(edited))),
+                (seat_id, initial_turn["step_no"] if initial_turn else 0, recent_count),
             ).fetchall()
             existing_turns = ([initial_turn] if initial_turn else []) + list(reversed(recent))
             plain_turns = [
@@ -973,6 +982,21 @@ class AIGuideService:
                 plain_turns.insert(0, {
                     "id": 0, "step_no": 0, "role": "EDIT_CONTEXT", "content": edited,
                 })
+            if answer_revision is not None:
+                plain_turns.append({
+                    "id": 0, "step_no": latest + 1, "role": "USER_ANSWER",
+                    "content": strip_pii(user_input)[:MAX_HISTORY_TURN_CHARS],
+                })
+            # The provider gets a bounded context. Only the local duplicate
+            # check needs earlier questions from this active draft.
+            asked = {t["content"].strip() for t in plain_turns if t["role"] == "AI_ASK"}
+            if question_only and recent and draft["followup_count"] > len(asked):
+                earlier = conn.execute("""SELECT step_no,content_encrypted FROM ai_turns
+                    WHERE seat_id=%s AND draft_id=%s AND role='AI_ASK' AND step_no<%s""",
+                    (seat_id,draft["id"],recent[-1]["step_no"])).fetchall()
+                for t in earlier:
+                    text = self.cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
+                    asked.add(strip_pii(text).strip())
             slots = sanitize_slots(self.cipher.decrypt_json(draft["slots_encrypted"], default={}, aad=_draft_aad(seat_id, "slots")))
             if edited:
                 # Manually revised text may represent an entirely new subject.
@@ -989,6 +1013,7 @@ class AIGuideService:
                 seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_draft_version=expected_draft_version,
                 expected_max_step=expected_max_step, exp_id=exp_id, request_id=request_id, ai_req_key=ai_req_key,
                 plain_turns=plain_turns, slots=slots, followup_count=followup_count, orig_plain=orig_plain,
+                asked=asked, answer_revision=answer_revision,
                 force_draft=finish_now, question_only=question_only, carry_saved_editor=carry_saved_editor, token=token, retry_intent=retry_intent,
             )
         finally:
@@ -997,6 +1022,7 @@ class AIGuideService:
     def _complete_guide(
         self, *, seat_id: int, user_id: int, draft_id: int, expected_draft_version: int,
         expected_max_step: int, exp_id: int, request_id: str, ai_req_key: str, plain_turns: list[dict[str, Any]],
+        asked: set[str], answer_revision: int | None,
         slots: dict[str, Any], followup_count: int, orig_plain: str, force_draft: bool, question_only: bool, carry_saved_editor: bool, token: str, retry_intent: dict,
     ) -> dict[str, Any]:
         provider_res: AIProviderResult | None = None
@@ -1008,7 +1034,7 @@ class AIGuideService:
                 break
             unavailable = self._reserve_attempt(
                 seat_id=seat_id, user_id=user_id, draft_id=draft_id, expected_version=expected_draft_version,
-                expected_step=expected_max_step, operation="guide", token=token, retry=True,
+                expected_step=expected_max_step, operation="guide", token=token, retry=True, answer_revision=answer_revision,
             ) if attempt>1 else None
             if unavailable:
                 last_err = AIProviderError(unavailable, "暂不能继续 AI 梳理", retryable=False)
@@ -1026,9 +1052,7 @@ class AIGuideService:
                     step = provider_res.payload
                     if question_only and (step["type"] != "ask" or len(set(step["options"])) != 3):
                         raise ValueError("expected one question and three distinct answers")
-                    if step["type"] == "ask" and (force_draft or any(
-                        t["role"] == "AI_ASK" and t["content"].strip() == step["question"] for t in plain_turns
-                    )):
+                    if step["type"] == "ask" and (force_draft or strip_pii(step["question"]) in asked):
                         raise AIProviderError(
                             "MODEL_UNHELPFUL_ASK", "未得到合适的新问题", retryable=question_only or (force_draft and attempt == 1),
                             prompt_tokens=provider_res.prompt_tokens, completion_tokens=provider_res.completion_tokens,
@@ -1083,8 +1107,8 @@ class AIGuideService:
                 expected_draft_version=expected_draft_version,
                 error_code=last_err.code if last_err else "AI_UNAVAILABLE",
                 retryable=bool(last_err and (last_err.retryable or last_err.code == "AI_BUSY")),
-                retry_original_request=bool(retry_intent["input"]),
-                retry_new_request=not bool(retry_intent["input"]),
+                retry_original_request=bool(retry_intent["input"]) and answer_revision is None,
+                retry_new_request=not retry_intent["input"] or answer_revision is not None,
                 message=(
                     "先看看自己说过的话吧。可以挑一句改，也可以换个角度继续聊。"
                     if last_err and last_err.code == "MODEL_UNHELPFUL_ASK" else
@@ -1117,7 +1141,8 @@ class AIGuideService:
 
             # Fix B08: Reject stale late AI result if draft was modified or another step completed concurrently!
             cur_max_step = int(conn.execute("SELECT COALESCE(MAX(step_no), 0) AS m FROM ai_turns WHERE seat_id = %s", (seat_id,)).fetchone()["m"])
-            if int(draft["draft_version"]) != expected_draft_version or cur_max_step != expected_max_step:
+            if (int(draft["draft_version"]) != expected_draft_version or cur_max_step != expected_max_step
+                    or (answer_revision is not None and draft["unsent_revision"] != answer_revision)):
                 raise HTTPException(409, "草稿已更新或有更新的对话步骤，已丢弃过期 AI 结果，未覆盖你的内容")
 
             ai_step = cur_max_step + 1
@@ -1127,6 +1152,13 @@ class AIGuideService:
             new_slots = sanitize_slots(payload.get("slots")) if isinstance(payload.get("slots"), dict) else slots
 
             if res_type == "ask":
+                if answer_revision is not None:
+                    conn.execute("""INSERT INTO ai_turns
+                        (seat_id,draft_id,step_no,request_id,role,followup_index,content_encrypted,created_at)
+                        VALUES (%s,%s,%s,%s,'USER_ANSWER',%s,%s,%s)""",
+                        (seat_id,draft_id,ai_step,"u:"+request_id,followup_count,
+                         self.cipher.encrypt_text(retry_intent["input"],aad=f"ai_turns:{seat_id}:{ai_step}:content"),now2))
+                    ai_step += 1
                 question = payload["question"]
                 options = payload["options"]
                 new_followups = int(draft["followup_count"]) + 1
@@ -1169,8 +1201,10 @@ class AIGuideService:
                     ),
                 )
                 conn.execute(
-                    "UPDATE wish_drafts SET followup_count = %s, slots_encrypted = %s, updated_at = %s WHERE id = %s",
-                    (new_followups, self.cipher.encrypt_json(new_slots, aad=_draft_aad(seat_id, "slots")), now2, draft_id),
+                    """UPDATE wish_drafts SET followup_count=%s, slots_encrypted=%s, updated_at=%s,
+                       mode=CASE WHEN %s THEN 'AI_GUIDED' ELSE mode END WHERE id=%s""",
+                    (new_followups, self.cipher.encrypt_json(new_slots, aad=_draft_aad(seat_id, "slots")),
+                     now2, answer_revision is not None, draft_id),
                 )
                 return response_obj
 

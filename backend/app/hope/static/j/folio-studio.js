@@ -69,7 +69,7 @@ window.HopeFolioStudio=(({escape:e})=>{
      act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
    const body=header()+
      '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3></div>'+
-     (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.input||p.wish)+'</p></div>':
+     (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.choice||p.input||p.wish)+'</p></div>':
        ink('j-idea','我的想法',p.input,'先写一句，几个词也好…'))+
      '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+consent+action)+invite(p)+cutoff(p.deadline,p.serverNow)+'</footer></div>';
    const root=render(section,p,h,paused?'38':'08',paused?'30':'03',body);

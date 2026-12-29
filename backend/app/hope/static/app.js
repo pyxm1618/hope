@@ -1214,7 +1214,9 @@
       const path='/api/hope/seats/'+seat;
       if(textSize(edit.text)>500)throw Error('请缩短到 500 字以内');
       if(edit.stage==='ready'){
-        if(!edit.text||(!previous&&edit.text===seenText))return;
+        // Clearing a handwritten wish is an edit too. Do not restore the old
+        // text when the writer returns to the question or reopens the page.
+        if(!previous&&edit.text===seenText)return;
         const version=seenVersion;
         const result=await persistEdit(path+'/draft',{wish_text:edit.text,expected_draft_version:version,
           mode:'HANDWRITTEN',previous_text:previous?.stage==='ready'?previous.text:undefined},path+'/draft',
@@ -1283,6 +1285,10 @@
     const hand=root=>{
       capture(root);
       // The unsent answer belongs to this question, never to the wish editor.
+      if(current.failure?.canResume){
+        current.choice=null;
+        current.failure=null;
+      }
       current.message='';
       show('ready');
     };
@@ -1297,8 +1303,11 @@
         capture(root);
         show('questioning');
       }:null,
-      earlier:stage==='questioning'&&current.followups>1&&!guideBusy?async()=>{
+      earlier:stage==='questioning'&&current.followups>1&&!guideBusy?async root=>{
         const seat=activeSeatId,exp=activeExpId;
+        capture(root);
+        if(textTrim(current.input)&&!await decide('返回上一题？','这道题还没发送的回答将被替换，手写愿望会保留。','返回上一题'))return;
+        if(!isCurrent())return;
         await api('/api/hope/seats/'+seat+'/ai/previous','POST',{
           expected_step:guideStep,expected_draft_version:seenVersion,revision:current.unsentRevision
         },undefined,'inline');
@@ -1555,8 +1564,9 @@
         if(current){
           if(code==='AI_DAILY_BUDGET'){guideAvailable=false;}
           const retry=res.retryable===true&&guideAvailable;
-          Object.assign(current,{stage:'paused',input:newerInput||text||res.preserved_input||current.input,
+          Object.assign(current,{stage:'paused',input:current.choice?current.input:newerInput||text||res.preserved_input||current.input,
             failure:{message,retry,input:text,requestId:res.retry_new_request?null:requestId,editorFeedback,
+              canResume:res.guide_step===displayStep&&!!current.question&&guideAvailable,
               requestVersion:res.retry_original_request===false?seenVersion:requestVersion,
               requestStep:res.retry_original_request===false?guideStep:requestStep},needsReload:false});
         }
@@ -1579,7 +1589,7 @@
       guideStatus(e.message);
       if(current){
         const latest=document.querySelector('#j-idea, .j-other-answer:not([hidden]) textarea')?.value;
-        current.input=latest||(current.stage==='paused'&&current.input)||text||current.input;
+        if(!current.choice)current.input=latest||(current.stage==='paused'&&current.input)||text||current.input;
         current.stage='paused';
         current.needsReload=e.status===409;
         current.failure={message:e.message,retry:uncertain,input:text,requestId,editorFeedback,requestVersion,requestStep};
