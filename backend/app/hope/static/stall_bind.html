@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>绑定摊位 · 时光存折</title>
+<title>绑定应用 · 时光存折</title>
 <link rel="stylesheet" href="/h5/static/j/controls.css">
 <link rel="stylesheet" href="/h5/static/j/velvet-j.css">
 <link rel="stylesheet" href="/h5/static/j/hope-type.css">
@@ -16,36 +16,46 @@
 </head>
 <body><main>
 <form class="j-screen j-stall-activation" id="binding" novalidate autocomplete="off">
-  <header class="bar"><a class="back" href="/h5">返回</a><h2>绑定摊位</h2><span></span></header>
+  <header class="bar"><a class="back" href="/h5">返回</a><h2>绑定应用</h2><span></span></header>
   <div class="paper">
-    <div class="ornament"><span id="stall">正在读取摊位</span></div>
-    <div class="reward"><p>每笔有效新购，你得</p><strong>3<span>元</span></strong></div>
+    <div class="ornament"><span id="stall">正在读取绑定编号</span></div>
+    <div class="reward">
+      <p>顾客扫码付款，你每单能分到</p>
+      <strong>3<span>元</span></strong>
+      <p class="arrival">预计 3 分钟内转入微信零钱</p>
+    </div>
     <div class="seam" aria-hidden="true"><span></span></div>
     <div id="entry">
-      <label for="pin">输入激活码</label>
+      <label for="pin" id="hint">向管理员索要激活码</label>
       <div class="digits">
         <input id="pin" type="text" spellcheck="false" autocapitalize="characters" autocorrect="off"
-               autocomplete="off" maxlength="6" enterkeyhint="done" aria-describedby="hint status" disabled>
+               autocomplete="off" maxlength="6" enterkeyhint="done" aria-label="输入激活码" aria-describedby="hint status" disabled>
         <div aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <p id="hint">6 位数字或字母，不区分大小写</p>
     </div>
     <p role="status" id="status"></p>
   </div>
   <footer>
-    <div id="agreement">
-      <div class="consent">
-        <label><input id="agree" type="checkbox" aria-label="我同意《摊主推广协议》" disabled>我同意</label>
-        <button type="button" id="terms" aria-expanded="false" aria-controls="rules">《摊主推广协议》</button>
-      </div>
-      <div id="rules" hidden>
-        <p>我确认用当前微信绑定此摊位，并同意将本微信登记为收款账户。</p>
-        <p>顾客直接扫码新购，每笔有效订单得 3 元。自购、分享、领取、续购不计入。分账前全额退款的订单不计佣。</p>
-        <p>激活码仅限本人使用。每个微信同时只能绑定一个有效摊位，换人请联系工作人员。</p>
-      </div>
+    <div id="agreement" class="consent">
+      <label><input id="agree" type="checkbox" aria-label="我同意《摊主推广协议》" disabled>我同意</label>
+      <a href="#rules" id="terms" aria-haspopup="dialog" aria-controls="rules">《摊主推广协议》</a>
     </div>
     <button type="submit" class="primary" id="bind" disabled>确认绑定</button>
     <button type="button" class="primary" id="refresh" hidden>刷新状态</button>
   </footer>
 </form>
-</main></body></html>
+</main>
+<dialog id="rules" class="j-modal" aria-labelledby="rules-title"><h2 id="rules-title">摊主推广协议</h2>
+  <div class="j-terms-body">
+    <p class="j-opening">我同意用当前微信绑定应用并收款。</p>
+    <h3>哪些订单有分成？</h3>
+    <p>顾客扫你的码付款，你每单能分到 <span>3 元</span>。自购、通过分享链接购买、领取礼物和续购都不计入。</p>
+    <h3>什么时候到账？</h3>
+    <p>顾客付款后，预计 3 分钟内转入微信零钱，实际以微信到账记录为准。</p>
+    <h3>顾客退款怎么办？</h3>
+    <p>分账前全额退款的订单没有分成。已到账的分成不受影响。</p>
+    <h3>可以换微信吗？</h3>
+    <p>激活码仅限本人使用。一个微信同时只能绑定一个有效编号。如需更换微信，请联系管理员。</p>
+  </div>
+  <button type="button" class="j-close">知道了</button></dialog>
+</body></html>

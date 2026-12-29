@@ -657,7 +657,7 @@ def create_hope_app(
                 promo_err = ""
                 if destination:
                     # No entitlement or visit for setup, retries or a seller viewing their own dashboard.
-                    return uid, "", "摊位尚未绑定" if destination == "/h5/bind" else "", destination
+                    return uid, "", "尚未绑定应用" if destination == "/h5/bind" else "", destination
                 if entry == "DIRECT_SCAN":
                     issued_tok, _err_code, err_msg = issue_promo_entitlement_for_scan(
                         conn,
