@@ -219,7 +219,11 @@ def test_activation_consent_is_bound_to_invite_session_and_exact_callback():
             assert brief.json()["label"] == batch["items"][0]["label"]
             assert c.post("/api/hope/vendor/activation/apply", json={"token": first,"agreed":True}).status_code == 401
 
-            handoff = c.post(path+"/login", headers=origin, json={"token": first, "agreed":True})
+            previous = {"token": first, "agreed": True}
+            assert c.post(path+"/login", headers=origin, json=previous).status_code == 409
+            accepted = {**previous, "terms_version": "HOPE_VENDOR_V1_2026"}
+            handoff = c.post(path+"/login", headers=origin, json=accepted)
+            assert handoff.status_code == 200
             callback = handoff.json()["authorization_url"]
             assert first not in callback
             landing = c.get(callback, follow_redirects=False)
@@ -243,5 +247,5 @@ def test_activation_consent_is_bound_to_invite_session_and_exact_callback():
             assert preview(first).json()["resume"] is False
             clock.advance(minutes=16)
             assert c.post(path, headers=origin, json={"token": first}).status_code == 404
-            assert c.post(path+"/login", headers=origin, json={"token": first,"agreed":True}).status_code == 404
+            assert c.post(path+"/login", headers=origin, json=accepted).status_code == 404
             assert preview(first).status_code == 404

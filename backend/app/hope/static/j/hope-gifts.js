@@ -360,7 +360,11 @@ window.HopeGiftArt=(()=>{
    }
    const foot=document.createElement('footer');
    foot.append(window.HopeFolio.action(expired?'重新购买':'立即领取',expired?()=>checkout():claim,true));
-   if(canClaim)foot.append(window.HopeFolio.action('暂不领取',home));
+   if(canClaim){
+     const rule=document.createElement('div');rule.className='claim-legal';
+     rule.innerHTML='须用 AI 梳理并写回赠，未完成则祝福不生效。<br>领取即同意<a data-legal href="/h5/legal/purchase-v5">《用户服务与购买协议》</a>　<a data-legal href="/h5/privacy">隐私政策</a>';
+     foot.prepend(rule);foot.append(window.HopeFolio.action('暂不领取',home));
+   }
    page.append(foot);
    target.replaceChildren(page);target.hidden=false;
    if(expired)reveal(page.querySelector('.hg-expired'),-11,0,650);

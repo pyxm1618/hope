@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StrictBool
 from ..qr_gen import build_qr_zip
 from ..wechat_auth import AuthError, issue_token, verify_token
 from .auth import set_secure_cookie
-from . import codes_ops
+from . import agreements, codes_ops
 from .cards import render_share_card_qr_png
 
 
@@ -55,11 +55,13 @@ class Change(BaseModel):
 
 
 class Apply(BaseModel):
+    terms_version: str = ""
     token: str = Field(min_length=32,max_length=100)
-    agreed: bool
+    agreed: StrictBool
 
 
 class BindStall(BaseModel):
+    terms_version: str = ""
     activation_code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9A-Za-z]{6}$")
     agreed: StrictBool
 
@@ -160,6 +162,8 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def bind_stall(req: BindStall, user=Depends(user_dep)):
         if not req.agreed:
             raise HTTPException(400, "请先同意《摊主推广协议》。")
+        if req.terms_version != agreements.VENDOR_VERSION:
+            raise HTTPException(409, "摊主推广协议已更新，请重新打开并核对")
         return result(codes_ops.bind_stall(pg,clock,gateway,code=scanned_code(user),user_id=int(user["uid"]),
                                            activation_code=req.activation_code,secret=cfg.app_secret))
 
@@ -168,6 +172,8 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
     def application(req: Apply, user=Depends(user_dep)):
         if not req.agreed:
             raise HTTPException(400,"请先确认推广与收款规则")
+        if req.terms_version != agreements.VENDOR_VERSION:
+            raise HTTPException(409, "摊主推广协议已更新，请重新打开并核对")
         return result(codes_ops.apply(pg,clock,token=req.token,user_id=int(user["uid"]),secret=cfg.app_secret))
 
     @app.post("/api/hope/vendor/activation/status")

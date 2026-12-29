@@ -51,10 +51,21 @@ window.HopeJCheckout=(()=>{
   }
   function showWindow(order){
     const split=order.claim_write_days===7;
-    $('entry-window').textContent=split?'付款后 30 天内领取，领取后 7 天内写完':'原单付款后，所有人共用 72 小时。';
+    $('entry-window').textContent=split?'付款后 30 天内写完，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。':'原单付款后，所有人共用 72 小时。';
     $('j-duration').textContent=split?'付款后 30 天内，请写完自己的愿望，并让朋友领取。朋友领取后有 7 天写完愿望和回赠。':'付款后所有人共用 72 小时，晚领不顺延。';
-    $('after-sales-notice').textContent=split?terms.after_sales_notice:
-      '逾期未完成的部分失效，不自动退款。误扣、重复扣款或未按约交付，可从订单申请售后。开封后记录保留，可在历史记录中按笔申请删除。';
+    const original=order!==terms;
+    const current=!original||order.purchase_edition==='purchase-v5';
+    const full=$('purchase-full'),previous=$('original-rules');
+    full.open=false;full.hidden=!current;previous.hidden=current;previous.replaceChildren();
+    if(!current){
+      const edition=order.purchase_edition;
+      if(['purchase-v3','purchase-v4'].includes(edition)){
+        const link=document.createElement('a');
+        link.dataset.legal='';link.href='/h5/legal/'+edition;link.textContent='查看原单购买条款';
+        previous.append(link);
+      }else previous.textContent='此单沿用原约定，可联系运营方核对原条款。';
+    }
+    $('j-service').textContent=current?'《购买规则》':'《原单规则》';
   }
   function review(open,original=null,resolve=null){
     if(resume){resume(false);resume=null;}
@@ -193,10 +204,14 @@ window.HopeJCheckout=(()=>{
   }
   $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
   $('agree-terms').onchange=$('confirm-dup').onchange=redraw;
-  $('purchase-rules').onclick=()=>dialog($('j-terms'));
+  function resetRules(){
+    $('j-terms').querySelector('.j-terms-body').scrollTop=0;
+    $('purchase-full').open=false;
+  }
+  $('purchase-rules').onclick=()=>{dialog($('j-terms'));resetRules();};
   $('j-service').onclick=()=>{
     const terms=$('j-terms');
-    window.HopeMobile.openDialog(terms);
+    window.HopeMobile.openDialog(terms);resetRules();
     terms.oncancel=event=>{event.preventDefault();window.HopeMobile.closeDialog(terms);};
     terms.querySelector('.j-close').onclick=()=>window.HopeMobile.closeDialog(terms);
   };

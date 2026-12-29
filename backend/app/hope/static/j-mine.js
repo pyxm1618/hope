@@ -91,6 +91,7 @@ window.HopeJMine = (() => {
       line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
       o.write_deadline_at&&line(o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
+      window.HopeLegal.links(o.purchase_edition),
       manage&&button('管理礼物',manage,'j-manage-order','right'),
       sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
       ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')))
@@ -134,7 +135,7 @@ window.HopeJMine = (() => {
         div('twins',metric('处理中',money(s.processing_commission_fen)),metric('待核实',money(s.pending_verify_fen)),metric('本期实际到账',money(s.arrived_in_period_fen)))),
       slip(div('twins',metric('成交',s.eligible_orders+' 笔'),s.order_total_fen==null?null:metric('订单金额',money(s.order_total_fen))),
         aside('看明细',showOrders)),
-      ...tiles,vendorUpdated(d)],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
+      ...tiles,vendorUpdated(d),window.HopeLegal.links('vendor-v1')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
   }
   function vendorOrders(d,{back,problem,selectPeriod,selectPayout,dates,next,prev}) {
     const filters=node('select','j-period-filter',node('option','','筛选'));

@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from .clock import BJ_TZ, Clock, is_unlocked, is_within_write_window, remaining_days_to_unlock
 from .ai_capacity import current_setting, lock_capacity
 from .config import MAX_GUIDE_ATTEMPTS
+from . import agreements
 from .crypto import FieldCipher
 from .jobs import enqueue_job
 from .pair_state import UNAVAILABLE_PAIRS_SQL
@@ -317,6 +318,7 @@ def confirm_claim_invite(
     token: str,
     claimer_user_id: int,
     claimer_display_name: str = "",
+    accepted_terms: str | None = None,
 ) -> dict[str, Any]:
     """Global lock order: seats -> seat_invites (matches cleanup_expired_experience!)."""
     claimer_display_name = claimer_display_name.strip()
@@ -394,6 +396,8 @@ def confirm_claim_invite(
             """,
             (claimer_user_id, now, now, inv["id"]),
         )
+        if accepted_terms == agreements.AFTER_SALES_TERMS_VERSION:
+            agreements.record_acceptance(conn, now, claimer_user_id, "purchase-v5", "INVITE", inv["id"], "claim")
         if personal_deadline is not None:
             enqueue_job(
                 conn,

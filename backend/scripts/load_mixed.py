@@ -147,7 +147,7 @@ def scenario(app, cfg, clock, promo, sample, prefix):
         between = monotonic()
         f = enter(friend, "/h5/c/" + invitation["token"], f"load-friend-{prefix}-{sample}")
         claim = call(friend, "POST", f"/api/hope/invites/{invitation['token']}/claim", headers=f,
-                     json={"claimer_display_name":"合成同伴"}).json()
+                     json={"terms_version":AFTER_SALES_TERMS_VERSION, "claimer_display_name":"合成同伴"}).json()
         seat_path = f"/api/hope/seats/{claim['seat_id']}"
         draft = call(friend, "GET", seat_path + "/draft").json()
         friend_turn = call(friend, "POST", seat_path + "/ai/turn", headers=f, json={

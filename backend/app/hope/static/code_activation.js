@@ -29,7 +29,7 @@
     const id=++revision;handoffBusy=true;clearTimeout(timer);
     try{
       const r=await fetch('/h5/activate/login',{method:'POST',cache:'no-store',credentials:'same-origin',
-        headers:{'Content-Type':'application/json'},body:JSON.stringify({token,agreed:true})});
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({token,agreed:true,terms_version:document.querySelector('[name="hope-vendor-terms"]')?.content})});
       if(r.status===404){if(active(id))finish('邀请已失效，请联系项目方重新发起。');return;}
       if(!r.ok)throw Error('暂时无法开始微信授权，请重试。');
       const data=await r.json();
@@ -70,7 +70,7 @@
   }
   async function post(id,part,agreed){
     const r=await fetch('/api/hope/vendor/activation/'+part,{method:'POST',cache:'no-store',credentials:'same-origin',
-      headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},body:JSON.stringify({token,agreed})});
+      headers:{'Content-Type':'application/json','X-Hope-CSRF':csrf},body:JSON.stringify({token,agreed,terms_version:document.querySelector('[name="hope-vendor-terms"]')?.content})});
     if(!active(id))throw Error('');
     if(r.status===401||r.status===403){finish('微信身份已失效，请重新打开项目方私发的邀请。');throw Error('');}
     return r;

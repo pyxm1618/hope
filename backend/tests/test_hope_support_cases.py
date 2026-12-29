@@ -176,7 +176,7 @@ def test_companion_help_is_scoped_to_the_claimant_and_cannot_request_money():
                 token = invitation["token"]
                 guest = _csrf(_enter(client, "/h5/c/" + token, f"help-guest-{index}"))
                 assert client.get(path).status_code == 404
-                assert client.post(f"/api/hope/invites/{token}/claim", headers=guest, json={}).status_code == 200
+                assert client.post(f"/api/hope/invites/{token}/claim", headers=guest, json={"terms_version":AFTER_SALES_TERMS_VERSION}).status_code == 200
                 assert client.get(order_path).status_code == 403
                 assert client.get(order_path + "/case").status_code == 404
                 assert client.get(path).json()["items"] == []

@@ -267,7 +267,7 @@ def build_seed(app, cfg, sms):
             owner_wish = seal(buyer, bh, mine, OWNER_TEXT)
             friend, fh = context(app, cfg, FRIEND, f"/h5/c/{invitations[0]}")
             companion = body(friend.post(f"/api/hope/invites/{invitations[0]}/claim", headers=fh,
-                                         json={"claimer_display_name": "合成同伴"}))
+                                         json={"terms_version":AFTER_SALES_TERMS_VERSION, "claimer_display_name": "合成同伴"}))
             friend_wish = seal(friend, fh, companion["seat_id"], FRIEND_TEXT)
             body(buyer.post("/api/hope/sms/verify-code", headers=bh, json={"phone": PHONE, "experience_id": exp}))
             sub = body(buyer.post(f"/api/hope/experiences/{exp}/sms-reminder", headers=bh,

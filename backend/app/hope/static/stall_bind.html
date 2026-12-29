@@ -13,6 +13,8 @@
 <script defer src="/h5/static/j/asset-map.js"></script>
 <script defer src="/h5/static/j/icons.js"></script>
 <script defer src="/h5/static/stall_bind.js"></script>
+<link rel="stylesheet" href="/h5/static/legal.css">
+<script defer src="/h5/static/legal.js"></script>
 </head>
 <body><main>
 <form class="j-screen j-stall-activation" id="binding" novalidate autocomplete="off">
@@ -20,9 +22,9 @@
   <div class="paper">
     <div class="ornament"><span id="stall">正在读取绑定编号</span></div>
     <div class="reward">
-      <p>顾客扫码付款，你每单能分到</p>
+      <p>合资格直扫新购，每单佣金</p>
       <strong>3<span>元</span></strong>
-      <p class="arrival">预计 3 分钟内转入微信零钱</p>
+      <p class="arrival">微信自动分账，进度可在工作台查看</p>
     </div>
     <div class="seam" aria-hidden="true"><span></span></div>
     <div id="entry">
@@ -38,7 +40,7 @@
   <footer>
     <div id="agreement" class="consent">
       <label><input id="agree" type="checkbox" aria-label="我同意《摊主推广协议》" disabled>我同意</label>
-      <a href="#rules" id="terms" aria-haspopup="dialog" aria-controls="rules">《摊主推广协议》</a>
+      <a href="#rules" id="terms" aria-haspopup="dialog" aria-controls="rules">《摊主推广协议》</a><span class="notice-divider">·</span><a href="/h5/privacy" data-legal>隐私政策</a>
     </div>
     <button type="submit" class="primary" id="bind" disabled>确认绑定</button>
     <button type="button" class="primary" id="refresh" hidden>刷新状态</button>
@@ -47,15 +49,8 @@
 </main>
 <dialog id="rules" class="j-modal" aria-labelledby="rules-title"><h2 id="rules-title">摊主推广协议</h2>
   <div class="j-terms-body">
-    <p class="j-opening">我同意用当前微信绑定应用并收款。</p>
-    <h3>哪些订单有分成？</h3>
-    <p>顾客扫你的码付款，你每单能分到 <span>3 元</span>。自购、通过分享链接购买、领取礼物和续购都不计入。</p>
-    <h3>什么时候到账？</h3>
-    <p>顾客付款后，预计 3 分钟内转入微信零钱，实际以微信到账记录为准。</p>
-    <h3>顾客退款怎么办？</h3>
-    <p>分账前全额退款的订单没有分成。已到账的分成不受影响。</p>
-    <h3>可以换微信吗？</h3>
-    <p>激活码仅限本人使用。一个微信同时只能绑定一个有效编号。如需更换微信，请联系管理员。</p>
+    <p class="j-opening">仅登记本人微信收款，不授权扣款。</p>
+    <!-- HOPE_VENDOR_TERMS -->
   </div>
   <button type="button" class="j-close">知道了</button></dialog>
 </body></html>

@@ -76,7 +76,7 @@ async function fixture({guided=true,sessionStorage}={}) {
   };
   const context=vm.createContext({window,document,fetch,URL,URLSearchParams,history:{state:null},sessionStorage,
     location:{href:'https://fixture.invalid/h5/app'},crypto:{getRandomValues:b=>b.fill(1)},setTimeout(){},clearTimeout(){}});
-  for(const script of ['text-limit.js','j/controls.js','j-mine.js','j/autosave.js','app.js']){
+  for(const script of ['text-limit.js','j/controls.js','legal.js','j-mine.js','j/autosave.js','app.js']){
     vm.runInContext(fs.readFileSync(path.join(__dirname,'../app/hope/static',script),'utf8'),context,{filename:script});
   }
   await tick();

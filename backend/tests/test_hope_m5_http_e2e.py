@@ -140,7 +140,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
             assert q["write_window_hours"] == 720 and q["claim_write_days"] == 7
-            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V4_2026"
+            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V5_2026"
             assert all(term in q["after_sales_notice"] for term in ("30 天", "7 天", "提前通知"))
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
@@ -243,16 +243,21 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             clock.set(datetime(2026, 12, 25, 12, 0, 0, tzinfo=BJ_TZ))
             ning_sess = _enter(aning_c, f"/h5/c/{inv['token']}", "wx_aning")
             assert aning_c.get(f"/api/hope/invites/{inv['token']}").json()["status"] == "CLAIMABLE"
+            for stale in ("", "previous"):
+                denied = aning_c.post(f"/api/hope/invites/{inv['token']}/claim",
+                                      headers=_csrf(ning_sess), json={"terms_version":stale})
+                assert denied.status_code == 409
+            assert aning_c.get(f"/api/hope/invites/{inv['token']}").json()["status"] == "CLAIMABLE"
             claim = aning_c.post(
                 f"/api/hope/invites/{inv['token']}/claim",
                 headers=_csrf(ning_sess),
-                json={},
+                json={"terms_version":AFTER_SALES_TERMS_VERSION},
             ).json()
             assert claim["seat_id"] == sent[0]["seat_id"]
             assert claim["claim_write_days"] == 7
             assert datetime.fromisoformat(claim["write_deadline_at"]) == clock.now_utc() + timedelta(days=7)
             assert aning_c.post(f"/api/hope/invites/{inv['token']}/claim",
-                                headers=_csrf(ning_sess), json={}).json()["idempotent"]
+                                headers=_csrf(ning_sess), json={"terms_version":AFTER_SALES_TERMS_VERSION}).json()["idempotent"]
             draft_url = f"/api/hope/seats/{claim['seat_id']}/draft"
             old = aning_c.get(draft_url).json()["draft_version"]
             assert aning_c.put(draft_url, headers=_csrf(ning_sess),

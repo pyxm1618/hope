@@ -526,7 +526,6 @@
     $('unlock-hint').textContent = `预计 ${quote.unlock_date_default} 免费开封，以微信实际付款日为准。`;
     $('midnight-notice').hidden = !quote.spans_midnight;
     $('midnight-notice').textContent = quote.midnight_notice || '';
-    $('after-sales-notice').textContent = quote.after_sales_notice;
     $('dup-warn-wrap').hidden = !quote.duplicate_purchase_warning;
     // A fresh, identity-checked quote is the only way to unlock controls after pagehide.
     $('checkout-controls').disabled=checkoutBusy;
@@ -544,6 +543,8 @@
     const selected=quote?.tiers.find(t=>t.seat_count===selectedSeats);
     const date=$('unlock-date').value;
     if(!selected || !date || date<quote.unlock_date_min || date>quote.unlock_date_max)throw Error('请重新选择有效人数和开封日。');
+    if(quote.after_sales_terms_version!==document.querySelector('[name="hope-buyer-terms"]').content)
+      throw Error('购买协议已更新，请刷新后重新确认。');
     return Object.freeze({seats:selected.seat_count,amount:selected.amount_fen,date,terms:quote.after_sales_terms_version,
       day:quote.quote_day,entry:quote.entry_source,agreed:paymentButton===$('btn-pay')&&!paymentButton.disabled,entrySaved:window.HopeJCheckout.ready(),duplicate:$('confirm-dup').checked,
       sourceQuote:quote,owner:sessionOwner(session),epoch:viewEpoch});
@@ -1091,6 +1092,7 @@
     const shareLink=j.node('p','explain');shareLink.setAttribute('role','status');
     const extra=j.node('details','j-privacy',j.node('summary','','其他服务'),
       j.node('div','j-archive-menu',
+        window.HopeLegal.links('purchase-v5'),
         !pending.length&&data.items.length>0&&j.link('再次许愿','/h5/renew','secondary'),
         j.button('分享介绍',()=>shareIntroduction(shareLink),'secondary'),shareLink));
     // Keep the reader's tab for this pagination chain only. Entering the
@@ -1335,7 +1337,7 @@
     const root=window.HopeFolioStudio[stage]({
       gifts:current.gifts,needsReply:!!current.inviteId,date:seenDate,when:nextYear(seenDate)?'明年':'到开封那天',
       input:current.input,previous:current.previous,question:current.question,options:current.options,
-      wish:current.wish,deadline:current.deadline,serverNow:current.serverNow,status,busy:guideBusy,
+      wish:current.wish,aiDraft:!!current.candidate&&current.wish===current.candidate,deadline:current.deadline,serverNow:current.serverNow,status,busy:guideBusy,
     },h);
     if(root&&!guideBusy){
       const field=root.querySelector('#j-wish,#j-idea,#j-followup');
@@ -1944,7 +1946,8 @@
         await withPending('claim:'+epoch,'正在确认领取…',async()=>{
           await verifyIdentity();
           if(!current())return;
-          const reply=await api(path+'/claim','POST',{claimer_display_name:info.recipient_label});
+          const reply=await api(path+'/claim','POST',{claimer_display_name:info.recipient_label,
+            terms_version:document.querySelector('[name="hope-buyer-terms"]').content});
           if(!current())return;
           if(![reply?.seat_id,reply?.experience_id].every(v=>Number.isSafeInteger(v)&&v>0))throw Error('暂时无法核实领取结果，请重新打开邀请卡。');
           return openStudio(reply.seat_id,reply.experience_id);

@@ -80,6 +80,7 @@ from .experiences import (
     save_reply,
     submit_content_report,
 )
+from . import agreements
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
 from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
@@ -103,6 +104,7 @@ MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 # ---------------- Pydantic Request Models ----------------
 
 class ActivationHandoffReq(BaseModel):
+    terms_version: str = ""
     agreed: bool = Field(default=False, strict=True)
     token: str = Field(min_length=8, max_length=96)
 
@@ -159,6 +161,7 @@ class CreateInviteReq(BaseModel):
 
 
 class ClaimInviteReq(BaseModel):
+    terms_version: str = ""
     claimer_display_name: str = ""
 
 
@@ -578,6 +581,8 @@ def create_hope_app(
         check_activation_origin(request, req)
         target = f"/h5/activate?token={req.token}"
         if req.agreed:
+            if req.terms_version != agreements.VENDOR_VERSION:
+                raise HTTPException(409, "协议已更新，请重新核对后登记")
             codes_ops.preview(pg, app_clock, token=req.token)
             target += "&agreed=1"
         redirect, flow_cookie = build_oauth_redirect(cfg, entry="ORGANIC", return_to=target)
@@ -830,7 +835,7 @@ def create_hope_app(
             "assets/brand.woff2", "assets/body.woff2", "assets/date.woff2", "assets/hand.woff2",
             "assets/song.woff2", "assets/letter.woff2",
         }
-    static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
+    static_public = {"legal.css", "legal.js", "styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
         "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js",
         "stall_bind.css", "stall_bind.js"
@@ -845,6 +850,8 @@ def create_hope_app(
              ("index.html", "admin.html", "bills.html", "cases.html", "code_activation.html", "stall_bind.html")}
     pages["index.html"] = pages["index.html"].replace("<!-- HOPE_WECHAT_SDK -->", sdk).replace(
         "{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
+    agreements.attach_to_pages(pages)
+    agreements.register_pages(app)
     public_ui = PublicUi(STATIC_DIR, all_ui, media_types, SECURITY_HEADERS, pages=pages)
     app.include_router(create_bill_router(pg, cfg, app_clock, _require_admin, ui_page=public_ui.page))
 
@@ -1085,6 +1092,7 @@ def create_hope_app(
                         "out_trade_no": r["out_trade_no"],
                         "product_version": r["product_version"],
                         "claim_write_days": claim_write_days(r),
+                        "purchase_edition": agreements.PURCHASE_EDITION.get(r["after_sales_terms_version"]),
                         "seat_count": int(r["seat_count"]),
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
@@ -1268,6 +1276,8 @@ def create_hope_app(
 
     @app.post("/api/hope/invites/{token}/claim")
     def api_claim_invite(token: str, req: ClaimInviteReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        if req.terms_version != agreements.AFTER_SALES_TERMS_VERSION:
+            raise HTTPException(409, "领取规则已更新，请重新打开邀请并核对")
         return _json_no_store(
             confirm_claim_invite(
                 pg,
@@ -1276,6 +1286,7 @@ def create_hope_app(
                 token=token,
                 claimer_user_id=int(user["uid"]),
                 claimer_display_name=req.claimer_display_name,
+                accepted_terms=req.terms_version,
             )
         )
 
