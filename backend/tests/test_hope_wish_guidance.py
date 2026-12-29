@@ -130,16 +130,17 @@ def test_revision_feedback_is_never_a_revisit_answer_and_empty_options_are_valid
     assert repeated["followup_count"] == 1 and repeated["current_wish"] == "希望平安"
 
 
-def test_budget_never_picks_or_seals_a_wish(writer):
+@pytest.mark.parametrize("question_only", [False, True])
+def test_budget_never_picks_or_seals_a_wish(writer, question_only):
     pg, cipher, cfg, clock, who = writer
     provider = MockAIGuideProvider(fail_mode="always_ask")
     svc = AIGuideService(pg, cipher, cfg, clock, provider=provider)
     for i in range(MAX_GUIDE_ATTEMPTS):
-        r = svc.submit_turn(**who, request_id=f"q{i}", user_input=f"我的想法 {i}")
+        r = svc.submit_turn(**who, request_id=f"q{i}", user_input=f"我的想法 {i}", question_only=question_only)
         assert r["type"] == "ask"
     assert not r["guide_available"]
     for i in (1, 2):
-        r = svc.submit_turn(**who, request_id=f"more{i}", user_input="我还在想")
+        r = svc.submit_turn(**who, request_id=f"more{i}", user_input="我还在想", question_only=question_only)
         assert r["error_code"] == "AI_SEAT_BUDGET" and "candidate_wish" not in r
     assert provider.call_count == MAX_GUIDE_ATTEMPTS
     d = get_or_init_draft(pg, cipher, clock, **who)
@@ -632,3 +633,67 @@ def test_previous_question_restores_answer_and_keeps_usage(writer):
     history = get_or_init_draft(pg, cipher, clock, **who)["recent_guide_history"]
     assert "之前的回答" not in [t["content"] for t in history]
     assert "每周日一起吃饭" in [t["content"] for t in history]
+
+
+def test_question_only_never_uses_the_handwritten_wish_as_model_input(writer, monkeypatch):
+    from app.hope.deepseek import build_request
+    import json
+
+    pg, cipher, cfg, clock, who = writer
+    provider = DeepSeekAIGuideProvider(None)
+    calls = []
+
+    def capture(messages, *, schema):
+        calls.append(build_request(messages, schema, 1024))
+        assert schema["properties"]["type"]["enum"] == ["ask"]
+        assert schema["properties"]["options"]["minItems"] == schema["properties"]["options"]["maxItems"] == 3
+        return AIProviderResult({"type": "ask", "question": f"第{len(calls)}问，你最想改变什么？",
+                                 "options": ["通勤", "加班", "周末"], "slots": None},
+                                "mock", "question-test", 1, 1, 1)
+
+    monkeypatch.setattr(provider, "_call_chat", capture)
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=provider)
+    first = svc.submit_turn(**who, request_id="opening", user_input="想换工作", question_only=True)
+    manual = "这是我亲手写的正文，只有自己能看"
+    saved = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=first["draft_version"],
+                            mode="HANDWRITTEN", wish_text=manual)
+    args = dict(**who, request_id="answer", user_input="每天通勤太久了", observed_step=first["guide_step"],
+                observed_draft_version=saved["draft_version"], question_only=True)
+    result = svc.submit_turn(**args)
+    assert result["type"] == "ask" and result["current_wish"] == manual
+    assert svc.submit_turn(**args)["idempotent"] and len(calls) == 2
+    assert manual not in json.dumps(calls, ensure_ascii=False)
+    record = json.loads(calls[-1]["messages"][-1]["content"])
+    assert "每天通勤太久了" in record["current"]["text"]
+    assert "想换工作" in record["history"][0]["text"]
+    with pytest.raises(HTTPException) as mismatch:
+        svc.submit_turn(**{**args, "question_only": False})
+    assert mismatch.value.status_code == 409
+    for key, value in [("editor_text", manual), ("finish_now", True), ("editor_feedback", True)]:
+        with pytest.raises(HTTPException) as incompatible:
+            svc.submit_turn(**who, request_id="invalid", question_only=True, user_input="我的回答", **{key: value})
+        assert incompatible.value.status_code == 400
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("options", [[], ["甲", "乙"], ["甲", "甲 ", "乙"], None])
+def test_question_only_rejects_partial_choices_or_early_drafts(writer, options):
+    pg, cipher, cfg, clock, who = writer
+
+    class InvalidResponse(MockAIGuideProvider):
+        def next_step(self, **kwargs):
+            self.call_count += 1
+            assert kwargs["question_only"]
+            payload = ({"type": "ask", "question": "你最想改变什么？", "options": options}
+                       if options is not None else
+                       {"type": "draft", "candidate_wish": "不应出现的试写", "cited_turn_ids": []})
+            return AIProviderResult(payload, "mock", "question-test", 1, 1, 1)
+
+    provider = InvalidResponse()
+    svc = AIGuideService(pg, cipher, cfg, clock, provider=provider)
+    result = svc.submit_turn(**who, request_id="wrong-format", user_input="我的原话", question_only=True)
+    assert result["error_code"] == "MODEL_BAD_OUTPUT" and result["retryable"]
+    draft = get_or_init_draft(pg, cipher, clock, **who)
+    assert draft["pending_question"] is None and not draft["guide_received"]
+    assert draft["current_wish"] == "我的原话" and provider.call_count == 2
+    assert not draft["ai_candidate"] and draft["status"] == "EDITING"

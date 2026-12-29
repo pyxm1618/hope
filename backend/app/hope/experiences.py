@@ -721,7 +721,7 @@ def previous_question(pg, cipher, clock, *, seat_id, user_id, expected_step, exp
         # Only the verified answer and its dependent follow-up are superseded.
         conn.execute("DELETE FROM ai_turns WHERE seat_id=%s AND draft_id=%s AND id IN (%s,%s)",
                      (seat_id, draft["id"], answer["id"], current["id"]))
-        conn.execute("""UPDATE wish_drafts SET draft_version=%s, followup_count=%s, slots_encrypted='',
+        conn.execute("""UPDATE wish_drafts SET draft_version=%s, mode='AI_GUIDED', followup_count=%s, slots_encrypted='',
                      unsent_encrypted=%s, unsent_revision=unsent_revision+1, updated_at=%s WHERE id=%s""",
                      (version, previous["followup_index"], unsent, now, draft["id"]))
         return {"draft_version": version, "guide_step": previous["step_no"]}
@@ -922,6 +922,14 @@ def save_wish_draft(
         new_version = int(draft["draft_version"]) + (1 if changed or previous_text is not None else 0)
         new_mode = mode if mode in ("HANDWRITTEN", "AI_GUIDED") else draft["mode"]
         enc_wish = cipher.encrypt_text(wish_text, aad=_draft_aad(seat_id, "current_wish"))
+        # A hand edit does not answer the pending AI question. Preserve its
+        # separate draft across this version only; reads still verify the turn.
+        unsent = draft["unsent_encrypted"]
+        if new_mode == "HANDWRITTEN" and unsent and new_version != draft["draft_version"]:
+            aad = _draft_aad(seat_id, "unsent")
+            answer = cipher.decrypt_json(unsent, default={}, aad=aad)
+            if answer.get("version") == draft["draft_version"] and answer.get("stage") == "questioning":
+                unsent = cipher.encrypt_json({**answer, "version": new_version}, aad=aad)
         if original_input is not None:
             enc_orig = cipher.encrypt_text(original_input.strip(), aad=_draft_aad(seat_id, "original_input"))
         elif draft["original_input_encrypted"]:
@@ -936,13 +944,14 @@ def save_wish_draft(
                 mode = %s,
                 original_input_encrypted = %s,
                 current_wish_encrypted = %s,
+                unsent_encrypted = %s,
                 tone_adopted = tone_adopted OR %s,
                 revisit_question_turn_id = CASE WHEN %s THEN NULL ELSE revisit_question_turn_id END,
                 ai_analysis_encrypted = CASE WHEN %s THEN '' ELSE ai_analysis_encrypted END,
                 updated_at = %s
             WHERE id = %s
             """,
-            (new_version, new_mode, enc_orig, enc_wish, adopt_tone_step is not None, changed_meaning, changed_meaning, now, draft["id"]),
+            (new_version, new_mode, enc_orig, enc_wish, unsent, adopt_tone_step is not None, changed_meaning, changed_meaning, now, draft["id"]),
         )
         return {
             "seat_id": seat_id,

@@ -69,7 +69,7 @@ window.HopeFolioStudio=(({escape:e})=>{
      act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
    const body=header()+
      '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3></div>'+
-     (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.input||p.wish)+'</p></div>':
+     (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.choice||p.input||p.wish)+'</p></div>':
        ink('j-idea','我的想法',p.input,'先写一句，几个词也好…'))+
      '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+consent+action)+invite(p)+cutoff(p.deadline,p.serverNow)+'</footer></div>';
    const root=render(section,p,h,paused?'38':'08',paused?'30':'03',body);
@@ -80,30 +80,52 @@ window.HopeFolioStudio=(({escape:e})=>{
    const parts=String(text).match(/^(.{3,10}?[，。])(.{3,12})$/u);
    return parts?'<span>'+e(parts[1])+'</span><span>'+e(parts[2])+'</span>':e(text);
  }
+ const pen='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 21 3-11 9-5 4 4-5 9-11 3Zm0 0 7-7m4-8 3-3 4 4-3 3"/><circle cx="11" cy="13" r="1.5"/></svg>';
+ const chat='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18C-2 12 4 3 12 3c6 0 10 3 10 8s-5 9-13 8l-4 3Z"/><path d="M8 11h.1M12 11h.1M16 11h.1" stroke-width="2.6"/></svg>';
  function questioning(section,p,h){
    const choices=p.options||[];
    const option=(text,i)=>'<button type="button" class="ws-option" data-choice="'+i+'"><span>'+e(text)+'</span></button>';
-   const body='<canvas class="ws-silk" aria-hidden="true"></canvas>'+header()+
+   const earlier=h.earlier?act('earlier','上一题'):'';
+   const body='<canvas class="ws-silk" aria-hidden="true"></canvas>'+header(earlier)+
      '<div class="ws-said"><span aria-hidden="true">「</span><blockquote class="folio-echo ws-ink">'+e(p.previous)+'</blockquote><span aria-hidden="true">」</span></div>'+
      '<div class="ws-conversation"><span class="ai-mark">AI 生成</span><h3 tabindex="-1" class="ws-question'+(Array.from(p.question).length>20?' ws-long':'')+'" aria-label="'+e(p.question)+'">'+questionTitle(p.question)+'</h3>'+
-     '<div class="ws-responses"><div class="ws-options">'+choices.map(option).join('')+'</div>'+
-     '<div class="j-other-answer">'+ink('j-followup','我的回答',p.input,'写下你的回答…')+
-       '<button type="button" data-j-act="ask" class="answer-send" aria-label="发送回答">↑</button></div></div>'+
-     '<footer class="actions">'+status(p.status)+act('hand','我想好了','ws-primary')+
-       (h.earlier?act('earlier','上一题','ws-link'):'')+'</footer></div>';
+     '<div class="ws-responses">'+
+       '<div class="ws-options"><p class="answer-hint">点选一个回答，AI 会接着问</p>'+choices.map(option).join('')+
+         '<button type="button" class="answer-own">'+pen+'自己回答<small hidden>草稿</small></button></div>'+
+       '<div class="j-other-answer" hidden><p class="answer-hint">发送后，AI 会接着问</p>'+
+         ink('j-followup','我的回答',p.input,'写下你的回答…')+
+         '<div class="answer-tools"><button type="button" class="answer-back">返回选项</button>'+
+         act('ask','发送给 AI','ws-primary answer-send')+'</div></div></div>'+
+     '<footer class="actions"><span id="j-unsaved" role="status"></span>'+status(p.status)+
+       act('hand','已经想好了？<strong>直接写愿望</strong>','write-wish')+'</footer></div>';
    const root=render(section,p,h,'11','04',body);
    if(!root)return root;
    const input=root.querySelector('#j-followup'),send=root.querySelector('.answer-send');
-   const sync=()=>{send.disabled=p.busy||!input.value.trim()||!input.validity.valid;};
-   input.addEventListener('input',sync);sync();
+   const options=root.querySelector('.ws-options'),own=root.querySelector('.answer-own');
+   const other=root.querySelector('.j-other-answer'),back=root.querySelector('.answer-back');
+   const sync=()=>{
+     const filled=!!window.HopeText.size(input.value);
+     send.disabled=p.busy||!h.ask||!filled||!input.validity.valid;
+     own.querySelector('small').hidden=!filled;
+   };
+   const compose=active=>{
+     options.hidden=active;other.hidden=!active;
+     back.hidden=!choices.length;
+     root.querySelector('.ws-responses').scrollTop=0;
+     sync();
+   };
+   own.onclick=()=>{compose(true);input.focus();};
+   back.onclick=()=>{compose(false);own.focus({preventScroll:true});};
+   input.addEventListener('input',sync);
+   input.addEventListener('compositionend',sync);
+   // Older saved questions can be open-ended. Never invent options for them.
+   compose(!choices.length||p.busy&&!!p.input&&!p.choice);
+   input.readOnly=p.busy;
    root.querySelectorAll('[data-choice]').forEach(b=>{
      b.disabled=p.busy||!h.ask;
-     b.onclick=()=>{
-       if(!root.isConnected||p.busy||root.inert)return;
-       input.value=choices[Number(b.dataset.choice)];
-       input.dispatchEvent(new Event('input',{bubbles:true}));
-       send.click();
-     };
+     const answer=choices[Number(b.dataset.choice)];
+     if(p.busy&&p.choice===answer)b.classList.add('answer-selected');
+     b.onclick=()=>h.ask(root,null,b);
    });
    return root;
  }
@@ -112,7 +134,8 @@ window.HopeFolioStudio=(({escape:e})=>{
    const when=p.date?'<time datetime="'+e(p.date)+'">'+e(p.date.replace(/^(\d{4})-0?(\d{1,2})-0?(\d{1,2})$/,'$1年$2月$3日'))+'</time>':'开封日';
    const title=p.when==='明年'?'给明年的自己':'给未来的自己';
    const html=header()+'<div class="ws-ready ws-editing">'+
-     '<h3>'+title+(p.aiDraft?'<small class="ai-mark">AI 生成，请核对</small>':'')+'</h3>'+ink('j-wish','愿望正文',p.wish,'写下你的愿望…')+
+     '<div class="wish-heading"><h3>'+title+(p.aiDraft?'<small class="ai-mark">AI 生成，请核对</small>':'')+'</h3>'+
+       (h.resume?act('resume',chat+'继续和 AI 聊','resume-chat'):'')+'</div>'+ink('j-wish','愿望正文',p.wish,'写下你的愿望…')+
      '<div class="ws-box" aria-hidden="true"></div>'+
      '<span id="j-unsaved" role="status" aria-live="polite"></span>'+
      '<footer class="actions">'+status(p.status)+

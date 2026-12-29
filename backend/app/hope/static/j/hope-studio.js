@@ -68,7 +68,7 @@ function select(option,button){
 function origin(){
  const page=document.querySelector('#j-studio-screen.wish-studio');
  if(!page||reduced.matches||!textures[23]?.naturalWidth||!page.querySelector('.actions[aria-busy="true"]'))return null;
- const from=page.querySelector('input:checked~span,.folio-kept,.j-other-answer:not([hidden]) textarea,#j-idea');
+ const from=page.querySelector('.answer-selected span,.folio-kept,.j-other-answer:not([hidden]) textarea,#j-idea');
  if(!from)return null;
  const rect=from.getBoundingClientRect(),box=page.getBoundingClientRect(),style=getComputedStyle(from);
  const action=page.querySelector('.actions').getBoundingClientRect();

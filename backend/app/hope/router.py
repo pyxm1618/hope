@@ -219,6 +219,7 @@ class AITurnReq(BaseModel):
     request_id: str = Field(min_length=2, max_length=64)
     user_input: str = ""
     finish_now: bool = False
+    question_only: bool = Field(default=False, strict=True)
     editor_text: str | None = Field(default=None, max_length=500)
     editor_feedback: bool = False
 
@@ -1405,6 +1406,7 @@ def create_hope_app(
                 request_id=req.request_id,
                 user_input=req.user_input,
                 finish_now=req.finish_now,
+                question_only=req.question_only,
                 editor_text=req.editor_text,
                 editor_feedback=req.editor_feedback,
                 observed_step=req.expected_step,

@@ -1242,7 +1242,9 @@
       const path='/api/hope/seats/'+seat;
       if(textSize(edit.text)>500)throw Error('请缩短到 500 字以内');
       if(edit.stage==='ready'){
-        if(!edit.text||(!previous&&edit.text===seenText))return;
+        // Clearing a handwritten wish is an edit too. Do not restore the old
+        // text when the writer returns to the question or reopens the page.
+        if(!previous&&edit.text===seenText)return;
         const version=seenVersion;
         const result=await persistEdit(path+'/draft',{wish_text:edit.text,expected_draft_version:version,
           mode:'HANDWRITTEN',previous_text:previous?.stage==='ready'?previous.text:undefined},path+'/draft',
@@ -1292,8 +1294,14 @@
       const editor=root.querySelector('#j-wish');
       if(editor)jStudio.wish=editor.value;
     };
-    const advance=root=>{
+    const advance=(root,event,button)=>{
       capture(root);
+      const choice=button?.dataset?.choice;
+      if(choice!==undefined){
+        current.choice=current.options[Number(choice)];
+        return sendAi(current.choice);
+      }
+      current.choice=null;
       const consent=root.querySelector('#folio-consent');
       if(consent&&!current.consented){
         if(!current.input.trim()){root.querySelector('#j-idea').focus();return;}
@@ -1304,10 +1312,13 @@
     const show=next=>{current.stage=next;renderJStudio(next);};
     const hand=root=>{
       capture(root);
-      const text=current.input.trim();
-      if(text||!current.wish.trim())current.wish=text||current.previous;
-      current.input='';current.message='';
-      show('ready');$('j-wish')?.focus();
+      // The unsent answer belongs to this question, never to the wish editor.
+      if(current.failure?.canResume){
+        current.choice=null;
+        current.failure=null;
+      }
+      current.message='';
+      show('ready');
     };
     if(stage==='ready')window.HopeParcel?.preload();
     const needsGuide=!current.guideReceived&&!current.exhausted;
@@ -1316,8 +1327,15 @@
     const h={
       mine:()=>loadHome(),
       invite:current.gifts>0?()=>loadSentSeats(activeExpId):null,
-      earlier:stage==='questioning'&&current.followups>1&&!guideBusy?async()=>{
+      resume:stage==='ready'&&canGuide&&!current.exhausted&&current.question&&!current.failure?root=>{
+        capture(root);
+        show('questioning');
+      }:null,
+      earlier:stage==='questioning'&&current.followups>1&&!guideBusy?async root=>{
         const seat=activeSeatId,exp=activeExpId;
+        capture(root);
+        if(textTrim(current.input)&&!await decide('返回上一题？','这道题还没发送的回答将被替换，手写愿望会保留。','返回上一题'))return;
+        if(!isCurrent())return;
         await api('/api/hope/seats/'+seat+'/ai/previous','POST',{
           expected_step:guideStep,expected_draft_version:seenVersion,revision:current.unsentRevision
         },undefined,'inline');
@@ -1343,7 +1361,7 @@
     };
     if(!guideBusy){
       // Synchronize the visible version before changing screens or handing text to AI.
-      for(const key of ['invite','earlier','back','ask','hand','seal','mine']){
+      for(const key of ['invite','earlier','back','ask','hand','resume','seal','mine']){
         const run=h[key];
         if(run)h[key]=async(...args)=>{
           if(current.sending)return;
@@ -1362,7 +1380,7 @@
     }
     const root=window.HopeFolioStudio[stage]({
       gifts:current.gifts,needsReply:!!current.inviteId,date:seenDate,when:nextYear(seenDate)?'明年':'到开封那天',
-      input:current.input,previous:current.previous,question:current.question,options:current.options,
+      input:current.input,previous:current.previous,question:current.question,options:current.options,choice:current.choice,
       wish:current.wish,aiDraft:!!current.candidate&&current.wish===current.candidate,deadline:current.deadline,serverNow:current.serverNow,status,busy:guideBusy,
     },h);
     if(root&&!guideBusy){
@@ -1478,7 +1496,8 @@
       unsentRevision:d.unsent_revision,
     };
     jStudio.saveQueue=studioQueue(jStudio);
-    if(d.unsent?.text&&!d.guide_exhausted&&d.unsent.stage===jStudio.stage)jStudio.input=d.unsent.text;
+    if(d.unsent?.text&&!d.guide_exhausted&&
+       (d.unsent.stage===jStudio.stage||d.unsent.stage==='questioning'&&d.pending_question))jStudio.input=d.unsent.text;
     jStudio.persistedInput=jStudio.input;
     if(retainedReply&&retainedReply.owner===sessionOwner(session)&&
        retainedReply.seat===seatId&&retainedReply.exp===expId&&retainedReply.inviteId===d.invite_id&&
@@ -1534,7 +1553,7 @@
     try{
       const res=await api('/api/hope/seats/'+mySeat+'/ai/turn','POST',{
         processing_provider:"deepseek",processing_consent:!!current?.consented,request_id:aiIntent.id,expected_draft_version:requestVersion,expected_step:requestStep,
-        user_input:text,finish_now:false,editor_feedback:editorFeedback,
+        user_input:text,question_only:true,finish_now:false,editor_feedback:editorFeedback,
       },undefined,'inline');
       if(!valid())return;
       aiIntent=null;
@@ -1542,7 +1561,7 @@
       const inputEl=document.querySelector('#j-idea, .j-other-answer:not([hidden]) textarea');
       // A retry uses the same request. Preserve edits made while its first
       // attempt was in flight, even though the paused view is read-only.
-      const latestInput=inputEl?.value??(current?.stage==='paused'?current.input:'');
+      const latestInput=current.choice?text:inputEl?.value??(current.stage==='paused'?current.input:'');
       const newerInput=latestInput.trim()!==text?latestInput:'';
       const liveEditor=document.querySelector('#j-wish');
       if(liveEditor)jStudio.wish=liveEditor.value;
@@ -1552,16 +1571,17 @@
       seenVersion=res.draft_version;
       seenText=res.type==='draft'?res.candidate_wish:(res.current_wish??seenText);
       if(!localEdit)jStudio.wish=seenText;
-      if(res.type==='ask'||res.type==='draft'||res.preserved_input===text)current.persistedInput=text;
+      if(res.type==='ask'||res.type==='draft')current.persistedInput='';
+      else if(res.preserved_input===text)current.persistedInput=text;
       guideStatus('');
       if(current){current.exhausted=res.guide_exhausted===true;if(['ask','draft'].includes(res.type))current.revisingPrevious=false;}
       if(current&&['ask','draft'].includes(res.type))current.guideReceived=true;
       if(res.type==='ask'){
-          Object.assign(current,{stage:'questioning',followups:res.followup_count,selectedAnswer:null,question:res.question,options:res.options||[],
+          Object.assign(current,{stage:'questioning',followups:res.followup_count,choice:null,question:res.question,options:res.options||[],
             previous:text||current.previous,echoLabel:'你刚才说',input:newerInput,failure:null});
       }else if(res.type==='draft'){
         if(newerInput)current.wish=newerInput;
-        Object.assign(current,{stage:'ready',candidate:res.candidate_wish,
+        Object.assign(current,{stage:'ready',question:'',options:[],candidate:res.candidate_wish,
           analysis:localEdit?'':res.analysis||'',revisitValid:res.revisit_question_turn_id!=null,unsavedOriginal:localEdit,input:newerInput,failure:null});
         if(localEdit||newerInput)guideStatus('你的新输入还在，试写没有覆盖它。');
       }else{
@@ -1572,8 +1592,9 @@
         if(current){
           if(code==='AI_DAILY_BUDGET'){guideAvailable=false;}
           const retry=res.retryable===true&&guideAvailable;
-          Object.assign(current,{stage:'paused',input:newerInput||text||res.preserved_input||current.input,
+          Object.assign(current,{stage:'paused',input:current.choice?current.input:newerInput||text||res.preserved_input||current.input,
             failure:{message,retry,input:text,requestId:res.retry_new_request?null:requestId,editorFeedback,
+              canResume:res.guide_step===displayStep&&!!current.question&&guideAvailable,
               requestVersion:res.retry_original_request===false?seenVersion:requestVersion,
               requestStep:res.retry_original_request===false?guideStep:requestStep},needsReload:false});
         }
@@ -1596,7 +1617,7 @@
       guideStatus(e.message);
       if(current){
         const latest=document.querySelector('#j-idea, .j-other-answer:not([hidden]) textarea')?.value;
-        current.input=latest||(current.stage==='paused'&&current.input)||text||current.input;
+        if(!current.choice)current.input=latest||(current.stage==='paused'&&current.input)||text||current.input;
         current.stage='paused';
         current.needsReload=e.status===409;
         current.failure={message:e.message,retry:uncertain,input:text,requestId,editorFeedback,requestVersion,requestStep};
