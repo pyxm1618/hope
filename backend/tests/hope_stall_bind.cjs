@@ -25,6 +25,22 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await p.waitForTimeout(220);
     await p.screenshot({path:shots+'/'+name+'.png',mask,maskColor:'#83503f'});
   }
+  async function startFromWorkbench(page, name){
+    await page.locator('.workspace .back').tap();
+    const home=page.locator('.book-home');
+    await home.waitFor();
+    const quoted=page.waitForResponse(r=>r.url()===origin+'/api/hope/checkout/quote');
+    await home.tap();
+    const quote=await (await quoted).json();
+    assert.equal(quote.entry_source,'ORGANIC');
+    assert.equal(quote.promo_status,'NONE');
+    await page.locator('#j-confirm:enabled').waitFor();
+    assert(await page.locator('#promo-banner').evaluate(b=>b.hidden));
+    assert(await page.locator('#j-quote-notice').evaluate(b=>!b.innerText.includes('失效')&&!b.innerText.includes('尚未绑定')));
+    await capture(page,name);
+    await page.locator('#j-confirm').tap();
+    await page.locator('#j-show-terms').waitFor();
+  }
   const dialogStyle=dialog=>dialog.evaluate(el=>{
     const styles=(element,keys)=>{
       const computed=getComputedStyle(element);
@@ -126,6 +142,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await seller.getByText('可推广',{exact:true}).first().waitFor();
     await seller.locator('img[alt="公开推广码"]').first().evaluate(img=>img.decode());
     await capture(seller,'vendor');
+    await startFromWorkbench(seller,'owner-first-home');
     assert.equal(writes.filter(s=>s==='/api/hope/vendor/bind').length,2);
     assert(!writes.some(s=>s.endsWith('/confirm')||s.endsWith('/invite')||s.endsWith('/activation/apply')));
     await admin.locator('#codes-refresh').click();
@@ -135,6 +152,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await scan(seller,'binding-owner');
     assert.equal(seller.url(),origin+'/h5/app?view=vendor');
     await seller.getByText('查看推广订单',{exact:true}).first().waitFor();
+    await startFromWorkbench(seller,'owner-rescan-home');
     await scan(buyer,'binding-buyer');
     assert.equal(buyer.url(),origin+'/h5/app?view=checkout');
     await buyer.locator('#daylight-skip').click();

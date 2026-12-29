@@ -335,7 +335,8 @@ def test_after_private_invite_expires_only_original_dispatch_can_be_settled(fixt
         with pg.transaction() as c:
             qualification=issue_promo_entitlement_for_scan(c,buyer_user_id=user['id'],buyer_openid=user['openid'],promo_code=old,now=clock.now_utc())
             assert not qualification[0]
-            ev=c.execute("SELECT metadata_json FROM audit_events WHERE resource_id=%s AND event_type='CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED'",(old,)).fetchone()
+            ev=c.execute("SELECT actor_type,actor_id,metadata_json FROM audit_events WHERE resource_id=%s AND event_type='CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED'",(old,)).fetchone()
+            assert (ev['actor_type'],ev['actor_id'])==('ADMIN','admin')
             assert ev['metadata_json']['verified_registration'] and ev['metadata_json']['application']==a
     assert staff_action(cfg,gw,clock,f'/api/hope/admin/codes/{old}/revoke',dict(version=state['version'],reason='换新码')).status_code==200
     assert new_confirm(new,ni['version'],nshort).json()['state']=='BOUND'

@@ -84,9 +84,9 @@
     };
     return b;
   }
-  function collect(title,fields,action){
+  function collect(title,fields,action,note=''){
     return window.HopeOpsDialog.form(title,fields.map(([label,value,type='text',max=120,fixed=false])=>
-      ({label,value,type,max,fixed,required:label!=='摊位备注'})),action,'',false,'codes');
+      ({label,value,type,max,fixed,required:label!=='摊位备注'})),action,note,false,'codes');
   }
   const localStamp=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
     day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replace(' ','T');
@@ -160,6 +160,8 @@
       if(r.delivered_at)state.title='实际交付 '+display(r.delivered_at);
       state.append(badge);tr.append(state,row);
       const path='/api/hope/admin/codes/'+encodeURIComponent(r.code);
+      const credential=r.activation_kind==='CODE'?'激活码':r.activation_kind==='LEGACY'?'邀请':'';
+      const reissue='请重新生成激活码并发给摊主。';
       const change=async (action,data={})=>{
         if(!active()||get('codes-list').inert||r.code!==selected)return;
         const owner=sessionEpoch,selection=selectionEpoch;
@@ -177,7 +179,11 @@
           }else if(['deliver','pause','revoke'].includes(action) || ['BOUND','VERIFIED_EXPIRED'].includes(out.state))clear();
         }
         const outcomes={BOUND:'已绑定',REVIEW:'仍待核实',UNKNOWN:'渠道结果暂未确认',VERIFIED_EXPIRED:'原收款登记已核清；旧码已过期，不能推广，可办理新码'};
-        await load(out.state ? '已保存，核对结果：'+(outcomes[out.state]||'待核实') : '已记录操作');
+        if(action==='deliver' && credential){
+          await load('交付已保存，原'+credential+'已失效。'+reissue);
+        }else{
+          await load(out.state ? '已保存，核对结果：'+(outcomes[out.state]||'待核实') : '已记录操作');
+        }
       };
       if(r.batch_id){
         const print=document.createElement('a');
@@ -201,7 +207,8 @@
         }));
         binding.append(button('登记／更正交付',async()=>{
           const input=await collect('登记实际交付',[['接收人',r.delivery_name,'text',60],['摊位备注',r.delivery_note,'text',240],
-            ['实际交付时间（北京时间）',localStamp(r.delivered_at||Date.now()),'datetime-local']],'确认交付');
+            ['实际交付时间（北京时间）',localStamp(r.delivered_at||Date.now()),'datetime-local']],'确认交付',
+            credential?'确认交付后，当前'+credential+'将立即失效。'+reissue:'');
           if(!input)return;
           const [name,note,local]=input;
           await change('deliver',{name,note,delivered_at:local+':00+08:00',reason:r.delivered_at?'运营更正':'实际交付'});
