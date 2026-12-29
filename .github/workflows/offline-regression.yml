@@ -1,4 +1,6 @@
 name: Offline Python and Node regression
+# Record the merge commit actually checked out, not just the PR branch tip.
+run-name: ${{ github.ref }} @ ${{ github.sha }}
 
 on:
   push:
@@ -6,11 +8,54 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
+  check-merge:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.compare.outputs.verified }}
+    steps:
+      - id: compare
+        name: Reuse a successful PR run only for an identical Git tree
+        # Missing evidence or a GitHub API failure must fall back to full tests.
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          pr=$(gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -r '
+            .[] | select(.merged_at and .merge_commit_sha == env.GITHUB_SHA
+              and .base.ref == "main" and .head.repo.full_name == env.GITHUB_REPOSITORY)
+            | "\(.number) \(.head.sha)"')
+          read -r number head <<< "$pr"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          run=$(gh api "$repo/actions/workflows/offline-regression.yml/runs?event=pull_request&head_sha=$head&per_page=1" |
+            jq -r '.workflow_runs[0] | select(.conclusion == "success") | .display_title')
+          sha=${run##* }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ && "$run" == "refs/pull/$number/merge @ $sha" ]] || exit 0
+          tested=$(gh api "$repo/git/commits/$sha" --jq .tree.sha)
+          merged=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          if [[ "$tested" =~ ^[0-9a-f]{40}$ && "$tested" == "$merged" ]]; then
+            echo "Reusing $run, identical tree $merged" >> "$GITHUB_STEP_SUMMARY"
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+
   offline-regression:
+    needs: check-merge
+    if: ${{ !cancelled() && needs.check-merge.outputs.verified != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
