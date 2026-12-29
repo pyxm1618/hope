@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>绑定摊位 · 时光存折</title>
+<link rel="stylesheet" href="/h5/static/j/controls.css">
+<link rel="stylesheet" href="/h5/static/j/velvet-j.css">
+<link rel="stylesheet" href="/h5/static/j/hope-type.css">
+<link rel="stylesheet" href="/h5/static/j/type-pages.css">
+<link rel="stylesheet" href="/h5/static/stall_bind.css">
+<script defer src="/h5/static/j/controls.js"></script>
+<script defer src="/h5/static/j/asset-map.js"></script>
+<script defer src="/h5/static/j/icons.js"></script>
+<script defer src="/h5/static/stall_bind.js"></script>
+</head>
+<body><main>
+<form class="j-screen j-stall-activation" id="binding" novalidate autocomplete="off">
+  <header class="bar"><a class="back" href="/h5">返回</a><h2>绑定摊位</h2><span></span></header>
+  <div class="paper">
+    <div class="ornament"><span id="stall">正在读取摊位</span></div>
+    <div class="reward"><p>每笔有效新购，你得</p><strong>3<span>元</span></strong></div>
+    <div class="seam" aria-hidden="true"><span></span></div>
+    <div id="entry">
+      <label for="pin">输入激活码</label>
+      <div class="digits">
+        <input id="pin" type="text" spellcheck="false" autocapitalize="characters" autocorrect="off"
+               autocomplete="off" maxlength="6" enterkeyhint="done" aria-describedby="hint status" disabled>
+        <div aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      </div>
+      <p id="hint">6 位数字或字母，不区分大小写</p>
+    </div>
+    <p role="status" id="status"></p>
+  </div>
+  <footer>
+    <div id="agreement">
+      <div class="consent">
+        <label><input id="agree" type="checkbox" aria-label="我同意《摊主推广协议》" disabled>我同意</label>
+        <button type="button" id="terms" aria-expanded="false" aria-controls="rules">《摊主推广协议》</button>
+      </div>
+      <div id="rules" hidden>
+        <p>我确认用当前微信绑定此摊位，并同意将本微信登记为收款账户。</p>
+        <p>顾客直接扫码新购，每笔有效订单得 3 元。自购、分享、领取、续购不计入。分账前全额退款的订单不计佣。</p>
+        <p>激活码仅限本人使用。每个微信同时只能绑定一个有效摊位，换人请联系工作人员。</p>
+      </div>
+    </div>
+    <button type="submit" class="primary" id="bind" disabled>确认绑定</button>
+    <button type="button" class="primary" id="refresh" hidden>刷新状态</button>
+  </footer>
+</form>
+</main></body></html>

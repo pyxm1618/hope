@@ -77,10 +77,11 @@ const boundary=(n,suffix='待办137')=>'🔎'+'记'.repeat(n-1-[...suffix].lengt
    assert(delivered.ok());assert.equal(delivered.request().postDataJSON().name,recipient);assert.equal(delivered.request().postDataJSON().note,note);
    const item=(await (await p.request.get(origin+'/api/hope/admin/codes')).json()).items.find(r=>r.code===code);
    assert.equal(item.batch_name,batch);assert.equal(item.delivery_name,recipient);assert.equal(item.delivery_note,note);
-   await p.getByRole('button',{name:'输入核对码',exact:true}).click();const fixed=p.locator('.op-codes-form[open]');
-   const short=fixed.getByLabel('摊主核对码');assert.equal(await short.evaluate(e=>e.maxLength),10);assert.equal(await short.getAttribute('data-codepoint-max'),null);
-   const evidence=fixed.getByLabel('核验凭证编号（不要填证件或手机号）');await insert(evidence,boundary(120,'凭证'));
-   assert.equal(await evidence.getAttribute('data-codepoint-max'),'120');await fixed.getByRole('button',{name:'取消',exact:true}).click();
+   await p.getByRole('button',{name:'生成激活码',exact:true}).click();
+   const issued=p.getByLabel('摊位激活码');await issued.waitFor();
+   assert.ok(await issued.evaluate(e=>e.readOnly&&/^[A-Z0-9]{6}$/.test(e.value)));
+   assert.equal(await p.getByRole('button',{name:'输入核对码'}).count(),0);
+   await p.getByRole('button',{name:'隐藏',exact:true}).click();assert.ok(!(await issued.inputValue()));
    // A named batch filter must preserve the exact name it just stored.
    await p.locator('a[href="#ops-summary"]').click();
    const filter=p.locator('#ops-summary-query');

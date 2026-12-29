@@ -75,7 +75,7 @@
           <div class="op-toolbar op-controlbar"><details class="op-filter-fold"><summary>日期与筛选 <span class="op-filter-description">全站</span></summary><div id="ops-toolbar-codes"></div></details><time id="ops-codes-time">北京时间</time></div>
           <div class="op-stats" id="ops-codes-figures"></div>      <section id="codes-operations" class="op-card">
                   <div class="op-card-heading">
-                    <h3>推广码交付与核对</h3>
+                    <h3>推广码列表</h3>
                     <details class="op-inline-disclosure">
                     <summary>生成一批码</summary>
                     <form id="codes-create" class="row">
@@ -90,20 +90,25 @@
                   </div>
                   <p id="codes-scope" class="op-hint" aria-live="polite">全部推广码</p><div id="codes-list" class="op-table"></div>
                   <div class="op-report-footer"><button type="button" id="codes-refresh">刷新</button><button type="button" id="codes-prev">上一页</button><button type="button" id="codes-next">下一页</button><p id="codes-status" role="status"></p></div>
-                  <p class="op-hint">实际交付后再私发一次性邀请。印刷文件只有公开顾客码和编号。</p>
+                  <p class="op-hint">选中二维码后生成激活码，私发给摊主。未登记交付的码，绑定成功时自动记录交付。</p>
                 </section>
           <div class="duo">
             <section class="op-card">
-              <h3>绑定核对</h3><div id="codes-selected" role="status">请先选中一张码。</div>
+              <h3>摊位绑定</h3><div id="codes-selected" role="status">请先选中一张码。</div>
               <div class="op-inline-actions" id="codes-bind-actions"></div>
-              <p class="op-hint">核对码仅显示在摊主手机，确认收款关系生效后才可推广。</p>
-              <div id="codes-secret" hidden><label>仅私下分享（15分钟）<input readonly id="codes-private"></label><button type="button" id="codes-hide-secret">清除</button></div>
+              <div id="codes-secret" hidden>
+                <label>仅发给本摊主<input readonly id="codes-private" autocomplete="off" aria-label="摊位激活码"></label>
+                <button type="button" id="codes-copy">复制</button>
+                <button type="button" id="codes-hide-secret">隐藏</button>
+                <p class="op-hint" id="codes-deadline"></p>
+              </div>
+              <p class="op-hint">摊主用微信扫码，输入 6 位激活码即可绑定。有效期 15 分钟，重新生成后旧码失效。</p>
             </section>
             <section class="op-card">
               <h3>导出</h3>
               <div class="op-inline-actions" id="codes-print-actions"></div>
               <div class="op-inline-actions" id="codes-report-export"></div>
-              <p class="op-hint">印刷包只含公开顾客码和编号，不含私人激活链接。</p>
+              <p class="op-hint">印刷包只含公开二维码和编号，不含激活码。</p>
               <details class="op-more"><summary>期间活动与公开码清单</summary><div id="ops-report-codes"></div></details>
             </section>
           </div>

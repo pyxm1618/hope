@@ -176,6 +176,20 @@ def reserved_pilot_code(conn, batch_id, label):
 
 
 
+def stall_scan_destination(conn, code, openid, now):
+    """A public QR selects a screen. Only a separate activation code can authorize binding."""
+    row = conn.execute("""
+        SELECT inventory_batch_id,label,status FROM promo_codes
+        WHERE code=%s AND paused_at IS NULL AND (expires_at IS NULL OR expires_at>%s)
+          AND (status='UNBOUND' OR (status='BOUND' AND distributor_openid=%s))
+        FOR UPDATE""", (code, now, openid)).fetchone()
+    if not row or reserved_pilot_code(conn, row["inventory_batch_id"], row["label"]):
+        return None
+    if row["status"] == "UNBOUND":
+        return "/h5/bind"
+    return "/h5/app?view=vendor"
+
+
 def issue_promo_entitlement_for_scan(
     conn: Any,
     *,
@@ -205,12 +219,16 @@ def issue_promo_entitlement_for_scan(
         return None, "PROMO_NOT_FOUND", "推广码不存在或已失效，请重新扫描有效摊位码（本次不会扣款）"
     if reserved_pilot_code(conn, row["inventory_batch_id"], row["label"]):
         return None, "PROMO_DISABLED", "该码不用于购买，请重新扫描有效摊位码"
-    if row["status"] == "UNBOUND":
-        return None, "PROMO_UNBOUND", "该推广码尚未激活，请摊主通过专用激活通道绑定后再投放"
-    if row["status"] != "BOUND" or row["paused_at"] or (row["inventory_batch_id"] and not row["delivered_at"]):
-        return None, "PROMO_DISABLED", "该推广码已停用，请重新扫描有效摊位码（本次不会扣款）"
+    if row["status"] == "DISABLED":
+        return None, "PROMO_DISABLED", "二维码已失效，请联系工作人员。"
+    if row["paused_at"]:
+        return None, "PROMO_DISABLED", "该推广码已停用，请联系工作人员。"
     if row["expires_at"] is not None and row["expires_at"] <= now:
         return None, "PROMO_EXPIRED", "该推广码已过期，请重新扫描有效摊位码（本次不会扣款）"
+    if row["status"] == "UNBOUND":
+        return None, "PROMO_UNBOUND", "该摊位尚未绑定，请重新扫码。"
+    if row["status"] != "BOUND" or (row["inventory_batch_id"] and not row["delivered_at"]):
+        return None, "PROMO_DISABLED", "该推广码已停用，请重新扫描有效摊位码（本次不会扣款）"
     if (
         row["distributor_id"] is None
         or row["dist_status"] != "ACTIVE"

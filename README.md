@@ -50,6 +50,12 @@ APP_ENV=development WX_CHANNEL=h5 MOCK_MODE=true PUBLIC_BASE_URL=http://127.0.0.
 
 已有 HOPE PostgreSQL 库须先按 [`Docs/upgrade-runbook.md`](Docs/upgrade-runbook.md) 停写、备份并执行 SQL 与全字段密文升级，再恢复服务。退款待核后台入口 `/h5/admin`，使用本实例管理员密码；凭证只保存在页面内存中，查单不会重复发款。
 
+### 摊位扫码绑定
+
+在 HOPE 后台 `/h5/admin#ops-codes` 选择一张未绑定的推广码，点击「生成激活码」，将 6 位数字字母组合私发给这位摊主。摊主用本人微信扫描原二维码，输入激活码、勾选推广协议、点击「确认绑定」。微信收款关系登记成功后自动进入工作台。本人再扫这张码进入工作台，其他人扫码进入选购。
+
+本地验证用隔离的 PostgreSQL、模拟微信、Chrome 和 Playwright。在 `backend` 目录按[浏览器回归说明](Docs/local-browser-smoke.md)配置测试环境，执行 `HOPE_BROWSER_SMOKE=1 python -m pytest -q tests/test_hope_stall_bind.py`。
+
 ---
 
 ## 原交易与分销底座（SQLite 兼容演示，与 HOPE 独立）

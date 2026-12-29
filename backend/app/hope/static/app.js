@@ -501,11 +501,8 @@
     if(!options.checkOrder&&quote.entry_source==='DIRECT_SCAN'&&['VALID','SELF_PURCHASE'].includes(quote.promo_status)&&!quote.duplicate_purchase_warning)
       await showFirstScanFilm();
     const banner = $('promo-banner');
-    if (quote.promo_message) {
-      banner.textContent = checkoutCopy(quote.promo_message);
-      banner.hidden = false;
-    } else if (session.promo_error) {
-      banner.textContent = checkoutCopy(session.promo_error);
+    if (session.promo_error || quote.promo_message) {
+      banner.textContent = checkoutCopy(session.promo_error || quote.promo_message);
       banner.hidden = false;
     } else {
       banner.hidden = true;
@@ -2069,7 +2066,7 @@
       };
       return;
     }
-    if(!session.is_vendor){clearVendor();box.textContent='此微信尚未绑定摊位。请向项目方索取私密激活邀请；公开顾客码不能用于绑定。';return;}
+    if(!session.is_vendor){clearVendor();box.textContent='此微信尚未绑定摊位。请用微信扫描摊位二维码，输入工作人员提供的 6 位激活码。';return;}
     if (!vendorPage || vendorPage.owner!==owner) {
       clearVendor();
       const status=document.createElement('p'), recovery=document.createElement('div'), live=document.createElement('div'), period=document.createElement('div');
