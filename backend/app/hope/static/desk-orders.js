@@ -25,6 +25,7 @@ window.installOrders=ctx=>{
   };
   const options=(list,value)=>list.map(([k,v])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(v)}</option>`).join('');
   function orderStatus(o){
+    if(!o.paid_verified&&o.payment==='PAID')return '原支付待核';
     if(o.pending_fen)return '退款中';
     if(o.refund_fen>0)return o.refund_fen>=o.amount_fen?'已全退':'部分已退';
     return label(o.payment);
@@ -121,7 +122,8 @@ window.installOrders=ctx=>{
       const done=['SUCCESS','MANUAL_COMPLETED'].includes(r.status);
       const actions=[];
       if(task){
-        if(task.needs_original_resume&&task.channel_payment_verified||task.rejected_recovery_available)
+        if(!o.can_verify_original && task.channel_payment_verified &&
+            (task.needs_original_resume||task.rejected_recovery_available))
           actions.push(button('resumeRefund','恢复原退款',key));
         else if(task.channel==='WECHAT_API'&&task.can_query_original)actions.push(button('reconcile','查退款结果',key));
         if(task.channel==='MANUAL_OFFLINE'||task.closed_manual_authorized_at&&r.status==='CLOSED')
@@ -159,7 +161,7 @@ window.installOrders=ctx=>{
       ${line('微信交易号',o.transaction_id||'未确认')}${line('分账单号',o.split_no||'—')}${line('到账时间',time(o.split_at))}
       ${o.remainder_only?info('前次退款已成功，佣金尚未发出。可退清余款。'):o.payout==='VERIFY'&&!o.split_dispatched?info('分账尚未发出，请先核对原支付、退款和收款登记。'):''}
       <div class="actions">${button('checkOrder','查询微信原单')}
-      ${o.paid_verified&&(!o.channel_payment_verified||o.payer_total_fen==null)?button('verify','核实实付'):''}
+      ${o.can_verify_original?button('verify','核实实付'):''}
       ${o.split_dispatched&&['PROCESSING','VERIFY'].includes(o.payout)?button('recheckSplit','核对原分账'):''}
       ${p.reason==='ORDER_CLOSE_REVIEW'?button('closeOrder','核对关单'):''}
       ${p.reason==='REFUND'&&p.unfreeze?button('residual','核查解冻'):''}</div>

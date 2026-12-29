@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
-from .profit_sharing import _compute_committed_refund_fen, submit_after_sales_appeal
+from .profit_sharing import OPEN_APPEAL_STATUSES, _compute_committed_refund_fen, submit_after_sales_appeal
 
 Status = Literal["SUBMITTED", "IN_REVIEW", "WAITING_EXTERNAL", "CLOSED"]
 
@@ -68,6 +68,17 @@ def _order(conn, ref, role, user, lock=False):
     return row
 
 
+def _public_version(row, entries):
+    """A legacy appeal's original message already existed at version zero."""
+    public=[e for e in entries if e["visibility"]=="PUBLIC" and e["kind"]=="MESSAGE"]
+    if not public:
+        return 0
+    if (len(public)==1 and row["appeal_no"] and row["reason"]=="APPEAL-"+row["appeal_no"]
+            and public[0]["actor_role"]=="BUYER"):
+        return 0
+    return max(e["id"] for e in public)
+
+
 def _serialize(conn, row, *, internal=False):
     statuses = conn.execute(
         "SELECT status FROM after_sales_appeals WHERE appeal_no=%s", (row["appeal_no"],)
@@ -84,8 +95,7 @@ def _serialize(conn, row, *, internal=False):
         for entry in entries
     ]
     if internal:
-        result["last_public_id"]=max((e["id"] for e in entries
-            if e["visibility"]=="PUBLIC" and e["kind"]=="MESSAGE"),default=0)
+        result["last_public_id"]=_public_version(row,entries)
         order = conn.execute("SELECT out_trade_no,vendor_case_ref FROM orders WHERE id=%s",
                              (row["order_id"],)).fetchone()
         result.update(assigned_to=row["assigned_to"], order_no=order["out_trade_no"],
@@ -130,7 +140,17 @@ def _submit(pg, clock, ref, role, user, req):
             return _serialize(conn,row)
         prior=conn.execute("SELECT status FROM after_sales_appeals WHERE appeal_no=%s AND order_id=%s",(appeal_no,o["id"])).fetchone() if appeal_no else None
         reopen_rejected = bool(prior and prior["status"]=="REJECTED" and o["pay_status"]!="REFUNDED")
-        if role == "BUYER" and (not appeal_no or reopen_rejected):
+        # The order is locked. While the merchant's refund holds the money,
+        # allow a buyer conversation without attaching it to the approval or
+        # submitting a second financial request.
+        consulting = role=="BUYER" and bool(conn.execute("""
+            SELECT 1 FROM after_sales_appeals a JOIN refunds r ON r.appeal_id=a.id AND r.order_id=a.order_id
+            WHERE a.order_id=%s AND a.appellant_user_id=%s AND a.reason_code='OPERATOR_REFUND'
+              AND a.status=ANY(%s) LIMIT 1""",
+            (o["id"],int(user["uid"]),list(OPEN_APPEAL_STATUSES))).fetchone())
+        if consulting:
+            appeal_no = None
+        elif role == "BUYER" and (not appeal_no or reopen_rejected):
             # The common routine reuses a live receipt only for compatible case
             # types. A refund/support case cannot attach itself to a delivery election.
             appeal_no = submit_after_sales_appeal(
@@ -142,9 +162,9 @@ def _submit(pg, clock, ref, role, user, req):
                                   closed_at=NULL, updated_at=%s WHERE id=%s RETURNING *""",
                                (appeal_no,now,row["id"])).fetchone()
             _entry(conn,row,role,str(user["uid"]),"STATUS","REOPENED",now)
-            if previous_appeal and not reopen_rejected:
+            if previous_appeal and previous_appeal==appeal_no:
                 _entry(conn,row,role,str(user["uid"]),"STATUS","ORIGINAL_APPEAL_FOLLOWUP",now)
-            if reopen_rejected:
+            if previous_appeal and previous_appeal!=appeal_no:
                 _entry(conn,row,role,str(user["uid"]),"STATUS",f"PRIOR_REVIEW: {previous_appeal}",now)
         else:
             row = conn.execute("""INSERT INTO support_cases
@@ -179,7 +199,6 @@ def _claim_thread(conn, claim_no, *, create=False):
         ("CASE-"+uuid4().hex[:20].upper(),claim["order_id"],claim["appellant_user_id"],
          "APPEAL-"+claim_no,claim_no,claim["created_at"],claim["updated_at"])).fetchone()
     _entry(conn,row,"BUYER",str(claim["appellant_user_id"]),"MESSAGE",claim["reason_detail"],claim["created_at"])
-    row["_created_from_claim"]=True
     return row
 
 
@@ -305,10 +324,11 @@ def register_support_cases(app, pg, clock, current_user, require_admin, no_store
                 if req.status=="CLOSED":
                     # Every writer locks this case first. Compare the exact public
                     # message id, not a timestamp shared by multiple messages.
-                    latest=0 if row.get("_created_from_claim") else conn.execute(
-                        """SELECT coalesce(max(id),0) AS last_id FROM support_case_entries
-                           WHERE case_id=%s AND visibility='PUBLIC' AND kind='MESSAGE'""",
-                        (row["id"],)).fetchone()["last_id"]
+                    messages=conn.execute(
+                        """SELECT id,actor_role,visibility,kind FROM support_case_entries
+                           WHERE case_id=%s AND visibility='PUBLIC' AND kind='MESSAGE'
+                           ORDER BY id DESC LIMIT 2""",(row["id"],)).fetchall()
+                    latest=_public_version(row,messages)
                     if req.last_public_id!=latest:
                         raise HTTPException(409,"消息已变化，请先查看最新内容再结束申诉")
                 if row["status"] != req.status:

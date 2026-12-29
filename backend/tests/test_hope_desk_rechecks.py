@@ -5,6 +5,7 @@ from datetime import timedelta
 from io import StringIO
 
 from fastapi.testclient import TestClient
+import pytest
 
 from app.hope.orders import confirm_payment_from_wx_payload
 from app.hope.profit_sharing import submit_after_sales_appeal
@@ -76,6 +77,81 @@ def test_verify_missing_actual_amount_only_by_original_receipt(fixture,monkeypat
         a.post(stem+"/verify-original-payment",headers=h,json={}).raise_for_status()
         current=a.get(path).json()
         assert current["payer_total_fen"]==1000 and not current["blocked"]
+
+
+@pytest.mark.parametrize("complete_by", ["notification", "query"])
+def test_late_payment_recovers_only_the_missing_amount(fixture,monkeypatch,complete_by):
+    pg,gw,cfg,clock,buyer,create=fixture
+    obj=create()
+    no=obj["out_trade_no"]
+    paid=_wx_paid(obj,cfg,buyer["openid"],clock.now_bj())
+    missing=paid|{"amount":{k:v for k,v in paid["amount"].items() if k!="payer_total"}}
+    def notify(receipt):
+        return confirm_payment_from_wx_payload(pg,cfg,clock,resource=receipt)
+    notify(dict(out_trade_no=no,appid=cfg.wx_appid,mchid=cfg.wxpay_mchid,trade_state="CLOSED"))
+    assert notify(missing)["pay_status"]=="ANOMALY_REVIEW"
+    notify(paid|{"transaction_id":"unrelated"})
+    with clients(fixture) as (a,h,_,__):
+        path=BASE+"/orders/"+no
+        verify="/api/hope/admin/orders/"+no+"/verify-original-payment"
+        item=a.get(path).json()
+        assert item["blocked"] and item["can_verify_original"] and item["payer_total_fen"] is None
+        monkeypatch.setattr(gw,"query_order",lambda **kw: PayResult(200,"",missing))
+        assert a.post(verify,headers=h,json={}).status_code==409
+        monkeypatch.setattr(gw,"query_order",lambda **kw: PayResult(200,"",paid))
+        if complete_by=="notification":
+            notify(paid)
+        else:
+            assert a.post(verify,headers=h,json={}).json()["status"]=="VERIFIED_ORIGINAL"
+        assert a.post(verify,headers=h,json={}).json()["status"]=="ALREADY_VERIFIED"
+        notify(paid|{"amount":paid["amount"]|{"payer_total":123}})
+        item=a.get(path).json()
+        assert item["pay_status"]=="ANOMALY_REVIEW" and item["payer_total_fen"]==1000
+        assert not item["can_verify_original"] and not item["blocked"]
+        with pg.transaction() as c:
+            assert not c.execute("SELECT 1 FROM experiences WHERE order_id=%s",(obj["order_id"],)).fetchone()
+            assert not c.execute("SELECT 1 FROM refunds WHERE order_id=%s",(obj["order_id"],)).fetchone()
+            assert not c.execute("SELECT 1 FROM profit_sharing_intents WHERE order_id=%s",(obj["order_id"],)).fetchone()
+            assert c.execute("""SELECT count(*) n FROM audit_events WHERE event_type='LATE_PAYMENT_AMOUNT_VERIFIED'
+                                AND resource_id=%s""",(no,)).fetchone()["n"]==1
+
+
+@pytest.mark.parametrize("manual", [False,True])
+def test_consultation_during_merchant_refund_does_not_start_another_claim(fixture,manual):
+    pg,_,_,clock,_,_=fixture
+    no=_order(fixture)
+    if manual:
+        clock.advance(days=366)
+    with clients(fixture) as (admin,h,buyer,bh):
+        req=_request(300,split_state="NONE")|{"reason":"内部依据"}
+        r=admin.post(BASE+"/orders/"+no+"/refund",headers=h,json=req)
+        assert r.json()["channel"]==("MANUAL_OFFLINE" if manual else "WECHAT_API")
+        url="/api/hope/orders/"+no+"/case"
+        for reason in ("OTHER","DELIVERY","DUPLICATE","REFUND"):
+            body={"reason":reason,"message":"什么时候到账？"}
+            first=buyer.post(url,headers=bh,json=body)
+            assert first.status_code==200 and "appeal_no" not in first.json()
+            assert buyer.post(url,headers=bh,json=body).json()["case_no"]==first.json()["case_no"]
+        history=buyer.get(url)
+        assert len(history.json()["items"])==4 and "内部依据" not in history.text
+        with pg.transaction() as c:
+            assert c.execute("SELECT count(*) n FROM after_sales_appeals").fetchone()["n"]==1
+            assert c.execute("SELECT count(*) n FROM refunds").fetchone()["n"]==1
+
+
+def test_first_internal_note_does_not_advance_legacy_public_version(fixture):
+    pg,_,_,clock,buyer,_=fixture
+    no=_order(fixture)
+    claim=submit_after_sales_appeal(pg,clock,order_out_trade_no=no,appellant_user_id=buyer["id"],
+                                    reason_code="REFUND",reason_detail="原始申诉")
+    with clients(fixture) as (a,h,b,_):
+        url="/api/hope/admin/cases/"+claim["appeal_no"]
+        version=a.get(url).json()["last_public_id"]
+        note=a.post(url,headers=h,json={"action":"NOTE","message":"仅内部记录"})
+        assert note.json()["last_public_id"]==version==a.get(url).json()["last_public_id"]
+        assert "仅内部记录" not in b.get("/api/hope/orders/"+no+"/case").text
+        closed=a.post(url,headers=h,json={"action":"STATUS","status":"CLOSED","last_public_id":version})
+        assert closed.status_code==200 and closed.json()["status"]=="CLOSED"
 
 
 def test_future_payment_searchable_but_not_income(fixture):

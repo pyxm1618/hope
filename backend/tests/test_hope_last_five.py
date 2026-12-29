@@ -160,6 +160,12 @@ def test_historical_unsent_refund_proof_then_explicit_same_number_resume(fixture
         headers = _admin(client,cfg)
         post = lambda url: client.post(url, headers=headers, json={})
         assert client.post(resume_api, json={}).status_code==403
+        desk = "/api/hope/admin/desk"
+        before = client.get(desk+"/orders/"+no).json()
+        assert before["can_verify_original"] and not before["paid_verified"]
+        report = client.get("/api/hope/admin/reports/orders",params={"simple":True,"all_dates":True}).json()
+        for totals in (client.get(desk).json()["summary"], report["summary"]):
+            assert totals["gross_fen"] == 0 and totals["review_fen"] == 1000
         denied = post(resume_api)
         assert denied.status_code==409 and "实付" in denied.json()["detail"]
         monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(404,"",{"code":"ORDER_NOT_EXIST"}))
@@ -168,6 +174,10 @@ def test_historical_unsent_refund_proof_then_explicit_same_number_resume(fixture
         monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(200,"",proof))
         assert post(proof_api).json()=={"status":"VERIFIED_ORIGINAL"}
         assert facts()==(original,queued) and not sends and not refund_queries
+        current = client.get(desk+"/orders/"+no).json()
+        assert not current["can_verify_original"] and current["paid_verified"]
+        assert current["actions"][0]["out_refund_no"] == ref and current["actions"][0]["needs_original_resume"]
+        assert client.get(desk).json()["summary"]["gross_fen"] == 1000
         with pg.transaction() as c:
             c.execute("UPDATE after_sales_appeals SET approved_refund_fen=201 WHERE appeal_no=%s", (appeal["appeal_no"],))
         blocked = post(resume_api)

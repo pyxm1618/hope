@@ -169,6 +169,7 @@
     const form=$('submit-case'), back=$('back'), notice=$('notice'), refreshButton=$('refresh'), cards=$('cases');
     if(!form||!back||!notice||!refreshButton||!cards)return;
     const submit=$('case-send');
+    const consulting=!vendor&&authorized&&merchantRefunds.some(r=>r.status!=='已退款');
     const reason=$('reason'),input=$('message');
     const generation=sessionEpoch, live=()=>generation===sessionEpoch&&canAct();
     const backToList=()=>{ if(live())location.href=back.href; };
@@ -202,8 +203,9 @@
         summary.replaceChildren(j.label(j.node('span','j-case-caption','订单 ',
           j.node('span','j-case-compact-no',ref.slice(0,2)+'…'+ref.slice(-8)))));
       }
-      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':'申请售后',null,[
-        reference,j.node('h3','',vendor?'发生了什么？':'选择原因'),form,
+      screen=j.screen(vendor?36:27,vendor?'推广订单反馈':consulting?'咨询退款':'申请售后',null,[
+        reference,consulting&&j.sub('留言不会重复退款，也不影响原退款进度。'),
+        j.node('h3','',vendor?'发生了什么？':'选择原因'),form,
         j.sub(vendor?'会附上这笔推广订单的查询编号。请勿填写密码、验证码、银行卡号或愿望内容。':'请勿填写密码、验证码、银行卡号或愿望内容。'),vendor&&j.hint('提交后可在原订单里跟进。'),notice],
         [submit,vendor&&j.secondary('查看处理进度',progress)],vendor?'records':'records j-customer-complaint',backToOrder);
       cards.hidden=true;refreshButton.hidden=true;
@@ -244,7 +246,7 @@
       const side=vendor?refreshButton:null;
       screen=j.screen(vendor?36:28,vendor?'反馈进度':'售后进度',side,
         [vendor?j.label(refLabel):!items.length?j.label('订单尾号 '+ref.slice(-4)):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
-        [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary('申请售后',submitNow):refreshButton,
+        [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary(consulting?'咨询退款':'申请售后',submitNow):refreshButton,
           vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',
             j.secondary('订单',backToList),empty?refreshButton:more)],
         vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);

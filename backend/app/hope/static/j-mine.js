@@ -83,10 +83,11 @@ window.HopeJMine = (() => {
   }
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);
+    const refundPending=(o.merchant_refunds||[]).some(r=>r.status!=='已退款');
     const reference=idDisclosure(ref,'订单编号','j-record-id');
     const actions=[check&&primary('查询结果',check),
       requestFulfillment&&primary('申请补发原单',requestFulfillment),
-      appeal&&link('申请售后',appeal,'primary j-open-complaint','arrow'),
+      appeal&&link(refundPending?'咨询退款':'申请售后',appeal,'primary j-open-complaint','arrow'),
       progress&&link('查看进度',progress,'secondary j-open-progress','right')];
     return screen(26,'订单详情',node('span','',status(o.pay_status)),[
       label(o.pay_status==='PAID'?'支付成功':status(o.pay_status)),total(o.paid_at&&o.payer_total_fen!=null?'实付':'订单金额',money(o.paid_at?o.payer_total_fen??o.amount_fen:o.amount_fen)),seam(),

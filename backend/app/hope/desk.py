@@ -8,6 +8,7 @@ from .admin import get_financial_review_queue
 from .code_inventory_facts import NORMAL_PAUSE_SQL, RESERVED_PILOT_SQL, sellable_code_sql
 from .codes_ops import _audit, _lock_code, _retire
 from .desk_refunds import RefundDecision, approve, read_original, refund_terms
+from .orders import can_verify_original
 from .reporting import DESK_ORDER_BASE, REVIEW_AMOUNT_SQL
 
 
@@ -157,6 +158,7 @@ def order_detail(pg,cfg,clock,gateway,no):
                                WHERE order_id=%s ORDER BY id DESC""",(order["id"],)).fetchall()
         result={k:order[k] for k in ("out_trade_no","transaction_id","pay_status","seat_count","paid_at",
                "amount_fen","payer_total_fen","promo_code","distributor_id","channel_payment_verified")}
+        result["can_verify_original"]=can_verify_original(order)
         result["split_at"]=intent["channel_event_at"] if intent else None
         result["split_dispatched"]=bool(intent and intent["request_dispatched"])
         result["split_no"]=intent["out_order_no"] if intent else None

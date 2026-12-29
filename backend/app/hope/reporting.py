@@ -105,11 +105,11 @@ ORDER_CONFIRMED_CASH = f"(o.channel_payment_verified OR {ORDER_FULFILLMENT_VERIF
 ORDER_BASE = _order_base(ORDER_CONFIRMED_CASH)
 # A channel payment with an unknown date remains searchable but cannot be
 # recognized in a sales period, including an unbounded one.
-DESK_ORDER_BASE = _order_base(f"""({ORDER_CONFIRMED_CASH} AND o.paid_at<=%(asof)s
+DESK_ORDER_BASE = _order_base("""(o.channel_payment_verified AND o.paid_at<=%(asof)s
     AND o.first_confirmed_at<=%(asof)s AND NOT o.historical_payment_clock_review) IS TRUE""")
 DESK_ORDER_BASE += " AND o.payment_mchid=%(mch)s AND o.payment_appid=%(app)s"
 REVIEW_AMOUNT_SQL = """coalesce(sum(amount_fen) FILTER(WHERE NOT paid_verified
-    AND (channel_payment_verified OR payment='ANOMALY_REVIEW')),0) AS review_fen"""
+    AND (channel_payment_verified OR payment IN ('PAID','REFUNDED','ANOMALY_REVIEW'))),0) AS review_fen"""
 ORDER_VENDOR_BASE = _order_base(f"({ORDER_FULFILLMENT_VERIFIED} AND NOT {ORDER_CASH_ONLY})")
 
 
