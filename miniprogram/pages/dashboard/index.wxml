@@ -1,3 +1,4 @@
+<import src="../../templates/privacy.wxml"/>
 <view class="container">
   <!-- 核心收益大卡 -->
   <view class="card hero">
@@ -133,21 +134,6 @@
   </view>
 
   <!-- 剪贴板隐私保护指引弹窗 -->
-  <view class="qr-mask" wx:if="{{showPrivacyModal}}">
-    <view class="qr-dialog" catchtap="noop">
-      <view class="qr-title">隐私保护提示</view>
-      <view class="muted" style="text-align:left;line-height:1.65;margin:18rpx 0 28rpx;">
-        复制老板微信号需使用剪贴板能力，请先阅读并同意
-        <text style="color:#07c160;font-weight:600;" bindtap="openPrivacyContract">{{privacyContractName}}</text>。
-      </view>
-      <view class="action-row">
-        <button class="btn-outline flex-btn" bindtap="handleDisagreePrivacy">暂不同意</button>
-        <button
-          class="btn-primary flex-btn"
-          open-type="agreePrivacyAuthorization"
-          bindagreeprivacyauthorization="handleAgreePrivacy"
-        >同意并复制</button>
-      </view>
-    </view>
-  </view>
+  <template is="privacy" wx:if="{{showPrivacyModal}}"
+    data="{{privacyContractName, description: '复制老板微信号需使用剪贴板能力，请先阅读并同意', accept: '同意并复制'}}"/>
 </view>

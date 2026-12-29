@@ -29,7 +29,7 @@ const { chromium } = require('playwright');
         const extraButton=document.createElement('button');extraButton.className='btn small';
         const archive=window.HopeJMine.archiveCard({my_wish_status:'SEALED',unlock_date:'2027-12-24'},null,[extraButton]);
         el.append(archive);archive.querySelector('details').open=true;controls.push(design(extraButton));
-        const untouched=getComputedStyle(bar.querySelector('button')).backgroundColor;
+        const untouched=getComputedStyle(el.querySelector('.ui-bar .ui-back')).backgroundColor;
         window.hopeAuditLayoutTaps=[];
         const combined=[false,true].map(history=>{
           const mix=window.HopeJJourney.reveal({final_wish:'手写愿望会换行，最后一行也应该读得到。'.repeat(23),unlock_date:'2027-12-24',

@@ -63,7 +63,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      const returned=p.locator('#j-order #btn-pay:enabled');
      await returned.waitFor();
      assert.equal(await p.locator('#j-qty').innerText(),'送出 4 份');
-     assert.equal(await returned.textContent(),'支付 ¥25');
+     assert.equal(await returned.textContent(),'核对订单 ¥25');
      assert.equal(await p.locator('#checkout-total').textContent(),'¥25.00');
      assert.equal(await p.locator('[data-scene=choose]').getAttribute('aria-pressed'),'true');
      assert.equal(await p.locator('#agree-terms').isChecked(),false);

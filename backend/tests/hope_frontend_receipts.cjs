@@ -110,7 +110,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     await btn(reply,'返回愿望').first().click();
     await p.locator('#j-studio-screen [data-j-act=feedback]').click();await p.locator('#j-feedback').waitFor();
     if(mode==='reply-restart'){
-     await p.locator('.ws-more summary').click();
+     await p.locator('#j-navigation summary').click();
      await p.locator('[data-j-act=restart]:visible').click();await p.locator('#input-sheet[open] #sheet-submit').click();
      await p.locator('#j-idea').waitFor();await p.locator('#j-idea').fill('我已经想清楚，想每天坚持早睡。');
      await p.locator('[data-j-act=ask]:visible').click();await p.locator('#folio-consent').check();await p.locator('[data-j-act=ask]:visible').click();

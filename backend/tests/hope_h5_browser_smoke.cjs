@@ -226,8 +226,7 @@ async function main() {
     await buyer.locator('[data-j-page="06"]:visible').waitFor();
     assert.equal(await get(buyer,'draft-text').inputValue(),'');
     // Back returns to the previous screen without putting the wish/body/card in history.
-    await showNavigation(buyer);
-    await get(buyer,'mobile-back').tap();await get(buyer,'view-home').waitFor();
+    await buyer.locator('[data-j-page="06"]:visible').getByRole('button',{name:/返回历史记录|我的存折/}).click();await get(buyer,'view-home').waitFor();
     assert(!JSON.stringify(await buyer.evaluate(()=>history.state)).includes(own));
     await showNavigation(buyer);
     const dims=await buyer.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,buttons:[...document.querySelectorAll('nav button:not([hidden])')].map(e=>e.getBoundingClientRect().height)}));

@@ -193,7 +193,7 @@ try{
     const [frame,cancel,memo]=await Promise.all([alternative.boundingBox(),
       alternative.getByRole('button',{name:'取消',exact:true}).boundingBox(),
       alternative.getByLabel('仅自己可见的备注（可选）',{exact:true}).boundingBox()]);
-    assert.ok(Math.abs(cancel.x+cancel.width/2-frame.x-frame.width/2)<.1);
+    assert.ok(cancel.x>=frame.x && cancel.x+cancel.width<=frame.x+frame.width/2 && cancel.y<frame.y+80);
     assert.ok(memo.x>=cancel.x+cancel.width&&memo.height>=44&&cancel.height>=44);
   }
   assert.equal(await alternative.getByRole('button',{name:'取消',exact:true}).locator('[data-icon]').count(),0);
@@ -358,12 +358,12 @@ try{
   }
   assert.equal(await gift.getByText('希望你去看海').count(),0);
   await shot(gift,'15');
-  await tap(buyer,'回到我的存折');
+  await buyer.locator('#view-sent .ui-back:visible').click();
   await buyer.locator('[data-j-page="21"] details.j-more summary').first().click();
   await tap(buyer,'查看同伴分享');await tap(buyer,'回应 阿宁');await shot(buyer,'18');await sheet(buyer,['给你留第一排']);
   await tap(buyer,'我送出的愿望');
   await tap(buyer,'确认 阿川 的收礼申请');await sheet(buyer,[code]);
-  await tap(buyer,'回到我的存折');await tap(buyer,'查看纪念票');
+  await buyer.locator('#view-sent .ui-back:visible').click();await tap(buyer,'查看纪念票');
   await buyer.locator('[data-j-page="06"]:visible button').filter({hasText:'祝福'}).first().click();
   await shot(buyer,'19');
   const shareLink=buyer.locator('[data-j-page="19"] .j-share-details > summary');

@@ -86,7 +86,7 @@ if(small){
   assert(await p.locator('#share-card-url').evaluate((n,url)=>n.textContent===url,card.share_url));
   await p.locator('#btn-close-card').click();
 }
-await p.getByRole('button',{name:'撤回邀请',exact:true}).click();
+await p.locator('.ui-record-menu summary').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();
 await p.locator('#input-sheet[data-design="40"]').waitFor();
 assert((await p.locator('#sheet-title').textContent()).includes(name));
 assert.equal(await p.locator('#sheet-cancel').textContent(),'保留邀请');
@@ -100,7 +100,7 @@ const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-
 if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const pendingMom=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈妈',exact:true})});
-await pendingMom.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
+await pendingMom.locator('.ui-record-menu summary').click();await pendingMom.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
 await q.getByRole('button',{name:'立即领取'}).click();await shot(q,'23');
 assert.equal(await q.locator('#sheet-fields input').inputValue(),name);
@@ -161,7 +161,7 @@ const same=p.locator('.ff-record').filter({has:p.getByRole('heading',{name:'妈�
 assert.equal(await same.count(),2);
 assert.match(await p.locator('#sent-heading').innerText(),/1\s*份/);
 const pending=same.filter({hasText:'邀请 #'+arrivals[2].invite_id});
-await pending.getByRole('button',{name:'撤回邀请'}).click();
+await pending.locator('.ui-record-menu summary').click();await pending.getByRole('button',{name:'撤回邀请'}).click();
 await p.locator('#input-sheet[data-design="40"]').waitFor();
 assert((await p.locator('#input-sheet').innerText()).includes('邀请 #'+arrivals[2].invite_id));
 const refreshed=p.waitForResponse(r=>r.url().endsWith('/sent')&&r.ok());

@@ -70,11 +70,12 @@
     nativeShare?.suspend();
     stopped=true;++viewEpoch;velvet?.reset();window.HopeJSound?.off();cancelBridge?.();newPurchaseApproval=null;
     window.HopeJCheckout?.dismiss();if($('j-navigation'))$('j-navigation').hidden=true;
+    window.HopeControls?.context();
     mobile.forgetHistory();
     mobile.closeSheet();clearShareCard();clearPrivateStudioDom();clearVendor();wipePanels();
     clearCheckoutDisplay();session=null;
     $('page-views').hidden=true;document.querySelector('.nav').hidden=true;
-    $('mobile-back').hidden=true;$('toast').hidden=true;$('mock-mark').hidden=true;
+    $('toast').hidden=true;$('mock-mark').hidden=true;
     document.body.removeAttribute('data-checking-identity');
     mobile.wait('');$('page-feedback').hidden=true;
     const recovery=$('session-stop'),vendor=entryView==='vendor',reenter=$('session-reenter'),copy=$('copy-public-home');
@@ -310,6 +311,7 @@
     $('sealed-ticket-meta').textContent=''; $('blessing-link').textContent='';
     $('sealed-ticket-img').removeAttribute('src');$('blessing-qr-img').removeAttribute('src');
     if(name!=='checkout'){ $('pay-result').replaceChildren();$('pay-result').hidden=true; }
+    window.HopeControls?.context();
     mobile.enter(name,key,()=>views[name](...args),replace);
     document.querySelectorAll('.view').forEach(v=>{v.hidden=true;});
     $('view-'+name).hidden=false;
@@ -990,7 +992,7 @@
             unresolved={body,before};setCheck(true);
             throw Error('尚不能确认这次求助是否受理，已保留填写内容。请先核对本次求助，不要重复提交。');
           }
-        });
+        },{task:true});
       helpInput=$('sheet-fields').querySelector('textarea');
       const answer=await helpForm;
       if(answer&&receipt&&live())toast((recovered==='existing'?'已有未结求助包含相同内容，编号 ':
@@ -1285,7 +1287,7 @@
       initialFilter:purchaseFilter,onFilter:type=>{purchaseFilter=type;},orders:()=>loadOrders(),vendor:session.is_vendor?()=>loadVendor():null,
       sent:buyer?()=>loadSentSeats(buyer.experience_id):null,
       history:history?()=>loadSentSeats(history.experience_id):null,canSubscribe:data.items.some(canSubscribe),
-      offer:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('许愿选购',loadCheckout),extra,back:resumed?homeBack:()=>loadCheckout(),
+      offer:hasOrders?j.primary('查看订单',()=>loadOrders()):j.primary('许愿选购',loadCheckout),extra,back:resumed?homeBack:mobile.parentView?.()==='checkout'?mobile.back:null,
       backLabel:resumed?'全部历史记录':null,scoped:resumed}));
   }
 
@@ -1516,8 +1518,8 @@
         capture(root);
         const last=[...current.history].reverse().find(t=>t[0]==='你说');
         if(!last||!isCurrent())return;
-        const [revised]=await mobile.form('回到上一答',[field('上次你说',{long:true,max:500,required:true,value:last[1]})],
-          '带回这次对话','更正会作为新的补充，不会改写已经发送的回答。你确认发送前不会调用 AI。')||[];
+        const [revised]=await mobile.form('更正上一答',[field('上次你说',{long:true,max:500,required:true,value:last[1]})],
+          '带回这次对话','更正会作为新的补充，不会改写已经发送的回答。你确认发送前不会调用 AI。',null,{task:true})||[];
         if(!isCurrent()||!revised||revised===last[1])return;
         const correction=revised;
         if(current.input?.trim()&&current.input.trim()!==last[1]&&
@@ -1534,7 +1536,7 @@
         if(studioHasLocalEdits()){
           if(!await decide('离开写愿望？','已经保存的草稿和对话仍在。本页未保存的改动不会保留。','离开'))return;
         }
-        if(isCurrent())return loadHome();
+        if(isCurrent())return mobile.returnToArchive(loadHome);
       },
       ask:canGuide?root=>advance(root):null,
       finish:canGuide?root=>advance(root,true):null,
@@ -1683,7 +1685,7 @@
           const settings=()=>reminderSettings(item),invite=()=>loadSentSeats(expId);
           const newPage=F.surface('15',F.bar('')+'<h2>'+(item.is_unlocked?'又见面了，<br>当时的我。':(future+'见，<br>'+self))+'</h2>'+F.lock(item.unlock_date)+
             '<h3 class="ff-opening-date">'+F.e(F.longDate(item.unlock_date))+'</h3><p>'+(item.is_unlocked?'这份礼物已经可以拆开。':'这份礼物就能拆开了。')+'</p>',[]);
-          const bar=newPage.querySelector('.ff-bar span');bar.append(F.action('历史记录',loadHome));
+          const bar=newPage.querySelector('.ff-bar span');window.HopeControls.back(bar.parentNode,loadHome,'返回历史记录');
           const foot=newPage.querySelector('footer');
           if(item.can_save_return_card){const b=F.action('保存纪念卡',save);b.classList.add('ff-save-ticket');foot.before(b);}
           if(!item.is_unlocked&&item.has_unlockable_content){const caption=document.createElement('p');caption.className='ff-remind-caption';caption.textContent='怕'+future+'忘了？我们可以提醒你。';foot.append(caption,F.action('设置提醒',settings,true));}
@@ -2565,7 +2567,8 @@
             toast('已撤回邀请并作废旧卡及旧祝愿');
             return loadSentSeats(expId);
           };
-          row.append(bRev);
+          row.append(data.product_version===2?
+            window.HopeControls.recordMenu(s.display_label+(inviteRef?' · '+inviteRef:''),bRev):bRev);
         }
 
         const bGift = document.createElement('button');
@@ -2646,6 +2649,7 @@
     const book=$('view-sent').querySelector('article');
     delete book.dataset.design;book.classList.remove('hg-view','hg-full');
     if(data.product_version===2)window.HopeGiftArt.records(book,data,loadHome);
+    else window.HopeControls.legacy(book);
     return true;
   }
 
@@ -2714,7 +2718,7 @@
         if(['CLAIMABLE','ALREADY_MINE'].includes(info.status)){
           const report=reportControl('INVITE_CARD',info.invite_id,'邀请卡',token);
           const slot=invitation.dataset.design==='22'&&invitation.querySelector('.ff-bar span');
-          if(slot){report.className='fb-report';report.textContent='举报';report.setAttribute('aria-label','举报邀请卡');slot.append(report);}else box.append(report);
+          if(slot){report.className='fb-report';report.textContent='举报';report.setAttribute('aria-label','举报邀请卡');window.HopeControls.context(report);}else box.append(report);
         }
         if(info.status==='CLAIMABLE'&&!skipEnvelope)window.HopeJMotion?.parcel(invitation,'invitation');
       } finally {if(epoch===viewEpoch)mobile.wait('');}
@@ -3319,6 +3323,7 @@
   });
   window.addEventListener('pagehide', () => {
     nativeShare?.suspend();
+    window.HopeControls?.context();
     parked=true;++pageLifetime;
     document.body.setAttribute('data-checking-identity','');
     ++viewEpoch;cancelBridge?.();newPurchaseApproval=null;
@@ -3349,6 +3354,9 @@
   document.querySelectorAll('[data-nav]').forEach(btn => {
     btn.onclick = async () => {
       const target = btn.getAttribute('data-nav');
+      $('j-navigation').open=false;
+      const journal=document.querySelector('#j-unlock-screen.journal-page');
+      if(journal?.canLeave&&!await journal.canLeave())return;
       if(!$('view-studio').hidden && studioReady && !studioSealed){
         const before=studioEpoch;
         const changed=studioHasLocalEdits();
@@ -3357,7 +3365,7 @@
       }
       if (target === 'checkout') loadCheckout();
       else if (target === 'home') loadHome();
-      else if (target === 'orders') loadOrders();
+      else if (target === 'orders') loadOrders(!$('view-studio').hidden&&studioReady&&!studioSealed?jStudio?.paidOrder?.out_trade_no||'':'');
       else if (target === 'vendor') loadVendor();
     };
   });

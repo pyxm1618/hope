@@ -4,7 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
-  <title>时光存折</title>
+  <link rel="stylesheet" href="/h5/static/j/controls.css">
+<title>时光存折</title>
   <link rel="preload" href="/h5/static/j/assets/folio/serif-regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/h5/static/j/assets/folio/serif-emphasis.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/h5/static/j/assets/folio/handwriting-core.woff2" as="font" type="font/woff2" crossorigin>
@@ -47,7 +48,7 @@
     <section id="view-checkout" class="view" hidden>
       <fieldset id="checkout-controls" class="j-contents" aria-label="选择人数、开封日及付款确认">
 <article class="j-screen folio-front" data-j-page="01" data-design="02" id="j-front">
-        <header class="folio-bar"><span><i class="folio-mark" aria-hidden="true"></i>时光存折</span><button type="button" data-nav="home">历史记录</button></header>
+        <div id="front-bar"></div>
         <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2><p>明年的你，最希望什么能成真？</p></div>
         <div class="folio-pair" data-art-status="loading" aria-hidden="true"></div>
         <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自许个愿，再给对方留一句祝福。<br>明年拆开礼物，才知道对方写了什么。</p></div>
@@ -55,9 +56,9 @@
         <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button></footer>
       </article>
       <article class="j-screen folio-order" id="j-order" data-j-page="02" data-design="03" aria-label="选择赠礼份数" hidden>
-        <button id="j-back-order" class="folio-dismiss" type="button" aria-label="关闭赠礼选择，返回介绍"></button>
+
         <div class="folio-sheet">
-          <button type="button" id="j-edit-order" class="folio-grip" aria-label="收起，返回礼物介绍"><span aria-hidden="true"></span></button>
+          <div id="order-bar"></div>
           <h2>想和谁一起许愿？</h2>
           <div class="folio-scene-choices" id="tier-list" role="group" aria-label="送礼场景，仅用于选择份数">
             <button type="button" data-scene="friend" data-party="1" aria-pressed="true"><span data-art-status="loading" aria-hidden="true"></span><strong>挚友</strong></button>
@@ -80,7 +81,7 @@
                   <button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog">服务与售后</button>
                 </div>
               </div>
-              <button class="folio-primary" id="btn-pay" type="button" aria-controls="j-review" disabled>支付 ¥<span data-price>—</span></button>
+              <button class="folio-primary" id="btn-pay" type="button" aria-controls="j-review" disabled><span id="pay-verb">核对订单</span> ¥<span data-price>—</span></button>
             </div>
             <section id="pay-result" role="status" aria-live="polite" hidden></section>
             <div class="j-legal-line">
@@ -218,7 +219,7 @@
         <div id="sent-seats-list"></div>
         <div class="hint"><i data-icon="clock2" aria-hidden="true"></i><span id="sent-meta"></span></div>
         <p class="explain">逾期未完成的部分失效，已生效的内容保留。</p>
-        <footer class="actions"><button class="primary" data-nav="home">回到我的存折<i data-icon="arrow"></i></button></footer>
+
       </article>
     </section>
 
@@ -305,11 +306,11 @@
     <details id="j-navigation" class="j-navigation" hidden>
           <summary aria-label="更多入口">更多入口</summary>
     <header class="topbar">
-      <button id="mobile-back" class="back-btn" type="button" hidden aria-label="返回上一页">‹ 返回</button><span class="velvet-mark" aria-hidden="true">✿ <span>时光存折</span></span>
+
       <strong id="screen-title" tabindex="-1">时光存折</strong><span class="mock-mark" id="mock-mark" hidden>模拟体验</span>
-      <nav class="nav" aria-label="主要导航">
+      <div class="ui-context"></div><nav class="nav" aria-label="主要导航">
         <button data-nav="checkout" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M3 12h18M12 8v13M12 8c-1.5 0-5.7-.4-5.7-3a2.2 2.2 0 0 1 2.2-2.1C11 2.9 12 7.8 12 8Zm0 0c1.5 0 5.7-.4 5.7-3a2.2 2.2 0 0 0-2.2-2.1C13 2.9 12 7.8 12 8Z"/></svg><span>许愿选购</span></button>
-        <button data-nav="home" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>我的存折</span></button>
+        <button data-nav="home" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span>历史记录</span></button>
         <button data-nav="orders" class="nav-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6m-6 4h4"/></svg><span>订单售后</span></button>
         <button data-nav="vendor" id="nav-vendor" class="nav-btn" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h16l-1.5-5h-13L4 9Zm1 4v7h14v-7M10 20v-5h4v5M3 9v2c0 2 3 3 4.5 1 .9 1 3 1 4.5 0 1.4 1 3.6 1 4.5 0 1.4 2 4.5 1 4.5-1V9"/></svg><span>我的摊位</span></button>
       </nav>
@@ -332,6 +333,7 @@
   </div>
 
   <!-- HOPE_WECHAT_SDK -->
+    <script defer src="/h5/static/j/controls.js"></script>
     <script defer src="/h5/static/j/asset-map.js"></script>
     <script defer src="/h5/static/text-limit.js"></script>
     <script defer src="/h5/static/support-receipt.js"></script>

@@ -4,7 +4,7 @@ window.HopeJMine = (() => {
   const node=(tag,cls,...children)=>{const e=document.createElement(tag);if(cls)e.className=cls;e.append(...children.flat().filter(x=>x!=null&&x!==false));return e;};
   const div=(c,...x)=>node('div',c,...x);
   const icon=n=>{const i=node('i');i.dataset.icon=n;i.setAttribute('aria-hidden','true');return i;};
-  const button=(t,f,c='',i)=>{const e=node('button',c,t,i&&icon(i));e.type='button';e.onclick=f;return e;};
+  const button=(t,f,c='',i)=>{const b=window.HopeControls.button(t,f,c);if(i)b.append(icon(i));return b;};
   const link=(t,u,c='',i)=>{const e=node('a',c,t,i&&icon(i));e.href=u;return e;};
   const primary=(t,f)=>button(t,f,'primary','arrow'),secondary=(t,f)=>button(t,f,'secondary','right'),aside=(t,f)=>button(t,f,'','right');
   const tag=t=>node('span','tag',t),label=t=>div('ornament',t),sub=t=>node('p','explain',t);
@@ -26,6 +26,7 @@ window.HopeJMine = (() => {
     const b=back?button('',back,'back'):node('span');if(back)b.append(icon('back'),'返回');
     const j=node('article','j-screen additional '+style,node('header','bar',b,node('h2','',title),top||node('span')),
       style==='free purchases'?div('order-scroll',content):style.split(' ').includes('free')?content:div('paper',content),node('footer','actions',actions));
+    window.HopeControls.legacy(j);
     j.dataset.jPage=String(n);return j;
   }
   function archiveCard(item,main,rest) {
@@ -177,7 +178,7 @@ window.HopeJMine = (() => {
     return screen(24,'后来的故事',lock(),[label(when),node('h3','','这个愿望，后来呢？'),
       div('outcomes',bs),div('message',node('h4','','再给自己留一句话',icon('quill')),reflection),
       sub('这次记录只留给自己。即使曾经分享过愿望，也不会自动发给朋友。')],
-      [submit,secondary('再读一次',back)],'stationery j-outcome-form',back);
+      [submit],'stationery j-outcome-form',back);
   }
   function orders(items,detail,back,evaluatedAt,buyerCasePath,pager={}) {
     const year=dateTime(evaluatedAt).slice(0,4);
@@ -223,7 +224,7 @@ window.HopeJMine = (() => {
           div('slipbottom',node('strong','',amount),button('查看详情',()=>detail(o),'j-purchase-detail','right')),
           node('p','explain',time,paid?'　·　':null,o.seat_count+' 人'));
       }):[slip(sub('暂无订单记录。'))]),
-      pages,sub('如遇扣款后未开通，请先查看原单状态。')],[primary('回到我的存折',back)],'free purchases',back);
+      pages,sub('如遇扣款后未开通，请先查看原单状态。')],[],'free purchases',back);
   }
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);
@@ -318,7 +319,7 @@ window.HopeJMine = (() => {
     return screen(35,'推广订单',picker,[div('list-title',node('h3','',d.vendor_name),node('p','',vendorRange(d)+'　按顾客支付时间倒序')),
       ...(items.length?items:[slip(sub(d.has_sales===false?'当前已绑定，尚无推广成交。':d.payout?'此筛选暂无记录；本期到账可能来自更早的订单。':'此时段暂无推广成交；本期到账可能来自更早的订单。'))]),
       sub('合计到账 '+money(d.summary.settled_commission_fen)+'。按顾客支付日期统计。'),vendorUpdated(d),
-      div('j-pages',prev&&aside('上一页',prev),next&&aside('下一页',next))],[primary('回到我的摊位',back)],'free vendor vlist',back);
+      div('j-pages',prev&&aside('上一页',prev),next&&aside('下一页',next))],[],'free vendor vlist',back);
   }
   function vendorProblem(d,o,back) {
     const pending=o.payout_status==='待核实';
@@ -337,7 +338,7 @@ window.HopeJMine = (() => {
       line('到账时间',dateTime(o.receiver_success_at,true)),block(pending?'还没有确认到账':o.payout_status,
         pending?'收款明细正在核对。请保留查询编号，无需重复操作。':'请以上方核验结果为准。'),
       line('反馈原因',tag(pending?'到账待确认':'工单')),vendorUpdated(d)],
-      [link('反馈或查看工单','/h5/cases?role=vendor&ref='+encodeURIComponent(o.case_ref),'primary','arrow'),secondary('返回摊主工作台',back)],'vendor records',back);
+      [link('反馈或查看工单','/h5/cases?role=vendor&ref='+encodeURIComponent(o.case_ref),'primary','arrow')],'vendor records',back);
   }
   return {node,icon,button,link,primary,secondary,screen,label,sub,line,block,hint,seam,total,dateTime,
     archiveCard,archive,arrival,reminder,outcome,orders,order,idDisclosure,vendorDashboard,vendorOrders,vendorProblem};

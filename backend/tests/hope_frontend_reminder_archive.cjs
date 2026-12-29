@@ -115,7 +115,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
      await p.goBack();await stage('31').waitFor();assert.equal(await stage('28').count(),0);
      assert.match(await stage('31').locator('h2').innerText(),/还有 1 份礼物未拆/);
      assert.equal(reads.length,1);await p.goBack();await stage('27').waitFor();
-    }else{await btn(stage('32'),'历史记录').click();await stage('27').waitFor();}
+    }else{await p.locator('#j-navigation summary').click();await p.locator('#j-navigation [data-nav=home]').click();await stage('27').waitFor();}
     // Also exercise a fresh page read, not just optimistic in-memory labels.
     await p.reload();await stage('27').waitFor();
    }

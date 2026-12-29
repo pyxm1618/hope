@@ -24,6 +24,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict");
    assert(!(await p.locator('body').innerText()).includes('不用工作的周末'));
    await letter.click();
    await p.getByText('愿你有一整个不用工作的周末',{exact:true}).waitFor();
+   await p.locator('#j-navigation summary').click();
    await p.getByRole('button',{name:'再许一个愿'}).click();
    await p.locator('#j-confirm:enabled').waitFor();
    const after=await (await p.request.get(origin+'/api/hope/session')).json();

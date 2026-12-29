@@ -22,7 +22,7 @@ await p.locator('#sheet-fields textarea').fill(wish);await p.locator('#sheet-sub
 await p.locator('#sheet-fields input').nth(0).fill(name);await p.locator('#sheet-fields .hg-from textarea').fill(sender);await p.locator('#sheet-submit').click();await shot(p,'20');
 assert.match(await p.locator('.ff-upper').innerText(),new RegExp(name));assert.equal(arrivals.length,0);
 await p.locator('#sheet-submit').click();await shot(p,'21');assert.match(await p.locator('.ff-private-notice').innerText(),/请只私发给对方，不要发到群里。\s*第一个符合条件并确认收下的人，会收到这份礼物。/);await p.getByText('怎么私发邀请卡',{exact:true}).click();assert(await p.getByText(/粘贴并发送/).isVisible());await p.getByText('怎么私发邀请卡',{exact:true}).click();assert.equal(await p.locator('#share-copy-label').textContent(),'复制邀请链接');const card=arrivals[0];assert(card?.invite_id);assert.equal(await p.locator('#share-card-qr').evaluate(async i=>{await i.decode();return i.naturalWidth>0}),true);assert(!(await p.locator('#share-card-modal').innerText()).includes(wish));
-await p.locator('#btn-close-card').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
+await p.locator('#btn-close-card').click();await p.locator('.ui-record-menu summary').click();await p.getByRole('button',{name:'撤回邀请',exact:true}).click();await shot(p,'40');await p.locator('#sheet-cancel').click();
 // A separate unused invitation is still pending when the 72 hour window closes.
 await p.locator('#sent-heading .ff-main').click();await p.locator('#sheet-fields textarea').fill('祝你平安');await p.locator('#sheet-submit').click();
 await p.locator('#sheet-fields input').nth(0).fill('晚到的朋友');await p.locator('#sheet-fields .hg-from textarea').fill('阿宁');await p.locator('#sheet-submit').click();
@@ -32,6 +32,9 @@ const screenOrder=await p.evaluate(()=>{const el=document.querySelector('#share-
 if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-normal.png'});
 require('node:fs').writeFileSync(process.env.HOPE_UNUSED_INVITE,arrivals[1].share_url);await p.locator('#btn-close-card').click();
 const q=await newP(),link=new URL(card.share_url);link.searchParams.set('mock_openid','receiver-gift');await q.goto(link.href);await shot(q,'22');assert(!(await q.locator('body').innerText()).includes(wish));assert.equal(orders.length,1);
+await q.locator('#j-navigation summary').click();
+assert.equal(await q.getByRole('button',{name:'举报邀请卡'}).count(),1);
+await q.keyboard.press('Escape');
 await q.getByRole('button',{name:'立即领取'}).click();await shot(q,'23');await q.locator('#sheet-submit').click();await q.locator('#j-idea').waitFor();
 await q.locator('#j-idea').fill('我想换工作，把想做的事找回来');await q.locator('[data-j-act=ask]:visible').click();await q.locator('#folio-consent').check();await q.locator('[data-j-act=ask]:visible').click();
 await shot(q,'11');const evidence=async(label)=>{await require('./hope_frozen_capture.cjs')(q);if(process.env.HOPE_VISUAL_DIR)await q.screenshot({path:process.env.HOPE_VISUAL_DIR+'/11-'+label+'.png'})};await evidence('first-options');await q.locator('[name=j-answer]').first().check();await q.locator('[data-j-act=ask]:visible').click();
@@ -42,6 +45,10 @@ await q.locator('#sheet-fields textarea').fill(wish);await q.locator('#sheet-fie
 const editWish=await typeOf(q.locator('.hg-pair #sheet-cancel'));
 assert.deepEqual(editWish.slice(0,2),['XiSong','400']);
 assert.deepEqual(await typeOf(q.locator('.hg-edit')),editWish);
+await q.keyboard.press('Escape');
+await q.locator('#input-sheet[data-design="24"]').waitFor();
+assert.equal(await q.locator('#sheet-fields textarea').inputValue(),wish);
+await q.locator('#sheet-submit').click();
 await q.getByRole('button',{name:'修改祝福'}).click();assert.equal(await q.locator('#sheet-fields textarea').inputValue(),wish);await q.locator('#sheet-submit').click();
 await q.locator('[data-design="25"]:visible').waitFor();await q.getByRole('button',{name:'修改愿望'}).click();await q.locator('#j-wish').waitFor();await q.locator('[data-j-act=seal]:visible').click();await q.locator('[data-design="24"]:visible').waitFor();await q.locator('#sheet-submit').click();await q.locator('[data-design="25"]:visible').waitFor();
 await q.locator('#sheet-submit').click();await q.locator('#j-studio-screen[data-design="15"]').waitFor();

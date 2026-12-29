@@ -4,6 +4,9 @@ window.HopeJCheckout=(()=>{
   const $=id=>document.getElementById(id), one=s=>$('view-checkout').querySelector(s);
   const choices=[...$('tier-list').querySelectorAll('[data-scene]')];
   const order=$('j-order'), sheet=one('.folio-sheet'), box=$('pay-result');
+  const ui=window.HopeControls;
+  $('front-bar').outerHTML=ui.bar('folio-bar');
+  $('order-bar').outerHTML=ui.bar('order-bar','<button type="button" class="ui-back" id="j-edit-order">返回</button>');
   const fd=v=>Number.isSafeInteger(v)?(v/100).toFixed(v%100?2:0):'—';
   let party=2,scene='friend',terms=null,selectTier=null,activeDialog=null;
   let allowPurchase=false;
@@ -25,6 +28,7 @@ window.HopeJCheckout=(()=>{
   function review(open){
     $('agree-terms').checked=$('confirm-dup').checked=false;
     $('j-review').hidden=!open;
+    $('pay-verb').textContent=open?'支付':'核对订单';
     order.classList.toggle('j-reviewing',open);
     const toggle=$('j-show-terms');
     toggle.setAttribute('aria-expanded',String(open));
@@ -116,7 +120,7 @@ window.HopeJCheckout=(()=>{
       b.setAttribute('aria-pressed',String(mode===scene));
       b.onclick=()=>{if(wanted)select(mode,wanted.seat_count);};
     }
-    $('j-back-order').disabled=$('j-edit-order').disabled=locked;
+    $('j-edit-order').disabled=locked;
     $('j-minus').disabled=locked||idx<=0;
     $('j-plus').disabled=locked||idx<0||idx>=opts.length-1;
     $('btn-pay').disabled=locked||!tier||!allowPurchase||(!$('j-review').hidden&&
@@ -144,8 +148,9 @@ window.HopeJCheckout=(()=>{
     if(!$('unlock-date').value||!$('unlock-date').checkValidity()){dialog($('j-calendar'));$('unlock-date').reportValidity();return;}
     subpage('order');
   };
-  $('j-back-order').onclick=$('j-edit-order').onclick=()=>{
-    if(!$('checkout-controls').disabled&&!isResult())subpage('front');
+  $('j-edit-order').onclick=()=>{
+    if($('checkout-controls').disabled||isResult())return;
+    if(!$('j-review').hidden)review(false);else subpage('front');
   };
   order.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&!activeDialog&&!$('checkout-controls').disabled&&!isResult()){

@@ -39,7 +39,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    // Revocation creates a different version. The previous private body/names
    // are not accessible from a newly available invitation.
    await page.locator('#btn-close-card').click();
-   await page.getByRole('button',{name:'撤回邀请',exact:true}).click();await step('40').waitFor();await next();
+   await page.locator('.ui-record-menu summary').click();await page.getByRole('button',{name:'撤回邀请',exact:true}).click();await step('40').waitFor();await next();
    await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'');
    await text.fill('新的祝福');await next();await step('19').waitFor();
    assert.deepEqual([await who.inputValue(),await signed.inputValue()],['','']);

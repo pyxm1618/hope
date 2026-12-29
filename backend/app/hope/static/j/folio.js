@@ -4,7 +4,7 @@
 window.HopeFolio=(()=>{
  const $=id=>document.getElementById(id),e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const art=name=>'<i class="ff-art" data-art="'+name+'" aria-hidden="true"></i>';
- const bar=(right='',warm=false)=>'<header class="ff-bar'+(warm?' warm':'')+'"><strong><i class="folio-mark" aria-hidden="true"></i>时光存折</strong><span>'+e(right)+'</span></header>';
+ const bar=(right='',warm=false)=>window.HopeControls.bar('ff-bar'+(warm?' warm':''),'',e(right));
  const shortDate=d=>(d||'').slice(0,10).replace(/-/g,'.');
  const longDate=d=>{const m=String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?m[1]+' 年 '+Number(m[2])+' 月 '+Number(m[3])+' 日':'';};
  // Dates in receipts are Beijing calendar dates, not the viewer's local
@@ -80,6 +80,7 @@ window.HopeFolio=(()=>{
   const upper=document.createElement('div');upper.className='ff-upper';if(opt.upper)upper.innerHTML=opt.upper;titleNode.after(upper);
   const after=document.createElement('div');after.className='ff-after';if(opt.after)after.innerHTML=opt.after;$('sheet-fields').after(after);
   const cancel=$('sheet-cancel');cancel.textContent=opt.back||'返回';const controls=form.lastElementChild;
+  const restore=id==='36'?window.HopeControls.sheetBack(head,cancel,opt.back):null;
   const inputs=[...$('sheet-fields').querySelectorAll('input, textarea')];
   for(const input of inputs){if(input.dataset.codepointMax){
     const counter=document.createElement('small');counter.className='ff-count';const report=()=>{counter.textContent=window.HopeText.size(input.value)+' / '+input.dataset.codepointMax+' 字'};report();
@@ -97,7 +98,7 @@ window.HopeFolio=(()=>{
     b.type='button';b.textContent=s;b.onclick=()=>{cancel.click();fn()};extras.append(b);}after.append(extras);}
   // Ready actions remain in the normal flow below long letters. Do not cover inputs while the keyboard is open.
   dlg.scrollTop=0;
-  try{return await promise}finally{head.remove();upper.remove();after.remove();if(seq===generation){delete dlg.dataset.design;dlg.classList.remove('ff-dialog');cancel.textContent='取消';}}
+  try{return await promise}finally{if(restore){restore();controls.prepend(cancel);}head.remove();upper.remove();after.remove();if(seq===generation){delete dlg.dataset.design;dlg.classList.remove('ff-dialog');cancel.textContent='取消';}}
  }
  function lock(date){
   const url=(window.HopePublicAsset||((url)=>url))(new URL('../visual-c/gift-closed.webp',artBase).href);
@@ -107,9 +108,10 @@ window.HopeFolio=(()=>{
   return '<div class="ff-lock ff-lock-complete" data-art-status="loading" role="img" aria-label="礼盒，开封日 '+e(shortDate(date))+'">'+draft+'<img alt="" aria-hidden="true" width="670" height="637" src="'+e(url)+'"><time datetime="'+e(date)+'">'+e(shortDate(date))+'</time></div>';
  }
  function action(label,callback,major=false){
-  const b=document.createElement('button');b.type='button';b.className=major?'ff-main':'ff-link';b.textContent=label;b.onclick=callback;return b;
+  return window.HopeControls.button(label,callback,major?'ff-main':'ff-link');
  }
  function surface(id,html,buttons=[]){
+  window.HopeControls.context();
   prepare(id);const page=document.createElement('article');page.className='j-screen ff-surface';page.dataset.design=id;const legacy={'15':'06','27':'21','28':'23','29':'07','30':'08','31':'08','32':'08','33':'24'}[id];if(legacy)page.dataset.jPage=legacy;page.innerHTML=html;
   for(const lock of page.querySelectorAll('.ff-lock-complete')){
     const img=lock.querySelector('img');
@@ -180,7 +182,7 @@ window.HopeFolio=(()=>{
    else info+=' 请重新核对短信状态。';
   }
   const sync=async task=>{if(busy||!guard())return;busy=true;info='';draw();try{await task()}catch(err){if(valid())info=err.message||'状态尚未确认，请稍后核对。'}finally{busy=false;if(guard())draw();}};
-  d.oncancel=event=>{event.preventDefault();if(!busy)stop()};
+  d.oncancel=event=>{event.preventDefault();if(!busy)d.querySelector('.ui-back')?.click()};
   function draw(){
    d.replaceChildren();const enabled=wx?.status==='ACTIVE', smsOn=activeSms.includes(sms);
    // Subscription consent is not evidence that the channel is currently
@@ -214,7 +216,8 @@ window.HopeFolio=(()=>{
      fields.onsubmit=evt=>{evt.preventDefault();confirm.click()};fields.append(confirm);sm.append(fields);
    }
    if(info){const status=document.createElement('p');status.setAttribute('role','status');status.textContent=info;d.append(status);}
-   d.append(action(expanded?'暂不开启短信':enabled||smsOn?'完成':'暂不设置',()=>{if(expanded){expanded=false;phone=code=askedFor='';info='';draw()}else stop()}));
+   d.insertAdjacentHTML('afterbegin',bar());
+   window.HopeControls.back(d.querySelector('header'),()=>{if(expanded){expanded=false;phone=code=askedFor='';info='';draw()}else stop()},expanded?'暂不开启短信':enabled||smsOn?'完成':'暂不设置');
    syncGet();if(busy)for(const b of d.querySelectorAll('button,input'))b.disabled=true;
   }
   const [w,sub]=await Promise.allSettled([controls.state(),controls.smsStatus()]);

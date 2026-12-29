@@ -18,7 +18,7 @@ const first='我想换工作，把周末的一天留给自己。';await p.locato
 const consent=p.locator('#folio-consent');
 assert.equal(await consent.isChecked(),false);
 await consent.check();
-await p.getByRole('button',{name:'返回修改',exact:true}).click();
+await p.getByRole('button',{name:'继续编辑',exact:true}).click();
 assert.equal(await consent.isVisible(),false);
 assert.equal(await p.locator('#j-idea').inputValue(),first);
 await act('ask');assert.equal(turns.length,0);
