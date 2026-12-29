@@ -18,7 +18,9 @@ window.HopeFolioStudio=(({escape:e})=>{
    if(!root)return null;
    root.dataset.design=id;
    const extras=root.querySelector('.ws-more');
-   window.HopeControls.context(...(extras&&!p.busy?[...extras.querySelectorAll('button:not([hidden])')]:[]));
+   const actions=extras?[...extras.querySelectorAll('button:not([hidden])')]:[];
+   if(h.currentOrder)actions.push(window.HopeControls.button('查看本单',h.currentOrder));
+   window.HopeControls.context(...(p.busy?[]:actions));
    extras?.remove();
    if(h.earlier && (id==='13'||(id==='11'&&!root.querySelector('#j-feedback')))){
      const tools=root.querySelector('.ws-tools')||root;

@@ -1512,7 +1512,13 @@
     const status=needsGuide&&!guideAvailable?'尚未完成梳理，暂时无法继续。请从原单求助。':stage==='paused'?current.failure?.message:current.message;
     const canGuide=guideAvailable&&!guideBusy&&!current.needsReload;
     const h={
-      mine:loadHome,orders:()=>loadOrders(current.paidOrder?.out_trade_no||''),
+      mine:loadHome,
+      currentOrder:current.paidOrder?.out_trade_no?async()=>{
+        if(!isCurrent())return;
+        if(studioHasLocalEdits()&&!await decide('离开编辑？','尚未保存的修改不会上传。你可以留在这里继续写。','舍弃未保存的修改并离开'))return;
+        if(isCurrent())return loadOrders(current.paidOrder.out_trade_no);
+      }:null,
+      orders:()=>loadOrders(current.paidOrder?.out_trade_no||''),
       invite:current.gifts>0?()=>loadSentSeats(activeExpId):null,
       earlier:current.history.length?async root=>{
         capture(root);
@@ -3365,7 +3371,7 @@
       }
       if (target === 'checkout') loadCheckout();
       else if (target === 'home') loadHome();
-      else if (target === 'orders') loadOrders(!$('view-studio').hidden&&studioReady&&!studioSealed?jStudio?.paidOrder?.out_trade_no||'':'');
+      else if (target === 'orders') loadOrders();
       else if (target === 'vendor') loadVendor();
     };
   });

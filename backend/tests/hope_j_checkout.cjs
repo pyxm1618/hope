@@ -14,7 +14,11 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    p.on('response',r=>{if(new URL(r.url()).pathname.includes('/j/'))assets.push([r.url().split('/').pop(),r.status(),r.headers()['content-type']]);});
    p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')calls.push(r.postDataJSON());});
    await p.goto(origin+'/h5?mock_openid=jcheckout-test-'+w);await p.locator('#view-home').waitFor();
-   await p.goto(origin+'/h5/app?view=checkout');await p.locator('#j-confirm:enabled').waitFor();
+   if(w===390){
+    await p.locator('#j-navigation summary').click();
+    await p.locator('#j-navigation [data-nav=checkout]').click();
+   }else await p.goto(origin+'/h5/app?view=checkout');
+   await p.locator('#j-confirm:enabled').waitFor();
    await p.emulateMedia({reducedMotion:w===320?'reduce':'no-preference'});
    const shot=async id=>{
     const root=p.locator('[data-j-page="'+id+'"]:visible').first();await root.waitFor();await p.evaluate(()=>document.fonts.ready);
@@ -54,6 +58,10 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     const response=await (await checked).json();
     assert.equal(response.unpaid_confirmed,true);
     await pending.getByRole('button',{name:'继续这笔原单支付'}).waitFor();assert.equal(calls.length,1);
+    if(w===390){
+     await p.goBack();await p.locator('#view-home').waitFor();
+     assert.equal(calls.length,1,'leaving the receipt must not submit a second order');
+    }
    }
    else{assert(await p.locator('#j-studio-screen #j-idea').isVisible());}
    console.log(JSON.stringify({w,errs,external,assets}));

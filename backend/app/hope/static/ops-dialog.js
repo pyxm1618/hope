@@ -69,7 +69,7 @@ window.HopeOpsDialog=(()=>{
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   document.addEventListener('hope:admin-session',e=>{if(!e.detail?.signedIn)close();});
-  window.addEventListener('pagehide',close);
+  window.addEventListener('pagehide',()=>close());
   return Object.freeze({form,close,
     confirm:async(note,action='确认')=>(await form('请确认',[],action,note))!==null,
     notice:note=>form('操作结果',[],'知道了',note,true)});

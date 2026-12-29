@@ -260,7 +260,8 @@ window.HopeMobile = (() => {
     if(!approved && !forgotten && active() && active().parent!=null && destination===active().parent){
       const d=overlay?.open?overlay:null;
       const menu=$('j-navigation');
-      const order=active().name==='checkout'&&!$('j-order').hidden;
+      const order=active().name==='checkout'&&!$('j-order').hidden&&
+        $('pay-result').hidden&&!$('j-edit-order').matches(':disabled');
       const step=document.querySelector('.view:not([hidden]) :is(.ws-ready,.ws-start,.ws-conversation,.journal-page)');
       if(d||menu?.open||order||step){
         const name=active().name;
