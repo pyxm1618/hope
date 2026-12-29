@@ -27,6 +27,19 @@ def sellable_code_sql(*, snapshot: bool = False) -> str:
         AND d.status = 'ACTIVE' AND d.identity_verified AND d.receiver_added) IS TRUE"""
 
 
+# Only a proven ordinary pause permits an already locked checkout. Notes are
+# inventory edits, not a change of risk scope. Fail closed on any unexplained
+# version gap. Latest event id also disambiguates upgrades in the same instant.
+NORMAL_PAUSE_SQL = """(SELECT a.actor_type='ADMIN' AND a.created_at=p.paused_at
+    AND a.metadata_json->>'pause_scope'='NEW_ORDERS_ONLY'
+    AND a.metadata_json->>'version'=(p.inventory_version-(
+        SELECT count(*) FROM audit_events n WHERE n.resource_type='PROMO_CODE'
+        AND n.resource_id=p.code AND n.id>a.id AND n.actor_type='ADMIN' AND n.event_type='STALL_NOTE'
+    ))::text
+    FROM audit_events a WHERE a.resource_type='PROMO_CODE' AND a.resource_id=p.code
+      AND a.event_type='CODE_PAUSE' ORDER BY a.id DESC LIMIT 1) IS TRUE"""
+
+
 PAUSED_CODE_SQL = "(p.status <> 'DISABLED' AND p.paused_at IS NOT NULL)"
 
 INVENTORY_FACTS = f"""

@@ -54,7 +54,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   const desktop=await browser.newContext({viewport:{width:780,height:840}});
   await desktop.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const a=await desktop.newPage();a.setDefaultTimeout(6500);a.on('pageerror',e=>errors.push(e.message));
-  await a.goto(origin+'/h5/admin');await a.fill('#admin-password',process.env.HOPE_OPS_PASS);await a.locator('#admin-login button').click();
+  await a.goto(origin+'/previous-admin');await a.fill('#admin-password',process.env.HOPE_OPS_PASS);await a.locator('#admin-login button').click();
   await a.locator('#admin-workspace').waitFor();
   await a.locator('#capacity-panel summary').click();await a.locator('#capacity-save:enabled').waitFor();
   await a.locator('#capacity-recommend').click();await a.locator('#capacity-save').click();

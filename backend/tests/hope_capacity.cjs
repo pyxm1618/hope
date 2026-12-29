@@ -8,7 +8,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     const page=await browser.newPage();
     page.setDefaultTimeout(5000);
     await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-    await page.goto(origin+'/h5/admin');
+    await page.goto(origin+'/previous-admin');
     await page.fill('#admin-password',process.env.HOPE_LOCAL_ADMIN_FIXTURE);
     await page.click('#admin-login button');
     const summary=page.locator('#capacity-seats');

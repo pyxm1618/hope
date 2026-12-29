@@ -11,7 +11,7 @@ try{
  await p.route('**'+path,async r=>{
   const x=await r.fetch();assert(x.ok());received(await x.json());await paused;await r.fulfill({response:x});
  });
- await p.goto(base+'/h5/admin');await p.locator('#admin-password').fill(env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
+ await p.goto(base+'/previous-admin');await p.locator('#admin-password').fill(env.OPS_LOGIN);await p.locator('#admin-login button').click();await p.locator('#admin-workspace').waitFor();
  await p.locator('a[href="#ops-cases"]').first().click();const row=p.locator('#admin-work-items tr').filter({hasText:env.A});
  await row.getByRole('button',{name:'重新向微信核对原单',exact:true}).click();
  const actual=await held;assert(actual.status);

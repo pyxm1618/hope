@@ -59,7 +59,7 @@ const boundary=(n,suffix='待办137')=>'🔎'+'记'.repeat(n-1-[...suffix].lengt
     await p.getByText(value,{exact:false}).first().waitFor();
    }
   }else if(mode==='inventory'){
-   await p.goto(origin+'/h5/admin#ops-codes');await p.getByText('生成一批码',{exact:true}).click();
+   await p.goto(origin+'/previous-admin#ops-codes');await p.getByText('生成一批码',{exact:true}).click();
    const form=p.locator('#codes-create'),name=form.locator('[name=name]'),location=form.locator('[name=location]'),batch=boundary(60,'批次'),spot=boundary(100,'地点'),submit=form.getByRole('button',{name:'批量生成'});
    await insert(name,batch);await insert(location,spot);await over(location,spot,submit);assert.equal(await name.inputValue(),batch);
    await location.fill(spot+' ');assert.equal(await location.evaluate(el=>el.validity.valid),false,'raw names/locations count spaces exactly as stored');

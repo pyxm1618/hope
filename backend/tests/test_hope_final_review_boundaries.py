@@ -51,7 +51,8 @@ def test_09_14_28():
                 assert conn.execute("select count(*) as n from support_case_entries where kind='MESSAGE'").fetchone()['n']==2
             def reject(ap):return admin.post('/api/hope/admin/appeals/'+ap+'/review',headers=ah,json={'decision':'REJECT','resolution_note':'fixture'})
             assert reject(first['appeal_no']).status_code==200
-            assert admin.post('/api/hope/admin/cases/'+first['case_no'],json={'action':'STATUS','status':'CLOSED'},headers=ah).status_code==200
+            assert admin.post('/api/hope/admin/cases/'+first['case_no'],json={'action':'STATUS','status':'CLOSED',
+                'last_public_id':admin.get('/api/hope/admin/cases/'+first['case_no']).json()['last_public_id']},headers=ah).status_code==200
             new=send('new reason').json()
             r=reject(new['appeal_no'])
             assert (new['status'],new['appeal_status'],first['appeal_no']==new['appeal_no'],r.status_code)==('SUBMITTED','SUBMITTED',False,200)
