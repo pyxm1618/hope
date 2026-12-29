@@ -1,8 +1,10 @@
-"""Delivery and two-party seller activation; public QR never conveys binding authority."""
+"""Stall inventory, one-time activation and reconciliation of the original WeChat registration."""
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import re
 import secrets
 from datetime import timedelta
 
@@ -10,6 +12,7 @@ from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
 
 from .admin import _gen_unguessable_suffix
+from .auth import reserved_pilot_code
 from .code_inventory_facts import INVENTORY_FACTS, INVENTORY_SCOPE
 
 
@@ -17,10 +20,10 @@ def _digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def _audit(conn, now, actor, event, code, reason="", **meta):
+def _audit(conn, now, actor, event, code, reason="", *, actor_type="ADMIN", **meta):
     conn.execute("""INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,
-        metadata_json,created_at) VALUES ('ADMIN',%s,%s,'PROMO_CODE',%s,%s,%s::jsonb,%s)""",
-        (actor,event,code,reason,json.dumps(meta),now))
+        metadata_json,created_at) VALUES (%s,%s,%s,'PROMO_CODE',%s,%s,%s::jsonb,%s)""",
+        (actor_type,actor,event,code,reason,json.dumps(meta),now))
 
 
 def _lock_code(conn, code):
@@ -65,6 +68,9 @@ def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vend
         return conn.execute("""WITH inventory AS (SELECT p.code,p.label,p.batch_name,p.inventory_batch_id AS batch_id,
             p.delivered_at,p.delivery_name,p.delivery_note,p.inventory_version AS version,
             p.bound_at,p.paused_at,p.status,p.distributor_id,(p.expires_at IS NOT NULL AND p.expires_at<=%(now)s) AS expired,
+            (SELECT CASE WHEN starts_with(i.token_digest,'pin:') THEN 'CODE' ELSE 'LEGACY' END
+             FROM code_activation_invites i WHERE i.code_id=p.id AND i.retired_at IS NULL
+               AND i.expires_at>%(now)s AND i.attempts<5) AS activation_kind,
             (SELECT a.id FROM code_activation_invites i JOIN code_activation_applications a ON a.invite_id=i.id
              WHERE i.code_id=p.id AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')
                AND a.registration_started_at IS NOT NULL AND a.registration_attempt>0 LIMIT 1) AS original_registration_id,
@@ -84,18 +90,46 @@ def inventory(pg, clock, *, batch_id, offset, limit, state=None, code=None, vend
             {"batch_id":batch_id,"batch":batch,"code":code,"vendor_id":vendor_id,"state":state,"now":clock.now_utc(),"limit":limit,"offset":offset}).fetchall()
 
 
-def change_code(pg, clock, *, code, version, action, actor, reason="", name="", note="", delivered_at=None, pause_scope=None):
+def _pin_digest(secret, code_id, value):
+    # Short secrets are always keyed and scoped to one printed QR. Never send this digest to a client.
+    return "pin:" + hmac.new(secret.encode(), f"stall:{code_id}:{value}".encode(), "sha256").hexdigest()
+
+
+def _issue_pin(conn, c, secret, now):
+    if not secret:
+        raise ValueError("Activation code signing key required")
+    if reserved_pilot_code(conn, c["inventory_batch_id"], c["label"]):
+        raise HTTPException(409, "该码不可用于绑定")
+    # Do not recycle a previous value for the same printed code, even after expiry.
+    while True:
+        value = _gen_unguessable_suffix(6)
+        if value.isalpha() or value.isdigit():
+            continue
+        digest = _pin_digest(secret, c["id"], value)
+        if not conn.execute("SELECT 1 FROM code_activation_invites WHERE token_digest=%s", (digest,)).fetchone():
+            break
+    _retire(conn, c["id"], now)
+    expires = now + timedelta(minutes=15)
+    if c["expires_at"]:
+        expires = min(expires, c["expires_at"])
+    conn.execute("""INSERT INTO code_activation_invites(code_id,generation,token_digest,expires_at)
+        VALUES (%s,%s,%s,%s)""", (c["id"], c["inventory_version"]+1, digest, expires))
+    return {"activation_code": value, "expires_at": expires, "server_now": now}
+
+
+def change_code(pg, clock, *, code, version, action, actor, reason="", name="", note="", delivered_at=None,
+                pause_scope=None, secret=None):
     if pause_scope is not None and (action != "pause" or pause_scope not in ("NEW_ORDERS_ONLY","HOLD_EXISTING")):
         raise HTTPException(400,"暂停范围仅适用于暂停操作")
-    now = clock.now_utc()
-    token = None
+    result = {"code":code,"version":version+1}
     with pg.transaction("api") as conn:
         c = _lock_code(conn,code)
+        now = clock.now_utc()
         if c["inventory_version"] != version or c["status"] == "DISABLED":
             raise HTTPException(409, "状态已变化，请刷新；作废码不可恢复")
-        if action in ("deliver","invite"):
+        if action in ("deliver","invite","activation-code"):
             if c["status"] != "UNBOUND" or c["paused_at"] or (c["expires_at"] and c["expires_at"] <= now):
-                raise HTTPException(409, "该码不能登记交付或邀请")
+                raise HTTPException(409, "该码不能登记交付或生成激活码")
             if conn.execute("""SELECT 1 FROM code_activation_applications a JOIN code_activation_invites i ON i.id=a.invite_id
                 WHERE i.code_id=%s AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')""",(c["id"],)).fetchone():
                 raise HTTPException(409, "请先核查当前微信登记，不可换人")
@@ -107,11 +141,14 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
                    delivered_at=c["delivered_at"].isoformat() if c["delivered_at"] else None)
             conn.execute("""UPDATE promo_codes SET delivered_at=%s,delivery_name=%s,delivery_note=%s,
                 delivery_operator=%s WHERE id=%s""",(delivered_at,name,note,actor,c["id"]))
+        elif action == "activation-code":
+            result.update(_issue_pin(conn, c, secret, now))
         elif action == "invite":
+            # Legacy fixtures only. New HTTP requests cannot create private invitations.
             if not c["delivered_at"]:
                 raise HTTPException(409,"请先登记实际交付")
             _retire(conn,c["id"],now)
-            token = secrets.token_urlsafe(32)
+            token = result["activation_token"] = secrets.token_urlsafe(32)
             conn.execute("""INSERT INTO code_activation_invites(code_id,generation,token_digest,expires_at)
                 VALUES (%s,%s,%s,%s)""",(c["id"],version+1,_digest(token),now+timedelta(minutes=15)))
         elif action == "resume":
@@ -148,12 +185,12 @@ def change_code(pg, clock, *, code, version, action, actor, reason="", name="", 
             raise ValueError(action)
         conn.execute("UPDATE promo_codes SET inventory_version=inventory_version+1,updated_at=%s WHERE id=%s",(now,c["id"]))
         details = {"pause_scope":pause_scope or "HOLD_EXISTING"} if action=="pause" else {}
-        _audit(conn,now,actor,"CODE_"+action.upper(),code,reason,version=version+1,**details)
-    return {"code":code,"version":version+1,"activation_token":token}
+        event = "CODE_ACTIVATION_ISSUED" if action == "activation-code" else "CODE_"+action.upper()
+        _audit(conn,now,actor,event,code,reason,version=version+1,**details)
+    return result
 
 
 def _proof(secret, invite_id, short):
-    import hmac
     return hmac.new(secret.encode(), f"hope-code:{invite_id}:{short}".encode(), "sha256").hexdigest()
 
 
@@ -195,21 +232,22 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
             if not inv:
                 raise HTTPException(409,"邀请已过期")
             if original_registration_id is None:
+                if inv["token_digest"].startswith("pin:"):
+                    raise HTTPException(409, "请由摊主扫码输入激活码")
                 candidate = conn.execute("""SELECT a.*,u.openid FROM code_activation_applications a JOIN users u ON u.id=a.user_id
                     WHERE a.invite_id=%s AND a.short_digest=%s""",(inv["id"],_proof(secret,inv["id"],short))).fetchone()
             else:
-                # Reconcile only the original outgoing registration. The admin
-                # entered the private short code before dispatch; that durable
-                # evidence is NOT a substitute for it on any new application.
+                # Only the identity already sent to WeChat can be reconciled.
                 candidate = conn.execute("""SELECT a.*,u.openid FROM code_activation_applications a JOIN users u ON u.id=a.user_id
                     WHERE a.invite_id=%s AND a.id=%s AND a.state IN ('UNKNOWN','REGISTERING')
                       AND a.registration_started_at IS NOT NULL AND a.registration_attempt>0
-                      AND EXISTS (SELECT 1 FROM audit_events e WHERE e.actor_type='ADMIN'
+                      AND EXISTS (SELECT 1 FROM audit_events e WHERE
+                        (e.actor_type='ADMIN' OR (e.actor_type='USER' AND e.actor_id=a.user_id::text))
                         AND e.resource_type='PROMO_CODE' AND e.resource_id=%s
                         AND e.event_type='CODE_RECEIVER_REGISTRATION_STARTED' AND length(btrim(e.reason))>=3
                         AND e.metadata_json->>'application'=a.id::text)""",(inv["id"],original_registration_id,code)).fetchone()
                 if not candidate:
-                    raise HTTPException(409,"找不到已用原核对码办理的这笔收款登记，请刷新核实")
+                    raise HTTPException(409,"找不到已发出的原收款登记，请刷新核实")
             if expired and (not candidate or candidate["state"] not in {"REGISTERING","UNKNOWN"}):
                 raise HTTPException(409,"推广码已过期，不发起新登记")
             if not candidate:
@@ -231,35 +269,45 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
                     raise HTTPException(409,"登记进行中，请两分钟后核对原关系")
                 # UNKNOWN remains on the same identity. An operator may corroborate
                 # the relation, then rerun the identical provider registration.
-                active = conn.execute("SELECT 1 FROM promo_codes WHERE distributor_openid=%s AND status='BOUND'",
-                                      (candidate["openid"],)).fetchone()
-                if active:
-                    raise HTTPException(409,"该摊主已有未作废的推广码")
-                distributor = conn.execute("SELECT status FROM distributors WHERE openid=%s FOR UPDATE",
-                                           (candidate["openid"],)).fetchone()
-                if distributor and distributor["status"] != "ACTIVE":
-                    raise HTTPException(409,"当前摊主状态不允许登记接收关系")
-                attempt = conn.execute("""UPDATE code_activation_applications SET state='REGISTERING',
-                    registration_started_at=%s,registration_attempt=registration_attempt+1
-                    WHERE id=%s RETURNING registration_attempt""",(now,candidate["id"])).fetchone()["registration_attempt"]
-                _audit(conn,now,actor,"CODE_RECEIVER_REGISTRATION_STARTED",code,evidence,application=candidate["id"])
+                attempt = _start_registration(conn, candidate, now, actor, code, evidence, "ADMIN")
     except UniqueViolation as exc:
         raise HTTPException(409,"另一登记正在处理") from exc
 
     if not candidate:
         raise HTTPException(400,"核对码不匹配")
-    success = False
+    return _finish_registration(pg, clock, gateway, candidate, attempt, code, version, actor, evidence, "ADMIN")
+
+
+def _start_registration(conn, candidate, now, actor, code, evidence, actor_type):
+    # Take the unique in-flight slot first. If another registration just finished
+    # while this UPDATE was waiting, the next SELECT must see its bound QR.
+    attempt = conn.execute("""UPDATE code_activation_applications SET state='REGISTERING',
+        registration_started_at=%s,registration_attempt=registration_attempt+1
+        WHERE id=%s RETURNING registration_attempt""",(now,candidate["id"])).fetchone()["registration_attempt"]
+    active = conn.execute("SELECT 1 FROM promo_codes WHERE distributor_openid=%s AND status='BOUND'",
+                          (candidate["openid"],)).fetchone()
+    if active:
+        raise HTTPException(409,"该摊主已有未作废的推广码")
+    distributor = conn.execute("SELECT status FROM distributors WHERE openid=%s FOR UPDATE",
+                               (candidate["openid"],)).fetchone()
+    if distributor and distributor["status"] != "ACTIVE":
+        raise HTTPException(409,"当前摊主状态不允许登记接收关系")
+    _audit(conn,now,actor,"CODE_RECEIVER_REGISTRATION_STARTED",code,evidence,application=candidate["id"],actor_type=actor_type)
+    return attempt
+
+
+def _finish_registration(pg, clock, gateway, candidate, attempt, code, version, actor, evidence, actor_type):
     try:
         res = gateway.add_profitsharing_receiver(openid=candidate["openid"])
         success = (res.http_status in (200,201) and res.data.get("account") == candidate["openid"]
                    and res.data.get("type") == "PERSONAL_OPENID"
                    and res.data.get("relation_type") == "DISTRIBUTOR")
     except Exception:
-        # An ambiguous provider outcome never grants the right to collect.
-        pass
-    now = clock.now_utc()
+        # The gateway may have accepted the request. Preserve the original applicant and receipt.
+        success = False
     with pg.transaction("api") as conn:
         c = _lock_code(conn,code)
+        now = clock.now_utc()
         a = conn.execute("""SELECT a.state,a.registration_attempt,i.retired_at FROM code_activation_applications a
             JOIN code_activation_invites i ON i.id=a.invite_id WHERE a.id=%s""",(candidate["id"],)).fetchone()
         expired=bool(c["expires_at"] and c["expires_at"]<=now)
@@ -267,11 +315,11 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
                 or a["retired_at"] or c["status"]!="UNBOUND" or (c["paused_at"] and not expired)
                 or c["inventory_version"]!=version):
             _audit(conn,now,actor,"CODE_RECEIVER_RESULT_AFTER_CHANGE",code,
-                   application=candidate["id"], verified_registration=success)
+                   application=candidate["id"], verified_registration=success,actor_type=actor_type)
             return {"code":code,"state":"REVIEW"}
         if not success:
             conn.execute("UPDATE code_activation_applications SET state='UNKNOWN' WHERE id=%s",(candidate["id"],))
-            _audit(conn,now,actor,"CODE_RECEIVER_REGISTRATION_UNKNOWN",code,application=candidate["id"])
+            _audit(conn,now,actor,"CODE_RECEIVER_REGISTRATION_UNKNOWN",code,application=candidate["id"],actor_type=actor_type)
             return {"code":code,"state":"UNKNOWN"}
         if expired:
             # Same previously consented recipient/relationship returned by the
@@ -279,24 +327,31 @@ def confirm(pg, clock, gateway, *, code, version, short, actor, evidence, secret
             # and its audit references, retire the expired invite and release
             # this seller's in-flight slot. Never bind/reactivate the old code.
             _audit(conn,now,actor,"CODE_EXPIRED_ORIGINAL_RECEIVER_CONFIRMED",code,evidence,
-                   application=candidate["id"],registration_attempt=attempt,verified_registration=True)
+                   application=candidate["id"],registration_attempt=attempt,verified_registration=True,
+                   actor_type=actor_type)
             _retire(conn,c["id"],now)
             return {"code":code,"state":"VERIFIED_EXPIRED","version":version}
+        name = c["delivery_name"] or "摊位 " + (c["label"] or c["code"])
         d = conn.execute("""INSERT INTO distributors(user_id,openid,display_name,identity_verified,
             receiver_added,receiver_verified_at,created_at,updated_at) VALUES (%s,%s,%s,TRUE,TRUE,%s,%s,%s)
             ON CONFLICT(openid) DO UPDATE SET identity_verified=TRUE,receiver_added=TRUE,display_name=EXCLUDED.display_name,
             receiver_verified_at=EXCLUDED.receiver_verified_at,updated_at=EXCLUDED.updated_at
              WHERE distributors.status='ACTIVE' RETURNING id,status""",
-            (candidate["user_id"],candidate["openid"],c["delivery_name"],now,now,now)).fetchone()
+            (candidate["user_id"],candidate["openid"],name,now,now,now)).fetchone()
         if not d:
             conn.execute("UPDATE code_activation_applications SET state='UNKNOWN' WHERE id=%s",(candidate["id"],))
             return {"code":code,"state":"REVIEW"}
+        # Generating a code alone is not proof of handover. A successful first binding is.
+        if not c["delivered_at"]:
+            conn.execute("""UPDATE promo_codes SET delivered_at=%s,delivery_name=%s,
+                delivery_operator='AUTO_BIND' WHERE id=%s AND delivered_at IS NULL""", (now,name,c["id"]))
+            _audit(conn,now,actor,"CODE_DELIVERED_ON_BIND",code,actor_type=actor_type)
         conn.execute("""UPDATE promo_codes SET status='BOUND',distributor_id=%s,distributor_openid=%s,bound_at=%s,
             inventory_version=inventory_version+1,updated_at=%s WHERE id=%s""",
             (d["id"],candidate["openid"],now,now,c["id"]))
         conn.execute("UPDATE code_activation_applications SET state='BOUND' WHERE id=%s",(candidate["id"],))
         _retire(conn,c["id"],now)
-        _audit(conn,now,actor,"CODE_BOUND",code,evidence,vendor_id=d["id"])
+        _audit(conn,now,actor,"CODE_BOUND",code,evidence,vendor_id=d["id"],actor_type=actor_type)
     return {"code":code,"state":"BOUND","version":version+1}
 
 
@@ -328,3 +383,77 @@ def preview(pg, clock, *, token):
     if not r:
         raise HTTPException(404,"邀请无效或已经失效")
     return {**r, "server_now":now}
+
+
+def _binding_state(conn, c, user_id, now):
+    if (c["paused_at"] or c["status"] == "DISABLED" or (c["expires_at"] and c["expires_at"] <= now)
+            or reserved_pilot_code(conn, c["inventory_batch_id"], c["label"])):
+        raise HTTPException(409, "二维码已停用或失效，请联系管理员。")
+    if c["status"] == "BOUND":
+        owner = conn.execute("SELECT user_id FROM distributors WHERE id=%s", (c["distributor_id"],)).fetchone()
+        if owner and owner["user_id"] == user_id:
+            return "BOUND"
+        raise HTTPException(409, "该编号已绑定，请重新扫码。")
+    pending = conn.execute("""SELECT a.user_id,a.state,a.registration_started_at FROM code_activation_invites i
+        JOIN code_activation_applications a ON a.invite_id=i.id
+        WHERE i.code_id=%s AND i.retired_at IS NULL AND a.state IN ('REGISTERING','UNKNOWN')""",
+        (c["id"],)).fetchone()
+    if pending:
+        if pending["user_id"] != user_id:
+            raise HTTPException(409, "该编号正在绑定中。")
+        if (pending["state"] == "REGISTERING" and pending["registration_started_at"]
+                and pending["registration_started_at"] + timedelta(minutes=2) > now):
+            return "REGISTERING"
+        return "REVIEW"
+    return "READY"
+
+
+def binding_status(pg, clock, *, code, user_id):
+    with pg.transaction("api") as conn:
+        c = _lock_code(conn, code)
+        state = _binding_state(conn, c, user_id, clock.now_utc())
+        return {"state": state, "label": c["label"] or c["code"]}
+
+
+def bind_stall(pg, clock, gateway, *, code, user_id, activation_code, secret):
+    if not re.fullmatch(r"[a-zA-Z0-9]{6}", activation_code):
+        raise HTTPException(422, "请输入 6 位数字或字母。")
+    actor = str(user_id)
+    evidence = "摊主本人同意推广协议并验证激活码"
+    try:
+        with pg.transaction("api") as conn:
+            c = _lock_code(conn, code)
+            now = clock.now_utc()
+            state = _binding_state(conn, c, user_id, now)
+            if state != "READY":
+                return {"state": state}
+            inv = conn.execute("""SELECT id,token_digest,attempts FROM code_activation_invites
+                WHERE code_id=%s AND retired_at IS NULL AND generation=%s
+                  AND starts_with(token_digest,'pin:') AND expires_at>%s AND attempts<5""",
+                (c["id"], c["inventory_version"], now)).fetchone()
+            if not inv:
+                raise HTTPException(400, "激活码无效，请向管理员索要新激活码。")
+            proof = _pin_digest(secret, c["id"], activation_code.upper())
+            matched = hmac.compare_digest(proof, inv["token_digest"])
+            if not matched:
+                conn.execute("UPDATE code_activation_invites SET attempts=attempts+1 WHERE id=%s", (inv["id"],))
+                if inv["attempts"] == 4:
+                    _retire(conn, c["id"], now)
+                _audit(conn, now, actor, "CODE_ACTIVATION_REJECTED", code, actor_type="USER")
+            else:
+                candidate = conn.execute("""WITH app AS (
+                    INSERT INTO code_activation_applications(invite_id,user_id,short_digest,created_at)
+                    VALUES (%s,%s,%s,%s) RETURNING id,user_id)
+                    SELECT app.id,app.user_id,u.openid FROM app JOIN users u ON u.id=app.user_id""",
+                    (inv["id"], user_id, _proof(secret, inv["id"], f"consent:{user_id}"), now)).fetchone()
+                attempt = _start_registration(conn, candidate, now, actor, code, evidence, "USER")
+    except UniqueViolation as exc:
+        raise HTTPException(409, "当前微信正在绑定其他编号。") from exc
+    # Raise only after the failed-attempt counter commits.
+    if not matched:
+        if inv["attempts"] == 4:
+            raise HTTPException(400, "输错次数已达上限，请向管理员索要新激活码。")
+        raise HTTPException(400, "激活码不正确，请重新输入。")
+    receipt = _finish_registration(pg, clock, gateway, candidate, attempt, code,
+                                   c["inventory_version"], actor, evidence, "USER")
+    return {"state": receipt["state"]}

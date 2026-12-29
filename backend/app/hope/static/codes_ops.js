@@ -7,7 +7,38 @@
   // Batch names/locations are stored as entered, and are also used verbatim by filters.
   for(const [name,max] of [['name',60],['location',100]])text.bind(createForm.elements[name],max,{trimmed:false});
   const status = msg => { get('codes-status').textContent = msg; };
-  const clear = () => { get('codes-private').value = ''; get('codes-secret').hidden = true; };
+  let expiryTimer,displayedVersion;
+  const clear = () => {
+    clearTimeout(expiryTimer); displayedVersion=null;
+    get('codes-private').value=''; get('codes-secret').hidden=true;
+    get('codes-deadline').textContent=''; get('codes-copy').textContent='复制';
+  };
+  function showActivation(out, row){
+    clear();
+    const expiry=Date.parse(out.expires_at), life=expiry-Date.parse(out.server_now);
+    if(out.code!==row.code || out.version!==row.version+1 || !/^[A-Z0-9]{6}$/.test(out.activation_code||'')
+       || !Number.isFinite(life) || life<=0 || life>900000)
+      throw Error('激活码生成结果未确认，请刷新后重新生成。');
+    if(document.hidden)return;
+    displayedVersion=out.version;
+    get('codes-private').value=out.activation_code;
+    get('codes-secret').hidden=false;
+    const until=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',timeStyle:'medium'}).format(expiry);
+    get('codes-deadline').textContent=row.label+' · 北京时间 '+until+' 前有效，仅可使用一次。';
+    expiryTimer=setTimeout(clear,life);
+  }
+  get('codes-copy').onclick=async()=>{
+    const field=get('codes-private'),value=field.value;
+    if(!value)return;
+    try{
+      await navigator.clipboard.writeText(value);
+      if(field.value===value)get('codes-copy').textContent='已复制';
+    }catch{
+      if(field.value===value){field.select();get('codes-copy').textContent='请手动复制';}
+    }
+  };
+  addEventListener('pagehide',clear);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});
   let inventoryFilters={},offset=0, epoch=0, sessionEpoch=0, pendingBatch=null,creating=false,count=0, selected=null,lastInventory=null,lastMetricKey=null;
   let batchAttempts=0,selectionEpoch=0,createEditEpoch=0;
   const createStatus=get('codes-create-status'),createSubmit=createForm.querySelector('button[type=submit]');
@@ -53,9 +84,9 @@
     };
     return b;
   }
-  function collect(title,fields,action){
+  function collect(title,fields,action,note=''){
     return window.HopeOpsDialog.form(title,fields.map(([label,value,type='text',max=120,fixed=false])=>
-      ({label,value,type,max,fixed,required:label!=='摊位备注'})),action,'',false,'codes');
+      ({label,value,type,max,fixed,required:label!=='摊位备注'})),action,note,false,'codes');
   }
   const localStamp=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',
     day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value)).replace(' ','T');
@@ -107,8 +138,10 @@
     }
     head.append(header);table.append(head,body);
     // The selected code's current version alone feeds the mutation controls.
-    // Selecting a different row clears any private invite text from the page.
+    // A different QR, a reissued code or a completed binding invalidates the displayed value.
     if(selected===null)selected=items[0]?.code??null;
+    if(displayedVersion && !items.some(r=>r.code===selected && r.version===displayedVersion &&
+        r.activation_kind==='CODE' && !r.original_registration_id))clear();
     const selectionVisible=items.some(r=>r.code===selected);
     let showSelected=()=>{};
     const rowSelectors=[];
@@ -127,25 +160,30 @@
       if(r.delivered_at)state.title='实际交付 '+display(r.delivered_at);
       state.append(badge);tr.append(state,row);
       const path='/api/hope/admin/codes/'+encodeURIComponent(r.code);
+      const credential=r.activation_kind==='CODE'?'激活码':r.activation_kind==='LEGACY'?'邀请':'';
+      const reissue='请重新生成激活码并发给摊主。';
       const change=async (action,data={})=>{
         if(!active()||get('codes-list').inert||r.code!==selected)return;
         const owner=sessionEpoch,selection=selectionEpoch;
+        if(action==='activation-code')clear();
         const out=await api(path+'/'+action,'POST',{...data,version:r.version});
         if(owner!==sessionEpoch || !active())return;
         document.dispatchEvent(new Event('hope:code-inventory-change'));
         if(r.code!==selected||selection!==selectionEpoch){
-          // A really changed on the server. Refresh the inventory facts,
-          // but do not present the old operation or private URL as B's.
+          // Never present a previous selection's code as the current one.
           await load();return;
         }
         if(r.code===selected){
-          if(out.private_activation_url){
-            get('codes-private').value=out.private_activation_url;
-            get('codes-secret').hidden=false;
+          if(action==='activation-code'){
+            showActivation(out,r);
           }else if(['deliver','pause','revoke'].includes(action) || ['BOUND','VERIFIED_EXPIRED'].includes(out.state))clear();
         }
         const outcomes={BOUND:'已绑定',REVIEW:'仍待核实',UNKNOWN:'渠道结果暂未确认',VERIFIED_EXPIRED:'原收款登记已核清；旧码已过期，不能推广，可办理新码'};
-        await load(out.state ? '已保存，核对结果：'+(outcomes[out.state]||'待核实') : '已记录操作');
+        if(action==='deliver' && credential){
+          await load('交付已保存，原'+credential+'已失效。'+reissue);
+        }else{
+          await load(out.state ? '已保存，核对结果：'+(outcomes[out.state]||'待核实') : '已记录操作');
+        }
       };
       if(r.batch_id){
         const print=document.createElement('a');
@@ -162,16 +200,20 @@
           if(input)await change('recheck-registration',{original_registration_id:r.original_registration_id,evidence:input[0]});
         }));
       }
-      if(r.status==='UNBOUND'&&!r.paused_at&&!r.expired){
+      if(r.status==='UNBOUND'&&!r.paused_at&&!r.expired&&!r.original_registration_id){
+        binding.append(button(r.activation_kind?'重新生成激活码':'生成激活码',async()=>{
+          if(r.activation_kind && !await window.HopeOpsDialog.confirm('重新生成后，原激活码或邀请立即失效。','重新生成'))return;
+          await change('activation-code');
+        }));
         binding.append(button('登记／更正交付',async()=>{
           const input=await collect('登记实际交付',[['接收人',r.delivery_name,'text',60],['摊位备注',r.delivery_note,'text',240],
-            ['实际交付时间（北京时间）',localStamp(r.delivered_at||Date.now()),'datetime-local']],'确认交付');
+            ['实际交付时间（北京时间）',localStamp(r.delivered_at||Date.now()),'datetime-local']],'确认交付',
+            credential?'确认交付后，当前'+credential+'将立即失效。'+reissue:'');
           if(!input)return;
           const [name,note,local]=input;
           await change('deliver',{name,note,delivered_at:local+':00+08:00',reason:r.delivered_at?'运营更正':'实际交付'});
         }));
-        if(r.delivered_at)binding.append(button('签发／重发私密邀请',()=>change('invite')),
-          button('输入核对码',async()=>{
+        if(r.activation_kind==='LEGACY')binding.append(button('输入旧邀请核对码',async()=>{
             const input=await collect('确认摊主本人已授权登记',
               [['摊主核对码','','text',10,true],['核验凭证编号（不要填证件或手机号）','']],'核验并登记');
             if(input)await change('confirm',{short_code:input[0].toUpperCase(),evidence:input[1]});

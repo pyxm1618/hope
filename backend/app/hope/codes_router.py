@@ -1,11 +1,11 @@
-"""HTTP adapter for inventory and two-party seller activation."""
+"""HTTP adapter for inventory and signed-in, QR-scoped seller activation."""
 from datetime import datetime
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from ..qr_gen import build_qr_zip
 from ..wechat_auth import AuthError, issue_token, verify_token
@@ -57,6 +57,11 @@ class Change(BaseModel):
 class Apply(BaseModel):
     token: str = Field(min_length=32,max_length=100)
     agreed: bool
+
+
+class BindStall(BaseModel):
+    activation_code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9A-Za-z]{6}$")
+    agreed: StrictBool
 
 
 class Confirm(BaseModel):
@@ -133,17 +138,32 @@ def register_codes(app, *, pg, cfg, clock, gateway, admin_dep, user_dep):
 
     @app.post("/api/hope/admin/codes/{code}/{action}")
     def mutate(code: str, action: str, req: Change, admin=Depends(admin_dep)):
-        if action not in {"deliver","invite","pause","resume","revoke"}:
+        if action not in {"deliver","activation-code","pause","resume","revoke"}:
             raise HTTPException(404,"操作不存在")
         d = req.model_dump()
         for key in ("name","note","reason"):
             d[key] = d[key].strip()
-        out = codes_ops.change_code(pg,clock,code=code,action=action,actor=str(admin["sub"]),**d)
-        token = out.pop("activation_token")
-        if token:
-            out["private_activation_url"] = f"{cfg.public_base_url.rstrip('/')}/h5/activate#{token}"
-        return result(out)
+        return result(codes_ops.change_code(pg,clock,code=code,action=action,actor=str(admin["sub"]),
+                                            secret=cfg.app_secret,**d))
 
+    def scanned_code(user):
+        if user["entry"] != "DIRECT_SCAN" or not user.get("promo") or user.get("promo_entitlement"):
+            raise HTTPException(403, "请用微信重新扫码绑定应用。")
+        return user["promo"]
+
+    @app.get("/api/hope/vendor/bind")
+    def binding_status(user=Depends(user_dep)):
+        info = codes_ops.binding_status(pg,clock,code=scanned_code(user),user_id=int(user["uid"]))
+        return result({**info, "csrf": user["csrf"]})
+
+    @app.post("/api/hope/vendor/bind")
+    def bind_stall(req: BindStall, user=Depends(user_dep)):
+        if not req.agreed:
+            raise HTTPException(400, "请先同意《摊主推广协议》。")
+        return result(codes_ops.bind_stall(pg,clock,gateway,code=scanned_code(user),user_id=int(user["uid"]),
+                                           activation_code=req.activation_code,secret=cfg.app_secret))
+
+    # Honor already-issued invitations until their original expiry. No new link issuance.
     @app.post("/api/hope/vendor/activation/apply")
     def application(req: Apply, user=Depends(user_dep)):
         if not req.agreed:

@@ -447,15 +447,14 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         delivery=admin.post(stem+"/deliver",headers=h,json={
             "version":1,"name":"已核验测试摊主","delivered_at":clock.now_utc().isoformat()})
         assert delivery.status_code==200, delivery.text
-        invited=admin.post(stem+"/invite",headers=h,json={"version":delivery.json()["version"]})
-        assert invited.status_code==200, invited.text
-        private=invited.json()["private_activation_url"].split("#",1)[1]
-        _, sh=login_h5(seller,"test-seller-pause-validated","/vendor")
-        application=seller.post("/api/hope/vendor/activation/apply",headers=sh,json={"token":private,"agreed":True})
-        assert application.status_code==200, application.text
-        attached=admin.post(stem+"/confirm",headers=h,json={
-            "version":invited.json()["version"],"short_code":application.json()["short_code"],"evidence":"SYNTHETIC"})
-        assert attached.status_code==200 and attached.json()["state"]=="BOUND", attached.text
+        issued=admin.post(stem+"/activation-code",headers=h,json={"version":delivery.json()["version"]})
+        assert issued.status_code==200
+        _, sh=login_h5(seller,"test-seller-pause-validated",f"/q/{code}")
+        binding=seller.post("/api/hope/vendor/bind",headers=sh,json={
+            "activation_code":issued.json()["activation_code"],"agreed":True})
+        assert binding.status_code==200 and binding.json()["state"]=="BOUND"
+        attached=admin.get("/api/hope/admin/codes",params={"code":code},headers=h).json()["items"][0]
+        assert attached["available"] and attached["delivery_name"]=="已核验测试摊主"
 
         session, bh=login_h5(buying,buyer["openid"],f"/q/{code}")
         assert session["has_promo_entitlement"]
@@ -476,11 +475,11 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
             assert frozen["status"]=="LOCKED" and frozen["commission_fen"]==300
             assert frozen["locked_order_id"]==frozen["id"] and frozen["prepay_contract_sha256"]
 
-        do_pause = {"version":attached.json()["version"],"reason":"合成停止运营"}
+        do_pause = {"version":attached["version"],"reason":"合成停止运营"}
         if stop != "unknown":
             do_pause["pause_scope"]="HOLD_EXISTING" if stop=="risk" else "NEW_ORDERS_ONLY"
         change=admin.post(stem+("/revoke" if stop=="revoked" else "/pause"),headers=h,
-                          json=({"version":attached.json()["version"],"reason":"合成永久作废"} if stop=="revoked" else do_pause))
+                          json=({"version":attached["version"],"reason":"合成永久作废"} if stop=="revoked" else do_pause))
         assert change.status_code==200, change.text
         if stop=="risk_after_normal":
             back=admin.post(stem+"/resume",headers=h,json={"version":change.json()["version"],"reason":"合成恢复"})

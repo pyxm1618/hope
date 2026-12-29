@@ -65,7 +65,7 @@ const button=(page,name)=>page.getByRole('button',{name,exact:true});
       assert.equal(mutations.length,1);
       fs.writeFileSync(file,JSON.stringify(state));
     }else if(phase==='vendor-sale'){
-      const ordinary=await enter('ordinary','/vendor');await text(ordinary,'尚未绑定摊位');
+      const ordinary=await enter('ordinary','/vendor');await text(ordinary,'尚未绑定应用');
       assert.equal(await ordinary.locator('body[data-j-customer]').count(),0);
       assert.equal(await ordinary.locator('img[alt="公开推广码"]').count(),0);
       const firstSeller=await enter('seller','/vendor');

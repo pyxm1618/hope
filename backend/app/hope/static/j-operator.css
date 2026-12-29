@@ -494,8 +494,14 @@ body.op-detail {
   background: #fdf1dd;
 }
 #codes-secret input {
-  width: min(560px, 100%);
+  display:block;
+  width: min(240px, 100%);
+  font: 600 24px/1.5 ui-monospace, monospace;
+  letter-spacing: 0.22em;
+  text-align:center;
+  margin: 6px 0;
 }
+#codes-secret button { margin:4px 6px 6px 0; }
 body.op-detail {
   color: #43292b;
   font: 14px/1.55 var(--body);

@@ -52,6 +52,7 @@ from .auth import (
     require_h5_user,
     resolve_or_create_user,
     set_secure_cookie,
+    stall_scan_destination,
     validate_return_path,
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_qr_png, render_return_qr_png, render_share_card_qr_png
@@ -409,6 +410,23 @@ def create_hope_app(
     def _current_user(request: Request) -> dict[str, Any]:
         return require_h5_user(request, cfg, pg=pg, check_csrf=True)
 
+    def _checkout_user(user: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+        # A binding can finish after OAuth, including while the browser is offline.
+        # Keep the signed scan for bind/status retries. Only its verified owner
+        # gets the same checkout as /vendor. All other scans retain their gates.
+        if user["entry"] != "DIRECT_SCAN" or user.get("promo_entitlement") or not user.get("promo"):
+            return user
+        with pg.transaction("api") as conn:
+            own_code = conn.execute(
+                """SELECT 1 FROM promo_codes p JOIN distributors d ON d.id=p.distributor_id
+                   WHERE p.code=%(code)s AND p.distributor_openid=%(openid)s
+                     AND d.openid=p.distributor_openid AND d.user_id=%(uid)s AND """ + sellable_code_sql(),
+                {"code": user["promo"], "openid": user["openid"], "uid": user["uid"], "now": app_clock.now_utc()},
+            ).fetchone()
+        if not own_code:
+            return user
+        return {**user, "entry": "ORGANIC", "promo": "", "promo_error": ""}
+
     def _budget_read(user_id, operation, maximum):
         now = app_clock.now_utc()
         minute=now.replace(second=0,microsecond=0)
@@ -528,6 +546,10 @@ def create_hope_app(
             return RedirectResponse(f"/h5/app#view=invite&token={token}", status_code=303, headers=SECURITY_HEADERS)
         return _oauth_entry("INVITE", return_to=f"/h5/app?view=invite&token={token}", mock_openid=mock_openid if cfg.mock_mode else "")
 
+    @app.get("/h5/bind")
+    def stall_binding_page(request: Request) -> Response:
+        return public_ui.page(request, "stall_bind.html")
+
     @app.get("/h5/activate")
     def code_activation_page(request: Request) -> Response:
         return public_ui.page(request, "code_activation.html")
@@ -623,11 +645,13 @@ def create_hope_app(
         promo_code = str(flow.get("promo", ""))
         nonce_str = str(flow["state"])
 
-        def _complete_oauth_in_db() -> tuple[int, str, str]:
+        def _complete_oauth_in_db() -> tuple[int, str, str, str | None]:
             now = app_clock.now_utc()
             with pg.transaction("api") as conn:
                 user = resolve_or_create_user(conn, cfg, openid=openid, now=now)
                 uid = int(user["id"])
+                destination = (stall_scan_destination(conn, promo_code, openid, now)
+                               if entry == "DIRECT_SCAN" else None)
 
                 # Fix I01: Atomic server-side one-time OAuth nonce consumption!
                 inserted = conn.execute(
@@ -643,11 +667,14 @@ def create_hope_app(
                     # Replay of same OAuth callback: return prior result WITHOUT issuing a second promo entitlement!
                     prior = conn.execute("SELECT user_id, entitlement_token, promo_error FROM oauth_nonces WHERE nonce = %s", (nonce_str,)).fetchone()
                     if prior is not None and int(prior["user_id"] or 0) == uid:
-                        return uid, str(prior["entitlement_token"]), str(prior["promo_error"])
+                        return uid, str(prior["entitlement_token"]), str(prior["promo_error"]), destination
                     raise HTTPException(400, "授权链接已使用，请重新扫码或重新进入")
 
                 ent_token = ""
                 promo_err = ""
+                if destination:
+                    # No entitlement or visit for setup, retries or a seller viewing their own dashboard.
+                    return uid, "", "尚未绑定应用" if destination == "/h5/bind" else "", destination
                 if entry == "DIRECT_SCAN":
                     issued_tok, _err_code, err_msg = issue_promo_entitlement_for_scan(
                         conn,
@@ -662,10 +689,10 @@ def create_hope_app(
                         "UPDATE oauth_nonces SET entitlement_token = %s, promo_error = %s WHERE nonce = %s",
                         (ent_token, promo_err, nonce_str),
                     )
-                return uid, ent_token, promo_err
+                return uid, ent_token, promo_err, None
 
         # Fix I03: Run blocking PostgreSQL work in threadpool so async event loop is never blocked!
-        uid, ent_token, promo_err = await anyio.to_thread.run_sync(_complete_oauth_in_db)
+        uid, ent_token, promo_err, destination = await anyio.to_thread.run_sync(_complete_oauth_in_db)
 
         sid = secrets.token_urlsafe(24)
         def register_session():
@@ -685,7 +712,7 @@ def create_hope_app(
             promo_error=promo_err,
             session_ref=sid,
         )
-        target = validate_return_path(str(flow.get("return_to", "/h5/app")))
+        target = destination or validate_return_path(str(flow.get("return_to", "/h5/app")))
         # Keep the credential in the signed OAuth flow until the callback. The
         # final browser handoff uses a fragment, not an HTTP query parameter.
         private_target = re.fullmatch(r"/h5/app\?view=(invite|vendor_activate)&token=([A-Za-z0-9_-]{8,96})", target)
@@ -805,7 +832,8 @@ def create_hope_app(
         }
     static_public = {"styles.css", "velvet.css", "velvet-motion.css", "velvet-motion.js", "velvet-gift.webp", "j-mine.js", "j-mine.css", "j-friends.js", "j-friends.css", "j-operator.js", "j-operator.css", "app.js", "admin.js", "code_activation.js", "codes_ops.js", "reports.js", "vendor-live.js", "mobile.js", "text-limit.js", "support-receipt.js"}
     all_ui = static_public | {"j/" + k for k in j_public} | {
-        "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js"
+        "j/asset-map.js", "ops-dialog.js", "j/assets/daylight.mp4", "j/assets/daylight.jpg", "cases.js", "bills.js",
+        "stall_bind.css", "stall_bind.js"
     }
     media_types = {"mp3": "audio/mpeg", "svg": "image/svg+xml", "woff2": "font/woff2", "css": "text/css",
                    "js": "application/javascript", "webp": "image/webp", "png": "image/png", "txt": "text/plain",
@@ -814,7 +842,7 @@ def create_hope_app(
     from .config import price_fen_for_seats
     sdk = "" if cfg.mock_mode else f'<meta name="hope-wechat-sdk" content="{WECHAT_SDK}">'
     pages = {name: (STATIC_DIR / name).read_text(encoding="utf-8") for name in
-             ("index.html", "admin.html", "bills.html", "cases.html", "code_activation.html")}
+             ("index.html", "admin.html", "bills.html", "cases.html", "code_activation.html", "stall_bind.html")}
     pages["index.html"] = pages["index.html"].replace("<!-- HOPE_WECHAT_SDK -->", sdk).replace(
         "{{PUBLIC_BASE_PRICE_FEN}}", str(price_fen_for_seats(2)))
     public_ui = PublicUi(STATIC_DIR, all_ui, media_types, SECURITY_HEADERS, pages=pages)
@@ -865,7 +893,7 @@ def create_hope_app(
         return response
 
     @app.get("/api/hope/session")
-    def api_session(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_session(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         with pg.transaction("api") as conn:
             is_vendor = (
                 conn.execute("SELECT 1 FROM distributors WHERE openid = %s", (user["openid"],)).fetchone() is not None
@@ -904,7 +932,7 @@ def create_hope_app(
     # ---------------- Checkout, Orders, Pay Notify & Appeals ----------------
 
     @app.get("/api/hope/checkout/quote")
-    def api_quote(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_quote(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
         data = get_checkout_quote(
             pg,
@@ -918,7 +946,7 @@ def create_hope_app(
         return _json_no_store(data)
 
     @app.post("/api/hope/checkout/intro")
-    def api_begin_intro(user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_begin_intro(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         if user["entry"] != "DIRECT_SCAN":
             raise HTTPException(403, "请从有效摊位码进入")
         quote = get_checkout_quote(pg, cfg, app_clock, buyer_user_id=int(user["uid"]),
@@ -954,7 +982,7 @@ def create_hope_app(
         return _json_no_store(instrumented, status_code=202 if instrumented["prepay_retry_available"] else 200)
 
     @app.post("/api/hope/orders")
-    def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+    def api_create_order(req: CreateOrderReq, user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
         if not req.return_entry_saved:
             raise HTTPException(400, "请先保存回访二维码并勾选已保存")
         entry_source = user["entry"] if user["entry"] in ("DIRECT_SCAN", "ORGANIC", "SHARE", "RENEWAL") else "ORGANIC"
