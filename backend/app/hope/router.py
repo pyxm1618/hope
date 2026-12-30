@@ -82,7 +82,7 @@ from .experiences import (
 )
 from . import agreements
 from .http_privacy import WECHAT_SDK, browser_policy, request_finished
-from .orders import buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
+from .orders import purchase_history, buyer_checkout_view, prepare_existing_order, verify_legacy_paid_order, retry_failed_close_review, confirm_payment_from_wx_payload, create_order, get_checkout_quote, recover_checkout_intent, sync_order_with_wechat
 from .pg import PgDatabase
 from .profit_sharing import (
     complete_manual_offline_refund, authorize_closed_refund_followup, recheck_original_split,
@@ -739,7 +739,13 @@ def create_hope_app(
                 return False
             try:
                 with pg.transaction("api") as c:
-                    return _customer_history(c, uid)["has_records"]
+                    history = _customer_history(c, uid)
+                    if not history["has_records"] or history["has_pending_order"]:
+                        return history["has_records"]
+                    # Only a fresh direct scan can open the cashier over test history.
+                    # Keep all receipts, wishes and gifts visible in the ordinary book.
+                    purchases = purchase_history(c, uid)
+                    return purchases["purchased"] or not purchases["retired_test"]
             except psycopg.OperationalError:
                 logger.warning("Scan history unavailable, opening the archive for a fresh read")
                 return True
