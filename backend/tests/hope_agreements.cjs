@@ -34,14 +34,15 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await reader.locator('.j-close').tap();
     assert(await link.evaluate(e=>document.activeElement===e));
   }
+  await page.goto(origin+'/h5/legal/operator');
+  assert.match(await page.locator('article').innerText(),/西关路/);
+  await snap('主体信息');
   await page.goto(origin+'/h5/privacy');
   await snap('public');
   await page.goto(origin+'/h5?mock_openid=terms-browser-'+width);
   await page.locator('#j-confirm:enabled').waitFor();
   await snap('front');
-  const operator=page.locator('#j-front [href="/h5/legal/operator"]');
-  assert(await operator.isVisible());
-  await read(operator,'主体信息','西关路');
+  assert.equal(await page.locator('#j-front a,#j-front [data-legal]').count(),0);
   async function checkLinks(selector){
     const row=page.locator(selector);
     await page.evaluate(()=>document.fonts.ready);
@@ -79,7 +80,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.locator('#j-confirm').tap();
   await page.locator('#j-show-terms').tap();
   await checkLinks('#j-review .j-agreement');
-  assert(await operator.isHidden());
+  assert.equal(await page.locator('#view-checkout [href="/h5/legal/operator"]').count(),0);
   assert(await page.locator('#j-order .j-legal-line').isHidden());
   const saved=page.locator('#agree-terms');
   await saved.check();
