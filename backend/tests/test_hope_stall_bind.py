@@ -115,7 +115,7 @@ def _issue(client, code, headers, version=1):
 
 def _submit(client, headers, pin, agreed=True):
     return client.post(
-        BIND, headers=headers, json={"activation_code": pin, "agreed": agreed, "terms_version":"HOPE_VENDOR_V1_2026"}
+        BIND, headers=headers, json={"activation_code": pin, "agreed": agreed, "terms_version":"HOPE_VENDOR_V3_2026"}
     )
 
 
@@ -139,7 +139,7 @@ def test_one_time_code_is_bound_to_qr_and_wechat(stall):
     assert _submit(client, wrong_stall, pin).status_code == 400
     owner = _scan(client, code, "shopkeeper")
     assert _submit(client, wrong_stall, pin).status_code == 403
-    for stale in ("", "previous"):
+    for stale in ("", "previous", "HOPE_VENDOR_V2_2026"):
         assert client.post(BIND, headers=owner, json={"activation_code":pin, "agreed":True,
                            "terms_version":stale}).status_code == 409
     assert _submit(client, owner, pin, False).status_code == 400
@@ -162,7 +162,7 @@ def test_one_time_code_is_bound_to_qr_and_wechat(stall):
     with app.hope_pg.transaction() as conn:
         proofs = conn.execute("SELECT metadata_json FROM audit_events WHERE event_type='TERMS_ACCEPTED'").fetchall()
         assert len(proofs) == 1
-        assert proofs[0]["metadata_json"]["version"] == "HOPE_VENDOR_V1_2026"
+        assert proofs[0]["metadata_json"]["version"] == "HOPE_VENDOR_V3_2026"
         assert proofs[0]["metadata_json"]["action"] == "bind"
     assert (
         client.post(
@@ -332,7 +332,9 @@ def test_owner_home_and_order_are_organic_without_promotion(stall, reopen):
 
 
 def test_only_the_active_owner_of_the_scanned_code_gets_organic_checkout(stall):
-    client, app, _, code, other = stall
+    from app.hope.orders import confirm_payment_from_wx_payload
+
+    client, app, clock, code, other = stall
     admin = _login_admin(client, app.hope_cfg)
     pin = _issue(client, code, admin)
     owner = _scan(client, code, "owner")
@@ -350,12 +352,21 @@ def test_only_the_active_owner_of_the_scanned_code_gets_organic_checkout(stall):
     quote = client.get("/api/hope/checkout/quote").json()
     assert quote["entry_source"] == "DIRECT_SCAN" and quote["promo_status"] == "VALID"
     session = client.get("/api/hope/session").json()
-    assert _place_order(client, session, quote, "another-stall").status_code == 200
+    order = _place_order(client, session, quote, "another-stall")
+    assert order.status_code == 200
     with app.hope_pg.transaction() as conn:
         assert conn.execute(
             """SELECT distributor_openid,commission_fen FROM orders
                WHERE buyer_openid='owner' AND entry_source='DIRECT_SCAN'"""
         ).fetchall() == [{"distributor_openid": "another-owner", "commission_fen": 300}]
+    # Resolve this cashier first, so a duplicate-order check cannot hide
+    # acceptance of a paused or revoked promotion by the original owner.
+    cfg = app.hope_cfg
+    closed = confirm_payment_from_wx_payload(app.hope_pg, cfg, clock, resource={
+        "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid,
+        "out_trade_no": order.json()["out_trade_no"], "trade_state": "CLOSED",
+    })
+    assert closed["pay_status"] == "CLOSED"
     for version, action in ((3, "pause"), (4, "revoke")):
         changed = client.post(
             f"/api/hope/admin/codes/{code}/{action}",

@@ -306,7 +306,8 @@
   flex:1 1 auto;min-height:125px;overflow:auto;overscroll-behavior:contain;
 }
 .j-standalone :is(.j-customer-complaint,.j-customer-progress) .paper > * {flex-shrink:0}
-.j-standalone :is(.j-customer-complaint,.j-customer-progress) .actions {flex:none;padding-top:14px}
+.j-standalone .j-customer-complaint .actions {flex:none;padding-top:14px}
+.j-standalone .j-customer-progress .actions:empty {display:none}
 /* The complaint sheet stays lined up for short messages and grows to show
    a long description without a nested scroller. Old engines keep resize. */
 @supports (field-sizing:content) {
@@ -317,3 +318,58 @@
 .j-case-follow button{width:auto;min-width:64px;padding-inline:12px}
 .j-case-follow .explain{grid-column:1/-1;margin:0}
 .j-case-follow .explain:empty{display:none}
+
+/* Keep the receipt identifier at its natural aspect ratio in its own row. */
+.hope-j #view-orders {
+  --receipt-figures: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --receipt-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+}
+.hope-j #view-orders :is(.purchases .slip,.j-customer-order .paper) {
+  padding-inline:clamp(17px,5.1cqi,23px);
+  font-family:var(--receipt-figures);
+  font-variant-numeric:tabular-nums;
+  letter-spacing:normal;
+}
+.hope-j #view-orders :is(.receipt-heading,.receipt-bottom,.receipt-number) {
+  display:flex;justify-content:space-between;align-items:center;gap:6px;
+  min-width:0;text-align:left;
+}
+.hope-j #view-orders .purchases .slip{padding-block:16px 7px}
+.hope-j #view-orders .purchases .receipt-heading strong{
+  color:#85162a;font:600 24px/1.25 var(--receipt-figures)
+}
+.hope-j #view-orders .j-payment-status{font:400 14px/1.5 var(--receipt-figures);color:#784235}
+.hope-j #view-orders .purchases .receipt-number{margin:10px 0 11px}
+.hope-j #view-orders .receipt-number>span{white-space:nowrap;color:#795d4e;font-size:clamp(12px,3.5cqi,14px)}
+.hope-j #view-orders .j-order-number{
+  min-width:0;color:#542d23;letter-spacing:0;font:400 clamp(11.5px,3.26cqi,14px)/1.5 var(--receipt-code);
+  font-variant-numeric:tabular-nums;font-variant-ligatures:none;overflow-wrap:anywhere;text-align:right;
+  font-synthesis:none;user-select:text;-webkit-user-select:text
+}
+.hope-j #view-orders .receipt-bottom{border-top:1px solid #bd8d604d}
+.hope-j #view-orders .j-order-date{font:400 13px/1.5 var(--receipt-figures);color:#765648}
+.hope-j #view-orders .purchases .j-purchase-detail{min-height:44px;color:#86132a}
+.hope-j #view-orders .purchases .j-purchase-detail:after{inset:0}
+.hope-j #view-orders .j-customer-order .paper{
+  justify-content:center;justify-content:safe center;gap:0;padding-block:clamp(28px,6dvh,48px)
+}
+.hope-j #view-orders .j-customer-order .paper>*{flex-shrink:0}
+.hope-j #view-orders .j-customer-order .paper .bigvalue{
+  margin:clamp(10px,2.2vh,20px) 0 0;font:400 clamp(29px,8.5cqi,38px)/1.2 var(--receipt-figures);gap:3px
+}
+.hope-j #view-orders .j-customer-order .paper .bigvalue small{font:400 13px/1.5 var(--receipt-figures)}
+.hope-j #view-orders .j-customer-order .paper .seam{margin:clamp(14px,2.9dvh,27px) 0}
+.hope-j #view-orders .j-customer-order .paper .fieldline{
+  min-height:clamp(37px,6.4dvh,54px);margin:0;gap:6px;align-items:center;
+  font:400 clamp(13px,3.6cqi,15px)/1.5 var(--receipt-figures);letter-spacing:0;color:#795d4e
+}
+.hope-j #view-orders .j-customer-order .paper .fieldline>span{white-space:nowrap;font-size:inherit}
+.hope-j #view-orders .j-customer-order .fieldline b:not(.j-order-number){color:#512d23;font-weight:400}
+.hope-j #view-orders .j-customer-order .paper .fieldline:last-child{border-bottom:0}
+@media(max-height:650px){
+  .hope-j #view-orders .j-customer-order .paper{padding-block:26px}
+  .hope-j #view-orders .j-customer-order .paper .fieldline{min-height:32px}
+  .hope-j #view-orders .j-customer-order .paper .seam{margin:9px 0}
+  .hope-j #view-orders .j-customer-order .paper .bigvalue{margin-top:5px;font-size:26px}
+  .hope-j #page-views #view-orders .j-customer-order .actions{padding-top:14px!important}
+}

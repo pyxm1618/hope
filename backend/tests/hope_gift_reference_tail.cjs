@@ -6,29 +6,13 @@ try{const errors=[],outside=[],viewport=process.env.HOPE_GIFT_SMALL==='1'?{width
 await p.route('**/*',r=>{if(new URL(r.request().url()).origin!==base){outside.push(r.request().url());return r.abort()}return r.continue()});
 const stage=n=>p.locator('[data-design="'+n+'"]:visible').first();
 const shot=async id=>{await stage(id).waitFor();await require('./hope_frozen_capture.cjs')(p);if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/'+id+'-'+viewport.width+'x'+viewport.height+'.png'});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))};
-await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();await p.getByText('其他服务').click();
-if(viewport.width===320)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
-const intro=p.getByRole('button',{name:'分享介绍'});
-for(const warm of [false,true]){
- await intro.scrollIntoViewIfNeeded();
- await intro.click();await stage('42').waitFor();
- const placement=await stage('42').evaluate(d=>{const r=d.getBoundingClientRect(),brand=d.querySelector('.hg-print').getBoundingClientRect(),title=d.querySelector('.hg-print canvas').getBoundingClientRect();return {y:r.y,x:r.x,w:r.width,h:r.height,brand:brand.y,title:title.y,viewport:innerHeight,docY:window.scrollY,internal:d.scrollTop};});
- assert(Math.abs(placement.y)<1&&placement.h+1>=placement.viewport&&placement.brand>=0&&placement.title>=0&&placement.internal===0,JSON.stringify(placement));
- const introText=await stage('42').innerText();
- assert(!/[¥￥]|起价|邀请卡|私人邀请/.test(introText));
- assert.equal(await stage('42').getByRole('button',{name:'分享',exact:true}).count(),1);
- assert.equal(await p.locator('#share-copy-label').innerText(),'复制链接');
- assert.deepEqual(await stage('42').locator('canvas').evaluate(c=>[c.width,c.height]),[1062,1560]);
- assert.equal(await stage('42').locator('canvas').evaluate(c=>c.getContext('2d').getImageData(0,0,1,1).data[3]),0);
- assert.equal(await p.locator('#share-card-qr').isVisible(),false);
- if(!warm)await shot('42');assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');await p.locator('#share-card-qr').evaluate(i=>i.decode());await p.locator('#btn-close-card').click();
- await stage('42').waitFor({state:'hidden'});
-}
-await p.route('**/api/hope/cards/qr.png?kind=product_intro',r=>r.abort(),{times:1});
-await intro.click();await stage('42').locator('.hg-fallback').waitFor();
-assert.equal(await stage('42').locator('canvas').count(),0);
-assert.equal(await p.locator('#share-card-url').textContent(),base+'/h5/share');
-await p.locator('#btn-close-card').click();
+await p.goto(base+'/h5?mock_openid=receiver-gift');await stage('27').waitFor();
+// Public share menus have been retired. An invitation may be reopened only
+// from the sender's record; the recipient's wish has no product-share action.
+assert.equal(await p.getByRole('button',{name:'分享介绍'}).count(),0);
+assert.equal(await stage('27').getByText('其他服务',{exact:true}).count(),0);
+assert.equal(await stage('27').locator('.fa-tabs,.j-archive-menu').count(),0);
+await shot('27');
 const late=await b.newPage({viewport,hasTouch:true,isMobile:true,reducedMotion:'reduce'});await late.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());const u=new URL(require('node:fs').readFileSync(process.env.HOPE_UNUSED_INVITE,'utf8'));u.searchParams.set('mock_openid','late-recipient');await late.goto(u.href);
 const expired=late.locator('[data-design="41"]');await expired.waitFor();assert.equal(await expired.getByRole('button',{name:/立即领取|看看怎么领取|确认领取/}).count(),0);assert(!(await expired.innerText()).includes('祝你平安'));
 await require('./hope_frozen_capture.cjs')(late);if(process.env.HOPE_VISUAL_DIR)await late.screenshot({path:process.env.HOPE_VISUAL_DIR+'/41-'+viewport.width+'x'+viewport.height+'.png'});// A real terminal receipt can intentionally expose status only. Never reconstruct identities or dates.

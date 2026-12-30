@@ -16,13 +16,15 @@ from tests.pg_test_helper import make_test_hope_settings, observed_draft_version
 from tests.test_hope_h5_browser_smoke import local_browser_server
 from typing import Any
 from app.hope.orders import confirm_payment_from_wx_payload, create_order
+from tests.pg_test_helper import create_historical_order
 from tests.test_hope_m5_http_e2e import _enter
 
 pytestmark = pytest.mark.skipif(os.getenv("HOPE_BROWSER_SMOKE") != "1", reason="requires isolated Chromium")
 
 
-def _buy_experience(pg, pay_gw, cfg, clock, buyer: dict[str, Any], seat_count: int = 2, unlock: str = "2027-12-24", intent: str = "ci_1") -> dict[str, Any]:
-    o = create_order(
+def _buy_experience(pg, pay_gw, cfg, clock, buyer: dict[str, Any], seat_count: int = 2, unlock: str = "2027-12-24", intent: str = "ci_1", *, historical: bool = False) -> dict[str, Any]:
+    create = create_historical_order if historical else create_order
+    o = create(
         pg, pay_gw, cfg, clock,
         buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
         seat_count=seat_count, unlock_date_str=unlock, checkout_intent=intent,
@@ -139,7 +141,7 @@ def test_older_orders_and_terminal_reminder_are_reachable(monkeypatch):
         for day,marker,phone in ((24,"FAILED","13800000001"),(25,"TRACKED","13800000002"),
                                  (26,"UNCONFIRMED","13800000003")):
             clock.set(datetime(2026,12,day,21,30,tzinfo=BJ_TZ))
-            paid=_buy_experience(pg,gw,cfg,clock,buyer,unlock=f"2027-12-{day}",intent=f"seed-history-{marker.lower()}")
+            paid=_buy_experience(pg,gw,cfg,clock,buyer,unlock=f"2027-12-{day}",intent=f"seed-history-{marker.lower()}",historical=day!=24)
             eid=paid["experience_id"]
             own=ex.list_my_wishes(pg,clock,user_id=buyer["id"],experience_id=eid)["items"][0]
             guide_test_wish(pg,cfg,clock,buyer["id"],own["my_seat_id"])

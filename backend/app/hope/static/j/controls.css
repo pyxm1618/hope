@@ -46,6 +46,21 @@
 .ui-bar .ui-back::before {content:""!important;width:9px!important;height:9px!important;display:block!important;
  transform:rotate(45deg)!important;border:solid currentColor!important;border-width:0 0 1.5px 1.5px!important;margin:0!important}
 .ui-bar .ui-back::after {content:none!important}
+/* Dialog autofocus can otherwise paint a rectangular ring on the back
+   control. Keep the full target and show keyboard focus on the label. */
+[data-j-customer] .ui-bar .ui-back,
+#view-privacy .privacy-back,
+.hope-j:has(#view-privacy:not([hidden])) .ui-bar .ui-back {
+  -webkit-appearance:none;appearance:none;border-radius:0!important;
+  -webkit-tap-highlight-color:transparent;
+}
+:is([data-j-customer] .ui-bar .ui-back,#view-privacy .privacy-back,.hope-j:has(#view-privacy:not([hidden])) .ui-bar .ui-back):focus {
+  outline:none!important;text-decoration:underline 2px currentColor!important;
+  text-underline-offset:4px!important;
+}
+:is([data-j-customer] .ui-bar .ui-back,#view-privacy .privacy-back,.hope-j:has(#view-privacy:not([hidden])) .ui-bar .ui-back):focus:not(:focus-visible) {
+  text-decoration:none!important;
+}
 .ui-bar .ui-side {grid-area:1/3!important;justify-self:end!important;white-space:nowrap!important}
 .ui-bar:has(.ui-side:not(:empty)) .ui-side:not(:has(button,.hg-sync)) {
  position:absolute!important;top:calc(var(--ui-inset) + 40px)!important;right:16px!important;
@@ -146,26 +161,25 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
 }
 
 @layer controls {
-#front-sound{flex:none}
-#front-sound:empty{display:none}
-#front-sound .j-sound{display:grid!important;place-items:center!important;background:none!important;color:var(--ui-red)!important;width:44px!important;height:44px!important}
-#front-sound .j-sound svg{width:20px!important;height:20px!important}
-#front-sound .j-sound span{display:none!important}
-#view-checkout #j-order .folio-sheet{height:auto!important;border-radius:24px 24px 0 0!important;padding-bottom:var(--hope-safe-bottom)!important}
+#view-checkout #j-order .folio-sheet{height:auto!important;border-radius:24px 24px 0 0!important;padding-bottom:max(14px,var(--hope-safe-bottom))!important}
 #view-checkout #j-order .order-bar{background:#fff8ef!important;border-radius:24px 24px 0 0!important}
-#view-checkout #j-order :is(.j-legal-line,.j-agreement){
+#view-checkout #j-order .j-agreement{
   display:flex!important;align-items:center!important;justify-content:center!important;
   gap:0;white-space:nowrap;letter-spacing:0;font:400 14px/20px var(--ui-font)!important;color:#754534;
 }
-#view-checkout #j-order :is(.j-legal-line,.j-agreement)>*{
+#view-checkout #j-order .j-agreement>*{
   display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;
   height:44px;min-height:44px!important;margin:0;padding:0!important;
   font:inherit!important;letter-spacing:inherit;line-height:20px!important;
 }
 #view-checkout #j-order .j-agreement>span:first-child{padding-inline-start:7px!important}
-#view-checkout #j-order :is(.j-legal-line,.j-agreement)>.folio-legal{
+#view-checkout #j-order .j-agreement>.folio-legal{
   appearance:none;border:0;background:none;color:var(--ui-red)!important;cursor:pointer;
   padding-inline:7px!important;text-decoration:underline 1px;text-underline-offset:3px;text-decoration-skip-ink:none;
+}
+@container (max-width:350px){
+  #view-checkout #j-order .j-agreement{font-size:13px!important}
+  #view-checkout #j-order .j-agreement>.folio-legal{padding-inline:4px!important}
 }
 #view-checkout #j-order #j-show-terms{min-height:48px!important}
 #view-checkout #j-order #j-review p{line-height:1.5!important}
@@ -186,7 +200,6 @@ dialog.ff-remind[open] {inset:0!important;margin:auto!important;height:100dvh!im
 #view-studio .ws-ready.ws-editing .ws-writing{border-bottom:none!important}
 #view-studio .ws-ready.ws-editing #j-wish{scroll-padding-block:6px!important}
 .fa-draft .fa-continue i{display:none!important}
-body:not([data-j-customer]) #front-sound .j-sound{display:none!important}
 }
 
 @layer controls {
@@ -197,7 +210,6 @@ body:not([data-j-customer]) #front-sound .j-sound{display:none!important}
 :is(#view-checkout #j-terms, #rules.j-modal) .j-terms-body h3{font-size:17px;color:var(--ui-red);text-align:left;margin:12px 0 0}
 #view-checkout #j-terms .j-terms-body summary{margin:14px 0;text-align:left;color:var(--ui-red);cursor:pointer}
 #view-studio .ws-brand .ui-side{padding-right:9px!important}
-#j-front #front-sound .j-sound{background:transparent!important}
 #view-home .passbook .ui-side button {font-size:14px!important;padding-inline:0 8px!important}
 .hg-mast .ui-side:has(.hg-sync){margin-right:12px!important;font-size:13px!important}
 }

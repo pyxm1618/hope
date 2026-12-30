@@ -8,7 +8,7 @@ window.HopeJMine = (() => {
   const link=(t,u,c='',i)=>{const e=node('a',c,t,i&&icon(i));e.href=u;return e;};
   // These pages and their native links must work even when the reader fails to load.
   function legalLinks(edition){
-    const labels={'purchase-v5':'用户协议','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v1':'摊主推广协议'};
+    const labels={'purchase-v7':'用户协议','purchase-v6':'原单规则','purchase-v5':'原单规则','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v3':'摊主推广协议'};
     const row=div('legal-row');
     function add(title,url){
       const item=link(title,url);item.dataset.legal='';row.append(item);
@@ -40,27 +40,7 @@ window.HopeJMine = (() => {
     window.HopeControls.masthead(j);
     j.dataset.jPage=String(n);return j;
   }
-  function archiveCard(item,main,rest) {
-    const expiredEmpty=!item.write_window_active&&!item.has_unlockable_content&&item.my_wish_status==='EXPIRED';
-    const letters=window.HopeFolio?.letterProgress(item);
-    const [state,mark]=expiredEmpty?['填写已截止','clock2']:item.wish_opened||letters==='read'?['已开封','bookmark']:
-      letters==='remaining'?['还有 '+item.unread_letters+' 封未拆','openletter']:item.is_unlocked&&item.has_unlockable_content?['可以拆了','openletter']
-      :item.my_wish_status==='EXPIRED'&&item.has_unlockable_content?['来信待开封','mail']
-      :({SEALED:['已封存','key'],DELETED:['已删除','mail'],EDITING:['待填写','pen'],EXPIRED:['未完成，已到截止','clock2']})[item.my_wish_status]||['愿望记录','mail'];
-    const when=expiredEmpty?dateTime(item.write_deadline_at).slice(0,10):item.my_wish_status==='EDITING'?dateTime(item.write_deadline_at).slice(5)+' 截止':date(item.unlock_date)+(item.is_unlocked?'':' 开封');
-    const info=expiredEmpty?['未封存，暂无可读内容']:[];
-    if(item.received_notes_count)info.push(item.received_notes_count+' 封来信'+(item.unread_letters?' · '+item.unread_letters+' 封未读':''));
-    if(!info.length)info.push(item.is_buyer?'自己购买':'来自好友的邀请');
-    if(main){main.className='j-inline-link';main.append(icon('right'));}
-    const meta=item.has_unlockable_content&&({ACTIVE:'已开启短信提醒',SENDING:'开封短信发送中',UNKNOWN_PENDING_QUERY:'短信状态待确认',SENT:'已发送开封短信',
-      FAILED:'短信发送失败',CANCELLED:'短信已取消',
-      FAILED_FINAL:item.sms_reminder_terminal==='FAILED'
-        ?'开封短信发送失败。仍可用原微信在「历史记录」免费开封。'
-        :'未能确认开封短信送达，不会自动重发。仍可用原微信在「历史记录」免费开封。'})[item.sms_reminder_status];
-    return window.HopeAlbum.archiveCard(item,state,when,info,main,rest,meta);
-  }
-  function orders(items,detail,back,evaluatedAt,pager={},shop) {
-    const year=dateTime(evaluatedAt).slice(0,4);
+  function orders(items,detail,back,pager={},shop) {
     if(!items.length&&!pager.previous)return screen(25,'订单',null,[
       gift(),slip(node('h3','','还没有订单'),sub('这里只显示你付款的订单。'))
     ],[button('去许愿',shop,'primary')],'free purchases',back);
@@ -70,24 +50,15 @@ window.HopeJMine = (() => {
     return screen(25,pager.previous?'更早订单':'订单',null,[
       ...items.map(o=>{
         const ref=String(o.out_trade_no);
-        const toggle=node('summary','',node('b','',ref.length>14?ref.slice(0,2)+'…'+ref.slice(-8):ref),icon('right'));
-        toggle.setAttribute('aria-label','查看完整订单编号 '+ref);
-        const value=node('input','j-order-full-ref');value.defaultValue=ref;value.readOnly=true;
-        value.addEventListener('focus',()=>value.select());
-        const paidDate=o.paid_at?dateTime(o.paid_at):'—';
-        const paid=paidDate!=='—';
-        const shortPaid=paid&&paidDate.startsWith(year+'.')?paidDate.slice(5).replace(' ','　'):paidDate;
-        const time=paid?node('time','',shortPaid):null;
-        const fullTime=paid?node('time','','支付时间：'+paidDate+'（北京时间）'):null;
-        if(paid){time.dateTime=fullTime.dateTime=o.paid_at;time.title=fullTime.textContent;}
+        const timestamp=o.paid_at||o.created_at;
+        const time=node('time','j-order-date',dateTime(timestamp).slice(0,10));
+        if(timestamp)time.dateTime=timestamp;
         const amount=money(o.amount_fen).replace(/\.00$/,'');
-        return slip(div('archive-row j-order-status',
-          node('details','j-order-disclosure',toggle,div('j-order-tools',node('label','','完整订单编号',value),fullTime)),
-          node('time','',status(o.pay_status))),
-          div('slipbottom',node('strong','',amount),
-            button('查看详情',()=>detail(o),'j-purchase-detail','right')),
-          node('p','explain',time,paid?'　·　':null,o.seat_count+' 人'));
-      }),pages],[],'free purchases',back);
+        return slip(
+          div('receipt-heading',node('strong','',amount),node('span','j-payment-status',status(o.pay_status))),
+          div('receipt-number',node('span','','订单号'),node('b','j-order-number',ref)),
+          div('receipt-bottom',time,button('查看详情',()=>detail(o),'j-purchase-detail','right')));
+      }),pages],pager.canShop?[button('去许愿',shop,'primary')]:[],'free purchases',back);
   }
   function merchantRefund(r) {
     return block('商家退款 · '+r.status,money(r.amount_fen)+' · '+dateTime(r.time)+(r.message?' · '+r.message:''));
@@ -95,23 +66,19 @@ window.HopeJMine = (() => {
   function order(o,{back,manage,check,appeal,progress,requestFulfillment}) {
     const ref=String(o.out_trade_no);
     const refundPending=(o.merchant_refunds||[]).some(r=>r.status!=='已退款');
-    const reference=idDisclosure(ref,'订单编号','j-record-id');
-    const actions=[check&&primary('查询结果',check),
+    const actions=[manage&&primary('赠送给好友',manage),check&&primary('查原单',check),
       requestFulfillment&&primary('申请补发原单',requestFulfillment),
-      appeal&&link(refundPending?'咨询退款':'申请售后',refundPending?appeal+'&consult=1':appeal,'primary j-open-complaint','arrow'),
-      progress&&link('查看进度',progress,'secondary j-open-progress','right')];
+      appeal&&link(refundPending?'咨询退款':'申请售后',refundPending?appeal+'&consult=1':appeal,'secondary j-open-complaint','right'),
+      progress&&link('售后进度',progress,'secondary j-open-progress','right')];
     return screen(26,'订单详情',node('span','',status(o.pay_status)),[
       label(o.pay_status==='PAID'?'支付成功':status(o.pay_status)),total(o.paid_at&&o.payer_total_fen!=null?'实付':'订单金额',money(o.paid_at?o.payer_total_fen??o.amount_fen:o.amount_fen)),seam(),
-      ref.length>16?div('fieldline j-record-line',node('span','','订单编号'),reference):line('订单编号',ref),
-      line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
-      o.write_deadline_at&&line(o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
+      div('fieldline receipt-number',node('span','','订单号'),node('b','j-order-number',ref)),
+      o.gift_only?line('送给朋友',o.seat_count+' 份'):line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
+      o.write_deadline_at&&line(o.gift_only?'领取截止':o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
-      legalLinks(o.purchase_edition),
-      manage&&button('管理礼物',manage,'j-manage-order','right'),
-      sub('未写完的名额到期失效，不影响已封存的愿望。付款记录不会显示任何人的愿望正文。'),
       ...(o.merchant_refunds||[]).map(merchantRefund),
       o.consultation_reply&&block('退款咨询 · 项目方回复',o.consultation_reply),
-      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.resolution_note?' · '+x.resolution_note:'')+(x.latest_reply?' · 项目方回复 '+x.latest_reply:'')))
+      ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.customer_refund_fen!=null?' · 实退 '+money(x.customer_refund_fen):'')+(x.resolution_note?' · '+x.resolution_note:'')+(x.latest_reply?' · 项目方回复 '+x.latest_reply:'')))
     ],actions,'records j-customer-order',back);
   }
   function idDisclosure(ref,caption,cls,visible=''){
@@ -152,7 +119,7 @@ window.HopeJMine = (() => {
         div('twins',metric('处理中',money(s.processing_commission_fen)),metric('待核实',money(s.pending_verify_fen)),metric('本期实际到账',money(s.arrived_in_period_fen)))),
       slip(div('twins',metric('成交',s.eligible_orders+' 笔'),s.order_total_fen==null?null:metric('订单金额',money(s.order_total_fen))),
         aside('看明细',showOrders)),
-      ...tiles,vendorUpdated(d),legalLinks('vendor-v1')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
+      ...tiles,vendorUpdated(d),legalLinks('vendor-v3')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
   }
   function vendorOrders(d,{back,problem,selectPeriod,selectPayout,dates,next,prev}) {
     const filters=node('select','j-period-filter',node('option','','筛选'));
@@ -212,5 +179,5 @@ window.HopeJMine = (() => {
       [link('反馈或查看工单','/h5/cases?role=vendor&ref='+encodeURIComponent(o.case_ref),'primary','arrow')],'vendor records',back);
   }
   return {node,icon,button,link,legalLinks,primary,secondary,screen,label,sub,line,block,hint,seam,total,dateTime,
-    archiveCard,orders,order,merchantRefund,idDisclosure,vendorDashboard,vendorOrders,vendorProblem};
+    orders,order,merchantRefund,idDisclosure,vendorDashboard,vendorOrders,vendorProblem};
 })();

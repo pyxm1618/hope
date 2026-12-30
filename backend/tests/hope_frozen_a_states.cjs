@@ -7,13 +7,13 @@ let outside=[],errors=[],turns=[],art=[];let cbCount=0;
 await c.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin===origin)return r.continue();if(u.origin==='https://mp.weixin.qq.com'&&u.pathname==='/mp/subscribemsg'){
   cbCount++; const cb=new URL('/h5/wechat-reminder/callback',origin);for(const k of ['scene','reserved','template_id'])cb.searchParams.set(k,u.searchParams.get(k));cb.searchParams.set('action','confirm');cb.searchParams.set('openid','fixture-owner');return r.fulfill({status:302,headers:{location:cb.href}});
 }outside.push(u.href);return r.abort()});
-p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/ai/turn'))turns.push(r.postDataJSON());if(/\/assets\/(folio|visual-c)\//.test(r.url()))art.push(new URL(r.url()).pathname);});
+p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/ai/turn'))turns.push(r.postDataJSON());if(/\/assets\/(folio|visual-c|velvet)\//.test(r.url()))art.push(new URL(r.url()).pathname);});
 const stage=id=>p.locator('#j-studio-screen[data-design="'+id+'"]');const act=id=>p.locator('#j-studio-screen [data-j-act="'+id+'"]:visible').click();
 const cd=await c.newCDPSession(p);await cd.send('DOM.enable');await cd.send('CSS.enable');
 const shot=async(id)=>{
  await require('./hope_frozen_capture.cjs')(p);
  const node=await cd.send('DOM.getDocument'); const fonts=[];
- for(const sel of ['[data-design] h2','[data-design] h3','[data-design] textarea','[data-design] .folio-echo','[data-design] .folio-kept','[data-design] .folio-primary','[data-design] .ff-main','[data-design] .ff-lock time']){
+ for(const sel of ['[data-design] h2','[data-design] h3','[data-design] textarea','[data-design] .folio-echo','[data-design] .folio-kept','[data-design] .folio-primary','[data-design] .ff-main','[data-design] .ff-opening-date']){
    const els=await cd.send('DOM.querySelectorAll',{nodeId:node.root.nodeId,selector:sel}); for(const nodeId of els.nodeIds){try{const f=await cd.send('CSS.getPlatformFontsForNode',{nodeId});if(f.fonts?.length)fonts.push({sel,fonts:f.fonts})}catch{}}
  }
  const fn=process.env.HOPE_VISUAL_DIR;
@@ -21,9 +21,9 @@ const shot=async(id)=>{
  else await p.screenshot(); // CI still exercises paint, never attempts a root-directory output.
  const dim=await p.evaluate(()=>({w:innerWidth,h:innerHeight,doc:document.documentElement.scrollWidth})); assert.equal(dim.w,390,JSON.stringify(dim)); assert(dim.doc<=390,JSON.stringify(dim));
 };
-await p.goto(origin+'/h5?mock_openid=fixture-owner');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
+await p.goto(origin+'/h5?mock_openid=fixture-owner');
 await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=parents]').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();await stage('08').waitFor();
-assert.match(await p.locator('.folio-gift-link').innerText(),/2\s*份/);await shot('08-empty');await p.locator('#j-idea').fill('我想换工作。');await shot('08-filled-unconsented');assert(await p.locator('#folio-consent').isVisible());
+assert.match(await p.locator('.folio-gift-link').innerText(),/2\s*份/);await shot('08-empty');await p.locator('#j-idea').fill('我想换工作。');await shot('08-filled-unconsented');assert.equal(await p.locator('#folio-consent,.ws-deadline').count(),0);assert.equal(await p.locator('[data-j-act=ask]:visible').innerText(),'请 AI 帮我理一理');
 await p.route('**/api/hope/seats/*/ai/turn',r=>r.fulfill({status:503,contentType:'application/json',body:'{"detail":"模拟暂时不可用"}'}),{times:1});await act('ask');await stage('38').waitFor();await shot('38-retry');await act('retry');
 await p.getByRole('heading',{name:'最近，是什么让你特别想换工作？',exact:true}).waitFor();await shot('11-1-options');
 await p.locator('.ws-option').first().click();await p.getByRole('heading',{name:'如果周末不用加班，你还想换工作吗？',exact:true}).waitFor();await shot('11-2-options');
@@ -31,11 +31,11 @@ await p.locator('.ws-option').first().click();await p.getByRole('heading',{name:
 await act('ask');await p.getByRole('heading',{name:'你最想和妈妈去哪儿？'}).waitFor();await act('hand');await stage('13').waitFor();await p.locator('#j-wish').fill('');await shot('13-empty');assert(await p.locator('[data-j-act=seal]').isDisabled());
 const wish='我想留出一个周末，\n陪妈妈去看海。';await Promise.all([p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/draft')),p.locator('#j-wish').fill(wish)]);await shot('13-filled');
 assert.equal(await stage('13').locator('[data-j-act=tone],.ws-phrases').count(),0);
-await act('seal');await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="17"]').waitFor();assert.match(await p.locator('#input-sheet').innerText(),/2\s*份礼物可以送/);await p.locator('#toast').waitFor({state:'hidden'});await shot('17-gift-reminder');await p.locator('#sheet-cancel').click();if(await p.locator('#input-sheet').isVisible())await p.locator('#sheet-cancel').click();await stage('15').waitFor();await stage('15').locator('.ff-lock-complete img').evaluate(im=>im.decode());assert.equal(await stage('15').locator('.ff-opening-date').innerText(),'2027 年 12 月 25 日');assert.equal(await stage('15').locator('.ff-lock-complete time').innerText(),'2027.12.25');assert(art.some(u=>/\/v\/[a-f0-9]{24}\/j\/assets\/visual-c\/gift-closed\.webp$/.test(u)));assert(!art.some(u=>/\/lock-(top|bottom|left|right)\.webp$/.test(u)));await shot('15-sealed-2');
+await act('seal');await p.locator('#sheet-submit').click();await p.locator('#input-sheet[data-design="17"]').waitFor();assert.match(await p.locator('#input-sheet').innerText(),/2\s*份礼物可以送/);await p.locator('#toast').waitFor({state:'hidden'});await shot('17-gift-reminder');await p.locator('#sheet-cancel').click();if(await p.locator('#input-sheet').isVisible())await p.locator('#sheet-cancel').click();await stage('15').waitFor();await stage('15').locator('.ff-lock-complete img').evaluate(im=>im.decode());assert.equal(await stage('15').locator('.ff-opening-date').innerText(),'2027 年 12 月 25 日');assert.equal(await stage('15').locator('.ff-lock-complete').getAttribute('aria-label'),'礼盒，开封日 2027.12.25');assert(art.some(u=>/\/v\/[a-f0-9]{24}\/j\/assets\/velvet\/box-00\.webp$/.test(u)));assert(!art.some(u=>/\/lock-(top|bottom|left|right)\.webp$/.test(u)));await shot('15-sealed-2');
 const d=p.locator('dialog[data-design="16"]');await p.getByRole('button',{name:'设置提醒',exact:true}).click();await d.getByRole('button',{name:'开启微信提醒',exact:true}).waitFor();await shot('16-1-available');
 // Actual confirm through existing history on another tab of the same synthetic identity.
 // This leaves the original sealed screen alive, to compare the three reminder states over the correct reference background.
-await d.getByRole('button',{name:'暂不设置',exact:true}).click();const q=await c.newPage();q.setDefaultTimeout(8000);q.on('pageerror',e=>errors.push(e.message));await q.goto(origin+'/h5/app?view=home');const archive=q.locator('[data-j-page="21"]');await archive.getByRole('button',{name:'设置提醒',exact:true}).click();await q.locator('dialog[data-design="16"]').getByRole('button',{name:'开启微信提醒',exact:true}).click();await q.locator('#input-sheet').getByText(/已记录你的同意/).waitFor();await q.locator('#sheet-submit').click();assert.equal(cbCount,1);await q.close();
+await d.getByRole('button',{name:'暂不设置',exact:true}).click();const q=await c.newPage();q.setDefaultTimeout(8000);q.on('pageerror',e=>errors.push(e.message));await q.goto(origin+'/h5/app?view=privacy');const archive=q.locator('#view-privacy');await archive.getByRole('button',{name:'设置提醒',exact:true}).click();await q.locator('dialog[data-design="16"]').getByRole('button',{name:'开启微信提醒',exact:true}).click();await q.locator('#input-sheet').getByText(/已记录你的同意/).waitFor();await q.locator('#sheet-submit').click();assert.equal(cbCount,1);await q.close();
 await p.getByRole('button',{name:'设置提醒',exact:true}).click();await d.getByRole('button',{name:'取消微信提醒',exact:true}).waitFor();await shot('16-2-enabled');await d.getByRole('button',{name:'开启短信提醒',exact:true}).click();await d.locator('[type=tel]').waitFor();await shot('16-3-sms');
 assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1;});

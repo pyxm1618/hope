@@ -16,10 +16,21 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     const tab = name=>el('[data-tab="'+name+'"]').click();
     const action = name=>el('[data-action="'+name+'"]').first().click();
     const text = s=>el('#panel').getByText(s,{exact:false}).first().waitFor();
+    // WebKit uses an opaque Origin for these POSTs if it inherits no-referrer.
+    await p.addInitScript(()=>{
+      const request=window.fetch.bind(window);
+      window.deskPosts=[];
+      window.fetch=(path,opts)=>{
+        if(opts?.method==='POST' && String(path).includes('/api/hope/admin/'))
+          window.deskPosts.push([opts.mode,opts.referrerPolicy,opts.redirect]);
+        return request(path,opts);
+      };
+    });
     await p.goto(origin+'/admin');
     await el('#admin-password').fill(process.env.OPS_LOGIN);
     await el('#admin-login button').click();
     await text('ACC1-001');
+    assert.deepEqual(await p.evaluate(()=>window.deskPosts[0]),['same-origin','same-origin','error']);
     assert.equal(await el('[data-tab]').count(),3);
     const summary=await el('.metrics').innerText();
     for(const value of ['2 人','4 人','¥55.00','¥46.00','1 件'])assert(summary.includes(value),summary);
@@ -74,6 +85,9 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     }
     await el('.order').filter({hasText:'普通订单'}).click();
     await action('refund');
+    assert.equal(await el('[name=amount]').inputValue(),'');
+    assert.equal(await el('[name=refund_basis]').inputValue(),'');
+    await el('[name=refund_basis]').selectOption('NON_DELIVERY');
     await el('[name=amount]').fill('999');
     await el('[name=reason]').fill('核对模拟订单');
     await el('#refund-form button').click();
@@ -82,6 +96,8 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     await el('[name=amount]').fill('4.25');
     await el('#refund-form button').click();
     assert.match(await el('dialog').innerText(),/HP\d+.*普通订单/);
+    assert.match(await el('dialog').innerText(),/未按约交付/);
+    assert.match(await el('dialog').innerText(),/部分退款只调整金额/);
     let posts=0;
     await p.route('**/desk/orders/*/refund',async r=>{
       const result=await r.fetch();

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from .clock import BJ_TZ
 from .config import ATTEMPTS_PER_PERSON, MAX_AI_DAY_BUDGET, MAX_GUIDE_ATTEMPTS, MAX_TONE_ATTEMPTS
 from .pair_state import UNAVAILABLE_PAIRS_SQL
+from .refund_entitlements import BUYER_ENDED
 
 
 class CapacityChange(BaseModel, extra="forbid"):
@@ -41,6 +42,7 @@ def commitments(conn, now):
                 LEFT JOIN ai_seat_budgets b ON b.seat_id=s.id
                 WHERE COALESCE(s.write_deadline_at,e.write_deadline_at)>%(now)s AND s.status IN ('AVAILABLE','INVITED','CLAIMED')
                   AND NOT EXISTS (SELECT 1 FROM sealed_wishes w WHERE w.seat_id=s.id)
+                  AND NOT (s.role='BUYER' AND {BUYER_ENDED})
                   AND NOT EXISTS (SELECT 1 FROM ({UNAVAILABLE_PAIRS_SQL}) p
                                   WHERE p.seat_id=s.id AND p.claimed_by_user_id=s.holder_user_id)), 0)
              AS protected

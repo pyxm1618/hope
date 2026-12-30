@@ -19,7 +19,7 @@ def test_refund_authorization_after_spent_query_budget(fixture, monkeypatch):
     pg,gw,cfg,clock,b,_=fixture
     order,_=s.paid(fixture)
     ap=s.submit_after_sales_appeal(pg,clock,order_out_trade_no=order['out_trade_no'],appellant_user_id=b['id'],reason_code='REFUND',reason_detail='合成隔离本地验证')
-    ref=s.review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='offline',decision='APPROVE_REFUND',approved_refund_fen=300)['refund']['out_refund_no']
+    ref=s.review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='offline',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=300)['refund']['out_refund_no']
     def run():
         jobs=s.claim_due_jobs(pg,job_types=['REFUND_EXECUTE'],worker_id='mock-a',clock=clock)
         return (s.execute_refund_job(pg,gw,clock,jobs[0],cfg=cfg)['outcome'] if jobs else 'NONE')
@@ -91,7 +91,7 @@ def test_stale_worker_keeps_explicit_rejection_as_evidence_without_changing_new_
     pg,gw,cfg,clock,b,_=fixture
     order,_=s.paid(fixture)
     ap=s.submit_after_sales_appeal(pg,clock,order_out_trade_no=order['out_trade_no'],appellant_user_id=b['id'],reason_code='REFUND',reason_detail='隔离交接')
-    ref=s.review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='offline',decision='APPROVE_REFUND',approved_refund_fen=300)['refund']['out_refund_no']
+    ref=s.review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='offline',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=300)['refund']['out_refund_no']
     first=s.claim_due_jobs(pg,job_types=['REFUND_EXECUTE'],worker_id='first',clock=clock)[0]
     second=[]
     def return_after_handoff(**kw):
@@ -183,6 +183,7 @@ def test_wechat_legacy_adapters_distinguish_local_and_network_failures(call,para
 
 
 def test_quota_uses_after_lock_time_across_expiry_and_ten_minute_boundary(fixture):
+    from app.hope.orders import confirm_payment_from_wx_payload
     from concurrent.futures import ThreadPoolExecutor
     from datetime import timedelta
     from time import monotonic,sleep
@@ -205,6 +206,12 @@ def test_quota_uses_after_lock_time_across_expiry_and_ten_minute_boundary(fixtur
                 sleep(.02)
             assert q['blocked'], 'fixture must actually have waited for the borrower lock'
             clock.advance(seconds=2)
+            # The channel must confirm closure before a different first purchase.
+            closed = confirm_payment_from_wx_payload(pg, cfg, clock, resource={
+                "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid,
+                "trade_state": "CLOSED", "out_trade_no": first["out_trade_no"],
+            })
+            assert closed["pay_status"] == "CLOSED"
         assert future.result(timeout=10)['out_trade_no']!=first['out_trade_no']
 
 
@@ -264,7 +271,7 @@ def test_authoritative_terminal_receipt_invalidates_pending_refund_grant(fixture
     pg,gw,cfg,clock,b,_=fixture
     order,_=s.paid(fixture)
     ap=s.submit_after_sales_appeal(pg,clock,order_out_trade_no=order['out_trade_no'],appellant_user_id=b['id'],reason_code='REFUND',reason_detail='合成复核')
-    ref=s.review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='fixture',decision='APPROVE_REFUND',approved_refund_fen=300)['refund']['out_refund_no']
+    ref=s.review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='fixture',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=300)['refund']['out_refund_no']
     sent=[];original=gw.create_refund
     def declined(**kw):
         sent.append(kw);return PayResult(403,'',{'code':'NOT_ENOUGH'})

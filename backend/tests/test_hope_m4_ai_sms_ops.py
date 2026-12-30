@@ -7,7 +7,7 @@ from typing import Any
 from contextlib import contextmanager
 
 import pytest
-from tests.pg_test_helper import guide_test_wish, invite_test_friend
+from tests.pg_test_helper import create_historical_order, guide_test_wish, invite_test_friend
 from fastapi import HTTPException
 
 from app.hope.admin import (
@@ -45,8 +45,11 @@ def _setup(start_bj: datetime):
             pg.close()
 
 
-def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="", intent="ci_m4", seat_count=2) -> dict[str, Any]:
-    o = create_order(
+def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="",
+              intent="ci_m4", seat_count=2, historical=False) -> dict[str, Any]:
+    """Opt in only to seed a pre-0055 account's additional personal purchases."""
+    purchase = create_historical_order if historical else create_order
+    o = purchase(
         pg, pay_gw, cfg, clock,
         buyer_user_id=user["id"], buyer_openid=user["openid"],
         seat_count=seat_count, unlock_date_str=anniversary(clock.now_utc()).isoformat(), checkout_intent=intent,
@@ -67,7 +70,7 @@ def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORG
     )
 
 
-def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
+def test_ai_guided_direct_open_tone_switch_and_idempotency():
     start = datetime(2026, 12, 24, 21, 30, 0, tzinfo=BJ_TZ)
     with _setup(start) as (pg, pay_gw, cfg, cipher, clock):
         assert "[手机号已脱敏]" in strip_pii("联系我 13812345678 test@example.com")
@@ -101,11 +104,11 @@ def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
         assert r2["type"] == "ask"
         assert r2["followup_count"] == 2
 
-        # Turn 3: user clicks finish / answers -> draft with real citations & revisit_question_turn_id
+        # Turn 3: user clicks finish / answers -> draft with original citations, without an anniversary prompt
         r3 = ai.submit_turn(user_id=user["id"], seat_id=seat_id, request_id="req3", user_input="守住陪妈妈的时间", finish_now=True)
         assert r3["type"] == "draft"
         assert r3["candidate_wish"] == "守住陪妈妈的时间"
-        assert r3["revisit_question_turn_id"] is not None
+        assert r3["cited_turn_ids"] and "revisit_question_turn_id" not in r3
         assert r3["can_switch_tone"] is True
 
         # Single tone switch allowed; 2nd attempt rejected!
@@ -123,28 +126,22 @@ def test_ai_guided_flow_revisit_question_tone_switch_and_idempotency():
             ai.submit_turn(user_id=user["id"], seat_id=seat_id, request_id="req_late", user_input="补充一句")
         assert e_late.value.status_code == 409
 
-        # Before the user's choice, only the original question and display metadata are readable.
+        with pg.transaction() as conn:
+            columns = conn.execute("SELECT revisit_question_encrypted, revisit_old_answer_encrypted FROM sealed_wishes WHERE id=%s", (sealed["sealed_wish_id"],)).fetchone()
+            assert list(columns.values()) == ["", ""]
+            # Simulate a legacy record. The opening path must not load even a
+            # broken legacy question, nor touch those archived fields.
+            conn.execute("UPDATE sealed_wishes SET revisit_question_encrypted='legacy-unreadable' WHERE id=%s", (sealed["sealed_wish_id"],))
         clock.set(datetime(2027, 12, 24, 0, 0, 0, tzinfo=BJ_TZ))
-        step1 = open_my_wish(pg, cipher, clock, user_id=user["id"], sealed_wish_id=sealed["sealed_wish_id"])
-        assert step1["stage"] == "REVISIT_QUESTION"
-        assert set(step1) == {"stage", "sealed_wish_id", "sealed_at", "unlock_date", "revisit_question"}
-        assert datetime.fromisoformat(step1["sealed_at"]).astimezone(BJ_TZ).date().isoformat() == "2026-12-24"
-        assert step1["revisit_question"]
-
-        # Answer revisit question -> reveals side-by-side comparison + analysis + wish!
-        step2 = open_my_wish(
-            pg, cipher, clock, user_id=user["id"], sealed_wish_id=sealed["sealed_wish_id"],
-            revisit_action="ANSWER", revisit_new_answer="今年终于休了年假，陪妈妈去了海边",
-        )
-        assert step2["stage"] == "OPENED"
-        assert step2["revisit_status"] == "ANSWERED"
-        assert step2["revisit_new_answer"] == "今年终于休了年假，陪妈妈去了海边"
-        assert step2["revisit_old_answer"]
-        assert step2["ai_assisted_label"] is True
-
-        # Repeat open reuses opening without re-asking!
-        step3 = open_my_wish(pg, cipher, clock, user_id=user["id"], sealed_wish_id=sealed["sealed_wish_id"])
-        assert step3["stage"] == "OPENED"
+        for first in (True, False):
+            result = open_my_wish(pg, cipher, clock, user_id=user["id"], sealed_wish_id=sealed["sealed_wish_id"])
+            assert result["stage"] == "OPENED" and result["first_open"] is first
+            assert result["ai_assisted_label"] is True
+            assert result["final_wish"] == r3["candidate_wish"]
+            assert not any(k.startswith("revisit") for k in result) and "outcome" not in result
+            assert datetime.fromisoformat(result["sealed_at"]).astimezone(BJ_TZ).date().isoformat() == "2026-12-24"
+        with pg.transaction() as conn:
+            assert conn.execute("SELECT revisit_question_encrypted FROM sealed_wishes WHERE id=%s", (sealed["sealed_wish_id"],)).fetchone()["revisit_question_encrypted"] == "legacy-unreadable"
 
 
 def test_ai_can_ask_beyond_four_and_timeout_preserves_input():
@@ -431,8 +428,8 @@ def test_deepseek_wire_limits_output_without_real_provider_contact(monkeypatch):
                 "usage": {"prompt_tokens": 35, "completion_tokens": 12},
                 "choices": [{"finish_reason": "stop", "message": {"content":
                     '{"opening_state":"explore","type":"ask","question":"想起什么？","options":[],'
-                    '"candidate_wish":null,"analysis":null,"revisit":null,"direct_answer":false,'
-                    '"same_meaning":false,"slots":null}'}}],
+                    '"candidate_wish":null,"analysis":null,'
+                    '"slots":null}'}}],
             })
 
     monkeypatch.setattr(httpx, "Client", FakeClient)
@@ -487,7 +484,7 @@ def test_sms_recovers_unsubmitted_claim_and_honors_revoked_consent_before_io():
 
 
 @pytest.mark.parametrize("extra", [
-    {"revisit": None}, {"revisit": "R1"}, {"revisit": 71}, {"revisit": True}, {"revisit": ["R1"]},
+    {}, {"revisit": None}, {"revisit": "R1"}, {"revisit": 71}, {"revisit": True}, {"revisit": ["R1"]},
     {"cited_turn_ids": [71]}, {"cited_turn_ids": [72]}, {"cited_turn_ids": [71, 72]},
     {"revisit_question_turn_id": 71}, {"cited_turn_ids": [True]},
 ])
@@ -495,7 +492,7 @@ def test_deepseek_first_idea_does_not_create_a_revisit(monkeypatch, extra):
     from app.hope.ai_guide import AIProviderError, AIProviderResult, DeepSeekAIGuideProvider, validate_guide_payload
     provider = DeepSeekAIGuideProvider(make_test_hope_settings("postgresql://example.invalid/hope_test"))
     def reply(messages, *, schema):
-        assert "没有可重答的真实问答" in messages[0]["content"]
+        assert "revisit" not in messages[0]["content"] and "revisit" not in schema["properties"]
         assert "turn_id" not in str(messages)
         return AIProviderResult({"type":"draft","candidate_wish":"明年春天去海边看一次日出", **extra},
                                 "mock","mock",601,252,1)
@@ -503,9 +500,9 @@ def test_deepseek_first_idea_does_not_create_a_revisit(monkeypatch, extra):
     def run():
         return provider.next_step(turns=[{"id":71,"role":"USER_INITIAL","content":"明年春天去海边看一次日出，就这么写。"}],
                                   slots={},followup_count=0,force_draft=True)
-    if extra == {"revisit": None}:
+    if not extra:
         checked = validate_guide_payload(run().payload,set())
-        assert checked["cited_turn_ids"] == [] and checked["revisit_question_turn_id"] is None
+        assert checked["cited_turn_ids"] == [] and "revisit_question_turn_id" not in checked
     else:
         with pytest.raises(AIProviderError) as failure:
             run()

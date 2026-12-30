@@ -34,10 +34,10 @@
 </head>
 <body class="mobile-app hope-j">
   <dialog data-design="01" id="daylight" aria-label="短片《折年》">
-    <i class="film-still" aria-hidden="true"></i><strong class="film-brand">时光存折</strong><h2 class="film-caption">把今天的愿望，<br>变成明年的礼物。</h2><div class="film-controls"><button id="daylight-audio" type="button" aria-label="打开影片声音" data-muted="true"><svg viewBox="0 0 40 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 12h7l10-8v24l-10-8H4z"/><path class="film-muted" d="M27 12l9 9m0-9l-9 9"/><path class="film-audible" d="M27 10q7 6 0 12M31 6q12 10 0 20"/></svg></button><progress id="daylight-progress" value="0" max="1" aria-label="影片进度"></progress></div>
-    <video playsinline muted preload="none" aria-label="折年"></video>
-    <button type="button" id="daylight-play" hidden>播放</button>
-    <button type="button" id="daylight-skip">跳过</button>
+    <i class="film-still" aria-hidden="true"></i><strong class="film-brand">时光存折</strong><h2 class="film-caption">今年的愿望，<br>明年的礼物。</h2><div class="film-controls" hidden><button id="daylight-audio" type="button" aria-label="打开影片声音" data-muted="true"><svg viewBox="0 0 40 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 12h7l10-8v24l-10-8H4z"/><path class="film-muted" d="M27 12l9 9m0-9l-9 9"/><path class="film-audible" d="M27 10q7 6 0 12M31 6q12 10 0 20"/></svg></button></div>
+    <video playsinline webkit-playsinline preload="none" aria-label="折年"></video>
+    <button type="button" id="daylight-play">准备好了吗？</button>
+    <button type="button" id="daylight-skip" hidden>跳过</button>
   </dialog>
   <div class="shell">
 
@@ -60,8 +60,7 @@
         <div class="folio-pair" data-art-status="loading" aria-hidden="true"></div>
         <div class="folio-front-letter"><h3>一份留给自己，一份送给惦记的人。</h3><p>各自许愿，互写祝福，明年一起拆开。</p></div>
         <p id="j-refresh-notice" class="inline-status" role="status" hidden></p><div id="promo-banner" class="inline-status" hidden></div>
-        <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button><span id="front-sound"></span></footer>
-        <div class="legal-row front-legal"><a href="/h5/legal/operator" data-legal>主体信息</a><a href="/h5/privacy" data-legal>隐私政策</a></div>
+        <footer class="folio-action"><button class="folio-primary" type="button" id="j-confirm" disabled>开始许愿</button></footer>
       </article>
       <article class="j-screen folio-order" id="j-order" data-j-page="02" data-design="03" aria-label="选择赠礼份数" hidden>
 
@@ -69,9 +68,9 @@
           <div id="order-bar"></div>
           <h2>想和谁一起许愿？</h2>
           <div class="folio-scene-choices" id="tier-list" role="group" aria-label="送礼场景，仅用于选择份数">
-            <button type="button" data-scene="friend" data-party="1" aria-pressed="true"><span data-art-status="loading" aria-hidden="true"></span><strong>挚友</strong></button>
-            <button type="button" data-scene="parents" data-party="2" aria-pressed="false"><span data-art-status="loading" aria-hidden="true"></span><strong>爸妈</strong></button>
-            <button type="button" data-scene="choose" data-party="group" aria-pressed="false"><span data-art-status="loading" aria-hidden="true"></span><strong>自己选</strong></button>
+            <button type="button" data-scene="couple" data-party="1" aria-pressed="true"><span data-art-status="loading" aria-hidden="true"></span><strong>情侣</strong></button>
+            <button type="button" data-scene="parents" data-party="2" aria-pressed="false"><span data-art-status="loading" aria-hidden="true"></span><strong>父母</strong></button>
+            <button type="button" data-scene="friends" data-party="3" aria-pressed="false"><span data-art-status="loading" aria-hidden="true"></span><strong>挚友</strong></button>
           </div>
           <div class="folio-allocation" aria-live="polite"><h3 id="j-scene-summary"></h3><p id="j-scene-desc"></p></div>
           <div class="j-purchase-foot">
@@ -91,7 +90,6 @@
                 <button id="entry-retry" type="button" hidden>加载失败，点此重试</button>
               </div>
               <p id="entry-window"></p>
-              <p id="entry-limits">每人须用 AI 梳理，封存后不能改或提前看。<br>逾期未完成部分失效，可依法申请退款。</p>
               <p id="save-hint" aria-live="polite">不保存，可能找不回这份愿望</p>
               <label class="folio-consent" id="entry-saved"><input type="checkbox" autocomplete="off" id="agree-terms" aria-describedby="save-hint" disabled>已保存</label>
               <div id="entry-quote">
@@ -108,11 +106,6 @@
               <button class="folio-primary" id="btn-pay" type="button" disabled>同意并支付 ¥<span id="entry-price">—</span></button>
             </dialog>
             <section id="pay-result" role="status" aria-live="polite" hidden></section>
-            <div class="j-legal-line">
-              <button class="folio-legal" type="button" id="purchase-rules" aria-haspopup="dialog" aria-controls="j-terms">用户协议</button>
-              <span class="notice-divider" aria-hidden="true">·</span>
-              <a class="folio-legal" href="/h5/privacy" data-legal aria-haspopup="dialog">隐私政策</a>
-            </div>
           </div>
         </div>
       </article>
@@ -120,19 +113,17 @@
         <label>北京时间当日 00:00 免费开封<input id="unlock-date" type="date" readonly aria-describedby="unlock-hint"></label><p id="unlock-hint"></p><button type="button" class="j-close">完成</button></dialog>
       <dialog id="j-group" class="j-modal" aria-labelledby="j-group-title"><h2 id="j-group-title">选择可请朋友人数</h2>
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
-      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title">用户协议</h2>
+      <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title" tabindex="-1">用户协议</h2>
         <div class="j-terms-body">
-          <p class="j-opening">预计 <time data-date></time> 免费开封</p>
           <h3>填写与领取</h3>
-          <p><span id="j-duration"></span>付款后不能加人。每人须用 AI 梳理，送礼双方互写祝福。封存后不能自行更改或提前看。</p>
+          <p id="j-duration"></p>
+          <h3>封存与开封</h3>
+          <p>许愿通常须用 AI 梳理。封存后不能自行修改或提前查看。按实际付款日计算，次年同日零时起可开封，不另收费。2 月 29 日对应次年 2 月 28 日。</p>
           <h3>逾期与退款</h3>
-          <p>仅未完成部分到期失效，不自动退款。可从原订单申请售后，依法享有的退款和赔偿权利不受影响。</p>
-          <h3>免费开封</h3>
-          <p>实际付款日次年同日，北京时间零点免费开封。2 月 29 日对应次年 2 月 28 日。</p>
-          <p id="j-rule"></p>
-          <details id="purchase-full"><summary>《用户服务与购买协议》全文</summary><!-- HOPE_BUYER_TERMS --></details>
+          <p id="refund-summary">逾期仅未完成部分失效。我们按约提供服务后，仅因个人反悔、未使用、未送出、朋友未领取或个人逾期，原则上不予退款。依法或依约应退的除外。</p>
+          <details id="purchase-full"><summary>查看用户协议全文</summary><!-- HOPE_BUYER_TERMS --></details>
           <div id="original-rules" hidden></div>
-          <div class="legal-row"><a href="/h5/privacy" data-legal>隐私政策</a><a href="/h5/legal/operator" data-legal>主体信息</a></div>
+          <div class="legal-row"><a href="/h5/privacy" data-legal>隐私政策</a></div>
         </div>
         <button type="button" class="j-close">知道了</button></dialog>
       <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>
@@ -164,6 +155,8 @@
       <div id="unlock-content"></div>
     </section>
 
+    <section id="view-privacy" class="view" hidden><div id="privacy-list"></div></section>
+
     <!-- Orders & After-Sales -->
     <section id="view-orders" class="view" hidden>
       <div class="card velvet-paper">
@@ -180,7 +173,7 @@
         <div id="vendor-body"></div>
       </div>
     </section>
-        </main>
+    </main>
         <div id="mobile-route-focus" role="heading" aria-level="1" tabindex="-1"></div>
         <dialog id="input-sheet" aria-labelledby="sheet-title" aria-describedby="sheet-note"><form id="sheet-form">
           <h2 id="sheet-title"></h2><p id="sheet-note"></p><div id="sheet-fields"></div>
@@ -216,7 +209,6 @@
     <script defer src="/h5/static/j/hope-parcel.js"></script>
     <script defer src="/h5/static/j/hope-studio.js"></script>
     <script defer src="/h5/static/j/hope-gifts.js"></script>
-    <script defer src="/h5/static/j/hope-outcome.js"></script>
     <script defer src="/h5/static/j/autosave.js"></script>
     <script defer src="/h5/static/app.js"></script>
 </body>

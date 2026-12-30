@@ -14,6 +14,17 @@ from app.hope.config import ATTEMPTS_PER_PERSON, HopeSettings
 DEFAULT_TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "postgresql://localhost/hope_test")
 
 
+def create_historical_order(pg, pay_gw, cfg, clock, **kwargs):
+    """Seed pre-0055 full purchases for tests that need multiple historical orders."""
+    from unittest.mock import patch
+    from app.hope import orders
+
+    assert pg.settings.mock_mode and cfg.mock_mode and pay_gw.settings.mock_mode
+    assert not kwargs.get("gift_only")
+    with patch.object(orders, "_check_new_purchase", return_value=None):
+        return orders.create_order(pg, pay_gw, cfg, clock, **kwargs)
+
+
 def _assert_safe_test_db_url(db_url: str) -> str:
     """
     Safety guard (fixes I08):

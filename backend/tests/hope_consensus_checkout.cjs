@@ -7,8 +7,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
   const page=await browser.newPage({viewport:{width:375,height:750}});const posts=[],checks=[],pay=[];
   await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin)return route.abort();return route.continue();});
   page.on('response',r=>{const path=new URL(r.url()).pathname;if(path==='/api/hope/orders' && r.request().method()==='POST')posts.push([r.status(),r.request().postDataJSON().checkout_intent]);if(path.startsWith('/api/hope/checkout/intents/'))checks.push(path);if(path.includes('/mock/pay-success/'))pay.push(path);});
-  await page.goto(origin+'/h5?mock_openid=clock-quote-test');await page.locator('#view-home').waitFor();
-  await page.goto(origin+'/h5/app?view=checkout');await page.locator('#j-confirm:enabled').waitFor();
+  await page.goto(origin+'/h5?mock_openid=clock-quote-test');await page.locator('#j-confirm:enabled').waitFor();
   assert.doesNotMatch(await page.locator('#j-front').innerText(),/跨日|实际付款日|开封日/);
   await page.locator('#j-confirm').click();await page.locator('#j-show-terms').click();
   await page.locator('#j-quote-notice:visible').waitFor();

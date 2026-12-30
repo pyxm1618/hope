@@ -86,7 +86,7 @@ def test_real_operator_code_inventory_scope_and_trade_period(monkeypatch):
             appeal=submit_after_sales_appeal(pg,clock,order_out_trade_no=original["out_trade_no"],appellant_user_id=owner,
                         reason_code="DUPLICATE_CHARGE",reason_detail="模拟退款原因")
             approved=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=appeal["appeal_no"],reviewer_id="fixture",
-                        decision="APPROVE_REFUND",approved_refund_fen=amount)
+                        decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=amount)
             with pg.transaction() as c:
                 c.execute("UPDATE orders SET channel_payment_verified=FALSE WHERE id=%s",(original["order_id"],))
             return original,approved["refund"]["out_refund_no"]

@@ -40,7 +40,8 @@ def _order(fixture, promoted=False):
 
 
 def _request(fen=1000, **kwargs):
-    return dict(request_id=str(uuid4()),approved_fen=fen,remaining_fen=1000,reason="本地核实重复购买",**kwargs)
+    return dict(request_id=str(uuid4()),approved_fen=fen,remaining_fen=1000,
+                refund_basis="PAYMENT_ERROR",reason="本地核实重复扣款",**kwargs)
 
 
 def _settle(fixture):

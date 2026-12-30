@@ -46,9 +46,9 @@
 .folio-scene-choices{display:flex;align-items:flex-end;gap:1.6cqi}
 .folio-scene-choices button{width:calc((100% - 3.2cqi)/3);background:none;border:0;display:flex;flex-direction:column;gap:3px;color:var(--f-ink);font:600 4.6cqi/1.5 var(--f-serif);padding:0}
 .folio-scene-choices button span{aspect-ratio:1;width:100%;border-radius:50%;border:1.5px solid transparent;background-size:contain;background-repeat:no-repeat;background-position:center;mix-blend-mode:multiply}
-.folio-scene-choices [data-scene=friend] span{background-image:url(assets/folio/friend.webp);background-size:70%}
+.folio-scene-choices [data-scene=couple] span{background-image:url(assets/folio/couple.webp);background-size:70%}
 .folio-scene-choices [data-scene=parents] span{background-image:url(assets/folio/parents.webp);background-size:88%}
-.folio-scene-choices [data-scene=choose] span{background-image:url(assets/folio/custom.webp);background-size:98%}
+.folio-scene-choices [data-scene=friends] span{background-image:url(assets/folio/friends.webp);background-size:98%}
 .folio-scene-choices button[aria-pressed=true] span{border-color:var(--f-wine)}
 .folio-scene-choices strong{border-bottom:3px solid transparent}.folio-scene-choices [aria-pressed=true] strong{color:var(--f-wine);border-color:currentColor}
 .folio-allocation{margin:4cqi 0 2cqi}.folio-allocation h3{font:600 6.25cqi/1.45 var(--f-serif)}.folio-allocation p{font:400 4.3cqi/1.45 var(--f-serif)}
@@ -95,9 +95,9 @@
 .hope-j .folio-pair{mix-blend-mode:normal;mask-image:linear-gradient(transparent 0,#000 12%,#000 84%,transparent 100%)}
 .folio-scene-choices button span{position:relative;background-image:none!important;mix-blend-mode:normal}
 .folio-scene-choices button span::after{content:"";position:absolute;inset:4%;background-position:center;background-repeat:no-repeat;background-size:contain;mask-image:radial-gradient(ellipse,#000 57%,#000c 68%,transparent 77%);mix-blend-mode:multiply}
-.folio-scene-choices [data-scene=friend] span::after{background-image:url(assets/folio/friend.webp)}
+.folio-scene-choices [data-scene=couple] span::after{background-image:url(assets/folio/couple.webp)}
 .folio-scene-choices [data-scene=parents] span::after{background-image:url(assets/folio/parents.webp)}
-.folio-scene-choices [data-scene=choose] span::after{background-image:url(assets/folio/custom.webp)}
+.folio-scene-choices [data-scene=friends] span::after{background-image:url(assets/folio/friends.webp)}
 .hope-j .folio-stepper button{position:relative;width:44px;height:44px;display:grid;place-items:center;color:#853947}
 .folio-stepper button::before{position:absolute;inset:7px;border-radius:50%;border:1px solid currentColor;content:""}
 .folio-stepper button:disabled{opacity:.45}
@@ -391,7 +391,7 @@
 .hope-j #j-front .folio-pair[data-art-status]:not([data-art-status="ready"])::after{left:50%;top:39%;transform:rotate(8deg)}
 .hope-j #j-order .folio-scene-choices span[data-art-status]:not([data-art-status="ready"]){
  background-color:#f8e9d7;background-image:radial-gradient(circle at 50% 34%,#bca08b 0 17%,transparent 18%),radial-gradient(ellipse at 50% 83%,#d6b59b 0 29%,transparent 30%)!important;mix-blend-mode:normal}
-.hope-j #j-order .folio-scene-choices [data-scene="parents"] span[data-art-status]:not([data-art-status="ready"]),.hope-j #j-order .folio-scene-choices [data-scene="choose"] span[data-art-status]:not([data-art-status="ready"]){
+.hope-j #j-order .folio-scene-choices [data-scene="parents"] span[data-art-status]:not([data-art-status="ready"]),.hope-j #j-order .folio-scene-choices [data-scene="friends"] span[data-art-status]:not([data-art-status="ready"]){
  background-color:#f8e9d7;background-image:radial-gradient(circle at 36% 34%,#bca08b 0 14%,transparent 15%),radial-gradient(circle at 66% 37%,#c3a48d 0 14%,transparent 15%),radial-gradient(ellipse at 35% 76%,#d6b59b 0 25%,transparent 26%),radial-gradient(ellipse at 65% 76%,#d6b59b 0 25%,transparent 26%)!important}
 .hope-j :is(.folio-pair,.folio-scene-choices span)[data-art-status="unavailable"]{outline:1px dashed #c6ad96;outline-offset:-4px}
 .hope-j .folio-scene-choices span[data-art-status="unavailable"]::after{content:"插画未加载";position:absolute;bottom:5px;left:0;right:0;color:#694638;font:400 11px/1.3 var(--f-serif);text-align:center;background:#faead9e6}

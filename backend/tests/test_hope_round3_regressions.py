@@ -83,8 +83,9 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
             _seed_vendor(pg, pay_gw, cfg, clock)
             with pg.transaction("api") as conn:
                 b = resolve_or_create_user(conn, cfg, openid="wx_r3_b", now=clock.now_utc())
+                second = resolve_or_create_user(conn, cfg, openid="wx_r3_second", now=clock.now_utc())
                 ent1, _, _ = issue_promo_entitlement_for_scan(conn, buyer_user_id=b["id"], buyer_openid=b["openid"], promo_code="R3V01_ABCDEFGHJK", now=clock.now_utc())
-                ent2, _, _ = issue_promo_entitlement_for_scan(conn, buyer_user_id=b["id"], buyer_openid=b["openid"], promo_code="R3V01_ABCDEFGHJK", now=clock.now_utc())
+                ent2, _, _ = issue_promo_entitlement_for_scan(conn, buyer_user_id=second["id"], buyer_openid=second["openid"], promo_code="R3V01_ABCDEFGHJK", now=clock.now_utc())
                 assert ent1 and ent2
 
             # ---- Case 1 (C01 + C02 + I07): ¥15 promo order with 2 appeals ----
@@ -118,7 +119,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
                 assert conn.execute("SELECT status FROM profit_sharing_intents WHERE out_trade_no = %s", (o1["out_trade_no"],)).fetchone()["status"] == "PAUSED"
 
             # Approve ap1 for 500 fen
-            dec1 = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=500)
+            dec1 = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=500)
             out_ref = dec1["refund"]["out_refund_no"]
 
             # C01 + C02: Official WeChat refund notify payload (NO currency field inside amount!) arrives!
@@ -161,12 +162,12 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
 
             # ---- Case 2 (C03 + C04): ¥10 order with short refund & unknown dispatched split ----
             o2 = create_order(
-                pg, pay_gw, cfg, clock, buyer_user_id=b["id"], buyer_openid=b["openid"],
+                pg, pay_gw, cfg, clock, buyer_user_id=second["id"], buyer_openid=second["openid"],
                 seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_r3_2",
                 agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=ent2,
                 confirm_duplicate_purchase=True,
             )
-            confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o2, cfg, b["openid"], start))
+            confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o2, cfg, second["openid"], start))
 
             # Simulate split dispatched then escalated to MANUAL_REVIEW with unknown WeChat result (503 on query)
             with pg.transaction("worker") as conn:
@@ -174,13 +175,13 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
                     "UPDATE profit_sharing_intents SET status = 'MANUAL_REVIEW', request_dispatched = TRUE WHERE out_trade_no = %s",
                     (o2["out_trade_no"],),
                 )
-            ap_unk = submit_after_sales_appeal(pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=b["id"], reason_code="UNK", reason_detail="测试未知分账")
+            ap_unk = submit_after_sales_appeal(pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=second["id"], reason_code="UNK", reason_detail="测试未知分账")
             orig_qps = pay_gw.query_profitsharing
             pay_gw.query_profitsharing = lambda **kw: PayResult(503, '{"code":"SYSTEMERROR"}', {"code": "SYSTEMERROR"})  # type: ignore[assignment]
             try:
                 # C04: MUST query dispatched MANUAL_REVIEW split & reject approval with 409 when unknown!
                 with pytest.raises(HTTPException) as ei_unk:
-                    review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
+                    review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000)
                 assert ei_unk.value.status_code == 409
             finally:
                 pay_gw.query_profitsharing = orig_qps  # type: ignore[assignment]
@@ -190,7 +191,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
             pay_gw.query_profitsharing = lambda **kw: PayResult(404, '{"code":"RESOURCE_NOT_EXISTS"}', {"code": "RESOURCE_NOT_EXISTS"})  # type: ignore[assignment]
             try:
                 with pytest.raises(HTTPException) as ei_not_seen:
-                    review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
+                    review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000)
                 assert ei_not_seen.value.status_code == 409
                 with pg.transaction("api") as conn:
                     intent = conn.execute("SELECT * FROM profit_sharing_intents WHERE out_trade_no = %s", (o2["out_trade_no"],)).fetchone()
@@ -200,7 +201,7 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
                     "receivers": [{"type": "PERSONAL_OPENID", "account": intent["receiver_openid"], "amount": 300, "result": "CLOSED", "detail_id": "CLOSED_DETAIL"}],
                     "order_id": "original-channel-split",
                 })  # type: ignore[assignment]
-                dec_short = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
+                dec_short = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_unk["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000)
             finally:
                 pay_gw.query_profitsharing = orig_qps  # type: ignore[assignment]
 
@@ -235,15 +236,15 @@ def test_c01_c02_c03_c04_i07_refund_official_notify_no_regression_short_refund_a
                 assert conn.execute("SELECT status FROM after_sales_appeals WHERE appeal_no = %s", (ap_unk["appeal_no"],)).fetchone()["status"] == "UNDER_REVIEW"
 
             # C04: Because the 1000-fen short/unknown refund retains its reservation, another appeal CANNOT over-refund 1000 fen!
-            ap_over = submit_after_sales_appeal(pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=b["id"], reason_code="OVER", reason_detail="重复申请")
+            ap_over = submit_after_sales_appeal(pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=second["id"], reason_code="OVER", reason_detail="重复申请")
             assert ap_over["appeal_no"]==ap_unk["appeal_no"]
             with pg.transaction("api") as c:
                 ap_over=c.execute("""INSERT INTO after_sales_appeals(appeal_no,order_id,appellant_user_id,
                         reason_code,reason_detail,status,created_at,updated_at)
                         VALUES('historical_over',%s,%s,'OVER','历史重复申请','SUBMITTED',%s,%s) RETURNING appeal_no""",
-                        (o2["order_id"],b["id"],clock.now_utc(),clock.now_utc())).fetchone()
+                        (o2["order_id"],second["id"],clock.now_utc(),clock.now_utc())).fetchone()
             with pytest.raises(HTTPException) as ei_over:
-                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_over["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1000)
+                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap_over["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000)
             assert ei_over.value.status_code == 400
         finally:
             pg.close()

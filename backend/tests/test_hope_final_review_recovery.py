@@ -26,7 +26,7 @@ def test_scoped_deletion_resolves_only_one_purchase_with_signed_recovery(setup):
     eid=int(path.split('/')[4])
     with pg.transaction() as c:
         buyer=c.execute('select id,openid,created_at from users').fetchone();created=c.execute('select created_at from experiences where id=%s',(eid,)).fetchone()['created_at']
-    eid2=_buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,intent='other-intent')['experience_id']
+    eid2=_buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,intent='other-intent',historical=True)['experience_id']
     seal_test_buyer(pg,cfg,clock,buyer['id'],eid2)
     target=f'/api/hope/experiences/{eid}/privacy-request'
     with closing(TestClient(client.app,base_url=cfg.public_base_url)) as other:

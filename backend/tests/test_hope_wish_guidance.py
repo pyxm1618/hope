@@ -61,9 +61,8 @@ def test_correct_the_first_suggestion_then_seal_only_the_revised_text(writer):
         restart_wish_topic(pg, clock, **who, expected_draft_version=final["draft_version"],
                            expected_step=final["guide_step"], confirmed_explicitly=True)
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
-    opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"],
-                          revisit_action="SKIP")
-    assert opened["final_wish"] == wording and opened["revisit_old_answer"] != "不对"
+    opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"])
+    assert opened["final_wish"] == wording and "revisit_old_answer" not in opened
     assert {"original_input", "qa_history"}.isdisjoint(opened)
     with pg.transaction() as conn:
         assert conn.execute(
@@ -102,7 +101,7 @@ def test_restart_discards_only_this_topic_without_resetting_budgets(writer):
     sw = confirm_seal_wish(pg, cipher, clock, **who, expected_draft_version=result["draft_version"], confirmed_explicitly=True)
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
     opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sw["sealed_wish_id"])
-    assert opened["stage"] == "OPENED" and opened["revisit_status"] == "NO_QUESTION"
+    assert opened["stage"] == "OPENED" and "revisit_status" not in opened
     assert opened["final_wish"] == "愿外婆平安" and "工作" not in str(opened)
 
 
@@ -188,8 +187,7 @@ def test_deepseek_soft_guidance_and_explicit_request_use_distinct_instructions(m
     def capture(messages, *, schema):
         calls.append(messages)
         return AIProviderResult(
-            payload={"type": "draft", "candidate_wish": "我们一家人一起吃饭", "analysis": None,
-                     "revisit": "R1", "direct_answer": True},
+            payload={"type": "draft", "candidate_wish": "我们一家人一起吃饭", "analysis": None},
             provider="mock", model_name="mock-deepseek", prompt_tokens=1, completion_tokens=1, latency_ms=1,
         )
 
@@ -203,14 +201,14 @@ def test_deepseek_soft_guidance_and_explicit_request_use_distinct_instructions(m
     ]
     for finish in (False, True):
         reply = provider.next_step(turns=history, slots={}, followup_count=5, force_draft=finish)
-        assert reply.payload["cited_turn_ids"] == [5] and reply.payload["revisit_question_turn_id"] == 5
+        assert reply.payload["candidate_wish"] == "我们一家人一起吃饭" and "revisit_question_turn_id" not in reply.payload
     normal, requested = calls
     for messages in calls:
         assert "turn_id" not in str(messages)
-        assert messages[-1]["content"] == "【回答 R1】我们一家人一起吃饭"
+        assert messages[-1]["content"] == "【回答】我们一家人一起吃饭"
         assert all("【回答 " not in item["content"] for item in messages[:-1])
-    assert "本次可选回答标签：R1。" in requested[0]["content"]
-    assert "本次可选回答标签：R1。" in normal[0]["content"]
+    assert "revisit" not in requested[0]["content"]
+    assert "revisit" not in normal[0]["content"]
     assert "不按轮数" in normal[0]["content"] and "只返回 draft" not in normal[0]["content"]
     assert "只返回 draft" in requested[0]["content"]
 
@@ -232,10 +230,10 @@ def test_real_fifth_answer_survives_reentry_and_reopens_without_its_old_answer(w
                                expected_draft_version=trial["draft_version"])
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
     args = dict(user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
-    preview = open_my_wish(pg, cipher, clock, **args)
-    assert preview["revisit_question"] == question["question"] and latest not in str(preview)
-    opened = open_my_wish(pg, cipher, clock, **args, revisit_action="ANSWER", revisit_new_answer="我做到了")
-    assert opened["revisit_old_answer"] == opened["final_wish"] == latest
+    opened = open_my_wish(pg, cipher, clock, **args)
+    assert opened["stage"] == "OPENED" and opened["final_wish"] == latest
+    assert question["question"] not in str(opened)
+    assert not any(key.startswith("revisit") for key in opened)
 
 
 def test_daily_gate_stops_new_external_calls_without_growing_unanswered_history(writer):
@@ -260,7 +258,7 @@ def test_manual_topic_change_does_not_revisit_abandoned_answer(writer):
     candidate = AIGuideService(pg, cipher, cfg, clock).submit_turn(
         **who, request_id="try-work", user_input="想要腾出自己的周末", finish_now=True,
     )
-    assert candidate["type"] == "draft" and candidate["revisit_question_turn_id"]
+    assert candidate["type"] == "draft" and "revisit_question_turn_id" not in candidate
     new_wish = "我想陪外婆学剪纸"
     previous_version = candidate["draft_version"]
     version = save_wish_draft(pg, cipher, clock, **who, expected_draft_version=previous_version,
@@ -274,7 +272,7 @@ def test_manual_topic_change_does_not_revisit_abandoned_answer(writer):
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
     opened = open_my_wish(pg, cipher, clock, user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
     assert opened["final_wish"] == new_wish
-    assert opened["stage"] == "OPENED" and opened["revisit_status"] == "NO_QUESTION"
+    assert opened["stage"] == "OPENED" and "revisit_status" not in opened
     assert "ai_analysis" not in opened
 
 @pytest.mark.parametrize("has_prior_draft,try_old_again", [(True, False), (True, True), (False, False)])
@@ -289,7 +287,7 @@ def test_resumed_hand_edit_keeps_current_context_and_replay_uses_only_new_answer
         earlier = AIGuideService(pg, cipher, cfg, clock).submit_turn(
             **who, request_id="trial-work", user_input="想留出周末", finish_now=True,
         )
-        old_answer = earlier["revisit_question_turn_id"]
+        old_answer = earlier["cited_turn_ids"][-1]
         assert old_answer is not None
         initial.submit_turn(**who, request_id="stale-ask", user_input="多说一点")
 
@@ -320,14 +318,14 @@ def test_resumed_hand_edit_keeps_current_context_and_replay_uses_only_new_answer
             answer_id, = _guide_answer_ids(turns)
             assert answer_id != old_answer and turns[-1]["content"] == "试试纸窗花"
             return AIProviderResult({"type":"draft","candidate_wish":"陪外婆剪一张纸窗花",
-                                    "cited_turn_ids":[answer_id],"revisit_question_turn_id":answer_id},
+                                    "cited_turn_ids":[answer_id]},
                                     "mock", "fresh-answer", 1, 1, 1)
 
     trial = AIGuideService(pg, cipher, cfg, clock, provider=FreshAnswerProvider()).submit_turn(
         **who, request_id="fresh-answer", user_input="试试纸窗花", observed_step=resumed["guide_step"],
         observed_draft_version=resumed["draft_version"], finish_now=True,
     )
-    assert trial["revisit_question_turn_id"]
+    assert trial["cited_turn_ids"] and "revisit_question_turn_id" not in trial
     if try_old_again:
         class TriesOldQuestion:
             def next_step(self, *, turns, slots, followup_count, force_draft):
@@ -344,10 +342,9 @@ def test_resumed_hand_edit_keeps_current_context_and_replay_uses_only_new_answer
     clock.set(datetime(2027, 12, 24, tzinfo=BJ_TZ))
     args = dict(user_id=who["user_id"], sealed_wish_id=sealed["sealed_wish_id"])
     first = open_my_wish(pg, cipher, clock, **args)
-    assert first["stage"] == "REVISIT_QUESTION" and first["revisit_question"] == "想和外婆试剪什么？"
-    assert "试试纸窗花" not in str(first)
-    opened = open_my_wish(pg, cipher, clock, **args, revisit_action="SKIP")
-    assert opened["revisit_old_answer"] == "试试纸窗花"
+    assert first["stage"] == "OPENED" and first["final_wish"] == "陪外婆剪一张纸窗花"
+    assert "试试纸窗花" not in str(first) and "revisit_question" not in first
+
 
 def test_new_draft_cannot_revive_a_superseded_but_still_visible_question(writer):
     from app.hope.ai_guide import AIProviderResult, _guide_answer_ids
@@ -364,17 +361,17 @@ def test_new_draft_cannot_revive_a_superseded_but_still_visible_question(writer)
             ids = _guide_answer_ids(turns)
             assert len(ids) == 2
             return AIProviderResult({"type":"draft","candidate_wish":f"愿望试写 {self.index}",
-                                    "cited_turn_ids":[],"revisit_question_turn_id":ids[self.index]},
+                                    "cited_turn_ids":[ids[self.index]]},
                                     "mock", "replay-consistency", 1, 1, 1)
 
     latest = AIGuideService(pg, cipher, cfg, clock, provider=DraftProvider(1)).submit_turn(
         **who, request_id="answer-2", user_input="周末一起吃一顿饭", finish_now=True,
     )
-    assert latest["revisit_question_turn_id"] is not None
+    assert latest["type"] == "draft" and "revisit_question_turn_id" not in latest
     old = AIGuideService(pg, cipher, cfg, clock, provider=DraftProvider(0)).submit_turn(
         **who, request_id="correct", user_input="说得更自然", editor_feedback=True,
     )
-    assert old["type"] == "draft" and old["revisit_question_turn_id"] is None
+    assert old["type"] == "draft" and "revisit_question_turn_id" not in old
 
 def test_default_mock_understands_editor_feedback_without_citing_it(writer):
     pg, cipher, cfg, clock, who = writer
@@ -387,7 +384,7 @@ def test_default_mock_understands_editor_feedback_without_citing_it(writer):
     updated = service.submit_turn(**who, request_id="genuine-reply", user_input="答应妈妈的事都能做到",
                                   observed_draft_version=corrected["draft_version"], observed_step=corrected["guide_step"])
     assert updated["type"] == "draft" and updated["candidate_wish"] == "答应妈妈的事都能做到"
-    assert updated["revisit_question_turn_id"] is not None
+    assert updated["cited_turn_ids"] and "revisit_question_turn_id" not in updated
 
 
 def test_deepseek_only_maps_current_answer_labels_and_preserves_options(monkeypatch):
@@ -400,10 +397,10 @@ def test_deepseek_only_maps_current_answer_labels_and_preserves_options(monkeypa
                  ("AI_ASK", "什么时候？"), ("USER_ANSWER", "春天"), ("USER_FEEDBACK", "写得短些")])]
     def run(payload):
         def capture(messages, *, schema):
-            assert "本次可选回答标签：R1、R2。" in messages[0]["content"]
+            assert "revisit" not in str(messages) and "revisit" not in schema["properties"]
             assert all(str(turn["id"]) not in str(messages) for turn in turns)
-            assert messages[3]["content"] == "【回答 R1】海边"
-            assert messages[5]["content"] == "【回答 R2】春天"
+            assert messages[3]["content"] == "【回答】海边"
+            assert messages[5]["content"] == "【回答】春天"
             assert "纠正" in messages[6]["content"]
             return AIProviderResult(payload, "mock", "mock", 1, 1, 1)
         monkeypatch.setattr(provider, "_call_chat", capture)
@@ -411,9 +408,9 @@ def test_deepseek_only_maps_current_answer_labels_and_preserves_options(monkeypa
         return validate_guide_payload(result.payload, {8003, 8005})
     ask = {"type":"ask", "question":"想和谁去？", "options":["自己", "家人"]}
     assert run(ask) == ask
-    draft = {"type":"draft", "candidate_wish":"春天去海边", "revisit":"R2","direct_answer":True}
+    draft = {"type":"draft", "candidate_wish":"春天去海边"}
     mapped = run(draft)
-    assert mapped["cited_turn_ids"] == [8005] and mapped["revisit_question_turn_id"] == 8005
+    assert mapped["candidate_wish"] == "春天去海边" and "revisit_question_turn_id" not in mapped
     for invalid in ["R3", 8005, "8005", ["R1", "R2"]]:
         with pytest.raises(AIProviderError):
             run({**draft, "revisit": invalid})
@@ -487,8 +484,7 @@ def test_flash_max_fifty_valid_turns_and_separate_tone(writer, monkeypatch):
             assert len(doc["history"]) <= 7 and doc["current"]["role"] == "user"
             assert f"第{len(sent)}条" in doc["current"]["text"]
             result = {"type":"draft","candidate_wish":f"第{len(sent)}条愿望",
-                      "question":None, "options":[], "analysis":None, "revisit":None,
-                      "direct_answer":False, "same_meaning":False, "slots":None}
+                      "question":None, "options":[], "analysis":None, "slots":None}
             if len(sent) == 1:
                 result["opening_state"] = "clear"
         else:

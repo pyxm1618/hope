@@ -25,11 +25,9 @@ SYSTEM_PROMPT_GUIDE = """陪本人想清楚今天想写下、来年想读的私�
 • 从今天本人视角写心愿，不把愿望写成已实现的事实。开封日不等于实现日期，不加期限、动机、数字、事实或承诺。保留本人语气，不升华、不诊断。指定原话则逐字保留正文，去掉操作指令。只改措辞就不改意思。
 只输出一个 JSON 对象：
 {"type":"ask","question":"一个简短好答的问题","options":[]}
-{"type":"draft","candidate_wish":"本人视角的一句愿望","analysis":null,"revisit":null}
+{"type":"draft","candidate_wish":"本人视角的一句愿望","analysis":null}
 ask 一次只问一件事，不重复。默认不设选项，仅在有助于启发或分辨时附 2–3 个短选项，允许自由回答。确实没有本人心愿可写且要求停下时，用 ask 简短说明可以先停下，不提问，options 为空，绝不编稿。
 analysis 默认 null，确有帮助时才用一句家常话说明缘由。给本人看的文字不得出现内部标签、字段或编号。
-revisit 默认 null。只有原题与这句愿望吻合、来年仍可作答，且本人直接回答了原题，才填对应的本次回答标签并附 direct_answer:true。逐字核对原题和原答，不凭话题相近就选。反驳或绕开前提、未答、玩笑、胡答、指令、序号、拒绝、误解、改稿都不选。
-试写后本人改了主意、删除内容或否定旧前提，不再选旧稿之前的问答。仅当新旧稿完全同义、只改措辞且原题前提仍成立，才可沿用旧题并附 same_meaning:true。不确定就不选。
 两种格式均可附 slots 对象，仅记本人仍认可的 wanted（所求）、success_signal（怎样算实现）、must_preserve（想保留什么），每项至多 160 字，未知或撤回应填 null，不逐项问。"""
 
 SYSTEM_PROMPT_TONE = (
@@ -38,7 +36,7 @@ SYSTEM_PROMPT_TONE = (
 )
 
 
-def guide_schema(labels: list[str], *, opening: bool = False, question_only: bool = False) -> dict[str, Any]:
+def guide_schema(*, opening: bool = False, question_only: bool = False) -> dict[str, Any]:
     nullable_text = {"type": ["string", "null"]}
     fields = {
         "type": {"type": "string", "enum": ["ask", "draft"]},
@@ -46,9 +44,6 @@ def guide_schema(labels: list[str], *, opening: bool = False, question_only: boo
         "options": {"type": "array", "items": {"type": "string"}},
         "candidate_wish": nullable_text,
         "analysis": nullable_text,
-        "revisit": {"type": ["string", "null"], "enum": [*labels, None]},
-        "direct_answer": {"type": "boolean"},
-        "same_meaning": {"type": "boolean"},
         "slots": {
             "type": ["object", "null"],
             "properties": {key: nullable_text for key in ALLOWED_SLOT_KEYS},
@@ -112,9 +107,6 @@ def _pack_dialogue(messages: list[dict], schema: dict) -> list[dict]:
         "options": [],
         "candidate_wish": None,
         "analysis": None,
-        "revisit": None,
-        "direct_answer": False,
-        "same_meaning": False,
         "slots": None,
     }
     if "opening_state" in schema["properties"]:

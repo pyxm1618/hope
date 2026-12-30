@@ -2,7 +2,7 @@
 from datetime import datetime
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
-from app.hope.orders import create_order
+from tests.pg_test_helper import create_historical_order
 from tests.test_hope_h5_browser_smoke import local_browser_server, pytestmark
 from tests.test_hope_m4_ai_sms_ops import _buy_paid
 
@@ -16,10 +16,10 @@ def test_buyer_picks_one_of_their_eligible_orders():
                          for key in ('owner','other'))
         old=_buy_paid(pg,s.hope_pay_gw,cfg,clock,owner,seat_count=2,intent='picker_old')
         clock.set(datetime(2026,12,31,21,30,tzinfo=BJ_TZ))
-        current=_buy_paid(pg,s.hope_pay_gw,cfg,clock,owner,seat_count=4,intent='picker_current')
+        current=_buy_paid(pg,s.hope_pay_gw,cfg,clock,owner,seat_count=4,intent='picker_current',historical=True)
         other_order=_buy_paid(pg,s.hope_pay_gw,cfg,clock,other,seat_count=2,intent='picker_other')
         clock.set(datetime(2026,12,31,21,48,tzinfo=BJ_TZ))
-        pending=create_order(pg,s.hope_pay_gw,cfg,clock,buyer_openid=owner['openid'],buyer_user_id=owner['id'],
+        pending=create_historical_order(pg,s.hope_pay_gw,cfg,clock,buyer_openid=owner['openid'],buyer_user_id=owner['id'],
             seat_count=2,unlock_date_str='2027-12-31',checkout_intent='picker_pending',agreed_after_sales=True,
             entry_source='ORGANIC')
         run('hope_j_buyer_support_picker.cjs',OLD=old['out_trade_no'],CURRENT=current['out_trade_no'],

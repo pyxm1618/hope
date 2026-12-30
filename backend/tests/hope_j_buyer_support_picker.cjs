@@ -19,30 +19,31 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await list.locator('.j-purchase-detail').count(),3);
    assert.equal(await list.locator('#j-support-picker,.j-support-receipt').count(),0);
    for(const ref of [E.OLD,E.CURRENT]){
-    const row=list.locator('.slip').filter({has:p.locator('input[value="'+ref+'"]')});
+    const row=list.locator('.slip').filter({hasText:ref});
     await row.getByRole('button',{name:'查看详情'}).click();
     const detail=p.locator('[data-j-page="26"]:visible');
-    const selected=detail.getByRole('link',{name:'查看进度'});
+    const selected=detail.getByRole('link',{name:'申请售后'});
     await selected.waitFor();assert((await selected.boundingBox()).height>=44);
     assert.equal(new URL(await selected.getAttribute('href'),base).searchParams.get('ref'),ref);
-    const url=base+'/__picker-large.css';await p.route(url,r=>r.fulfill({contentType:'text/css',body:'.j-open-progress{font-size:180%!important}'}),{times:1});
+    const url=base+'/__picker-large.css';await p.route(url,r=>r.fulfill({contentType:'text/css',body:'.j-open-complaint{font-size:180%!important}'}),{times:1});
     const style=await p.addStyleTag({url});
     assert(await detail.evaluate(e=>e.scrollWidth<=e.clientWidth&&document.documentElement.scrollWidth<=innerWidth));await style.evaluate(e=>e.remove());
-    await selected.press('Enter');await p.locator('[data-j-page="28"]:visible').waitFor();
-    assert.equal(new URL(p.url()).searchParams.get('ref'),ref);assert.equal(new URL(p.url()).searchParams.get('mode'),'progress');
-    await p.getByText('还没有已提交的工单。',{exact:true}).waitFor();
-    await p.getByRole('button',{name:'申请售后',exact:true}).waitFor();
-    await p.getByRole('button',{name:'订单',exact:true}).click();await list.waitFor();
+    assert.equal(await detail.locator('.j-open-progress').count(),0);
+    await selected.press('Enter');await p.locator('[data-j-page="27"]:visible').waitFor();
+    assert.equal(new URL(p.url()).searchParams.get('ref'),ref);assert.equal(new URL(p.url()).searchParams.get('mode'),'submit');
+    assert.equal(await p.getByText('还没有已提交的工单。',{exact:true}).count(),0);
+    await p.getByRole('button',{name:'返回原单'}).click();
+    await detail.getByRole('button',{name:'返回',exact:true}).click();await list.waitFor();
    }
-   assert.equal(await list.locator('input[value="'+E.OTHER+'"]').count(),0);
-   await list.locator('.slip').filter({has:p.locator('input[value="'+E.PENDING+'"]')}).getByText('查看详情').click();
+   assert.equal(await list.getByText(E.OTHER,{exact:true}).count(),0);
+   await list.locator('.slip').filter({hasText:E.PENDING}).getByText('查看详情').click();
    await p.locator('[data-j-page="26"]:visible').waitFor();
    assert.equal(await p.locator('.j-open-complaint,.j-open-progress').count(),0);
    // A normal foreground refresh keeps the complete case workspace (including
    // the separate J footer submit) unavailable until this generation verifies.
    if(width===390){
     const main=p.locator('main');
-    for(const [mode,id] of [['progress','28'],['submit','27']]){
+    for(const [mode,id] of [['progress','27'],['submit','27']]){
       await p.goto(base+'/h5/cases?'+new URLSearchParams({role:'buyer',mode,ref:E.CURRENT}));
       const screen=main.locator('[data-j-page="'+id+'"]');
       await screen.waitFor();
@@ -70,7 +71,8 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
       }finally{for(const release of pending)release();await p.unroute('**/api/hope/session',routeHandler);}
     }
    }
-   await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.locator('#view-home').waitFor();await p.locator('#view-home').getByRole('button',{name:/^(我的)?订单$/}).tap();
+   await ctx.clearCookies();await p.goto(base+'/h5?mock_openid=buyer-order-picker-empty');await p.locator('#j-confirm:enabled').waitFor();
+   await p.goto(base+'/h5/app?view=orders');
    await p.getByText('还没有订单',{exact:true}).waitFor();assert.equal(await help.count(),0);await p.getByRole('button',{name:'去许愿',exact:true}).waitFor();
    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await ctx.close();
   }

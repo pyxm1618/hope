@@ -20,6 +20,9 @@ async function fetch(url,opt={}) {
    attempts_per_person:22,max_people:10000,revision:0,
  };
  if(url.endsWith('/login'))fake.json=async()=>({csrf_token:'synthetic_csrf'});
+ if(url.endsWith('/desk/orders/O-MOCK'))fake.json=async()=>({
+   appeal:{appeal_no:'A-MOCK'},refund_bases:{PAYMENT_ERROR:'误扣或重复扣款'},remaining_fen:1000,split_state:'NONE',
+ });
  if(url.endsWith('/financial-review-queue'))fake.json=async()=>({appeals:seedAppeal?[{
    appeal_no:'A-MOCK',out_trade_no:'O-MOCK',status:'SUBMITTED',reason_code:'DUPLICATE_CHARGE',
    reason_detail:'合成订单',created_at:'2026-12-25T03:00:00+00:00',
@@ -28,7 +31,7 @@ async function fetch(url,opt={}) {
  if(url.endsWith('/metrics'))fake.json=async()=>({as_of:'2026-12-25T03:00:00+00:00',funnel:{promo_codes:{},qualified_conversion_rate:null}});
  return fake;
 }
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{HopeOpsDialog:{form:async(_title,fields)=>fields.map(()=>answers.shift()||''),confirm:async()=>true,notice:async()=>[]},addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/hope/static/admin.js'),'utf8'),{document,window:{HopeOpsDialog:{refundImpact:()=>'已核对',form:async(_title,fields)=>fields.map(()=>answers.shift()||''),confirm:async()=>true,notice:async()=>[]},addEventListener(name,cb){listeners[name]=cb;}},location:{reload(){reloads++;}},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},fetch,confirm:()=>true,
  prompt:()=>answers.shift(),setTimeout:()=>{},URLSearchParams,URL:{createObjectURL:()=>'blob:mock',revokeObjectURL:()=>{}}});
 const evt={preventDefault(){}};
 (async()=>{
@@ -52,12 +55,13 @@ const evt={preventDefault(){}};
  await approve.onclick();
  assert.equal(requests.filter(r=>r.url.endsWith('/A-MOCK/review')).length,0);
  assert.match(find('admin-message').textContent,/两位小数/);
- answers.push('4.20','合成测试');
+ answers.push('4.20','PAYMENT_ERROR','内部核实依据','合成测试');
  await approve.onclick();
  const issued=requests.filter(r=>r.url.endsWith('/A-MOCK/review'));
  assert.equal(issued.length,1);
  assert.deepEqual(JSON.parse(issued[0].opt.body),{
-   decision:'APPROVE_REFUND',approved_refund_fen:420,resolution_note:'合成测试',
+   decision:'APPROVE_REFUND',approved_refund_fen:420,refund_basis:'PAYMENT_ERROR',reason:'内部核实依据',
+   split_state:'NONE',remaining_fen:1000,resolution_note:'合成测试',
  });
  seedAppeal=false;
  find('admin-refund-no').value='ordinary-fixture';

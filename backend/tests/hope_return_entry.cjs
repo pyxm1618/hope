@@ -19,13 +19,13 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
       if(r.url().endsWith('/ai/turn'))turns++;
     });
     await p.goto(origin+'/h5?mock_openid=return-entry-visitor');
-    await p.locator('.fa-records').waitFor();
+    await p.locator('#j-confirm:enabled:visible,#view-orders .j-customer-order:visible,.wish-book:visible').first().waitFor();
     return p;
   }
   const button=(p,name)=>p.getByRole('button',{name,exact:true});
   try{
     let p=await enter();
-    await button(p,'去许愿').click();
+    assert.equal(await button(p,'去许愿').count(),0);
     await p.locator('#j-confirm:enabled').click();
     await p.route('**/api/hope/cards/qr.png?kind=return_entry',r=>r.abort(),{times:1});
     await p.locator('#j-show-terms').click();
@@ -62,11 +62,11 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     p=await enter();
     for(const width of [320,375,390,430]){
       await p.setViewportSize({width,height:650});
-      assert(await p.locator('.fa-records').evaluate(x=>x.scrollWidth===x.clientWidth));
+      assert(await p.locator('.wish-pages').evaluate(x=>x.scrollWidth===x.clientWidth));
     }
     await button(p,'继续写').click();
     assert.equal(await p.locator('#j-idea').inputValue(),opening);
-    await button(p,'帮我理一理').click();
+    await button(p,'请 AI 帮我理一理').click();
     await p.locator('[data-j-act=hand]').click();
     await p.locator('#j-wish').waitFor();
     assert.equal(turns,1);

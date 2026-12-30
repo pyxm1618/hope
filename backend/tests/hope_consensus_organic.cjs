@@ -12,6 +12,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
    const original=await json('/api/hope/session');
    assert.equal(original.entry,'DIRECT_SCAN');let old=null;
    if(used){
+    await p.locator('#daylight-play').click();
     await p.locator('#daylight[open]').getByRole('button',{name:'跳过'}).click();
     await p.locator('#j-confirm:enabled').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();
     const got=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/orders'&&r.request().method()==='POST');
@@ -21,26 +22,31 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
     // new direct scan grants a new entitlement and is NOT a consumed entry.
     await p.close();p=await ctx.newPage();await p.goto(origin+'/h5/app?view=checkout');
    }
-   const blocked=await json('/api/hope/checkout/quote');assert.equal(blocked.promo_status,used?'CONSUMED':'INVALID');
+   const blocked=await json('/api/hope/checkout/quote');
    assert.equal((await json('/api/hope/session')).entry,'DIRECT_SCAN');
-   const choice=p.getByRole('link',{name:'改为直接购买（不归属摊主）'});
-   await choice.waitFor();assert.equal(await choice.getAttribute('href'),'/h5?buy=1');
-   await choice.click();await p.locator('#j-confirm:enabled').waitFor();
-   const now=await json('/api/hope/session');assert.equal(now.user_id,original.user_id);assert.equal(now.entry,'ORGANIC');
+   if(used){
+     assert.equal(blocked.gift_only,true);assert.equal(blocked.entry_source,'RENEWAL');
+     assert.equal((await json('/api/hope/orders/'+old)).pay_status,'PAID');
+     await p.getByRole('button',{name:'再送礼',exact:true}).click();
+     await p.locator('#j-show-terms:enabled').waitFor();
+   }else{
+     assert.equal(blocked.promo_status,'INVALID');
+     const choice=p.getByRole('link',{name:'改为直接购买（不归属摊主）'});
+     await choice.waitFor();assert.equal(await choice.getAttribute('href'),'/h5?buy=1');
+     await choice.click();await p.locator('#j-confirm:enabled').waitFor();
+     await p.locator('#j-confirm').click();
+   }
+   const now=await json('/api/hope/session');assert.equal(now.user_id,original.user_id);assert.equal(now.entry,used?'RENEWAL':'ORGANIC');
    assert.equal(now.has_promo_entitlement,false);
-   const quote=await json('/api/hope/checkout/quote');assert.equal(quote.entry_source,'ORGANIC');assert.equal(quote.promo_status,'NONE');
-   if(old)assert.equal((await json('/api/hope/orders/'+old)).pay_status,'PAID');
-   await p.locator('#j-confirm').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();
+   const quote=await json('/api/hope/checkout/quote');assert.equal(quote.entry_source,now.entry);assert.equal(quote.promo_status,'NONE');
+   await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();
    if(await p.locator('#confirm-dup').isVisible())await p.locator('#confirm-dup').check();
    const got=p.waitForResponse(r=>new URL(r.url()).pathname==='/api/hope/orders'&&r.request().method()==='POST');
    await p.locator('#btn-pay').click();
-   if(used){
-    await p.getByRole('button',{name:'另买一份（新订单）',exact:true}).click();
-    await p.locator('#sheet-submit').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
-   }
    const r=await got;assert.equal(r.status(),200);
-   assert.notEqual((await r.json()).out_trade_no,old);
-   await p.waitForFunction(()=>document.querySelector('#j-idea')?.offsetParent || document.querySelector('#pay-result')?.textContent.includes('送给朋友'));
+   const order=await r.json();assert.notEqual(order.out_trade_no,old);
+   assert.equal(order.gift_only,used);assert.equal(order.commission_fen,0);
+   await p.locator(used?'#sent-heading .ff-main':'#j-idea').waitFor();
    await ctx.close();
   }
   // A previous unresolved promotional order remains the buyer's original order
@@ -56,14 +62,10 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
    displayed_terms_version:await p.locator('#purchase-full .legal-copy').getAttribute('data-edition')}});
   assert(create.ok());const no=(await create.json()).out_trade_no;
   await p.goto(origin+'/q/'+process.env.HOPE_TEST_CODE+'?mock_openid=test-organic-pending');
-  await p.locator('.book-pending').getByRole('button',{name:'查原单'}).waitFor();
-  assert.equal(await p.locator('#j-front:visible,#daylight[open],.book-renew,.book-home').count(),0);
-  assert.match(await p.locator('.book-pending').innerText(),new RegExp(no.slice(-4)));
-  await p.locator('.fa-tabs [data-filter="gift"]').click();
-  await p.locator('.book-empty').waitFor();
-  assert.equal(await p.locator('.book-renew,.book-home,.book-pending').count(),0);
-  await p.locator('.fa-tabs [data-filter="all"]').click();
-  await p.locator('.book-pending').getByRole('button',{name:'查原单'}).waitFor();
+  const originalOrder=p.locator('#view-orders');
+  await originalOrder.getByRole('button',{name:'查原单'}).waitFor();
+  assert.equal(await p.locator('#j-front:visible,#daylight[open],.book-renew,.book-home,.fa-tabs').count(),0);
+  assert((await originalOrder.innerText()).includes(no));
   await p.goto(origin+'/q/BAD_LOCAL_CODE?mock_openid=test-organic-pending');await p.getByRole('link',{name:'改为直接购买（不归属摊主）'}).click();
   await p.locator('#j-confirm:enabled').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
   await p.getByRole('button',{name:'核对原单',exact:true}).waitFor();

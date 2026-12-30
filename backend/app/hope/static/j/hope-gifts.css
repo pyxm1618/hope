@@ -308,14 +308,14 @@
   content:"";width:.74em;height:.74em;border-radius:.17em;border:.09em solid;
   box-shadow:.2em -.2em 0 -.09em #ffefda,.2em -.2em 0 0 currentColor;transform:translate(-.08em,.09em)
 }
-.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-save,.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-copy-error{
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-save{
   font:400 max(13px,calc(14*var(--g)))/1.5 var(--sf);color:#ffe6c9;
   margin-top:calc(10*var(--g));letter-spacing:.04em
 }
 .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-save[hidden]{
   display:block!important;visibility:hidden
 }
-.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 #share-card-url{max-height:4.3em;overflow:auto;margin:4px 0}
+.hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .toast{top:43%}
 @media(max-height:620px){
   .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 h2{margin-top:0}
   .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-display{margin-block:7px 12px}

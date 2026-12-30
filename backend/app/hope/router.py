@@ -57,7 +57,7 @@ from .auth import (
     validate_return_path,
 )
 from .cards import JsapiTicketCache, JsapiTicketError, build_jssdk_signature, render_commemorative_ticket_png, render_compact_qr_png, render_return_qr_png, render_share_card_qr_png
-from .clock import Clock, claim_write_days
+from .clock import Clock, claim_write_days, is_within_write_window
 from .code_inventory_facts import sellable_code_sql
 from .config import HopeSettings, load_hope_settings, validate_hope_settings
 from .experiences import (
@@ -72,7 +72,6 @@ from .experiences import (
     read_letter,
     open_my_wish,
     preview_self_write_invite,
-    record_wish_outcome,
     restart_wish_topic,
     previous_question,
     save_wish_draft,
@@ -119,7 +118,8 @@ class CreateOrderReq(BaseModel):
     quote_day: str = ""
     terms_version: str | None = None
     displayed_terms_version: str | None = None
-    seat_count: int = Field(ge=2, le=6)
+    seat_count: int = Field(ge=1, le=501, strict=True)
+    gift_only: bool = Field(default=False, strict=True)
     unlock_date: str
     checkout_intent: str = Field(min_length=4, max_length=64)
     return_entry_saved: bool = Field(default=False, strict=True)
@@ -133,10 +133,14 @@ class SubmitAppealReq(BaseModel):
     evidence: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=8)
 
 
-class ReviewAppealReq(BaseModel):
-    decision: str  # APPROVE_REFUND | REJECT
-    approved_refund_fen: int | None = None
-    resolution_note: str = ""
+class ReviewAppealReq(BaseModel, extra="forbid"):
+    decision: Literal["APPROVE_REFUND", "REJECT", "FULFILL_ORIGINAL"]
+    approved_refund_fen: int | None = Field(default=None, strict=True, gt=0, le=100000000)
+    refund_basis: str = Field(default="", max_length=32)
+    reason: str = Field(default="", max_length=300)
+    split_state: str | None = Field(default=None, max_length=64)
+    remaining_fen: int | None = Field(default=None, strict=True, gt=0)
+    resolution_note: str = Field(default="", max_length=1000)
 
 
 class OriginalReviewFollowupReq(BaseModel):
@@ -180,7 +184,7 @@ class UnsentInputReq(UnsentInput):
 
 
 class InvitationFields(BaseModel):
-    body: str = Field(max_length=120)
+    body: str
     recipient: str = Field(max_length=12)
     sender: str = Field(max_length=12)
 
@@ -252,14 +256,8 @@ class ConfirmSealReq(BaseModel):
     expected_draft_version: int = Field(ge=1)
 
 
-class OpenWishReq(BaseModel):
-    revisit_action: str | None = None
-    revisit_new_answer: str = ""
-
-
-class RecordOutcomeReq(BaseModel):
-    outcome_status: str
-    reflection: str = ""
+class OpenWishReq(BaseModel, extra="forbid"):
+    """Opening reveals the sealed text. No answers or edits are accepted."""
 
 
 class SmsCodeReq(BaseModel):
@@ -445,9 +443,8 @@ def create_hope_app(
                    WHERE status='BOUND' AND attached_invite_id IS NOT NULL
                      AND (recipient_user_id=%(uid)s OR sender_user_id=%(uid)s)
                )
-               SELECT EXISTS (SELECT 1 FROM purchases WHERE pay_status='PAID') AS has_paid_order,
-                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('UNPAID','ANOMALY_REVIEW')) AS has_pending_order,
-                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('PAID','UNPAID','ANOMALY_REVIEW'))
+               SELECT EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('UNPAID','ANOMALY_REVIEW')) AS has_pending_order,
+                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('PAID','UNPAID','ANOMALY_REVIEW','REFUNDED'))
                    OR EXISTS (
                        SELECT 1 FROM gifts g JOIN experiences e ON e.id=g.experience_id
                        JOIN orders o ON o.id=e.order_id WHERE o.product_version=2
@@ -544,9 +541,9 @@ def create_hope_app(
         return _oauth_entry("DIRECT_SCAN", promo_code=code, return_to="/h5/app?view=checkout", mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/h5")
-    def entry_home(buy: bool = False, mock_openid: str = Query(default="")) -> RedirectResponse:
+    def entry_home(buy: bool = False, privacy: bool = False, mock_openid: str = Query(default="")) -> RedirectResponse:
         # Fresh, explicit organic checkout, without rewriting the existing scan or order.
-        return _oauth_entry("ORGANIC", return_to="/h5/app?view=checkout" if buy else "/h5/app?view=home",
+        return _oauth_entry("ORGANIC", return_to="/h5/app?view=privacy" if privacy else "/h5/app?view=checkout" if buy else "/h5/app?view=home",
                             mock_openid=mock_openid if cfg.mock_mode else "")
 
     @app.get("/vendor")
@@ -795,7 +792,8 @@ def create_hope_app(
             "hope-parcel.js",
             "hope-studio.js",
             "hope-gifts.js",
-            "hope-outcome.js",
+            "assets/winter-wish.webp", "assets/wish-book.webp",
+            "assets/folio/couple.webp", "assets/folio/friends.webp",
             "assets/giving/silk.webp",
             *(f"assets/giving/tie{frame:02d}.webp" for frame in range(1, 22)),
             *(f"assets/studio/ribbon-{frame:02d}.webp" for frame in range(1, 25)),
@@ -996,7 +994,11 @@ def create_hope_app(
         )
         with pg.transaction("api") as conn:
             history = _customer_history(conn, int(user["uid"]))
-        return _json_no_store({**data, **history})
+            first_scan = entry_source == "DIRECT_SCAN" and conn.execute(
+                "SELECT first_scan_intro_at IS NULL AS unseen FROM users WHERE id=%s",
+                (int(user["uid"]),),
+            ).fetchone()["unseen"]
+        return _json_no_store({**data, **history, "first_scan": first_scan, "has_paid_order": data["gift_only"]})
 
     @app.post("/api/hope/checkout/intro")
     def api_begin_intro(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
@@ -1047,6 +1049,7 @@ def create_hope_app(
             buyer_user_id=int(user["uid"]),
             buyer_openid=str(user["openid"]),
             seat_count=req.seat_count,
+            gift_only=req.gift_only,
             unlock_date_str=req.unlock_date,
             checkout_intent=req.checkout_intent,
             agreed_after_sales=req.agreed_after_sales,
@@ -1101,12 +1104,18 @@ def create_hope_app(
             params.append(1 if order_no is not None else page_size+1)
             rows = conn.execute(
                 """
-                SELECT o.id, o.product_version, o.after_sales_terms_version, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
+                SELECT o.id, o.product_version, o.after_sales_terms_version, o.out_trade_no, o.seat_count, o.gift_only, o.amount_fen, o.pay_status,
                        o.payer_total_fen,
                        (o.pay_status='ANOMALY_REVIEW' AND o.channel_payment_verified
                         AND o.anomaly_reason='PAYMENT_AFTER_LOCAL_CLOSE' AND NOT o.profit_sharing_enabled)
                           AS may_request_late_fulfillment,
                        o.unlock_date, o.paid_at, o.write_deadline_at, o.created_at,
+                       EXISTS(SELECT 1 FROM support_cases c WHERE c.order_id=o.id
+                              AND c.author_role='BUYER' AND c.author_user_id=o.buyer_user_id) AS has_buyer_case,
+                       EXISTS(SELECT 1 FROM seats gift WHERE gift.experience_id=e.id AND gift.role='COMPANION'
+                              AND (gift.status='AVAILABLE' OR (gift.status='INVITED' AND EXISTS(
+                                  SELECT 1 FROM seat_invites inv WHERE inv.seat_id=gift.id AND inv.status='ACTIVE'
+                                  AND inv.experience_id=e.id AND inv.seat_version=gift.version)))) AS gift_available,
                        e.id AS experience_id
                 FROM orders o
                 LEFT JOIN experiences e ON e.order_id = o.id
@@ -1137,6 +1146,9 @@ def create_hope_app(
                         ORDER BY c.order_id,e.id DESC""", (list(refunds_by_order), buyer)).fetchall()}
                 linked = conn.execute(
                     """SELECT a.order_id,a.appeal_no,a.status,a.reason_code,a.resolution_note,a.created_at,
+                        (SELECT sum(coalesce(r.channel_customer_refund_fen,r.actual_refund_fen)) FROM refunds r
+                          WHERE r.appeal_id=a.id AND r.order_id=a.order_id AND r.status IN ('SUCCESS','MANUAL_COMPLETED'))
+                           AS customer_refund_fen,
                         (SELECT e.body FROM support_cases c JOIN support_case_entries e ON e.case_id=c.id
                          WHERE c.order_id=a.order_id AND c.author_role='BUYER'
                            AND c.author_user_id=a.appellant_user_id AND e.visibility='PUBLIC'
@@ -1170,6 +1182,7 @@ def create_hope_app(
                         "claim_write_days": claim_write_days(r),
                         "purchase_edition": agreements.PURCHASE_EDITION.get(r["after_sales_terms_version"]),
                         "seat_count": int(r["seat_count"]),
+                        "gift_only": r["gift_only"],
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
                         "payer_total_fen": (int(r["payer_total_fen"])
@@ -1177,6 +1190,10 @@ def create_hope_app(
                                             and r["payer_total_fen"] is not None else None),
                         # Conservative for an anomalous future timestamp: let the buyer
                         # resolve the original rather than encouraging a second charge.
+                        "has_buyer_case": r["has_buyer_case"],
+                        "can_gift": bool(r["pay_status"]=="PAID" and r["gift_available"] and r["paid_at"]
+                                         and is_within_write_window(r["paid_at"], evaluated, r["write_deadline_at"])),
+                        "created_at": r["created_at"].isoformat(),
                         "recent_checkout": (r["paid_at"] or r["created_at"]) >= recent_since,
                         "unlock_date": r["unlock_date"].isoformat(),
                         "paid_at": r["paid_at"].isoformat() if r["paid_at"] else None,
@@ -1192,6 +1209,8 @@ def create_hope_app(
                                 "reason_code": a["reason_code"],
                                 "resolution_note": a["resolution_note"],
                                 "latest_reply": a["reply"],
+                                **({"customer_refund_fen":int(a["customer_refund_fen"])}
+                                   if a["customer_refund_fen"] is not None else {}),
                                 "created_at": a["created_at"].isoformat(),
                             }
                             for a in appeals
@@ -1340,8 +1359,9 @@ def create_hope_app(
         return _json_no_store(result)
 
     @app.get("/api/hope/experiences/{experience_id}/sent")
-    def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        result = list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id, cipher=cipher)
+    def api_sent_seats(experience_id: int, all_gifts: bool = False, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        result = list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id,
+                                 all_gifts=all_gifts, cipher=cipher)
         return _json_no_store(result)
 
     @app.post("/api/hope/seats/{seat_id}/invite")
@@ -1518,8 +1538,6 @@ def create_hope_app(
                 app_clock,
                 user_id=int(user["uid"]),
                 sealed_wish_id=sealed_wish_id,
-                revisit_action=req.revisit_action,
-                revisit_new_answer=req.revisit_new_answer,
             )
         )
 
@@ -1533,20 +1551,6 @@ def create_hope_app(
                        user:dict[str,Any]=Depends(_current_user))->JSONResponse:
         return _json_no_store(
             open_experience_items(pg,cipher,app_clock,user_id=int(user["uid"]),experience_id=experience_id)
-        )
-
-    @app.post("/api/hope/wishes/{sealed_wish_id}/outcome")
-    def api_record_outcome(sealed_wish_id: int, req: RecordOutcomeReq, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        return _json_no_store(
-            record_wish_outcome(
-                pg,
-                cipher,
-                app_clock,
-                user_id=int(user["uid"]),
-                sealed_wish_id=sealed_wish_id,
-                outcome_status=req.outcome_status,
-                reflection=req.reflection,
-            )
         )
 
     @app.get("/api/hope/experiences/{experience_id}/return-card.png")
@@ -1871,6 +1875,9 @@ def create_hope_app(
                 reviewer_id=str(admin.get("sub", "admin")),
                 decision=req.decision,
                 approved_refund_fen=req.approved_refund_fen,
+                refund_basis=req.refund_basis,
+                reason=req.reason,
+                review_snapshot=(req.split_state, req.remaining_fen),
                 resolution_note=req.resolution_note,
             )
         )

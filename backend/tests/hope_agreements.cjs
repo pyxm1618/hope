@@ -24,6 +24,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await reader.locator('.legal-copy').waitFor();
     assert.equal(await reader.locator('h2').innerText(),title);
     assert((await reader.innerText()).includes(fragment));
+    if(title==='隐私政策')assert.equal(await reader.locator('a').count(),0);
+    assert((await reader.innerText()).includes('xiaogailv@yuanmankeji.com'));
     await snap(title);
     assert(await reader.locator('.j-terms-body').evaluate(el=>{
       el.scrollTop=el.scrollHeight;
@@ -32,21 +34,20 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await reader.locator('.j-close').tap();
     assert(await link.evaluate(e=>document.activeElement===e));
   }
+  await page.goto(origin+'/h5/legal/operator');
+  assert.match(await page.locator('article').innerText(),/西关路/);
+  await snap('主体信息');
   await page.goto(origin+'/h5/privacy');
   await snap('public');
   await page.goto(origin+'/h5?mock_openid=terms-browser-'+width);
-  await page.locator('.fa-records').waitFor();
-  await page.locator('details.j-privacy summary').tap();
-  await snap('history');
-  await read(page.locator('.j-privacy [href="/h5/privacy"]'),'隐私政策','接收方');
-  await page.goto(origin+'/h5/app?view=checkout');
   await page.locator('#j-confirm:enabled').waitFor();
   await snap('front');
-  await read(page.locator('#j-front [href="/h5/legal/operator"]'),'主体信息','西关路');
+  assert.equal(await page.locator('#j-front a,#j-front [data-legal]').count(),0);
   async function checkLinks(selector){
     const row=page.locator(selector);
     await page.evaluate(()=>document.fonts.ready);
     assert.deepEqual(await row.locator('.folio-legal').allTextContents(),['用户协议','隐私政策']);
+    assert(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const metrics=await row.evaluate(el=>[...el.children].map(item=>{
       const style=getComputedStyle(item),box=item.getBoundingClientRect();
       const range=document.createRange();range.selectNodeContents(item);
@@ -59,17 +60,27 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
       assert(Math.abs(m.top-metrics[0].top)<0.5&&Math.abs(m.bottom-metrics[0].bottom)<0.5,JSON.stringify(metrics));
       assert(m.hit>=44);
     }
+    assert.equal(await row.locator('.notice-divider').count(),1);
     assert.deepEqual(metrics.at(-3),metrics.at(-1));
     assert.match(metrics.at(-1).line,/underline/);
   }
   await page.locator('#j-confirm').tap();
-  await checkLinks('#j-order .j-legal-line');
+  assert.equal(await page.locator('#j-order .j-legal-line,#purchase-rules').count(),0);
   await snap('selection');
-  await page.locator('#purchase-rules').tap();
-  assert.equal(await page.locator('#j-terms-title').innerText(),'用户协议');
-  await page.locator('#j-terms .j-close').tap();
+  await page.keyboard.press('Shift+Tab');
+  const back=page.locator('#j-edit-order');
+  assert(await back.evaluate(el=>{
+    const style=getComputedStyle(el),box=el.getBoundingClientRect();
+    return el===document.activeElement&&el.matches(':focus-visible')&&style.outlineStyle==='none'&&
+      style.textDecorationLine==='underline'&&style.borderWidth==='0px'&&style.boxShadow==='none'&&
+      box.width>=44&&box.height>=44;
+  }));
+  await snap('keyboard-back');
+  await page.keyboard.press('Enter');
+  await page.locator('#j-confirm').tap();
   await page.locator('#j-show-terms').tap();
   await checkLinks('#j-review .j-agreement');
+  assert.equal(await page.locator('#view-checkout [href="/h5/legal/operator"]').count(),0);
   assert(await page.locator('#j-order .j-legal-line').isHidden());
   const saved=page.locator('#agree-terms');
   await saved.check();
@@ -77,14 +88,24 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await snap('payment');
   assert(await payment.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
   assert.match(await payment.innerText(),/同意并支付/);
+  assert.equal(await page.locator('#j-review [href="/h5/legal/operator"]').count(),0);
+  assert(await saved.isChecked()&&await payment.isEnabled());
   await read(page.locator('#j-review [href="/h5/privacy"]'),'隐私政策','撤回同意');
   assert(await saved.isChecked()&&await payment.isEnabled());
   await page.locator('#j-service').tap();
   await snap('purchase');
   await page.locator('#purchase-full summary').tap();
   const full=page.locator('#purchase-full');
-  assert((await full.innerText()).includes('十五、违约与争议'));
-  await read(full.locator('[data-legal]'),'主体信息','经营地址');
+  assert((await full.innerText()).includes('八、责任与争议'));
+  assert.equal(await full.locator('a').count(),1);
+  assert.equal(await page.locator('#j-terms [href="/h5/legal/operator"],#j-terms time').count(),0);
+  assert.doesNotMatch(await page.locator('#j-terms').innerText(),/预计|50 次|DeepSeek|元漫科技官网/);
+  await full.locator('a[download]').scrollIntoViewIfNeeded();
+  await snap('agreement-end');
+  const download=page.waitForEvent('download');
+  await full.locator('a[download]').tap();
+  assert.equal((await download).suggestedFilename(),'hope-purchase-v7.txt');
+  await read(page.locator('#j-terms [href="/h5/privacy"]'),'隐私政策','未发送文字');
   assert(await full.evaluate(d=>d.open));
   await page.locator('#j-terms .j-close').tap();
   assert(await saved.isChecked()&&await payment.isEnabled());

@@ -18,14 +18,20 @@ from test_hope_final_checkout import fixture
 from test_hope_review_regressions import _wx_paid
 
 
-def purchase(fixture, limit, intent="orig", seats=2, buyer=None):
+def another_buyer(fixture):
+    pg, _, cfg, clock, _, _ = fixture
+    with pg.transaction() as conn:
+        return resolve_or_create_user(conn, cfg, openid="capacity-next", now=clock.now_utc())
+
+
+def purchase(fixture, limit, intent="orig", seats=2, buyer=None, gift_only=False):
     pg, gw, cfg, clock, first, _ = fixture
     buyer = buyer or first
     return create_order(
         pg, gw, replace(cfg, ai_day_attempt_budget=limit), clock,
         buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
         seat_count=seats, unlock_date_str=anniversary(clock.now_utc()).isoformat(),
-        checkout_intent=intent, agreed_after_sales=True, entry_source="ORGANIC",
+        checkout_intent=intent, agreed_after_sales=True, entry_source="ORGANIC", gift_only=gift_only,
     )
 
 
@@ -61,15 +67,16 @@ def test_budget_boundaries_and_expiry(fixture, monkeypatch):
         assert not conn.execute("SELECT attempts FROM ai_daily_budgets").fetchall()
     order = purchase(fixture, 312, seats=6)
     assert order["pay_params"]
-    denied(fixture, 415, "second")
+    other = another_buyer(fixture)
+    denied(fixture, 415, "second", buyer=other)
     clock.advance(minutes=15)
-    denied(fixture, 104, "second")
+    denied(fixture, 104, "second", buyer=other)
     cfg = fixture[2]
     confirm_payment_from_wx_payload(pg, cfg, clock, resource={
         "trade_state": "CLOSED", "out_trade_no": order["out_trade_no"],
         "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid,
     })
-    assert purchase(fixture, 104, "second")["pay_params"]
+    assert purchase(fixture, 104, "second", buyer=other)["pay_params"]
 
 
 def test_payment_before_expiry_with_delayed_notification(fixture):
@@ -78,11 +85,12 @@ def test_payment_before_expiry_with_delayed_notification(fixture):
     clock.advance(minutes=14, seconds=59)
     paid = _wx_paid(order, cfg, buyer["openid"], clock.now_bj())
     clock.advance(minutes=2)
-    denied(fixture, 104, "second")
+    other = another_buyer(fixture)
+    denied(fixture, 104, "second", buyer=other)
     result = confirm_payment_from_wx_payload(pg, cfg, clock, resource=paid)
     assert result["pay_status"] == "PAID" and result["experience_id"]
-    denied(fixture, 207, "second")
-    assert purchase(fixture, 208, "second")["pay_params"]
+    denied(fixture, 207, "second", buyer=other)
+    assert purchase(fixture, 208, "second", buyer=other)["pay_params"]
 
 
 def test_independent_buyers_compete_for_one_order(fixture):
@@ -113,7 +121,7 @@ def test_exhaustion_blocks_cached_payment_but_not_callback(fixture):
                  buyer_openid=buyer["openid"])
     with pg.transaction() as conn:
         conn.execute("INSERT INTO ai_daily_budgets VALUES (%s,104)", (clock.today_bj(),))
-    denied(fixture, 104, "second")
+    denied(fixture, 104, "second", buyer=another_buyer(fixture))
     for view in (purchase(fixture, 104), buyer_checkout_view(pg, gw, cfg, clock, **owner),
                  prepare_existing_order(pg, gw, cfg, clock, **owner),
                  recover_checkout_intent(pg, cfg, buyer_user_id=buyer["id"], checkout_intent="orig")["order"]):
@@ -146,7 +154,11 @@ def test_failed_prepay_waits_for_capacity_then_reuses_order(fixture, monkeypatch
         )["pay_params"]
     if expired:
         clock.advance(minutes=15)
-        assert purchase(fixture, 104, "next")["pay_params"]
+        with pytest.raises(HTTPException, match="原单"):
+            purchase(fixture, 104, "next")
+        # No cashier parameters were handed out. Capacity is free for other
+        # buyers, but the original buyer must resolve this order first.
+        assert purchase(fixture, 104, "next", buyer=another_buyer(fixture))["pay_params"]
         return
     resumed = purchase(fixture, 104)
     assert resumed["pay_params"] and resumed["order_id"] == blocked["order_id"]
@@ -164,14 +176,15 @@ def test_midnight_keeps_unclaimed_friend_and_remaining_buyer_attempts(fixture, s
     else:
         guide_test_wish(pg, cfg, clock, buyer["id"], seat["id"])
     needed = 104 + 52 + (0 if sealed else 51)
-    denied(fixture, needed, "second")
+    denied(fixture, needed, "second", gift_only=True)
     clock.advance(hours=3)
-    denied(fixture, needed - 1, "second")
-    assert purchase(fixture, needed, "second")["pay_params"]
+    denied(fixture, needed - 1, "second", gift_only=True)
+    assert purchase(fixture, needed, "second", gift_only=True)["pay_params"]
     clock.advance(days=30, hours=-3)
     # First order's writing window ended. Second order still awaits channel closure.
-    denied(fixture, 207, "third")
-    assert purchase(fixture, 208, "third")["pay_params"]
+    other = another_buyer(fixture)
+    denied(fixture, 207, "third", buyer=other)
+    assert purchase(fixture, 208, "third", buyer=other)["pay_params"]
 
 
 def test_worker_reconciliation_and_notifications_do_not_read_capacity(fixture, monkeypatch):
@@ -207,7 +220,7 @@ def test_admin_capacity_immediately_controls_existing_instances_and_honors_commi
         saves = [pool.submit(save, 2, 0) for _ in range(2)]
     assert sorted(200 if not save.exception() else save.exception().status_code for save in saves) == [200, 409]
     order = purchase(fixture, 0)
-    denied(fixture, 10000, "second")
+    denied(fixture, 10000, "second", buyer=another_buyer(fixture))
     current = capacity_report(pg, cfg, clock)
     assert current["protected"] == 104 and current["available"] == 0
     revision = current["revision"]

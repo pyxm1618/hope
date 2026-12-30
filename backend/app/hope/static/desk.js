@@ -47,7 +47,7 @@
     let response;
     try{
       response=await fetch(prefix+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',
-        mode:'same-origin',cache:'no-store',redirect:'error',
+        mode:'same-origin',referrerPolicy:'same-origin',cache:'no-store',redirect:'error',
         headers:body===undefined?{}:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
         body:body===undefined?undefined:JSON.stringify(body)});
     }catch{

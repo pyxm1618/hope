@@ -39,7 +39,7 @@ async function fixture({guided=true,sessionStorage}={}) {
     requests.push({url,method:options.method,body,...(options.method==='PUT'?{keepalive:options.keepalive}:{})});
     if(url.endsWith('/session'))return reply({entry:sessionStorage?'SHARE':'ORGANIC',appid:'app',user_id:5});
     if(url.endsWith('/checkout/quote'))return reply({tiers:[{seat_count:2,amount_fen:1000}],unlock_date_default:'2027-12-24'});
-    if(url.split('?')[0].endsWith('/wishes/mine'))return reply({items});
+    if(url.split('?')[0].endsWith('/wishes/mine'))return reply({items,pending_orders:[]});
     const match=url.match(/seats\/(\d+)\/draft$/);
     if(match&&options.method==='GET')return reply({
       status:'EDITING',draft_version:Number(match[1]),current_wish:guided?'wish-'+match[1]:'',
@@ -70,7 +70,7 @@ async function fixture({guided=true,sessionStorage}={}) {
     HopeMobile:{enter(){},closeSheet(){},closeDialog(){},wait(){},failure(e){throw e;},
       async form(title,fields,submit,note){dialogs.push({title,note});return [];}},
     HopeFolio:{nextYear:()=>true,letterProgress:()=>null},
-    HopeAlbum:{archive:()=>node(),archiveCard(item,state,when,info,main){seats.set(item.my_seat_id,main.onclick);return node();}},
+    HopeAlbum:{archive:()=>node(),archiveCard(item,actions){seats.set(item.my_seat_id,actions.write);return node();}},
     HopeJCheckout:{dismiss(){},reset(){},quote(){},payment(){}},
     HopeFolioStudio:{opening:stage('opening'),ready:stage('ready'),paused:stage('paused')},
   };

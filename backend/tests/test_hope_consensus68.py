@@ -52,7 +52,7 @@ def test_original_channel_refund_recovery_authorization_and_no_duplicate(fixture
     ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=no,appellant_user_id=b["id"],
         reason_code='REFUND',reason_detail='仅限合成测试退款')
     ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='offline',
-        decision='APPROVE_REFUND',approved_refund_fen=300)['refund']['out_refund_no']
+        decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=300)['refund']['out_refund_no']
     requests=[];fake=gw.create_refund
     def initial(**kw):
         requests.append(kw)
@@ -126,30 +126,34 @@ def test_buyer_quota_does_not_block_accepted_intent_or_permanently_block_new_pur
     assert rejected.value.status_code==429
     assert create('first-intent')['out_trade_no']==original['out_trade_no']
     confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(original,cfg,user['openid'],clock.now_bj()))
-    with pytest.raises(HTTPException) as recent: create('different-intent')
+    with pytest.raises(HTTPException) as recent: create('different-intent',gift_only=True)
     assert recent.value.status_code==429
     clock.advance(seconds=601)
-    assert create('different-intent')['out_trade_no']!=original['out_trade_no']
+    assert create('different-intent',gift_only=True)['out_trade_no']!=original['out_trade_no']
 
 
 def test_colliding_experience_and_ticket_numbers_retry_without_duplicate_seats_or_wishes(fixture,monkeypatch):
     from app.hope import experiences,orders
+    from app.hope.auth import resolve_or_create_user
     pg,gw,cfg,clock,user,create=fixture
     first,first_exp=paid(fixture)
-    second=create('second-order')
     with pg.transaction() as c:
+        other=resolve_or_create_user(c, cfg, openid="collision-second", now=clock.now_utc())
         old_exp=c.execute('SELECT experience_no FROM experiences WHERE id=%s',(first_exp,)).fetchone()['experience_no']
+    second=orders.create_order(pg,gw,cfg,clock,buyer_user_id=other["id"],buyer_openid=other["openid"],
+        seat_count=2, unlock_date_str=first["unlock_date"], checkout_intent='second-order',
+        agreed_after_sales=True,entry_source="ORGANIC")
     exp_ids=iter([old_exp,'EXP-NEW-ONLY-ONCE'])
     monkeypatch.setattr(orders,'_gen_experience_no',lambda _:next(exp_ids))
-    result=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(second,cfg,user['openid'],clock.now_bj()))
+    result=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(second,cfg,other['openid'],clock.now_bj()))
     assert result['experience_id']!=first_exp
     tickets=iter(['TICKET-FIRST','TICKET-FIRST','TICKET-SECOND'])
     monkeypatch.setattr(experiences,'_gen_ticket_no',lambda _:next(tickets))
-    for exp in (first_exp,result['experience_id']):
+    for exp,owner in ((first_exp,user),(result['experience_id'],other)):
         with pg.transaction() as c: seat=c.execute("SELECT id FROM seats WHERE experience_id=%s AND role='BUYER'",(exp,)).fetchone()['id']
-        args=dict(seat_id=seat,user_id=user['id'])
+        args=dict(seat_id=seat,user_id=owner['id'])
         from tests.pg_test_helper import guide_test_wish
-        version=guide_test_wish(pg,cfg,clock,user['id'],seat)
+        version=guide_test_wish(pg,cfg,clock,owner['id'],seat)
         saved=save_wish_draft(pg,cfg.build_cipher(),clock,expected_draft_version=version,
             wish_text='新一年和好朋友多见两次',**args)
         experiences.confirm_seal_wish(pg,cfg.build_cipher(),clock,expected_draft_version=saved['draft_version'],
@@ -249,7 +253,7 @@ def test_partial_then_full_refund_cancels_unsent_fixed_commission(fixture):
     original=order['out_trade_no']
     for i,amount in enumerate((200,order['amount_fen']-200)):
         ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=original,appellant_user_id=b['id'],reason_code='REFUND',reason_detail='分次退款测试')
-        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='ops',decision='APPROVE_REFUND',approved_refund_fen=amount)['refund']['out_refund_no']
+        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='ops',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=amount)['refund']['out_refund_no']
         r=handle_refund_notify_resource(pg,cfg,clock,resource={'mchid':cfg.wxpay_mchid,'out_trade_no':original,
             'transaction_id':fact['transaction_id'],'out_refund_no':ref,'refund_id':f'mock-approved-{i}','refund_status':'SUCCESS',
             'amount':{'total':order['amount_fen'],'refund':amount}})
@@ -383,6 +387,6 @@ def test_invalid_and_used_scan_explicit_purchase_creates_only_organic_zero_commi
         run("hope_consensus_organic.cjs",HOPE_TEST_CODE=code)
         with state.hope_pg.transaction() as c:
             rows=c.execute("SELECT entry_source,commission_fen,buyer_user_id,distributor_id FROM orders ORDER BY id").fetchall()
-            assert [(r["entry_source"],r["commission_fen"]) for r in rows]==[("ORGANIC",0),("DIRECT_SCAN",300),("ORGANIC",0),("DIRECT_SCAN",300)]
+            assert [(r["entry_source"],r["commission_fen"]) for r in rows]==[("ORGANIC",0),("DIRECT_SCAN",300),("RENEWAL",0),("DIRECT_SCAN",300)]
             assert rows[0]["buyer_user_id"]!=rows[1]["buyer_user_id"]==rows[2]["buyer_user_id"]
             assert [r["distributor_id"] is not None for r in rows]==[False,True,False,True]

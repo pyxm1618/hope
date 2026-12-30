@@ -32,6 +32,10 @@ module.exports = async function checkViewport(page, design) {
           const back=bar.querySelector('.ui-back');
           if(back){
             const r=back.getBoundingClientRect();
+            const style=getComputedStyle(back);
+            if(style.borderWidth!=='0px'||style.boxShadow!=='none'||style.outlineStyle!=='none'||style.backgroundImage!=='none'||
+               style.backgroundColor!=='rgba(0, 0, 0, 0)')issues.push(['back frame',back.className,style.outline,style.border,style.boxShadow,style.background]);
+            if(back.matches(':focus-visible')&&style.textDecorationLine!=='underline')issues.push('missing keyboard focus indication');
             if(r.right>brand.left||r.width<44||r.height<44||!back.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))
               issues.push(['back position or hit area',r.x,r.y,r.width,r.height]);
           }

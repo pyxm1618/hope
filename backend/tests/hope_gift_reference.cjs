@@ -4,6 +4,41 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
 (async()=>{const b=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--mute-audio']});
 try{const outside=[],errors=[],phone=[],orders=[];
 const small=process.env.HOPE_GIFT_SMALL==='1',viewport=small?{width:320,height:568}:{width:390,height:693};
+const confirmCopy=async(page,url,proof)=>{
+  const modal=page.locator('#share-card-modal'),button=modal.locator('#btn-copy-card');
+  const feedback=modal.locator('.toast');
+  // Wait for the invitation's save hint to settle before measuring the button.
+  if(await modal.locator('.hg-print').count())await modal.locator('.hg-save').waitFor();
+  const before=await button.boundingBox();
+  await button.tap();
+  await feedback.filter({hasText:'邀请链接已复制'}).waitFor();
+  assert.equal(await modal.locator('#share-copy-label').innerText(),'复制邀请链接');
+  assert.equal(await modal.locator('#share-card-url').textContent(),'');
+  assert(await modal.locator('#share-card-url').isHidden());
+  assert.doesNotMatch(await modal.innerText(),/https?:\/\/|长按.*复制/);
+  assert.deepEqual(await button.boundingBox(),before);
+  assert(await feedback.evaluate(el=>{
+    const card=el.closest('.hg-21'),rect=el.getBoundingClientRect();
+    return rect.top>=card.querySelector('h2').getBoundingClientRect().bottom&&
+      rect.bottom<=card.querySelector('#btn-copy-card').getBoundingClientRect().top;
+  }),'copy feedback leaves the recipient and action visible');
+  if(proof&&process.env.HOPE_VISUAL_DIR){
+    await page.waitForTimeout(240); // Allow the native tap highlight to clear.
+    await page.screenshot({path:process.env.HOPE_VISUAL_DIR+'/copy-'+proof+'.png'});
+  }
+  // Paste through Chrome's native shortcut. Never print a private link.
+  await modal.locator('.hg-21').evaluate(el=>{
+    const input=document.createElement('input');
+    input.id='test-paste';input.style.opacity=0;input.style.position='fixed';
+    el.append(input);input.focus({preventScroll:true});
+    if(document.activeElement!==input)throw Error('paste target must be focused');
+  });
+  await page.keyboard.press('ControlOrMeta+v');
+  await page.waitForFunction(()=>document.querySelector('#test-paste')?.value.length>0);
+  assert(await page.locator('#test-paste').evaluate((el,expected)=>{
+    const ok=el.value===expected;el.remove();return ok;
+  },url),'pasted text matches only the active invitation');
+};
 const newP=async()=>{const q=await b.newPage({viewport,hasTouch:true,isMobile:true,reducedMotion:small?'reduce':'no-preference'});q.setDefaultTimeout(6000);
 await q.route('**/*',r=>{if(new URL(r.request().url()).origin!==origin){outside.push(r.request().url());return r.abort()}return r.continue()});q.on('pageerror',e=>errors.push(e.message));q.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/sms/verify-code'))phone.push(1);if(r.method()==='POST'&&r.url().endsWith('/api/hope/orders'))orders.push(1)});return q;};
 const shot=async(q,id)=>{await q.locator('[data-design="'+id+'"]:visible').first().waitFor();
@@ -29,8 +64,8 @@ await p.route('**/j/native-share.js',async route=>{
       return share;
     };`});
 });
-await p.goto(origin+'/h5?mock_openid=author-gift');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
-await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=choose]').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-plus').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
+await p.goto(origin+'/h5?mock_openid=author-gift');
+await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=friends]').click();await p.locator('#j-plus').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
 if(small)assert(await p.evaluate(()=>{delete Path2D.prototype.roundRect;return !Path2D.prototype.roundRect;}));
 await p.locator('.folio-gift-link').click();await shot(p,'26');assert.match(await p.locator('#sent-heading').innerText(),/4\s*份/);
 const name=small?'给一起长大的亲爱的好朋友啊'.slice(0,12):'阿宁',sender=small?'冬日里认真写信的老朋友啊'.slice(0,12):'小林',wish=small?'愿你一直有喜欢的生活。'.repeat(16).slice(0,120):'等你上台唱自己的歌，我坐第一排。';
@@ -106,12 +141,11 @@ assert(await p.evaluate(url=>window.friendShare.link===url,card.share_url));
 await p.evaluate(()=>window.friendShare.success());
 await p.locator('.hg-21 #share-card-wechat-tip:visible').waitFor();
 assert.match(await p.locator('#share-card-wechat-tip').innerText(),/发送给朋友/);
-await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
-  writeText:async text=>{window.copiedInvitation=text;}
-}}));
-await p.locator('#btn-copy-card').click();
-assert(await p.evaluate(url=>window.copiedInvitation===url,card.share_url));
-assert.equal(await p.locator('#share-copy-label').innerText(),'已复制链接');
+await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
+assert(await p.evaluate(()=>isSecureContext&&!!navigator.clipboard?.writeText));
+await confirmCopy(p,card.share_url,'created-'+viewport.width);
+assert(await p.evaluate(async url=>(await navigator.clipboard.readText())===url,card.share_url));
+if(!small)await p.locator('.hg-21 .toast').waitFor({state:'hidden'});
 const print=p.locator('#share-card-modal .hg-print');
 assert.equal(card.qr_png_url,'/api/hope/cards/invite/'+card.invite_id+'/qr.png');
 assert.equal(card.share_url.split('/').at(-1),card.token);
@@ -136,13 +170,66 @@ const saveImage=async()=>{
 };
 const master=await saveImage();
 assert.equal(master.toString('hex',0,8),'89504e470d0a1a0a');
+if(!small){
+  // Resolve the receipt after closing and reopening the very same card.
+  await p.evaluate(()=>{
+    const native=navigator.clipboard;
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText(text){
+        window.inCopyGesture=navigator.userActivation.isActive;
+        const gate=new Promise(resolve=>{window.releaseCopy=resolve;});
+        return native.writeText(text).then(()=>gate);
+      }
+    }});
+  });
+  await p.locator('#btn-copy-card').tap();
+  assert(await p.evaluate(()=>window.inCopyGesture));
+  assert(await p.locator('.hg-21 .toast').isHidden());
+}
 await p.locator('#btn-close-card').click();
 assert.equal(await p.locator('#share-card-modal .hg-print').count(),0);
 assert(await p.evaluate(()=>window.friendShare.link===location.origin+'/h5/share'));
 await p.getByRole('button',{name:/查看邀请卡/}).click();
 await image.waitFor();
+if(!small){
+  await p.evaluate(()=>{delete navigator.clipboard;window.releaseCopy();});
+  await p.evaluate(()=>new Promise(requestAnimationFrame));
+}
+assert(await p.locator('.hg-21 .toast').isHidden());
+await confirmCopy(p,card.share_url,'reopened-'+viewport.width);
 assert((await saveImage()).equals(master),'reopened card saves the original PNG');
 await p.locator('#btn-close-card').click();
+if(!small){
+  // Chromium treats 127.0.0.1 as secure. Replay the same local GETs under
+  // a non-secure HTTP origin so the browser itself omits navigator.clipboard.
+  const preview='http://gift-preview.invalid';
+  const lan=await b.newPage({viewport,isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  lan.setDefaultTimeout(6500);
+  lan.on('pageerror',error=>errors.push(error.message));
+  await lan.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(url.origin!==preview||request.method()!=='GET')return route.abort();
+    const response=await p.request.get(origin+url.pathname+url.search,{maxRedirects:0});
+    await route.fulfill({response});
+  });
+  await lan.goto(preview+'/h5/app?view=home');
+  assert(await lan.evaluate(()=>!isSecureContext&&!navigator.clipboard));
+  await lan.getByRole('button',{name:'送礼物给朋友',exact:true}).click();
+  await lan.getByRole('button',{name:/查看邀请卡/}).click();
+  await lan.locator('.hg-21 .hg-print img').waitFor();
+  await confirmCopy(lan,preview+new URL(card.share_url).pathname,'http');
+  // A WebView may claim support yet dispatch no copy event.
+  await lan.evaluate(()=>{document.execCommand=()=>true;});
+  await lan.locator('#btn-copy-card').tap();
+  await lan.locator('.hg-21 .toast').filter({hasText:'复制失败，请重试'}).waitFor();
+  assert.doesNotMatch(await lan.locator('.hg-21').innerText(),/https?:\/\/|长按.*复制|已复制/);
+  if(process.env.HOPE_VISUAL_DIR){
+    await lan.waitForTimeout(240);
+    await lan.screenshot({path:process.env.HOPE_VISUAL_DIR+'/copy-http-failure.png'});
+  }
+  await lan.close();
+  await p.bringToFront();
+}
 if(small){
   await p.route('**/api/hope/cards/invite/*/qr.png?compact=1',r=>r.abort(),{times:1});
   await p.getByRole('button',{name:/查看邀请卡/}).click();
@@ -150,12 +237,15 @@ if(small){
   if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-no-image.png'});
   assert.match(await p.locator('.hg-21').innerText(),/单独发给对方|私发给对方/);
   assert.equal(await p.locator('#share-card-modal canvas,#share-card-modal a[download]').count(),0);
-  await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied');}}}));
+  await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied');}}}));
   await p.locator('#btn-copy-card').click();
-  await p.locator('#share-card-url').waitFor();
+  await p.locator('.hg-21 .toast').filter({hasText:'复制失败，请重试'}).waitFor();
   assert.equal(await p.locator('#share-copy-label').innerText(),'复制邀请链接');
-  assert(await p.locator('.hg-copy-error').isVisible());
-  assert(await p.locator('#share-card-url').evaluate((n,url)=>n.textContent===url,card.share_url));
+  assert(await p.locator('#share-card-url').isHidden());
+  assert.doesNotMatch(await p.locator('.hg-21').innerText(),/https?:\/\/|长按.*复制|已复制/);
+  if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/copy-denied.png'});
+  await p.evaluate(()=>{delete navigator.clipboard;});
+  await confirmCopy(p,card.share_url,'retry');
   await p.locator('#btn-close-card').click();
 }
 assert.equal(await p.locator('.ui-record-menu').count(),0);
@@ -243,7 +333,7 @@ for(const invitation of arrivals.slice(1)){
   const reference='邀请 #'+invitation.invite_id;
   await same.filter({hasText:reference}).locator('.invite-row-link').click();
   await p.locator('.hg-21').getByText(reference,{exact:true}).waitFor();
-  assert.equal(await p.locator('#share-card-url').textContent(),invitation.share_url);
+  await confirmCopy(p,invitation.share_url);
   await p.locator('#btn-close-card').click();
 }
 assert.equal(arrivals.length,3);

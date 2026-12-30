@@ -16,9 +16,12 @@ window.HopeOpsDialog=(()=>{
       heading.id='ops-prompt-heading';heading.textContent=title;f.append(heading);
       if(note){const p=document.createElement('p');p.textContent=note;f.append(p);}
       const controls=fields.map(field=>{
-        const label=document.createElement('label'),control=document.createElement(field.long?'textarea':'input');
+        const label=document.createElement('label'),control=document.createElement(field.options?'select':field.long?'textarea':'input');
         label.textContent=field.label;
-        if(!field.long)control.type=field.type||'text';
+        if(field.options){
+          control.add(new Option('请选择',''));
+          for(const [value,title] of Object.entries(field.options))control.add(new Option(title,value));
+        }else if(!field.long)control.type=field.type||'text';
         control.value=field.value||'';control.required=field.required!==false;
         control.autocomplete='off';
         if(field.mode)control.inputMode=field.mode;
@@ -26,7 +29,7 @@ window.HopeOpsDialog=(()=>{
         if(field.pattern)control.pattern=field.pattern;
         if(field.fixed||field.type==='datetime-local'||field.pattern||['decimal','numeric','tel'].includes(field.mode)){
           control.maxLength=field.max||300;control.oninput=()=>control.setCustomValidity('');
-        }else window.HopeText.bind(control,field.max||300);
+        }else if(!field.options)window.HopeText.bind(control,field.max||300);
         label.append(control);f.append(label);return control;
       });
       const row=document.createElement('div'),cancel=document.createElement('button'),submit=document.createElement('button');
@@ -70,7 +73,19 @@ window.HopeOpsDialog=(()=>{
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   document.addEventListener('hope:admin-session',e=>{if(!e.detail?.signedIn)close();});
   window.addEventListener('pagehide',()=>close());
-  return Object.freeze({form,close,
+  function refundImpact(order,amount){
+    const cash=fen=>'¥'+(fen/100).toFixed(2);
+    const balance=order.remaining_fen-amount,settled=order.payout==='SETTLED';
+    const commission=balance===0&&!settled?0:order.expected_fen;
+    const net=balance-commission;
+    const cost=settled?'已分佣金 '+cash(commission)+' 由平台承担。':
+      commission?'未分佣金暂按 '+cash(commission)+' 估算，部分退款需复核。':'';
+    const scope=balance?'部分退款只调整金额，不自动减少名额。':
+      '退清后停止未用名额及未领取邀请，已领取、已封存的权益单独核实。';
+    const claimed=order.claimed_companions?'已领取 '+order.claimed_companions+' 份。':'';
+    return claimed+scope+'\n'+cost+(net<0?'预计本单损失 ':'预计本单结余 ')+cash(Math.abs(net))+'（未计其他成本）。';
+  }
+  return Object.freeze({form,close,refundImpact,
     confirm:async(note,action='确认')=>(await form('请确认',[],action,note))!==null,
     notice:note=>form('操作结果',[],'知道了',note,true)});
 })();

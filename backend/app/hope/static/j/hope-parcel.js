@@ -50,7 +50,7 @@ window.HopeParcel = (() => {
     const host=document.createElement('dialog');
     if(!host.showModal)return;
     host.className='hope-parcel';host.setAttribute('aria-label',reverse?'系上绒带':letter?'拆开来信':'打开愿望');
-    host.innerHTML='<div class="parcel-wrap" aria-hidden="true"><div class="parcel-shade"></div><div class="parcel-lift"><img class="parcel-art" alt=""></div><div class="parcel-glow"></div><div class="parcel-inserts"></div><img class="parcel-rim" alt=""></div><button type="button">跳过动效</button>';
+    host.innerHTML='<div class="parcel-wrap" aria-hidden="true"><div class="parcel-shade"></div><div class="parcel-lift"><img class="parcel-art" alt=""></div><div class="parcel-glow"></div><div class="parcel-inserts"></div><img class="parcel-rim" alt=""></div>'+(reverse?'':'<button type="button">跳过动效</button>');
     const insert=host.querySelector('.parcel-inserts'),box=host.querySelector('.parcel-lift'),picture=host.querySelector('.parcel-art'),edge=host.querySelector('.parcel-rim'),glow=host.querySelector('.parcel-glow');
     const focus=document.activeElement;
     const bounds=source?.getBoundingClientRect();
@@ -79,7 +79,7 @@ window.HopeParcel = (() => {
         resolve();
       };
       active={finish};
-      host.querySelector('button').onclick=finish;
+      if(!reverse)host.querySelector('button').onclick=finish;
       host.oncancel=finish;
       host.onclose=finish;
       function step(time){

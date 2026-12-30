@@ -15,7 +15,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     // preview has succeeded. The old page must fail its own identity recheck.
     swapped=true;const oldReceipt=await r.fetch(),other=await c.newPage();
     await other.goto(base+'/h5?mock_openid=identity-stranger');
-    await other.locator('[data-design="27"]:visible').waitFor();await other.close();
+    await other.locator('#j-confirm:enabled').waitFor();await other.close();
     return r.fulfill({response:oldReceipt});
    }
    if(mode==='mismatch'&&url.pathname==='/api/hope/wishes/mine'&&url.searchParams.get('experience_id')===String(exp)){
@@ -34,7 +34,8 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const inBounds=async()=>{for(const width of [320,390]){await p.setViewportSize({width,height:693});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}};
   if(mode==='manage'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');const a=st('27');await a.waitFor();
-   let nav=a.getByRole('button',{name:/^(邀请记录|送礼物给朋友)$/}).first();if(!await nav.isVisible())await a.getByText('更多操作',{exact:true}).click();await nav.click();await st('26').waitFor();
+   assert.equal(await btn(a,'送礼物给朋友').count(),0);
+   await btn(a,'查看赠送记录').click();await st('26').waitFor();
    const sent=async()=>{const r=await p.request.get(base+'/api/hope/experiences/'+exp+'/sent');assert(r.ok());return (await r.json()).seats};
    const rows=await sent(),same=rows.filter(x=>x.display_label==='小李'),unique=rows.find(x=>x.display_label==='独名');
    assert.equal(same.length,2);assert.notEqual(same[0].invite_id,same[1].invite_id);
@@ -57,7 +58,6 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal(await st('26').getByRole('button',{name:/撤回/}).count(),0);
   }else if(mode==='letters'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');await btn(st('27'),'打开').click();await btn(st('28'),'打开我的愿望').click();
-   // The mock direct-plan wish has no outstanding revisit question.
    await st('30').getByRole('button',{name:/份未拆/}).click();const list=st('31');await list.waitFor();
    const receipt=await (await p.request.get(base+'/api/hope/experiences/'+exp+'/open-items')).json(),notes=receipt.received_notes;
    assert.equal(notes.length,3);const same=notes.filter(n=>n.sender_display_name==='小李');assert.equal(same.length,2);
@@ -105,21 +105,21 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert.equal(opens().length,0);
    }else if(mode==='identity-switch'){
     await p.locator('#session-stop:visible').waitFor();assert(swapped);
-    assert.equal(await p.locator('.fa-slip:visible').count(),0);
+    assert.equal(await p.locator('.wish-leaf:visible').count(),0);
     assert.doesNotMatch(await p.locator('body').innerText(),/合成赠礼人|合成收礼人|这是私密合成祝愿/);
     assert.equal(opens().length,0);
    }else if(mode==='mismatch'){
     await p.getByText(/暂时无法核实这份礼物的本人记录/).waitFor();
-    assert.equal(await p.locator('.fa-slip:visible').count(),0);
+    assert.equal(await p.locator('.wish-leaf:visible').count(),0);
     assert(!((await p.locator('body').innerText()).includes('2099')));
     assert.equal(opens().length,0);
    }else{
     const archive=st('27');await archive.waitFor();
-    assert.equal(await archive.locator('h2').first().innerText(),'这份礼物的记录');
-    assert.equal(await archive.locator('.fa-slip').count(),1);
-    assert.equal(await archive.locator('.fa-slip').getAttribute('data-purchase'),'gift');
+    assert.equal(await archive.locator('.wish-leaf').count(),1);
+    assert.equal(await archive.locator('.book-renew').count(),0);
+    assert.equal(await archive.locator('.wish-leaf').getAttribute('data-purchase'),'gift');
     assert.equal(await archive.locator('.fa-tabs').count(),0);
-    assert.equal(await btn(archive,'全部历史记录').count(),1);
+    assert.equal(await btn(archive,'返回我的愿望').count(),1);
     assert(requests.some(r=>r.path.endsWith('/wishes/mine')&&r.query==='?experience_id='+exp));
     assert(!requests.some(r=>r.path.endsWith('/wishes/mine')&&!r.query));
     assert.equal(opens().length,0);
@@ -128,21 +128,21 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     assert(!p.url().includes(inv));assert(!JSON.stringify(await p.evaluate(()=>history.state)).includes(inv));
     if(mode==='editing'){
      assert.equal(item.my_wish_status,'EDITING');
-     await archive.getByText('更多操作',{exact:true}).click();
      assert.equal(await archive.getByRole('button',{name:/举报/}).count(),0);
      await btn(archive,'继续写').click();await p.locator('#j-wish').waitFor();
      assert.match(await p.locator('#j-wish').inputValue(),/记日记/);
      assert(requests.some(r=>r.path.endsWith('/seats/'+seat+'/draft')));
-     await p.goBack();await archive.waitFor();assert.equal(await archive.locator('.fa-slip').count(),1);
+     await p.goBack();await archive.waitFor();assert.equal(await archive.locator('.wish-leaf').count(),1);
      assert.equal(await p.locator('#view-invite:visible').count(),0);
      assert.equal(await p.locator('#mobile-back:visible').count(),0);
-     await btn(archive,'全部历史记录').click();await p.waitForFunction(()=>document.querySelector('.fa-tabs button[aria-pressed=true]')?.textContent==='全部');
-     assert.equal(await p.locator('.fa-slip[data-purchase=own]').count(),1);
+     await btn(archive,'返回我的愿望').click();await archive.locator('.book-renew').waitFor();
+     assert.equal(await archive.locator('.wish-leaf').count(),2);
+     assert.equal(await archive.getByRole('button',{name:'送礼物给朋友'}).count(),1);
     }else if(mode==='waiting'){
-     assert.equal(item.my_wish_status,'SEALED');await text(archive,'我的愿望已锁好');
+     assert.equal(item.my_wish_status,'SEALED');await text(archive,'愿望已封存');
      assert.equal(await btn(archive,'继续写').count(),0);assert.equal(await btn(archive,'打开').count(),0);
-     await archive.getByText('更多操作',{exact:true}).click();await btn(archive,'查看纪念票').click();await st('15').waitFor();assert.match(await st('15').innerText(),/2027/);
-     await p.goBack();await archive.waitFor();
+     assert.match(await archive.locator('.wish-date').innerText(),/2027/);
+     assert.equal(await archive.getByRole('button',{name:'查看纪念票'}).count(),0);
     }else if(mode==='expired'){
      assert.equal(item.my_wish_status,'EXPIRED');assert.equal(item.has_unlockable_content,false);
      await text(archive,/填写已截止/);
@@ -152,7 +152,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
      if(mode==='open-first'){
       await btn(archive,'打开').click();await st('28').waitFor();assert.equal(opens().length,0);
       await btn(st('28'),'打开我的愿望').click();
-     }else await btn(archive,'回看').click();
+     }else await btn(archive,'打开').click();
      await st('30').waitFor();assert.match(await st('30').innerText(),/记日记/);
      assert(opens().some(r=>r.path.endsWith('/wishes/'+item.sealed_wish_id+'/open')));
      await st('30').getByRole('button',{name:/拆朋友的礼物|再读朋友的礼物/}).click();

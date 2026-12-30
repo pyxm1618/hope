@@ -24,7 +24,7 @@ def test_tone_proposal_requires_adoption_at_observed_version(writer):
     svc.submit_turn(**who,request_id='feedback',user_input='写得短一点',editor_feedback=True,finish_now=True)
     assert '写得短一点' not in draft()['my_phrases'] and '守住周末' in draft()['my_phrases']
     changed=ex.save_wish_draft(pg,cipher,clock,**who,wish_text='改成学吉他',expected_draft_version=draft()['draft_version'])
-    assert not changed['analysis_valid'] and not changed['revisit_valid']
+    assert not changed['analysis_valid'] and 'revisit_valid' not in changed
 
 
 def test_first_timeout_returns_only_real_actions(writer):

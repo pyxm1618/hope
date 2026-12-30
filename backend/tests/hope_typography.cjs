@@ -27,8 +27,7 @@ assert.match(origin, /^http:\/\/127[.]0[.]0[.]1:\d+$/);
       return route.continue();
     });
     await page.goto(origin + '/h5?mock_openid=font-check');
-    await page.locator('#view-home').waitFor();
-    await page.goto(origin + '/h5/app?view=checkout');
+
     await page.locator('#j-confirm:enabled').waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert(!urls.some(path => /brush\.woff2|signature-/.test(path)));

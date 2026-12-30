@@ -170,7 +170,7 @@ def test_upgrade_repairs_only_false_cleanup_success(tmp_path):
 
     # Replay the repair with the original tables and the deadline columns used by the checkout fixture.
     for migration in MIGRATIONS_DIR.glob("*.sql"):
-        if migration.name < "0053_" or migration.name == "0054_claim_deadlines.sql":
+        if migration.name < "0053_" or migration.name in {"0054_claim_deadlines.sql", "0055_gift_only_orders.sql"}:
             (tmp_path / migration.name).symlink_to(migration)
     with _setup(START, migrations_dir=tmp_path) as (pg,gw,cfg,cipher,clock):
         cfg=replace(cfg,ai_day_attempt_budget=1000)

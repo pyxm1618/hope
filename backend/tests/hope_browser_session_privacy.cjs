@@ -69,7 +69,7 @@ const handoff='fixtureInvite001';
         if(u.pathname.startsWith('/api/hope/invites/')){
           return json({product_version:2,recipient_label:'朋友',sender_display_name:'测试朋友',already_paid_notice:'这份名额已支付',status:'CLAIMABLE',write_deadline_at:'2026-12-25T21:00:00+08:00',unlock_date:'2027-12-24'});
         }
-        if(u.pathname==='/api/hope/wishes/mine')return json({items:records});
+        if(u.pathname==='/api/hope/wishes/mine')return json({items:records,pending_orders:[]});
         if(u.pathname==='/api/hope/orders/mine')return json({items:[]});
         return r.fulfill({status:404});
       });
@@ -80,7 +80,7 @@ const handoff='fixtureInvite001';
       const f=await fixture({wechat:false});
       try{
         await f.page.goto(origin+'/h5/app?view=home');
-        await f.page.locator('#view-home').waitFor();
+        await f.page.locator('#j-confirm:enabled').waitFor();
         assert.equal(f.sdkRequests(),0);
         assert.equal(f.config(),undefined);
       }finally{await f.ctx.close();}
@@ -92,7 +92,7 @@ const handoff='fixtureInvite001';
       const active={...expired,experience_id:42,available_count:1,write_window_active:true,my_wish_status:'EDITING',my_seat_id:9};
       const f=await fixture({records:[expired,active]});
       try{
-        await f.page.route('**/api/hope/experiences/*/sent',r=>r.fulfill({json:{
+        await f.page.route('**/api/hope/experiences/*/sent?all_gifts=1',r=>r.fulfill({json:{
           ...active,seats:[],write_window_ended:false,
         }}));
         await f.page.goto(origin+'/h5/app?view=home');
@@ -102,6 +102,38 @@ const handoff='fixtureInvite001';
         assert.equal(new URL((await delivery).url()).pathname,'/api/hope/experiences/42/sent');
         await f.page.locator('#view-sent').waitFor();
         assert.deepEqual(f.errors,[]);
+      }finally{await f.ctx.close();}
+    }
+    // Only a confirmed empty archive goes shopping. Unresolved transactions
+    // stay visible without enabling a second purchase or taking over a wish.
+    for(const mode of ['mixed','multiple','unknown']){
+      const f=await fixture({wechat:false});
+      try{
+        const p=f.page,quotes=[],writes=[];
+        const orders=['ONE','TWO'].map(key=>({out_trade_no:'DEMO_ORDER_'+key,pay_status:'UNPAID',seat_count:2,amount_fen:1000}));
+        p.on('request',r=>{
+          if(r.url().endsWith('/checkout/quote'))quotes.push(r.url());
+          if(r.method()!=='GET')writes.push(r.method());
+        });
+        const active={...expired,my_seat_id:9,write_window_active:true,my_wish_status:'EDITING',available_count:1};
+        await p.route('**/api/hope/wishes/mine?*',r=>r.fulfill({json:mode==='unknown'?{items:[]}:{
+          items:mode==='mixed'?[active]:[],pending_orders:mode==='mixed'?orders.slice(0,1):orders,has_pending_order:true,
+        }}));
+        await p.route('**/api/hope/orders/mine*',r=>r.fulfill({json:{
+          items:mode==='mixed'?orders.slice(0,1):orders,recovery_evaluated_at:'2026-12-24T10:00:00+08:00',
+        }}));
+        await p.goto(origin+'/h5/app?view=home');
+        if(mode==='mixed'){
+          await p.locator('.wish-leaf').getByRole('button',{name:'继续写'}).waitFor();
+          assert.equal(await p.locator('.book-renew').count(),0);
+          await p.locator('.book-pending').click();await p.locator('.j-customer-order').waitFor();
+          await p.getByText(orders[0].out_trade_no,{exact:true}).waitFor();
+        }else if(mode==='multiple'){
+          await p.locator('.purchases').waitFor();
+          for(const order of orders)await p.getByText(order.out_trade_no,{exact:true}).waitFor();
+        }else await p.locator('#page-retry').waitFor();
+        assert.equal(await p.locator('#j-front:visible,#daylight[open],.book-renew:visible,#btn-pay:visible').count(),0);
+        assert.deepEqual(quotes,[]);assert.deepEqual(writes,[]);assert.deepEqual(f.errors,[]);
       }finally{await f.ctx.close();}
     }
     for(const record of [expired,{...expired,product_version:2,has_unlockable_content:true,received_notes_count:1},
@@ -118,14 +150,13 @@ const handoff='fixtureInvite001';
         }
         const copy=await archive.innerText();
         if(record===expired){
-          assert.match(copy,/未封存，暂无可读内容/);
+          assert.match(copy,/填写已截止/);
           assert.doesNotMatch(copy,/今晚的礼物|开封|短信|我送出的愿望|2027/);
           await archive.getByRole('button',{name:'订单'}).waitFor();
-          await archive.getByText('更多操作',{exact:true}).click();
-          await archive.getByRole('button',{name:'邀请记录'}).waitFor();
+          assert.equal(await archive.locator('.fa-tabs,.book-tools').count(),0);
         }else if(record.has_unlockable_content){
-          assert.match(copy,/来信待开封/);
-          await archive.getByRole('button',{name:'设置提醒'}).waitFor();
+          assert.match(copy,/有一封来信/);
+          assert.equal(await archive.getByRole('link',{name:'隐私政策'}).count(),0);
         }else{
           await archive.getByRole('button',{name:'送礼物给朋友',exact:true}).waitFor();
           assert.doesNotMatch(copy,/订阅短信|开封时发短信提醒我|查看微信提醒状态/);
@@ -142,7 +173,7 @@ const handoff='fixtureInvite001';
       }finally{await f.ctx.close();}
     }
     {
-      const f=await fixture({deferConfig:true});
+      const f=await fixture({deferConfig:true,records:[expired]});
       try{
         const u=origin+'/h5/app?view=home';
         await f.page.goto(u);

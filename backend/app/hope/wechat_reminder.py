@@ -161,12 +161,12 @@ class TemplateProvider:
     def send_once(self, openid, scene, *, annual):
         if type(scene) is not int or not 0 <= scene <= 10000:
             return "FAILED", None
-        question = "一年前的心愿，后来实现了吗？" if annual else "当时许下的心愿，后来实现了吗？"
+        message = "一年前的愿望，今天可以打开了。" if annual else "你的礼物今天可以打开了。"
         token = self._token()
         reply = self._request("message/template/subscribe", {"access_token": token}, {
             "touser": openid, "template_id": self.profile["template_id"], "scene": str(scene),
             "url": self.cfg.public_base_url.rstrip("/") + "/h5", "title": "时光存折开封提醒",
-            "data": {"content": {"value": question + "你的礼物今天可以打开了。点这里，用原微信打开「历史记录」。"}},
+            "data": {"content": {"value": message + "请用原微信打开「我的愿望」。"}},
         })
         code = reply.get("errcode")
         if type(code) is int and code == 0 and reply.get("errmsg") == "ok":

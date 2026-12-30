@@ -83,6 +83,8 @@ def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
             _seed_vendor(pg, pay_gw, cfg, clock)
             with pg.transaction("api") as conn:
                 b = resolve_or_create_user(conn, cfg, openid="wx_rv_b1", now=clock.now_utc())
+                incomplete = resolve_or_create_user(conn, cfg, openid="wx_rv_b04", now=clock.now_utc())
+                delayed = resolve_or_create_user(conn, cfg, openid="wx_rv_b05", now=clock.now_utc())
                 ent, _, _ = issue_promo_entitlement_for_scan(conn, buyer_user_id=b["id"], buyer_openid=b["openid"], promo_code="RV001_ABCDEFGHJK", now=clock.now_utc())
                 assert ent
 
@@ -106,11 +108,11 @@ def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
 
             # B04: Payment payload missing appid or currency -> quarantined as ANOMALY_REVIEW, NOT PAID!
             o2 = create_order(
-                pg, pay_gw, cfg, clock, buyer_user_id=b["id"], buyer_openid=b["openid"],
+                pg, pay_gw, cfg, clock, buyer_user_id=incomplete["id"], buyer_openid=incomplete["openid"],
                 seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_b04",
                 agreed_after_sales=True, entry_source="ORGANIC",
             )
-            bad_pay = _wx_paid(o2, cfg, b["openid"], clock.now_bj())
+            bad_pay = _wx_paid(o2, cfg, incomplete["openid"], clock.now_bj())
             del bad_pay["appid"]
             del bad_pay["amount"]["currency"]
             r_b04 = confirm_payment_from_wx_payload(pg, cfg, clock, resource=bad_pay)
@@ -120,15 +122,18 @@ def test_b01_b04_b05_close_failure_field_evidence_and_late_first_confirm():
 
             # B05: First confirmation arriving 31 days after paid_at -> quarantined as ANOMALY_REVIEW, NO split queued!
             o3 = create_order(
-                pg, pay_gw, cfg, clock, buyer_user_id=b["id"], buyer_openid=b["openid"],
+                pg, pay_gw, cfg, clock, buyer_user_id=delayed["id"], buyer_openid=delayed["openid"],
                 seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_b05",
                 agreed_after_sales=True, entry_source="ORGANIC",
             )
             paid_ts = clock.now_bj()
             clock.advance(days=31)
-            r_b05 = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o3, cfg, b["openid"], paid_ts))
+            r_b05 = confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid(o3, cfg, delayed["openid"], paid_ts))
             assert r_b05["pay_status"] == "ANOMALY_REVIEW"
             assert "FULFILLMENT_WINDOW_EXPIRED_BEFORE_CONFIRM" in r_b05["anomaly_reason"]
+            with pg.transaction() as conn:
+                assert not conn.execute("SELECT id FROM profit_sharing_intents").fetchall()
+                assert not conn.execute("SELECT id FROM experiences").fetchall()
         finally:
             pg.close()
 
@@ -158,8 +163,8 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
 
             # B02: Appeal 1 approved for 500 fen -> repeating same approval returns SAME refund idempotently!
             ap1 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=b["id"], reason_code="PARTIAL", reason_detail="退 500")
-            d1 = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=500)
-            d1_repeat = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=500)
+            d1 = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=500)
+            d1_repeat = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=500)
             assert d1_repeat["idempotent"] is True
             assert d1_repeat["refund"]["out_refund_no"] == d1["refund"]["out_refund_no"]
 
@@ -186,7 +191,7 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
             # B02: Second appeal asking for 1100 fen exceeds remaining 1000 fen -> rejected!
             ap2 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=b["id"], reason_code="PARTIAL2", reason_detail="超额申请")
             with pytest.raises(HTTPException) as ei_cap:
-                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1100)
+                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1100)
             assert ei_cap.value.status_code == 400
 
             # Reject the new over-cap appeal so all holds clear; the remaining 1000 supports the 300 fen split.

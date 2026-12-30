@@ -29,7 +29,7 @@ def test_refund_queue_serialization(setup):
     with pg.transaction() as db:
         o=db.execute("select * from orders").fetchone()
     ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=o['out_trade_no'],appellant_user_id=o['buyer_user_id'],reason_code='REFUND',reason_detail='synthetic')
-    f=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='synthetic',decision='APPROVE_REFUND',approved_refund_fen=1000)['refund']['out_refund_no']
+    f=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='synthetic',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=1000)['refund']['out_refund_no']
     closed=dict(mchid=cfg.wxpay_mchid,out_trade_no=o['out_trade_no'],transaction_id=o['transaction_id'],out_refund_no=f,refund_id='mock-r',status='CLOSED',amount=dict(currency='CNY',total=1000,refund=1000))
     handle_refund_notify_resource(pg,cfg,clock,resource={**closed,'refund_status':'CLOSED'})
     gw.query_refund=lambda **kw:PayResult(200,'{}',closed)
@@ -54,7 +54,7 @@ def test_partial_overlap_before_payout(amount):
         paid=_wx_paid_payload(o,cfg,buyer['openid'],START)
         confirm_payment_from_wx_payload(pg,cfg,clock,resource=paid)
         ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=o['out_trade_no'],appellant_user_id=buyer['id'],reason_code='REFUND',reason_detail='synthetic')
-        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='synthetic',decision='APPROVE_REFUND',approved_refund_fen=amount)['refund']['out_refund_no']
+        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='synthetic',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=amount)['refund']['out_refund_no']
         closed=dict(mchid=cfg.wxpay_mchid,out_trade_no=o['out_trade_no'],transaction_id=paid['transaction_id'],out_refund_no=ref,refund_id='mock-r2',status='CLOSED',amount=dict(currency='CNY',total=1500,refund=amount))
         handle_refund_notify_resource(pg,cfg,clock,resource={**closed,'refund_status':'CLOSED'})
         gw.query_refund=lambda **kw:PayResult(200,'{}',closed)
