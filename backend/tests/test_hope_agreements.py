@@ -46,8 +46,8 @@ def test_public_and_downloadable_text_matches_each_edition():
                 assert "attachment" in copy.headers["content-disposition"]
                 for response in [page, copy]:
                     assert "西关路" not in response.text
-                    assert ("xiaogailv@yuanmankeji.com" in response.text) == (key in {"purchase-v7", "privacy-v3"})
-            for path in ("operator.txt", "unknown", "unknown.txt", "vendor-v2.js"):
+                    assert ("xiaogailv@yuanmankeji.com" in response.text) == (key in {"purchase-v7", "privacy-v3", "vendor-v3"})
+            for path in ("operator.txt", "unknown", "unknown.txt", "vendor-v3.js"):
                 assert client.get("/h5/legal/" + path).status_code == 404
             for path in ("/h5/app", "/h5/bind", "/h5/activate"):
                 r = client.get(path)
@@ -134,6 +134,7 @@ def test_mobile_requires_current_page_and_preserves_original_terms(monkeypatch,e
 
 def test_archived_signed_copies_unchanged_and_current_routes_distinct():
     expected={
+        'vendor-v2':'730e646460feec7dba88b64ad98b4c0c249dbc628ff47c1d4cca68a52bf56bbe',
         'purchase-v6':'68d5b38e9ba85a9fddc926bfbf3140710ffcad76c17a4c6b5a732132a421df6c',
         'privacy-v2':'d61211796e7a88ed731c0983b3417c8d612ed0128f66cbe87bc4bfaa929674c7',
         'purchase-v5':'19c46a6122e2d2010b1aada19d2c0e2bfc3cc0eafb035073b2691bedd90c5ab5',
@@ -148,6 +149,9 @@ def test_archived_signed_copies_unchanged_and_current_routes_distinct():
         assert forbidden not in contract
     assert all(item in contract for item in ('经你确认的订单', '30 天', '7 天', '不另收费', 'AI 生成', '依法或依约应退的除外'))
     assert '未用名额和未领取邀请失效' in contract and '适用预付式消费司法解释' in contract
-    assert '预计自付款成功起 3 分钟' in text_copy('vendor-v2')
+    vendor=text_copy('vendor-v3')
+    assert '预计自付款成功起 3 分钟' in vendor
+    assert 'xiaogailv@yuanmankeji.com' in vendor and '管理提醒与个人信息' not in vendor
+    assert '元漫科技官网' not in vendor
     assert all(item in notice for item in ('未发送文字', '去标识化', '杭州深度求索', 'privacy@deepseek.com', '删除', '发邮件'))
     assert '工作日' not in notice

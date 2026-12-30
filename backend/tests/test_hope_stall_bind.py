@@ -115,7 +115,7 @@ def _issue(client, code, headers, version=1):
 
 def _submit(client, headers, pin, agreed=True):
     return client.post(
-        BIND, headers=headers, json={"activation_code": pin, "agreed": agreed, "terms_version":"HOPE_VENDOR_V2_2026"}
+        BIND, headers=headers, json={"activation_code": pin, "agreed": agreed, "terms_version":"HOPE_VENDOR_V3_2026"}
     )
 
 
@@ -139,7 +139,7 @@ def test_one_time_code_is_bound_to_qr_and_wechat(stall):
     assert _submit(client, wrong_stall, pin).status_code == 400
     owner = _scan(client, code, "shopkeeper")
     assert _submit(client, wrong_stall, pin).status_code == 403
-    for stale in ("", "previous"):
+    for stale in ("", "previous", "HOPE_VENDOR_V2_2026"):
         assert client.post(BIND, headers=owner, json={"activation_code":pin, "agreed":True,
                            "terms_version":stale}).status_code == 409
     assert _submit(client, owner, pin, False).status_code == 400
@@ -162,7 +162,7 @@ def test_one_time_code_is_bound_to_qr_and_wechat(stall):
     with app.hope_pg.transaction() as conn:
         proofs = conn.execute("SELECT metadata_json FROM audit_events WHERE event_type='TERMS_ACCEPTED'").fetchall()
         assert len(proofs) == 1
-        assert proofs[0]["metadata_json"]["version"] == "HOPE_VENDOR_V2_2026"
+        assert proofs[0]["metadata_json"]["version"] == "HOPE_VENDOR_V3_2026"
         assert proofs[0]["metadata_json"]["action"] == "bind"
     assert (
         client.post(

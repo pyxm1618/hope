@@ -8,7 +8,7 @@ window.HopeJMine = (() => {
   const link=(t,u,c='',i)=>{const e=node('a',c,t,i&&icon(i));e.href=u;return e;};
   // These pages and their native links must work even when the reader fails to load.
   function legalLinks(edition){
-    const labels={'purchase-v7':'用户协议','purchase-v6':'原单规则','purchase-v5':'原单规则','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v2':'摊主推广协议'};
+    const labels={'purchase-v7':'用户协议','purchase-v6':'原单规则','purchase-v5':'原单规则','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v3':'摊主推广协议'};
     const row=div('legal-row');
     function add(title,url){
       const item=link(title,url);item.dataset.legal='';row.append(item);
@@ -119,7 +119,7 @@ window.HopeJMine = (() => {
         div('twins',metric('处理中',money(s.processing_commission_fen)),metric('待核实',money(s.pending_verify_fen)),metric('本期实际到账',money(s.arrived_in_period_fen)))),
       slip(div('twins',metric('成交',s.eligible_orders+' 笔'),s.order_total_fen==null?null:metric('订单金额',money(s.order_total_fen))),
         aside('看明细',showOrders)),
-      ...tiles,vendorUpdated(d),legalLinks('vendor-v2')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
+      ...tiles,vendorUpdated(d),legalLinks('vendor-v3')],[primary('查看推广订单',showOrders)],'free vendor workspace',back);
   }
   function vendorOrders(d,{back,problem,selectPeriod,selectPayout,dates,next,prev}) {
     const filters=node('select','j-period-filter',node('option','','筛选'));

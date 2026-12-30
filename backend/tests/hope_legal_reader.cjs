@@ -91,7 +91,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await page.locator('body.legal-public').waitFor();
     assert.match(await page.locator('article').innerText(),/全员共用 72 小时/);
     await page.goto(origin+'/vendor?mock_openid=reader-vendor');
-    await page.locator('.workspace [href="/h5/legal/vendor-v2"]').waitFor();
+    await page.locator('.workspace [href="/h5/legal/vendor-v3"]').waitFor();
     await page.getByRole('button',{name:'查看推广订单'}).tap();
     await page.locator('[data-j-page="35"]').waitFor();
     assert.equal(failures,2);

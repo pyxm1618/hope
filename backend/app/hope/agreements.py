@@ -11,13 +11,10 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from .config import AFTER_SALES_TERMS_VERSION
 
-VENDOR_VERSION = "HOPE_VENDOR_V2_2026"
+VENDOR_VERSION = "HOPE_VENDOR_V3_2026"
 PRIVACY_VERSION = "HOPE_PRIVACY_V3_2026"
 IDENTITY = "北京元漫科技有限公司（时光存折运营方）"
 WEBSITE = "https://yuanmankeji.com/#contact"
-CONTACT = ("付款人可从原订单申请售后，收礼人可在隐私政策中选择「管理提醒与个人信息」联系运营方。无法登录、没有订单或涉及个人信息时，可使用元漫科技官网“联系我们”"
-           "公布的公司邮箱，主题写“时光存折”和事项。请勿发送密码、验证码、完整支付凭据或愿望正文。"
-           "联系入口 https://yuanmankeji.com/#contact")
 DATES = "2026 年 12 月 30 日修订。发布后施行，不追溯减损原有权益。"
 SUMMARY = ("付款成功后 30 天内，首购者须封存自己的愿望，朋友须领取。加送只含朋友名额。朋友从首次领取起另有 7 天完成愿望和回赠。"
            "封存后不可自行修改或提前查看。逾期仅未完成部分失效。因个人原因反悔、未使用、未领取或逾期，原则上不退款。依法或依约应退的除外。"
@@ -104,7 +101,7 @@ PURCHASE_EDITION = {"HOPE_AFTERSALES_V5_2026": "purchase-v5", "HOPE_AFTERSALES_V
 AI_POLICY = "https://cdn.deepseek.com/policies/zh-CN/deepseek-open-platform-privacy-policy.html"
 DOCUMENTS = {
     "purchase-v7": ("用户协议", AFTER_SALES_TERMS_VERSION, BUYER),
-    "vendor-v2": ("摊主推广协议", VENDOR_VERSION, VENDOR),
+    "vendor-v3": ("摊主推广协议", VENDOR_VERSION, VENDOR),
     "privacy-v3": ("隐私政策", PRIVACY_VERSION, PRIVACY),
     "purchase-v4": ("购买规则（历史版本）", "HOPE_AFTERSALES_V4_2026",
                     (("一次付清，不自动续费。", V4_NOTICE),)),
@@ -131,8 +128,8 @@ def _sections(key):
         return sections
     if key in {"purchase-v3", "purchase-v4"}:
         return ((title, version), *sections)
-    if key == "vendor-v2":
-        return ((title, f"{IDENTITY}\n{version}　{DATES}"), *sections, ("联系我们", CONTACT))
+    if key == "vendor-v3":
+        return ((title, f"{IDENTITY}\n{version}　{DATES}"), *sections, ("联系我们", f"推广、售后或个人信息事项请联系 {SUPPORT_EMAIL}。请勿发送密码、验证码或愿望正文。"))
     return ((title, f"{IDENTITY}\n{version}　{DATES}"), *sections)
 
 
@@ -178,7 +175,7 @@ def _page(key):
     related = ""
     if key not in {"purchase-v7", "privacy-v3", "operator"}:
         related = ('<nav aria-label="相关文件"><a href="/h5/legal/purchase-v7">用户协议</a>'
-                   '<a href="/h5/legal/vendor-v2">摊主推广协议</a>'
+                   '<a href="/h5/legal/vendor-v3">摊主推广协议</a>'
                    '<a href="/h5/privacy">隐私政策</a><a href="/h5/legal/operator">主体信息</a></nav>')
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -209,7 +206,7 @@ def attach_to_pages(pages):
             f'<meta name="hope-vendor-terms" content="{VENDOR_VERSION}">'
             f'<meta name="hope-buyer-terms" content="{AFTER_SALES_TERMS_VERSION}">'
             '</head>'
-        )).replace("<!-- HOPE_VENDOR_TERMS -->", article("vendor-v2")).replace(
+        )).replace("<!-- HOPE_VENDOR_TERMS -->", article("vendor-v3")).replace(
             "<!-- HOPE_BUYER_TERMS -->", article("purchase-v7"))
 
 

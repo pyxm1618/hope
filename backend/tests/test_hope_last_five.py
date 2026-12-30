@@ -464,7 +464,7 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         assert issued.status_code==200
         _, sh=login_h5(seller,"test-seller-pause-validated",f"/q/{code}")
         binding=seller.post("/api/hope/vendor/bind",headers=sh,json={
-            "activation_code":issued.json()["activation_code"],"agreed":True, "terms_version":"HOPE_VENDOR_V2_2026"})
+            "activation_code":issued.json()["activation_code"],"agreed":True, "terms_version":"HOPE_VENDOR_V3_2026"})
         assert binding.status_code==200 and binding.json()["state"]=="BOUND"
         attached=admin.get("/api/hope/admin/codes",params={"code":code},headers=h).json()["items"][0]
         assert attached["available"] and attached["delivery_name"]=="已核验测试摊主"
