@@ -30,7 +30,8 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    await p.locator('[data-scene=couple]').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
    await p.locator('#j-show-terms').click();
    await p.locator('#j-service').tap();
-   assert.match(await p.locator('#j-terms time[data-date]').innerText(),/2027\.12\.31/);
+   assert.equal(await p.locator('#j-terms time[data-date]').count(),0);
+   assert.match(await p.locator('#j-terms').innerText(),/按实际付款日计算，次年同日零时起可开封/);
    await p.locator('#j-terms .j-close').tap();
    if(w!==430){
     // A stale or unknowable payment is still the original order. Withhold the local
@@ -113,7 +114,8 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     assert(!await p.locator('#agree-terms').isChecked());
     await p.locator('#j-service').tap();
     assert.match(await p.locator('#j-terms #j-duration').innerText(),/30 天内请朋友领取.*7 天/);
-    assert.match(await p.locator('#j-terms time[data-date]').innerText(),/2027\.12\.31/);
+    assert.equal(await p.locator('#j-terms time[data-date]').count(),0);
+    assert.match(await p.locator('#j-terms').innerText(),/按实际付款日计算，次年同日零时起可开封/);
     await p.locator('#j-terms .j-close').tap();
     assert.equal(calls.length,2,'querying the original gift order must not create another');
    }

@@ -776,7 +776,7 @@ def create_order(
             ).fetchone()
             order_id = int(order_row["id"])
             if terms_version == AFTER_SALES_TERMS_VERSION:
-                agreements.record_acceptance(conn, now, buyer_user_id, "purchase-v6", "ORDER", order_id, "checkout")
+                agreements.record_acceptance(conn, now, buyer_user_id, agreements.PURCHASE_EDITION[AFTER_SALES_TERMS_VERSION], "ORDER", order_id, "checkout")
 
             if entitlement_id is not None:
                 conn.execute(

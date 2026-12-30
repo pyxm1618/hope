@@ -445,7 +445,7 @@ def confirm_claim_invite(
             (claimer_user_id, now, now, inv["id"]),
         )
         if accepted_terms == agreements.AFTER_SALES_TERMS_VERSION:
-            agreements.record_acceptance(conn, now, claimer_user_id, "purchase-v6", "INVITE", inv["id"], "claim")
+            agreements.record_acceptance(conn, now, claimer_user_id, agreements.PURCHASE_EDITION[accepted_terms], "INVITE", inv["id"], "claim")
         if personal_deadline is not None:
             enqueue_job(
                 conn,

@@ -1095,7 +1095,7 @@
     $('privacy-list').replaceChildren(
       j.button('返回我的愿望',()=>loadHome('',null,0,null,null,true),'privacy-back'),
       j.node('h2','','管理提醒与个人信息'),...cards,
-      !cards.length ? j.node('p','','暂无愿望记录。') : nav,j.legalLinks('purchase-v6'));
+      !cards.length ? j.node('p','','暂无愿望记录。') : nav,j.legalLinks('purchase-v7'));
   }
 
   function reminderSettings(item){
@@ -2308,7 +2308,7 @@
             outcome=(await api('/api/hope/wechat-reminder/result','POST',{receipt},undefined,'inline')).status;
           }catch(err){if(err.name==='StalePage')return;}
           if(stopped||parked)return;
-          await inform('微信开封提醒',outcome==='CONFIRMED'?'已记录你的同意。请保留回访凭证，也可从隐私政策的「管理提醒与个人信息」核对提醒状态。':
+          await inform('微信开封提醒',outcome==='CONFIRMED'?'已记录你的同意。请保留回访凭证。':
             outcome==='DECLINED'?'已取消本次申请，短信选择不变。':'没有确认本次结果，请在历史记录核对提醒状态。','知道了');
         }
       }

@@ -143,7 +143,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
             assert q["write_window_hours"] == 720 and q["claim_write_days"] == 7
-            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V6_2026"
+            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V7_2026"
             assert all(term in q["after_sales_notice"] for term in ("30 天", "7 天", "提前通知"))
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",

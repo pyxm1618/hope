@@ -52,7 +52,7 @@ window.HopeJCheckout=(()=>{
     image.src='/api/hope/cards/qr.png?kind=return_entry';
     redraw();
   }
-  const currentEdition=order=>order.purchase_edition==='purchase-v6';
+  const currentEdition=order=>order.purchase_edition==='purchase-v7';
   const refundSummary=$('refund-summary'),currentRefundCopy=refundSummary.textContent;
   let paymentOrder=null;
   function showWindow(order){
@@ -74,7 +74,7 @@ window.HopeJCheckout=(()=>{
     full.open=false;full.hidden=!current;previous.hidden=current;previous.replaceChildren();
     if(!current){
       const edition=order.purchase_edition;
-      if(['purchase-v3','purchase-v4','purchase-v5'].includes(edition)){
+      if(['purchase-v3','purchase-v4','purchase-v5','purchase-v6'].includes(edition)){
         const link=document.createElement('a');
         link.dataset.legal='';link.href='/h5/legal/'+edition;link.textContent='查看原单用户协议';
         previous.append(link);
@@ -174,7 +174,6 @@ window.HopeJCheckout=(()=>{
     notice.hidden=!notice.textContent;
     scene=q.gift_only?'':previousScene??(seats===2?'couple':'');
 
-    $('j-rule').textContent='一次付清，不自动续费。';
     allowPurchase=!$('btn-pay').disabled;
     subpage(q.gift_only?'order':'front',false);
     release(allowPurchase);
@@ -233,9 +232,6 @@ window.HopeJCheckout=(()=>{
     $('j-scene-desc').textContent=desc;$('j-scene-desc').hidden=!desc;
     if(!resume)$('entry-price').textContent=fd(tier?.amount_fen);
     one('[data-price]').textContent=fd(tier?.amount_fen);
-    const date=paymentOrder?.cashier_unlock_date||paymentOrder?.unlock_date||$('unlock-date').value;
-    one('[data-date]').textContent=date?date.replaceAll('-','.'):'待核对';
-    one('[data-date]').dateTime=date;
   }
   $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
   $('agree-terms').onchange=$('confirm-dup').onchange=redraw;

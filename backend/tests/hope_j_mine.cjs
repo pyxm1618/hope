@@ -84,8 +84,9 @@ try{
    assert.equal(await p.locator('.wish-book .j-scoped-privacy,.wish-book .fa-tabs').count(),0);
    assert.equal(await p.locator('.wish-book [href="/h5/privacy"],.wish-index').count(),0);
    await p.goto(base+'/h5/privacy');
-   const manage=p.getByRole('link',{name:'管理提醒与个人信息',exact:true});
-   await manage.click();
+   assert.equal(await p.getByRole('link',{name:'管理提醒与个人信息',exact:true}).count(),0);
+   // Direct internal route coverage is independent of the public notice.
+   await p.goto(base+'/h5/app?view=privacy');
    const archive=p.locator('#view-privacy'),requests=[];
    await archive.locator('.privacy-item').first().waitFor();
    p.on('request',r=>{if(r.url().endsWith('/privacy/delete-mine'))requests.push(r.postDataJSON());});

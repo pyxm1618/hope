@@ -55,6 +55,7 @@
         <header id="front-bar" class="folio-bar ui-bar">
           <button type="button" id="front-back" class="ui-back" hidden>返回</button>
           <strong class="ui-brand"><i aria-hidden="true"></i>时光存折</strong>
+          <a class="operator-link" href="/h5/legal/operator" data-legal>主体信息</a>
         </header>
         <div class="folio-front-head"><h2 id="j-headline">把今天的愿望，<br>变成明年的礼物。</h2></div>
         <div class="folio-pair" data-art-status="loading" aria-hidden="true"></div>
@@ -102,8 +103,6 @@
                 <button type="button" id="j-service" class="folio-legal" aria-haspopup="dialog" aria-controls="j-terms">用户协议</button>
                 <span class="notice-divider" aria-hidden="true">·</span>
                 <a class="folio-legal" href="/h5/privacy" data-legal aria-haspopup="dialog">隐私政策</a>
-                <span class="notice-divider" aria-hidden="true">·</span>
-                <a class="folio-legal" href="/h5/legal/operator" data-legal aria-haspopup="dialog">主体信息</a>
               </div>
               <button class="folio-primary" id="btn-pay" type="button" disabled>同意并支付 ¥<span id="entry-price">—</span></button>
             </dialog>
@@ -117,17 +116,15 @@
         <div id="j-group-choices"></div><button type="button" class="j-close">取消</button></dialog>
       <dialog id="j-terms" class="j-modal" aria-labelledby="j-terms-title"><h2 id="j-terms-title" tabindex="-1">用户协议</h2>
         <div class="j-terms-body">
-          <p class="j-opening">预计 <time data-date></time> 免费开封</p>
           <h3>填写与领取</h3>
-          <p><span id="j-duration"></span>本单付款后不能加人。每人须用 AI 梳理，送礼双方互写祝福。封存后不能自行更改或提前看。</p>
+          <p id="j-duration"></p>
+          <h3>封存与开封</h3>
+          <p>许愿通常须用 AI 梳理。封存后不能自行修改或提前查看。按实际付款日计算，次年同日零时起可开封，不另收费。2 月 29 日对应次年 2 月 28 日。</p>
           <h3>逾期与退款</h3>
-          <p id="refund-summary">仅未完成部分到期失效。因个人原因反悔、未使用、未送出、朋友未领取或逾期，原则上不予退款。依法或依约应退的除外。误扣、重复扣款、未按约交付等可从原订单申请售后。</p>
-          <h3>免费开封</h3>
-          <p>实际付款日次年同日，北京时间零点免费开封。2 月 29 日对应次年 2 月 28 日。</p>
-          <p id="j-rule"></p>
-          <details id="purchase-full"><summary>《用户服务与购买协议》全文</summary><!-- HOPE_BUYER_TERMS --></details>
+          <p id="refund-summary">逾期仅未完成部分失效。我们按约提供服务后，仅因个人反悔、未使用、未送出、朋友未领取或个人逾期，原则上不予退款。依法或依约应退的除外。</p>
+          <details id="purchase-full"><summary>查看用户协议全文</summary><!-- HOPE_BUYER_TERMS --></details>
           <div id="original-rules" hidden></div>
-          <div class="legal-row"><a href="/h5/privacy" data-legal>隐私政策</a><a href="/h5/legal/operator" data-legal>主体信息</a></div>
+          <div class="legal-row"><a href="/h5/privacy" data-legal>隐私政策</a></div>
         </div>
         <button type="button" class="j-close">知道了</button></dialog>
       <output class="sr" id="checkout-total" aria-live="polite"></output></fieldset>

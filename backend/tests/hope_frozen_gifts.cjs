@@ -55,7 +55,7 @@ assert.match(await q.locator('#invite-detail').innerText(),/领取后 7 天/);as
 assert.equal(await q.locator('#j-navigation').count(),0);
 assert.equal(await q.getByRole('button',{name:'举报邀请卡'}).count(),0);
 let claims=0;q.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/claim'))claims++});
-for(const href of ['/h5/legal/purchase-v6','/h5/privacy']){
+for(const href of ['/h5/legal/purchase-v7','/h5/privacy']){
   await q.locator('#invite-detail [href="'+href+'"]').click();
   await q.locator('.legal-reader .legal-copy').waitFor();
   await q.locator('.legal-reader .j-close').click();

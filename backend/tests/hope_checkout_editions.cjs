@@ -17,7 +17,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.locator('#j-confirm:enabled').waitFor();
   await page.route('**/api/hope/checkout/quote',async r=>{
     const quote=await (await r.fetch()).json();
-    await r.fulfill({json:{...quote,after_sales_terms_version:'HOPE_AFTERSALES_V4_2026'}});
+    await r.fulfill({json:{...quote,after_sales_terms_version:'HOPE_AFTERSALES_V6_2026'}});
   },{times:1});
   await page.goto(origin+'/h5/app?view=checkout');
   await page.locator('#pay-result').getByText(/刷新整个页面/).waitFor();

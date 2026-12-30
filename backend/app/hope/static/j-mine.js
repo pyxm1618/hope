@@ -8,7 +8,7 @@ window.HopeJMine = (() => {
   const link=(t,u,c='',i)=>{const e=node('a',c,t,i&&icon(i));e.href=u;return e;};
   // These pages and their native links must work even when the reader fails to load.
   function legalLinks(edition){
-    const labels={'purchase-v6':'用户协议','purchase-v5':'原单规则','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v2':'摊主推广协议'};
+    const labels={'purchase-v7':'用户协议','purchase-v6':'原单规则','purchase-v5':'原单规则','purchase-v4':'原单规则','purchase-v3':'原单规则','vendor-v2':'摊主推广协议'};
     const row=div('legal-row');
     function add(title,url){
       const item=link(title,url);item.dataset.legal='';row.append(item);

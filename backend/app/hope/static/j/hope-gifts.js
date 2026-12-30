@@ -368,7 +368,7 @@ window.HopeGiftArt=(()=>{
      const rule=document.createElement('div');rule.className='claim-legal';
      const original=info.purchase_edition==='purchase-v3'?
        '此旧单付款后全员共用 72 小时，晚领不顺延。<br>领取后另有 7 天的规则不适用。<a data-legal href="/h5/legal/purchase-v3">原单规则</a><br>':'';
-     rule.innerHTML=original+'须用 AI 梳理并回赠，未完成则祝福不生效。主动请求梳理时，相关输入和问答会发给 DeepSeek。<br>领取即同意<a data-legal href="/h5/legal/purchase-v6">《用户服务与购买协议》</a>　<a data-legal href="/h5/privacy">隐私政策</a>';
+     rule.innerHTML=original+'须用 AI 梳理并回赠，未完成则祝福不生效。主动请求梳理时，相关输入和问答会发给 DeepSeek。<br>领取即同意<a data-legal href="/h5/legal/purchase-v7">《用户协议》</a>　<a data-legal href="/h5/privacy">隐私政策</a>';
      foot.prepend(rule);foot.append(window.HopeFolio.action('暂不领取',home));
    }
    page.append(foot);
