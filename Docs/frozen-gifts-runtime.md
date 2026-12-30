@@ -16,14 +16,14 @@
 |41|打开实际过期邀请|退回历史或普通自购，不泄露正文、姓名；服务端仅给状态就只显示状态级文案，不补猜截止或开封日期。|
 |42|产品级分享→介绍给朋友|公共介绍链接、真实公共二维码，起价仅取公共双份基础价；不展示邀请、订单、报价、姓名、额度或权益。正常不裸露长链接，复制失败保留手动复制。|
 
-图号只用于对照。实际权限、状态和文案以本次服务端回执为准。素材由公共模块按页面加载，保留剪贴板失败后的手动复制。
+图号只用于对照。实际权限、状态和文案以本次服务端回执为准。公共介绍与私人邀请分别处理。私人邀请直接展示发送人有权读取的完整 PNG，移动端可长按图片。复制成功或失败只做短提示，不在页面展开私邀地址。
 
 ## 复现与验收边界
 
 在项目的本地隔离 PostgreSQL/测试支付、短信与 AI 配置下，设置 `HOPE_BROWSER_SMOKE=1` 与项目既有 Chrome/Playwright 环境变量，从 `backend` 执行：
 
 ```sh
-python -m pytest -q tests/test_hope_joint_letters.py tests/test_hope_frozen_multiletter.py
+python -m pytest -q tests/test_hope_joint_letters.py tests/test_hope_frozen_multiletter.py tests/test_hope_gift_reference.py tests/test_hope_pr9_followup.py
 ```
 
 用 390×693 及 320×568 分别检查普通和长文本场景，称呼、回赠、愿望覆盖 12、120、500 字边界。另查送礼人长于 120 字的祝福可保存、恢复、预览、制卡，离页重进核对长文。测试仅在回环地址运行，使用合成身份和模拟支付。

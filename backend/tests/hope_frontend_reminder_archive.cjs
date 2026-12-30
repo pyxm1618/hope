@@ -6,7 +6,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.HOPE_CHROMIUM_EXECUTABLE,args:['--mute-audio']});
  try{
-  const ctx=await browser.newContext({viewport:{width:390,height:693},isMobile:true,hasTouch:true,timezoneId:'Asia/Shanghai',reducedMotion:'reduce'});
+  const ctx=await browser.newContext({viewport:{width:390,height:693},deviceScaleFactor:mode==='once-enable'?3:1,isMobile:true,hasTouch:true,timezoneId:'Asia/Shanghai',reducedMotion:'reduce'});
   const p=await ctx.newPage();p.setDefaultTimeout(8500);await p.clock.install({time:new Date(process.env.HOPE_BROWSER_NOW)});
   const errors=[],reads=[],mutations=[];let cb=0,dropStatus=false;
   p.on('pageerror',err=>errors.push(err.message));
@@ -34,6 +34,44 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await open();const dialog=stage('16'),wx=dialog.locator('.ff-remind-wx'),sm=dialog.locator('.ff-remind-sms');
    const receipt=async()=>{const r=await p.request.get(base+wxPath);assert(r.ok());return r.json();};
    const data=await receipt(),txt=()=>wx.innerText();
+   if(mode==='once-enable'){
+    const original=p.viewportSize(),issues=[];
+    for(const [width,height,scale] of [[360,800,1],[360,800,1.25],[390,844,1],[320,568,1.35],[375,620,1.25],[414,896,1.5]]){
+     await p.setViewportSize({width,height});
+     await dialog.locator('.return-scene img').evaluate(img=>img.decode());
+     const metrics=await dialog.evaluate(async(d,factor)=>{
+      const title=d.querySelector('#ff-remind-title'),date=d.querySelector('.ff-remind-date');
+      for(const el of [title,date]){
+       el.style.removeProperty('font-size');
+       if(factor!==1)el.style.setProperty('font-size',parseFloat(getComputedStyle(el).fontSize)*factor+'px','important');
+      }
+      d.scrollTop=0;
+      await document.fonts.ready;
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const heading=d.querySelector('.ff-remind-heading'),art=getComputedStyle(heading,'::before');
+      const box=heading.getBoundingClientRect();
+      const giftLeft=box.right-parseFloat(art.right)-parseFloat(art.width);
+      const details=[title,date].map(el=>{
+       const text=document.createRange();text.selectNodeContents(el);
+       const r=text.getBoundingClientRect();
+       return {text:el.textContent,left:r.left,right:r.right,top:r.top,bottom:r.bottom};
+      });
+      const targets=[...d.querySelectorAll('section>button,.return-scene img')].map(el=>{
+       const r=el.getBoundingClientRect();
+       return {left:r.left,right:r.right,height:r.height,bottom:r.bottom};
+      });
+      return {details,giftLeft,targets,width:d.clientWidth,height:d.clientHeight,overflow:d.scrollWidth>d.clientWidth};
+     },scale);
+     if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/reminder-'+width+'x'+height+'-'+scale+'.png'});
+     const [title,date]=metrics.details;
+     if(metrics.overflow||title.bottom>date.top||metrics.details.some(t=>!t.text||t.left<0||t.right>metrics.giftLeft)||
+        metrics.targets.length!==3||metrics.targets.some(t=>t.left<0||t.right>width||t.height<44||t.bottom>metrics.height+1))
+      issues.push({width,height,scale,...metrics});
+    }
+    await p.setViewportSize(original);
+    await dialog.locator('#ff-remind-title,.ff-remind-date').evaluateAll(nodes=>nodes.forEach(el=>el.style.removeProperty('font-size')));
+    assert.deepEqual(issues,[],'Reminder title and date must clear the gift, with both actions and return code reachable');
+   }
    if(mode==='ordinary-healthy'||mode==='ordinary-refresh-failure'){
     assert.deepEqual([data.status,data.available,data.following],['ACTIVE',true,true]);assert.match(await txt(),/已开启/);assert.match(await txt(),/开封当天，服务号会提醒你一次/);
    }else if(mode==='ordinary-unfollow'||mode==='ordinary-disabled'||mode==='once-active-disabled'){

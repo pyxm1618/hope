@@ -387,22 +387,35 @@ window.HopeGiftArt=(()=>{
    if(navigator.clipboard?.writeText){
      // Start the write in the click itself. Do not retry a denied permission.
      const write=navigator.clipboard.writeText(url);
-     if(!write?.then)return false;
-     await write;
-     return true;
+     return typeof write?.then==='function'&&(await write)===undefined;
    }
-   // Plain HTTP and older WebViews can lack the asynchronous Clipboard API.
-   // Supply text directly to this one synchronous copy event, without rendering it.
-   let supplied=false;
-   function supply(event){
-     if(!event.clipboardData)return;
-     event.preventDefault();
-     event.clipboardData.setData('text/plain',url);
-     supplied=true;
+   // Some HTTP WebViews only dispatch copy for a focused, selected control.
+   // Outside the open dialog the rest of the document is inert.
+   const card=document.querySelector('#share-card-modal[open] .hg-21');
+   if(!card||!document.execCommand)return false;
+   const previous=document.activeElement,field=document.createElement('textarea');
+   field.readOnly=true;field.tabIndex=-1;field.inputMode='none';field.spellcheck=false;
+   Object.assign(field.style,{position:'fixed',top:'0',left:'0',width:'1px',height:'1px',opacity:'0',
+     pointerEvents:'none',fontSize:'16px',userSelect:'text',webkitUserSelect:'text'});
+   field.value=url;
+   let receipt;
+   function observe(event){
+     if(event.isTrusted&&document.activeElement===field&&field.value===url&&
+        field.selectionStart===0&&field.selectionEnd===url.length)receipt=event;
    }
-   document.addEventListener('copy',supply);
-   try{return document.execCommand?.('copy')===true&&supplied;}
-   finally{document.removeEventListener('copy',supply);}
+   card.append(field);
+   try{
+     field.focus({preventScroll:true});
+     field.select();
+     field.setSelectionRange(0,url.length);
+     if(document.activeElement!==field||field.selectionStart!==0||field.selectionEnd!==url.length)return false;
+     document.addEventListener('copy',observe,true);
+     return document.execCommand('copy')===true&&!!receipt&&!receipt.defaultPrevented;
+   }finally{
+     document.removeEventListener('copy',observe,true);
+     field.value='';field.remove();
+     if(previous?.isConnected&&card.contains(previous))previous.focus({preventScroll:true});
+   }
  }
  // The shown card and the long-press image use one PNG. Never include the letter.
  function share(id,ready,meta,shareLink){
@@ -413,14 +426,17 @@ window.HopeGiftArt=(()=>{
    dlg.classList.add('hg-dialog');
    if(personal)page.dataset.design=id;
    else dlg.dataset.design=id;
-   const canvas=document.createElement('canvas');
-   const painted=ready.qrReady&&(personal?F.invitePrint(canvas,meta,ready.image):F.introPrint(canvas,ready.image));
+   const canvas=personal?null:document.createElement('canvas');
+   const painted=ready.qrReady&&(personal||F.introPrint(canvas,ready.image));
    const alt=personal?'邀请 '+meta.inviteId+'，'+meta.recipient+'，一起许个愿吧。这份我已经付好了。—— '+meta.sender+
      '。'+F.due(meta.deadline)+(meta.claimDays?' 前领取，':' 前锁上礼盒，')+F.date(meta.unlockDate)+' 拆礼物。':
      '时光存折。明年的你，还想要同一件事吗？和 AI 聊清真正想要的，锁上礼盒。一年后，拆开看看今天的自己。扫码了解。';
+   // A mobile link opens link actions instead of the native image menu.
+   const desktop=!navigator.maxTouchPoints&&matchMedia('(pointer:fine)').matches&&!/MicroMessenger/i.test(navigator.userAgent);
+   const tag=personal&&!desktop?'div':'a';
    const mountProps=personal?'':'target="_blank" rel="noopener"';
    const copyInstead=personal?'请复制邀请链接，单独发给对方。':'请复制介绍链接。';
-   const mounted=painted?'<a class="hg-print" '+mountProps+' aria-label="'+e(personal?alt:'打开完整原图。'+alt)+'"></a>':
+   const mounted=painted?'<'+tag+' class="hg-print" '+mountProps+' aria-label="'+e(personal?alt:'打开完整原图。'+alt)+'"></'+tag+'>':
      '<p class="hg-fallback">'+e(personal?alt:alt.replace('扫码了解。',''))+'<br>二维码暂不可用，'+copyInstead+'</p>';
    if(personal){
      page.classList.toggle('hg-long',Array.from(meta.recipient||'').length>6);
@@ -459,35 +475,27 @@ window.HopeGiftArt=(()=>{
    const print=page.querySelector('.hg-print');
    let localURL;
    if(painted){
-     print.append(canvas);
-     if(!personal){
-       const sheen=document.createElement('i');sheen.className='hg-glint';print.append(sheen);
-     }
-     canvas.toBlob(blob=>{
-       if(!page.isConnected)return;
-       if(!blob){print.replaceWith('暂时无法保存，'+copyInstead);return;}
-       localURL=URL.createObjectURL(blob);
-       print.href=localURL;
-       if(!personal)return;
-       print.download='时光存折-邀请'+meta.inviteId+'.png';
-       const image=new Image();
-       image.alt=alt;
-       image.onload=()=>{
-         if(!page.isConnected)return;
-         canvas.replaceWith(image);
-         page.querySelector('.hg-save').hidden=false;
-       };
-       image.onerror=()=>{
-         if(!page.isConnected)return;
-         const tip=page.querySelector('.hg-save');
-         tip.textContent='点邀请卡保存图片，单独发给对方';tip.hidden=false;
-       };
-       image.src=localURL;
-     },'image/png');
      if(personal){
+       // Keep the original, already decoded, authorized PNG as the touch
+       // target from the first frame. No canvas swap or page-local blob URL.
+       ready.image.alt=alt;
+       print.append(ready.image);
+       if(desktop){
+         print.href=ready.image.src;
+         print.download='时光存折-邀请'+meta.inviteId+'.png';
+       }
+       page.querySelector('.hg-save').hidden=false;
        motion(print,[{opacity:0,transform:'translateY(40%) rotate(-5deg) scale(.91)'},{offset:.25,opacity:1},{offset:.74,transform:'translateY(-3%) rotate(1deg)'},{opacity:1,transform:'none'}],900);
        motion(page.querySelector('.hg-sheath'),[{opacity:1,transform:'translateY(-22%)'},{opacity:1,offset:.6,transform:'translateY(85%)'},{opacity:0,transform:'translateY(190%)'}],720);
      }else{
+       print.append(canvas);
+       const sheen=document.createElement('i');sheen.className='hg-glint';print.append(sheen);
+       canvas.toBlob(blob=>{
+         if(!page.isConnected)return;
+         if(!blob){print.replaceWith('暂时无法保存，'+copyInstead);return;}
+         localURL=URL.createObjectURL(blob);
+         print.href=localURL;
+       },'image/png');
        motion(print,[{opacity:.25,transform:'translateY(71px) rotateX(16deg) rotateZ(3deg)'},{opacity:1,transform:'translateY(-4px) rotateX(0deg) rotateZ(-.3deg)',offset:.77},{opacity:1,transform:'none'}],785);
        motion(print.querySelector('i'),[{opacity:0,translate:'-64% 0'},{opacity:.92,offset:.35},{opacity:0,translate:'84% 0'}],940,100,'ease-out');
      }
@@ -495,7 +503,8 @@ window.HopeGiftArt=(()=>{
    return ()=>{
      clearTimeout(hideFeedback);copy.onclick=previousCopy;
      if(localURL)URL.revokeObjectURL(localURL);
-     dlg.append(...original);page.remove();canvas.width=1;
+     if(personal)ready.image.alt='分享卡片二维码';
+     dlg.append(...original);page.remove();if(canvas)canvas.width=1;
      delete dlg.dataset.design;dlg.classList.remove('hg-dialog');
      restoreBack();close.textContent=originalText;link.hidden=hidden;
    };

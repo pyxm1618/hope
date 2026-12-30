@@ -66,13 +66,20 @@ def test_invite_image_exports_are_bound_to_the_sender_and_active_original():
             card = created.json()
             image = card["qr_png_url"]
             assert image == f"/api/hope/cards/invite/{card['invite_id']}/qr.png" and card["token"] not in image
-            for suffix in ("", "?compact=1"):
+            for suffix in ("", "?compact=1", "?card=1"):
                 result = c.get(image+suffix)
                 assert result.status_code == 200 and result.content.startswith(b"\x89PNG") and "no-store" in result.headers["cache-control"]
+                assert "本地合成祝愿".encode() not in result.content
+                if suffix == "?card=1":
+                    import io
+                    from PIL import Image
+                    with Image.open(io.BytesIO(result.content)) as png:
+                        assert png.size == (1050, 1380) and png.format == "PNG"
+                        assert not png.text
             old = c.get("/api/hope/cards/qr.png", params={"kind":"invite", "token":card["token"]})
             assert old.status_code == 404 and "no-store" in old.headers["cache-control"]
             _enter(c, "/h5", "qr-fixture-not-owner")
-            for suffix in ("", "?compact=1"):
+            for suffix in ("", "?compact=1", "?card=1"):
                 result = c.get(image+suffix)
                 assert result.status_code == 404 and "no-store" in result.headers["cache-control"]
             public = c.get("/api/hope/cards/qr.png", params={"kind":"product_intro"})
@@ -83,6 +90,8 @@ def test_invite_image_exports_are_bound_to_the_sender_and_active_original():
                       "attached_note_body":"第二张卡", "expected_seat_version":seat()["seat_version"],
                       "confirmed_explicitly":True}).status_code == 409
             assert c.get(image).status_code == 200 and c.get(image+"?compact=1").status_code == 200
+            clock.advance(days=31)
+            assert c.get(image+"?card=1").status_code == 404
 
 
 def test_local_booking_year_and_model_redaction():

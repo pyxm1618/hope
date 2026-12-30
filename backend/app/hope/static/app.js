@@ -1702,7 +1702,10 @@
     if(!url)return null;
     if(personal){
       if(!/^\/api\/hope\/cards\/invite\/[1-9]\d*\/qr\.png$/.test(url.pathname)||url.search)return null;
-      url.searchParams.set('compact','1');
+      url.searchParams.set('card','1');
+      // Some WebViews reuse a decoded image in this document even with
+      // no-store. Recheck ownership and active status on every reopening.
+      url.searchParams.set('view',String(before));
     }else if(id!=='42'||url.pathname!=='/api/hope/cards/qr.png'||url.search!=='?kind=product_intro')return null;
     // Reuse this *exact decoded element*. A private QR is a no-store GET:
     // a second element pointing at the same URL could fetch again and flash.
@@ -1710,7 +1713,8 @@
     let qrReady=false;
     const display=new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url.href;})
       .then(()=>image.decode?image.decode():null)
-      .then(()=>{qrReady=image.naturalWidth>0&&image.naturalWidth===image.naturalHeight;},
+      .then(()=>{qrReady=personal?image.naturalWidth===1050&&image.naturalHeight===1380:
+        image.naturalWidth>0&&image.naturalWidth===image.naturalHeight;},
         ()=>{image.hidden=true;qrReady=false;});
     const valid=await giftReady(id,[],ink,[display]);
     if(!valid||before!==shareCardGeneration){image.removeAttribute('src');return null;}

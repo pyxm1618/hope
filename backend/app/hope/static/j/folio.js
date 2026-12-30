@@ -191,7 +191,7 @@ window.HopeFolio=(()=>{
    const wxMessage=enabled?(wxReady?'开封当天，服务号会提醒你一次。':'目前无法确认能否发送。请保存下方二维码，也可选择短信提醒。'):
      !wx?'微信提醒未核实，请重新打开设置核对。':!wxAvailable?'微信提醒暂未开放。请保存下方二维码，也可选择短信提醒。':
      wxOnce?'无需关注，开封当天由服务号提醒。':'关注服务号并开启后，开封当天会收到提醒。';
-   d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><h2 id="ff-remind-title">'+(nextYear(item.unlock_date)?'明年，提醒我拆礼物':'开封日，提醒我拆礼物')+'</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p>'+
+   d.innerHTML='<i class="ff-handle" aria-hidden="true"></i><div class="ff-remind-heading"><h2 id="ff-remind-title">'+(nextYear(item.unlock_date)?'明年，提醒我拆礼物':'开封日，提醒我拆礼物')+'</h2><p class="ff-remind-date">'+e(longDate(item.unlock_date))+'</p></div>'+
      '<section><h3>微信提醒 <small>'+e(wxLabel)+'</small></h3><p>'+e(wxMessage)+'</p></section>'+
      '<section><h3>短信提醒 <small>'+e(smsLabel[sms]??'暂未核实')+'</small></h3><p>仅用于验证和本单开封提醒。<a href="/h5/privacy" data-legal>隐私政策</a></p></section>';
    const [wechat,sm]=d.querySelectorAll('section');wechat.className='ff-remind-wx';sm.className='ff-remind-sms';
