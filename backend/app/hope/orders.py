@@ -177,19 +177,36 @@ def compute_split_cap_check(
     return min(ratio_limit, est_net) >= FIXED_COMMISSION_FEN, ratio_limit, est_net
 
 
-def has_paid_order(conn, user_id: int) -> bool:
-    """Only a first purchase by this buyer counts. A received invitation never does.
+def purchase_history(conn, user_id: int) -> dict[str, bool]:
+    """A delivered purchase counts even after a refund. A received gift never does.
 
-    A delivered order stays a purchase even after a refund or later financial
-    review. A late payment refunded without fulfillment gave no personal seat.
+    A one-time pre-opening retirement must identify the exact fully refunded,
+    unpromoted test purchase. A later purchase counts normally, even if refunded.
     """
     return conn.execute(
-        """SELECT EXISTS (
-            SELECT 1 FROM orders o
+        """WITH purchases AS (
+            SELECT o.pay_status='REFUNDED' AND o.channel_payment_verified
+              AND o.entry_source='ORGANIC' AND o.commission_fen=0 AND NOT o.profit_sharing_enabled
+              AND EXISTS (
+                  SELECT 1 FROM refunds r JOIN audit_events a
+                    ON a.resource_type='ORDER' AND a.resource_id=o.out_trade_no
+                    AND a.actor_type='SYSTEM' AND a.event_type='RETIRE_PREOPEN_PURCHASE'
+                    AND a.metadata_json @> jsonb_build_object('order_id',o.id,'buyer_id',o.buyer_user_id)
+                    AND a.created_at >= r.succeeded_at
+                  WHERE r.order_id=o.id AND r.status='SUCCESS'
+                    AND r.channel='WECHAT_API' AND r.wx_refund_id<>''
+                    AND r.actual_refund_fen=o.amount_fen
+              ) AS retired
+            FROM orders o
             WHERE o.buyer_user_id=%s AND o.product_version=2 AND NOT o.gift_only
               AND (o.pay_status='PAID' OR EXISTS (SELECT 1 FROM experiences e WHERE e.order_id=o.id))
-        ) AS purchased""", (user_id,),
-    ).fetchone()["purchased"]
+        ) SELECT EXISTS (SELECT 1 FROM purchases WHERE retired IS NOT TRUE) AS purchased,
+                 EXISTS (SELECT 1 FROM purchases WHERE retired) AS retired_test""", (user_id,),
+    ).fetchone()
+
+
+def has_paid_order(conn, user_id: int) -> bool:
+    return purchase_history(conn, user_id)["purchased"]
 
 
 def _quote_kind_changed() -> HTTPException:
