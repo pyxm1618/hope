@@ -600,12 +600,23 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
             ).json()
 
             b_vendor_b = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_edge")
-            o2 = buyer_c.post(
-                "/api/hope/orders",
-                headers=_csrf(b_vendor_b),
-                json={"quote_day": clock.now_utc().astimezone(BJ_TZ).date().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24", "checkout_intent": "ci_vendor_b_ord", "terms_version":AFTER_SALES_TERMS_VERSION,
-                    "displayed_terms_version": AFTER_SALES_TERMS_VERSION, "return_entry_saved": True, "agreed_after_sales": True},
-            ).json()
+            choices = {"quote_day": clock.today_bj().isoformat(), "seat_count": 2, "unlock_date": "2027-12-24",
+                       "checkout_intent": "ci_vendor_b_ord", "terms_version": AFTER_SALES_TERMS_VERSION,
+                       "displayed_terms_version": AFTER_SALES_TERMS_VERSION,
+                       "return_entry_saved": True, "agreed_after_sales": True}
+            blocked = buyer_c.post("/api/hope/orders", headers=_csrf(b_vendor_b), json=choices)
+            assert blocked.status_code == 409 and "原单" in blocked.json()["detail"]
+            with app.state.hope_pg.transaction() as conn:
+                assert conn.execute("SELECT out_trade_no,distributor_openid,pay_status FROM orders").fetchall() == [
+                    {"out_trade_no":o1["out_trade_no"], "distributor_openid":"wx_vendor_a", "pay_status":"UNPAID"}
+                ]
+
+            # A different buyer may purchase from B without changing A's order.
+            other = _enter(buyer_c, f"/q/{batch[1]['code']}", "wx_b_other")
+            second = buyer_c.post("/api/hope/orders", headers=_csrf(other), json=choices)
+            assert second.status_code == 200
+            o2 = second.json()
+            assert o2["commission_fen"] == 300 and not o2["gift_only"]
 
             # The currency does not match the order. Keep the original vendor for review.
             res_anom = confirm_payment_from_wx_payload(
@@ -637,7 +648,7 @@ def test_edge_cases_anomaly_out_of_order_inflight_split_recovery_and_cross_vendo
                     "out_trade_no": o2["out_trade_no"],
                     "transaction_id": "TX_O2_001",
                     "trade_state": "SUCCESS",
-                    "payer": {"openid": "wx_b_edge"},
+                    "payer": {"openid": "wx_b_other"},
                     "amount": {"total": 1000, "payer_total": 1000, "currency": "CNY"},
                     "success_time": start.isoformat(),
                 },

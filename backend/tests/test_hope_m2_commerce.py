@@ -27,7 +27,7 @@ from app.hope.profit_sharing import (
     submit_after_sales_appeal,
 )
 from app.wechat_pay import PayResult, WeChatPayGateway
-from tests.pg_test_helper import isolated_test_schema, make_test_hope_settings
+from tests.pg_test_helper import create_historical_order, isolated_test_schema, make_test_hope_settings
 
 
 def _setup_env(dsn: str, start_bj: datetime) -> tuple[PgDatabase, WeChatPayGateway, HopeSettings, Clock]:
@@ -142,9 +142,9 @@ def test_pricing_fixed_300_split_and_single_use_entitlement():
         )
         assert paid2["idempotent"] is True
 
-        # Same entitlement CANNOT be reused for a second order
+        # Pre-upgrade eligibility must still reject a consumed qualification.
         with pytest.raises(HTTPException) as ei:
-            create_order(
+            create_historical_order(
                 pg, pay_gw, cfg, clock,
                 buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
                 seat_count=6, unlock_date_str="2027-12-24", checkout_intent="ci_reuse",
@@ -153,44 +153,52 @@ def test_pricing_fixed_300_split_and_single_use_entitlement():
             )
         assert ei.value.status_code == 409
 
-        # New scan for 6-seat (¥30) -> commission STILL fixed 300 fen!
+        # New buyer for 6-seat (¥30) -> commission STILL fixed 300 fen!
         with pg.transaction("api") as conn:
+            buyer30 = resolve_or_create_user(conn, cfg, openid="wx_buyer_30", now=clock.now_utc())
             ent2, _, _ = issue_promo_entitlement_for_scan(
+                conn, buyer_user_id=buyer30["id"], buyer_openid=buyer30["openid"], promo_code="HOPE001_ABCDEFGHJK", now=clock.now_utc()
+            )
+            duplicate, _, _ = issue_promo_entitlement_for_scan(
                 conn, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], promo_code="HOPE001_ABCDEFGHJK", now=clock.now_utc()
             )
-            assert ent2
+            assert ent2 and duplicate
 
-        # Duplicate purchase within 30min warns unless confirmed
+        # Pre-upgrade direct re-purchases warned unless explicitly confirmed.
         with pytest.raises(HTTPException) as ei_dup:
-            create_order(
+            create_historical_order(
                 pg, pay_gw, cfg, clock,
                 buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
                 seat_count=6, unlock_date_str="2027-12-24", checkout_intent="ci_30",
-                agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=ent2,
+                agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=duplicate,
                 confirm_duplicate_purchase=False,
             )
         assert ei_dup.value.status_code == 409
 
         o30 = create_order(
             pg, pay_gw, cfg, clock,
-            buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+            buyer_user_id=buyer30["id"], buyer_openid=buyer30["openid"],
             seat_count=6, unlock_date_str="2027-12-24", checkout_intent="ci_30",
             agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=ent2,
             confirm_duplicate_purchase=True,
         )
         assert o30["amount_fen"] == 3000
         assert o30["commission_fen"] == 300
-        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o30, cfg, buyer["openid"], start))
+        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o30, cfg, buyer30["openid"], start))
 
         # Organic / Share / Renewal / Vendor self-purchase have 0 commission & profit_sharing_enabled=False
         for src in ("ORGANIC", "SHARE", "RENEWAL"):
+            with pg.transaction("api") as conn:
+                customer = buyer if src == "RENEWAL" else resolve_or_create_user(
+                    conn, cfg, openid=f"wx_{src}", now=clock.now_utc())
             o_free = create_order(
                 pg, pay_gw, cfg, clock,
-                buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+                buyer_user_id=customer["id"], buyer_openid=customer["openid"],
                 seat_count=3, unlock_date_str="2027-12-24", checkout_intent=f"ci_{src}",
-                agreed_after_sales=True, entry_source=src,
+                agreed_after_sales=True, entry_source=src, gift_only=src == "RENEWAL",
             )
             assert o_free["amount_fen"] == 1500
+            assert o_free["gift_only"] == (src == "RENEWAL") and o_free["entry_source"] == src
             assert o_free["commission_fen"] == 0
             assert o_free["profit_sharing_enabled"] is False
 
@@ -286,14 +294,17 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         _seed_bound_vendor(pg, pay_gw, cfg, clock, "wx_v_ref", "REF001_ABCDEFGHJK")
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn, cfg, openid="wx_b_ref", now=clock.now_utc())
+            second = resolve_or_create_user(conn, cfg, openid="wx_b_ref_second", now=clock.now_utc())
+            third = resolve_or_create_user(conn, cfg, openid="wx_b_ref_third", now=clock.now_utc())
+            organic = resolve_or_create_user(conn, cfg, openid="wx_b_ref_organic", now=clock.now_utc())
             ent1, _, _ = issue_promo_entitlement_for_scan(
                 conn, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], promo_code="REF001_ABCDEFGHJK", now=clock.now_utc()
             )
             ent2, _, _ = issue_promo_entitlement_for_scan(
-                conn, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], promo_code="REF001_ABCDEFGHJK", now=clock.now_utc()
+                conn, buyer_user_id=second["id"], buyer_openid=second["openid"], promo_code="REF001_ABCDEFGHJK", now=clock.now_utc()
             )
             ent3, _, _ = issue_promo_entitlement_for_scan(
-                conn, buyer_user_id=buyer["id"], buyer_openid=buyer["openid"], promo_code="REF001_ABCDEFGHJK", now=clock.now_utc()
+                conn, buyer_user_id=third["id"], buyer_openid=third["openid"], promo_code="REF001_ABCDEFGHJK", now=clock.now_utc()
             )
             assert ent1 and ent2 and ent3
 
@@ -379,19 +390,19 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         # company_absorbed_commission_fen = 300!
         o2 = create_order(
             pg, pay_gw, cfg, clock,
-            buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+            buyer_user_id=second["id"], buyer_openid=second["openid"],
             seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_r2",
             agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=ent2,
             confirm_duplicate_purchase=True,
         )
-        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o2, cfg, buyer["openid"], clock.now_bj()))
+        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o2, cfg, second["openid"], clock.now_bj()))
         clock.advance(seconds=70)
         sj2 = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_sp", clock=clock)
         assert len(sj2) == 1
         assert execute_profit_share_job(pg, pay_gw, cfg, clock, sj2[0])["outcome"] == "SUCCESS"
 
         ap2 = submit_after_sales_appeal(
-            pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=buyer["id"],
+            pg, clock, order_out_trade_no=o2["out_trade_no"], appellant_user_id=second["id"],
             reason_code="SYSTEM_FAULT", reason_detail="系统异常全额退",
         )
         dec2 = review_appeal_and_decide(
@@ -406,12 +417,12 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         # Order 3: Unfreeze-only response (FINISHED without receiver detail) MUST NOT be treated as SUCCESS!
         o3 = create_order(
             pg, pay_gw, cfg, clock,
-            buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+            buyer_user_id=third["id"], buyer_openid=third["openid"],
             seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_r3",
             agreed_after_sales=True, entry_source="DIRECT_SCAN", promo_entitlement_token=ent3,
             confirm_duplicate_purchase=True,
         )
-        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o3, cfg, buyer["openid"], clock.now_bj()))
+        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o3, cfg, third["openid"], clock.now_bj()))
         clock.advance(seconds=70)
         sj3 = claim_due_jobs(pg, job_types=["PROFIT_SHARE"], worker_id="w_sp", clock=clock)
         assert len(sj3) == 1
@@ -437,14 +448,14 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         # > 365 days appeal on an organic order is still accepted and routed to MANUAL_OFFLINE with manual voucher!
         o4 = create_order(
             pg, pay_gw, cfg, clock,
-            buyer_user_id=buyer["id"], buyer_openid=buyer["openid"],
+            buyer_user_id=organic["id"], buyer_openid=organic["openid"],
             seat_count=2, unlock_date_str="2027-12-24", checkout_intent="ci_r4_old",
             agreed_after_sales=True, entry_source="ORGANIC",
         )
-        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o4, cfg, buyer["openid"], clock.now_bj()))
+        confirm_payment_from_wx_payload(pg, cfg, clock, resource=_wx_paid_payload(o4, cfg, organic["openid"], clock.now_bj()))
         clock.advance(days=370)
         ap_old = submit_after_sales_appeal(
-            pg, clock, order_out_trade_no=o4["out_trade_no"], appellant_user_id=buyer["id"],
+            pg, clock, order_out_trade_no=o4["out_trade_no"], appellant_user_id=organic["id"],
             reason_code="LONG_TERM_FULFILLMENT", reason_detail="超过 365 天仍需售后处理",
         )
         assert ap_old["exceeds_365_days"] is True
@@ -559,18 +570,20 @@ def test_registered_pilot_cannot_issue_or_spend_old_qualification(batch, label):
         _seed_bound_vendor(pg, gateway, cfg, clock, "scope-vendor", code)
         with pg.transaction("api") as conn:
             buyer = resolve_or_create_user(conn,cfg,openid="scope-buyer",now=clock.now_utc())
+            other = resolve_or_create_user(conn,cfg,openid="scope-other",now=clock.now_utc())
             conn.execute("""INSERT INTO code_batches(id,request_id,name,created_by,created_at)
                 VALUES(%s,'independent-fixture','isolated','test',%s)""",(batch,clock.now_utc()))
             conn.execute("UPDATE promo_codes SET label=%s,inventory_batch_id=%s,delivered_at=%s WHERE code=%s",
                          (label,batch,clock.now_utc(),code))
         identity = dict(buyer_user_id=buyer["id"],buyer_openid=buyer["openid"])
-        def scan():
+        new_buyer = dict(buyer_user_id=other["id"], buyer_openid=other["openid"])
+        def scan(who=identity):
             with pg.transaction("api") as conn:
-                return issue_promo_entitlement_for_scan(conn,**identity,promo_code=code,now=clock.now_utc())[0]
-        first, unused = scan(), scan()
+                return issue_promo_entitlement_for_scan(conn,**who,promo_code=code,now=clock.now_utc())[0]
+        first, unused = scan(), scan(new_buyer)
         assert first and unused
-        def purchase(token, intent):
-            return create_order(pg,gateway,cfg,clock,**identity,seat_count=2,unlock_date_str="2027-12-24",
+        def purchase(token, intent, who=identity):
+            return create_order(pg,gateway,cfg,clock,**who,seat_count=2,unlock_date_str="2027-12-24",
                                 checkout_intent=intent,agreed_after_sales=True,entry_source="DIRECT_SCAN",
                                 promo_entitlement_token=token)
         original = purchase(first,"independent-scope")
@@ -581,10 +594,10 @@ def test_registered_pilot_cannot_issue_or_spend_old_qualification(batch, label):
             else:
                 conn.execute("UPDATE code_batches SET request_id='stall-pilot-20261222-b' WHERE id=%s",(batch,))
         assert not scan()
-        quote = get_checkout_quote(pg,cfg,clock,**identity,entry_source="DIRECT_SCAN",promo_entitlement_token=unused)
+        quote = get_checkout_quote(pg,cfg,clock,**new_buyer,entry_source="DIRECT_SCAN",promo_entitlement_token=unused)
         assert quote["promo_status"] == "INVALID"
         with pytest.raises(HTTPException, match="不用于购买"):
-            purchase(unused,"blocked-scope")
+            purchase(unused,"blocked-scope",new_buyer)
         assert purchase(first,"independent-scope")["pay_status"] == "PAID"
         with pg.transaction("api") as conn:
             assert conn.execute("SELECT count(*) AS n FROM orders").fetchone()["n"] == 1

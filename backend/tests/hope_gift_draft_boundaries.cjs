@@ -79,7 +79,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await next();assert((await confirmation).ok());await card().waitFor();assert.equal(posts[0].attached_note_body,complete);assert.equal(posts[0].recipient_label,fullname);
   }else if(mode==='scope'){
    const seats=page.locator('[data-available=true] .ff-record-action');
-   assert.equal(await seats.count(),2);await text.fill('只属于第一席的临时祝福');await next();await names();
+   assert.equal(await page.locator('#sent-heading h2 b').innerText(),'2');
+   assert.equal(await seats.count(),1);const firstSeat=await seats.first().elementHandle();await text.fill('只属于第一席的临时祝福');await next();await names();
    await step('19').getByRole('button',{name:'返回修改祝福'}).first().click();await step('18').waitFor();
    await step('18').getByRole('button',{name:'返回',exact:true}).first().click();await begin();await step('18').waitFor();
    assert.equal(await text.inputValue(),'只属于第一席的临时祝福');
@@ -87,7 +88,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const storage=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage},state:history.state}));
    assert(!storage.includes('只属于第一席')&&!storage.includes('阿宁'));
    await next();await step('20').waitFor();await next();await card().waitFor();await page.locator('#btn-close-card').click();
-   assert.equal(await seats.count(),1);await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'');
+   assert.equal(await page.locator('#sent-heading h2 b').innerText(),'1');
+   assert.equal(await seats.count(),1);assert(!await firstSeat.evaluate(el=>el.isConnected));await begin();await step('18').waitFor();assert.equal(await text.inputValue(),'');
    await text.fill('只属于第二席');await next();await step('19').waitFor();
    assert.deepEqual([await who.inputValue(),await signed.inputValue()],['','']);await names('第二位','落款二');
    // Drop the DOM. Reopen the verified owner's encrypted draft in a fresh view.

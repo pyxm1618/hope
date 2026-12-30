@@ -27,10 +27,16 @@ ALLOWED_APP_ENVS = {"development", "test", "staging", "production"}
 LIVE_APP_ENVS = {"staging", "production"}
 
 
-def price_fen_for_seats(seat_count: int) -> int:
-    if not isinstance(seat_count, int) or isinstance(seat_count, bool) or seat_count < 2 or seat_count > 6:
-        raise ValueError("seat_count must be an integer between 2 and 6")
-    return 1000 + 500 * (seat_count - 2)
+MAX_GIFT_COUNT = 500
+
+
+def price_fen_for_seats(seat_count: int, *, gift_only: bool = False) -> int:
+    if type(gift_only) is not bool or type(seat_count) is not int:
+        raise ValueError("expected a boolean gift_only and an integer seat_count")
+    gifts = seat_count if gift_only else seat_count - 1
+    if not 1 <= gifts <= MAX_GIFT_COUNT:
+        raise ValueError(f"gift count must be between 1 and {MAX_GIFT_COUNT}")
+    return 500 * seat_count
 
 
 @dataclass(frozen=True)

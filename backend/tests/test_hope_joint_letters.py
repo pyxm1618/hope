@@ -239,7 +239,7 @@ def test_archive_deletion_stays_scoped_on_a_later_page():
         old = _buy_paid(pg, gateway, cfg, clock, owner, intent="old_private")["experience_id"]
         theirs = _buy_paid(pg, gateway, cfg, clock, stranger, intent="other_private")["experience_id"]
         clock.advance(seconds=5)
-        recent = _buy_paid(pg, gateway, cfg, clock, owner, intent="recent_private")["experience_id"]
+        recent = _buy_paid(pg, gateway, cfg, clock, owner, intent="recent_private", historical=True)["experience_id"]
         for user, eid in [(uid, old), (uid, recent), (stranger["id"], theirs)]:
             seal_test_buyer(pg, cfg, clock, user, eid)
 

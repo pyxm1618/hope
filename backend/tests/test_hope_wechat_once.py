@@ -156,7 +156,8 @@ def test_distinct_scenes_and_wrong_session(setup):
     state, client, clock, path = setup
     service = attach(state, {})
     buyer = {"id": client.get("/api/hope/session").json()["user_id"], "openid": "fixture-owner"}
-    second = _buy_paid(service.pg, state.hope_pay_gw, state.hope_cfg, clock, buyer, intent="second")["experience_id"]
+    second = _buy_paid(service.pg, state.hope_pay_gw, state.hope_cfg, clock, buyer,
+                       intent="second", historical=True)["experience_id"]
     seal_test_buyer(service.pg, state.hope_cfg, clock, buyer["id"], second)
     first = begin(client, path)
     other = begin(client, f"/api/hope/experiences/{second}/wechat-reminder")

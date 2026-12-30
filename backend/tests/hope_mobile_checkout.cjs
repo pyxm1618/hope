@@ -22,7 +22,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    // Direct checkout must recover a real pending or recent order even
    // when the buyer did not enter through the archive.
    await p.goto(origin+'/h5?buy=1&mock_openid='+who);
-   await p.locator('#j-confirm:enabled').waitFor();return p;
+   await p.locator('#j-confirm:enabled:visible,.wish-leaf:visible').first().waitFor();return p;
  }
  async function checkedOrder(route){
    const response=await route.fetch();
@@ -180,11 +180,24 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await pay(p);await finished(p);assert.equal(created,1);
    await p.context().close();
    const returned=await enter('test-mobile-consent',false,365*day);
-   await pay(returned);await returned.locator('#pay-result').getByText(/刚才已付款的原单/).waitFor();
+   await returned.locator('.wish-leaf').waitFor();
    assert.equal(created,1,'fresh WeChat browser with no local marker restores the verified paid order');
-   await action(returned,'另买一份（新订单）').tap();await returned.locator('#sheet-submit').tap();
-   await pay(returned);await returned.locator('#j-idea').waitFor();
-   assert.equal(created,2,'explicitly confirmed second purchase is permitted');
+   await action(returned,'订单').tap();await returned.locator('.j-order-number').waitFor();
+   assert.equal(await returned.locator('.j-payment-status').innerText(),'已支付');
+   await returned.locator('.purchases .ui-back').tap();
+   await action(returned,'再送礼').tap();await returned.locator('#j-show-terms:enabled').waitFor();
+   // Even if storage is unavailable and the gift payment receipt is lost,
+   // refreshing the checkout must recover records, never offer another charge.
+   await returned.route('**/api/hope/mock/pay-success/*',async r=>{
+     const paid=await r.fetch();assert(paid.ok());await r.abort('failed');
+   },{times:1});
+   await pay(returned);await action(returned,'查询结果').waitFor();
+   await returned.reload();await returned.locator('.wish-leaf').first().waitFor();
+   assert.equal(await returned.locator('.wish-leaf').count(),2);
+   assert.equal(await returned.locator('#j-order:visible,#btn-pay:visible').count(),0);
+   await action(returned,'订单').tap();await returned.locator('.j-order-number').first().waitFor();
+   assert.deepEqual(await returned.locator('.receipt-heading strong').allInnerTexts(),['¥5','¥10']);
+   assert.equal(created,2,'an explicit new gift purchase is permitted');
    // A provider-review incident is not an invitation to buy again. This response
    // fixture represents the already-recorded anomaly; no provider is contacted.
    const review=await enter('test-manual-review');

@@ -92,7 +92,7 @@ const handoff='fixtureInvite001';
       const active={...expired,experience_id:42,available_count:1,write_window_active:true,my_wish_status:'EDITING',my_seat_id:9};
       const f=await fixture({records:[expired,active]});
       try{
-        await f.page.route('**/api/hope/experiences/*/sent',r=>r.fulfill({json:{
+        await f.page.route('**/api/hope/experiences/*/sent?all_gifts=1',r=>r.fulfill({json:{
           ...active,seats:[],write_window_ended:false,
         }}));
         await f.page.goto(origin+'/h5/app?view=home');
@@ -156,7 +156,7 @@ const handoff='fixtureInvite001';
           assert.equal(await archive.locator('.fa-tabs,.book-tools').count(),0);
         }else if(record.has_unlockable_content){
           assert.match(copy,/有一封来信/);
-          await archive.getByRole('link',{name:'隐私政策'}).waitFor();
+          assert.equal(await archive.getByRole('link',{name:'隐私政策'}).count(),0);
         }else{
           await archive.getByRole('button',{name:'送礼物给朋友',exact:true}).waitFor();
           assert.doesNotMatch(copy,/订阅短信|开封时发短信提醒我|查看微信提醒状态/);

@@ -132,7 +132,8 @@ def test_completed_receipt_can_submit_another_request_on_real_mobile():
     with local_browser_server() as (clock,run):
         state=run.app.state;cfg=state.hope_cfg;pg=state.hope_pg;cipher=cfg.build_cipher()
         with pg.transaction() as c:buyer=resolve_or_create_user(c,cfg,openid="delete-repeat-owner",now=clock.now_utc())
-        a,b=[_buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,intent="two-"+str(n))["experience_id"] for n in range(2)]
+        a = _buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,intent="two-0")["experience_id"]
+        b = _buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,intent="two-1",historical=True)["experience_id"]
         def invite(eid,memo):
             seat=ex.list_sent_seats(pg,clock,buyer_user_id=buyer["id"],experience_id=eid)["seats"][0]
             return ex.create_self_write_invite(pg,cipher,clock,buyer_user_id=buyer["id"],seat_id=seat["seat_id"],

@@ -268,12 +268,12 @@ def test_triggered_desk_controls_in_chrome(monkeypatch):
         code=inventory(pg,clock,batch_id=None,limit=10,offset=0)[0]
         change_code(pg,clock,code=code["code"],version=code["version"],actor="qa",action="pause",
                     reason="普通收摊",pause_scope="NEW_ORDERS_ONLY")
-        missing=create("missing")
+        missing=create("missing",gift_only=True)
         proof=_wx_paid(missing,cfg,buyer["openid"],clock.now_bj())
         confirm_payment_from_wx_payload(pg,cfg,clock,resource=proof|{"amount":{
             k:v for k,v in proof["amount"].items() if k!="payer_total"}})
         monkeypatch.setattr(gw,"query_order",lambda **kw:PayResult(200,"",proof))
-        original=create("complaint")
+        original=create("complaint",gift_only=True)
         confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(original,cfg,buyer["openid"],clock.now_bj()))
         no=original["out_trade_no"]
 
@@ -290,7 +290,7 @@ def test_triggered_desk_controls_in_chrome(monkeypatch):
                 "last_public_id":r.json()["last_public_id"]}).raise_for_status()
         clock.advance(seconds=2)
         second=claim("第二轮申请")
-        invalid=create("clock")
+        invalid=create("clock",gift_only=True)
         confirm_payment_from_wx_payload(pg,cfg,clock,
             resource=_wx_paid(invalid,cfg,buyer["openid"],clock.now_bj()+timedelta(days=1)))
         assert capacity_report(pg,cfg,clock)["protected"]==312

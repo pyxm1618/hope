@@ -224,8 +224,7 @@
 .wish-book .ui-bar .ui-side button{color:var(--ui-red);background:transparent;height:44px;min-width:64px;font:400 16px/1.4 var(--ui-font)}
 .wish-pages{min-height:0;flex:1;overflow:auto;scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior-y:contain}
 .wish-pages>button{display:block;width:100%;height:54px;scroll-snap-align:start;color:#8e1221;text-align:center}
-.wish-leaf{height:100%;display:flex;flex-direction:column;scroll-snap-align:start;scroll-snap-stop:always;position:relative;overflow-y:auto;gap:0;text-align:left;padding:0 0 3px}
-.wish-index{position:absolute;right:7%;top:4.7cqi;font:400 15px/1.5 var(--ui-font);color:#97623f}
+.wish-leaf{height:100%;display:flex;flex-direction:column;scroll-snap-align:start;scroll-snap-stop:always;position:relative;overflow-y:auto;gap:0;text-align:left;padding:0 0 max(16px,var(--hope-safe-bottom))}
 .hope-j #page-views .wish-leaf>h2{
  --title-size:min(10.2cqi,5.4dvh);font:600 var(--title-size)/1.24 var(--ui-font);color:#8b1125;letter-spacing:.05em;margin:clamp(6px,2dvh,21px) 5.9cqi 0
 }
@@ -246,9 +245,8 @@
 .wish-leaf>footer .wish-primary{background:linear-gradient(120deg,#9f1128,#7b061a);border-radius:99px;height:clamp(48px,7dvh,59px);font-size:clamp(19px,5.8cqi,26px);color:#fff8eb}
 .wish-leaf>footer .wish-secondary{margin-top:1dvh}
 .hope-j #page-views #view-home .wish-book .ui-bar .ui-side{padding-right:11px!important}
-.wish-book .book-pending,.wish-book .wish-privacy{display:grid;place-items:center;flex:none;color:var(--ui-red);min-height:44px}
+.wish-book .book-pending{display:grid;place-items:center;flex:none;color:var(--ui-red);min-height:44px}
 .wish-book .book-pending{background:#fff2d6;padding:4px;width:100%;font-size:16px}
-.wish-book .wish-privacy{align-self:center;font-size:13px;text-decoration:underline;text-underline-offset:3px;padding-bottom:var(--hope-safe-bottom)}
 @media (max-height:590px){
  .wish-leaf>footer .wish-primary{height:46px}
 }

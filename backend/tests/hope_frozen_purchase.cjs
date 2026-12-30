@@ -92,9 +92,22 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(await p.locator('#j-qty').innerText(),'送出 3 份');
   await shot('03-friends');
   for(let i=0;i<2;i++)await p.locator('#j-plus').tap();
-  assert(await p.locator('#j-plus').isDisabled());assert.match(await p.locator('#j-qty').innerText(),/5/);
+  assert(await p.locator('#j-plus').isEnabled());assert.equal(await p.locator('#j-qty').innerText(),'送出 5 份');
   assert.equal(orders.length,0);await p.locator('#j-edit-order').tap();await p.locator('#j-confirm').tap();
   assert.match(await p.locator('#j-qty').innerText(),/5/);
+  assert.equal(await p.locator('.folio-stepper input').count(),0);
+  if(w===320){
+   for(let n=5;n<500;n++)await p.locator('#j-plus').dispatchEvent('click');
+   assert.equal(await p.locator('#j-qty').innerText(),'送出 500 份');
+   assert(await p.locator('#j-plus').isDisabled());
+   assert.equal(await p.locator('[data-price]').innerText(),'2505');
+   await shot('03-maximum');await p.locator('#j-show-terms').tap();
+   assert.equal(await p.locator('#entry-price').innerText(),'2505');
+   await p.locator('#entry-back').tap();await p.locator('#j-minus').tap();
+   assert.equal(await p.locator('#j-qty').innerText(),'送出 499 份');
+   assert.equal(await p.locator('[data-price]').innerText(),'2500');
+   assert.equal(orders.length,0);
+  }
   const withhold=w===320||w===375||w===390&&h===693;
   if(withhold){
     await p.route('**/api/hope/mock/pay-success/*',r=>r.fulfill({json:{}}));

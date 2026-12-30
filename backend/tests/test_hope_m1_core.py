@@ -66,8 +66,15 @@ def test_pricing_and_strict_production_config_validation():
     assert [price_fen_for_seats(n) for n in range(2, 7)] == [1000, 1500, 2000, 2500, 3000]
     with pytest.raises(ValueError):
         price_fen_for_seats(1)
+    assert price_fen_for_seats(501) == 250500
+    assert price_fen_for_seats(1, gift_only=True) == 500
+    assert price_fen_for_seats(500, gift_only=True) == 250000
     with pytest.raises(ValueError):
-        price_fen_for_seats(7)
+        price_fen_for_seats(502)
+    with pytest.raises(ValueError):
+        price_fen_for_seats(501, gift_only=True)
+    with pytest.raises(ValueError):
+        price_fen_for_seats(0, gift_only=True)
     with pytest.raises(ValueError):
         price_fen_for_seats(True)  # type: ignore[arg-type]
 

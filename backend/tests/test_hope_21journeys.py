@@ -183,6 +183,7 @@ def test_wechat_legacy_adapters_distinguish_local_and_network_failures(call,para
 
 
 def test_quota_uses_after_lock_time_across_expiry_and_ten_minute_boundary(fixture):
+    from app.hope.orders import confirm_payment_from_wx_payload
     from concurrent.futures import ThreadPoolExecutor
     from datetime import timedelta
     from time import monotonic,sleep
@@ -205,6 +206,12 @@ def test_quota_uses_after_lock_time_across_expiry_and_ten_minute_boundary(fixtur
                 sleep(.02)
             assert q['blocked'], 'fixture must actually have waited for the borrower lock'
             clock.advance(seconds=2)
+            # The channel must confirm closure before a different first purchase.
+            closed = confirm_payment_from_wx_payload(pg, cfg, clock, resource={
+                "appid": cfg.wx_appid, "mchid": cfg.wxpay_mchid,
+                "trade_state": "CLOSED", "out_trade_no": first["out_trade_no"],
+            })
+            assert closed["pay_status"] == "CLOSED"
         assert future.result(timeout=10)['out_trade_no']!=first['out_trade_no']
 
 

@@ -16,6 +16,7 @@ from .config import MAX_GUIDE_ATTEMPTS
 from . import agreements
 from .crypto import FieldCipher
 from .jobs import enqueue_job
+from .orders import has_paid_order
 from .pair_state import UNAVAILABLE_PAIRS_SQL
 from .pg import PgDatabase
 from .refund_entitlements import BUYER_ENDED
@@ -48,7 +49,7 @@ def _seal_aad(seat_id: int, owner_user_id: int, field: str) -> str:
 
 def _require_experience(conn: Any, experience_id: int) -> dict[str, Any]:
     exp = conn.execute(
-        f"""SELECT e.*, o.product_version, o.after_sales_terms_version, {BUYER_ENDED} AS buyer_ended FROM experiences e JOIN orders o ON o.id=e.order_id
+        f"""SELECT e.*, o.product_version, o.after_sales_terms_version, o.gift_only, {BUYER_ENDED} AS buyer_ended FROM experiences e JOIN orders o ON o.id=e.order_id
            WHERE e.id=%s AND o.product_version=2""", (experience_id,),
     ).fetchone()
     if exp is None:
@@ -78,6 +79,31 @@ def _gen_ticket_no(now: datetime) -> str:
     return f"HOPE-{now.astimezone(BJ_TZ).year}-{secrets.token_hex(4).upper()}"
 
 
+# Match is_within_write_window, including the one-minute channel clock tolerance.
+# An issued invitation already occupies a seat. A settled refund retires unused
+# seats, while historical refunds without a termination receipt remain unchanged.
+_NEXT_GIFT_SQL = """
+    SELECT s.id AS seat_id, e.write_deadline_at, e.unlock_date, e.claim_write_days,
+           count(*) OVER () AS available_count
+    FROM experiences e JOIN orders o ON o.id=e.order_id JOIN seats s ON s.experience_id=e.id
+    WHERE e.buyer_user_id=%(u)s AND o.product_version=2
+      AND s.role='COMPANION' AND s.status='AVAILABLE' AND s.holder_user_id IS NULL
+      AND e.paid_at<=%(now)s::timestamptz + interval '60 seconds' AND e.write_deadline_at>%(now)s
+      AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.resource_type='EXPERIENCE'
+                      AND a.resource_id=e.id::text AND a.event_type='UNUSED_SERVICE_ENDED')
+    ORDER BY e.write_deadline_at, e.id, s.seat_index
+    LIMIT 1
+"""
+
+
+def _gift_dates(row):
+    return {
+        "unlock_date": row["unlock_date"].isoformat(),
+        "write_deadline_at": row["write_deadline_at"].isoformat(),
+        "claim_write_days": row["claim_write_days"],
+    }
+
+
 def list_sent_seats(
     pg: PgDatabase,
     clock: Clock,
@@ -85,6 +111,7 @@ def list_sent_seats(
     buyer_user_id: int,
     experience_id: int,
     cipher: FieldCipher | None = None,
+    all_gifts: bool = False,
 ) -> dict[str, Any]:
     now = clock.now_utc()
     with pg.transaction("api") as conn:
@@ -92,40 +119,50 @@ def list_sent_seats(
         if int(exp["buyer_user_id"]) != int(buyer_user_id):
             raise HTTPException(403, "仅购买人可查看送出的名额")
 
-        write_ended = not is_within_write_window(exp["paid_at"], now, exp["write_deadline_at"])
+        # In the combined view, use one snapshot for the total, first usable
+        # seat and invitation history. Do not return hundreds of empty cards.
         seats = conn.execute(
-            """
-            SELECT id, seat_index, mode, status, holder_display_name,
-                   buyer_private_memo_encrypted, version,
-                   (SELECT i.id FROM seat_invites i WHERE i.seat_id=seats.id
-                    AND i.status='CLAIMED' AND i.claimed_by_user_id=seats.holder_user_id
-                    ORDER BY i.id DESC LIMIT 1) AS claimed_invite_id
-            FROM seats
-            WHERE experience_id = %s AND role = 'COMPANION'
-            ORDER BY seat_index ASC
+            f"""
+            WITH next_gift AS (SELECT * FROM ({_NEXT_GIFT_SQL}) g WHERE %(all_gifts)s)
+            SELECT DISTINCT ON (e.write_deadline_at, e.id, s.seat_index)
+                   s.id, s.seat_index, s.mode, s.status, s.holder_display_name,
+                   s.buyer_private_memo_encrypted, s.version,
+                   e.id AS experience_id, e.paid_at, e.write_deadline_at, e.unlock_date, e.claim_write_days,
+                   o.gift_only, g.available_count,
+                   i.id AS invite_id, CASE WHEN i.status='ACTIVE' THEN i.recipient_label END AS recipient_label,
+                   CASE WHEN i.status='ACTIVE' THEN i.token END AS active_token
+            FROM seats s JOIN experiences e ON e.id=s.experience_id JOIN orders o ON o.id=e.order_id
+            LEFT JOIN next_gift g ON g.seat_id=s.id
+            LEFT JOIN seat_invites i ON i.experience_id=s.experience_id AND i.seat_id=s.id
+              AND ((s.status='INVITED' AND i.status='ACTIVE' AND i.seat_version=s.version)
+                   OR (s.status='CLAIMED' AND i.status='CLAIMED' AND i.claimed_by_user_id=s.holder_user_id)
+                   OR (%(all_gifts)s AND s.status='EXPIRED' AND i.status IN ('EXPIRED','REVOKED')
+                       AND i.seat_version=s.version))
+            WHERE s.role='COMPANION' AND e.buyer_user_id=%(u)s AND o.product_version=2
+              AND ((NOT %(all_gifts)s AND e.id=%(eid)s)
+                OR (%(all_gifts)s AND (g.seat_id IS NOT NULL OR i.id IS NOT NULL OR s.status='CLAIMED')))
+            ORDER BY e.write_deadline_at, e.id, s.seat_index, i.id DESC
             """,
-            (experience_id,),
+            {"u": buyer_user_id, "now": now, "eid": experience_id, "all_gifts": all_gifts},
         ).fetchall()
 
         items: list[dict[str, Any]] = []
+        next_gift = None
+        pending = None
         for s in seats:
             seat_id = int(s["id"])
+            write_ended = not is_within_write_window(s["paid_at"], now, s["write_deadline_at"])
+            if s["available_count"]:
+                next_gift = s
+            if pending is None and s["active_token"] and not write_ended:
+                pending = s
             used = s["status"] == "CLAIMED"
             usage_label = "已领取" if used else "已关闭" if s["status"]=="EXPIRED" and not write_ended else "已过期" if write_ended else "待领取" if s["status"] == "INVITED" else "可邀请"
-            active_invite = conn.execute(
-                """
-                SELECT id, token, recipient_label
-                FROM seat_invites
-                WHERE seat_id = %s AND status = 'ACTIVE'
-                ORDER BY id DESC LIMIT 1
-                """,
-                (seat_id,),
-            ).fetchone()
-
+            gift_number = s["seat_index"] if s["gift_only"] else s["seat_index"] - 1
             display_label = (
                 s["holder_display_name"]
-                or (active_invite["recipient_label"] if active_invite else "")
-                or f"朋友 {s['seat_index'] - 1}"
+                or s["recipient_label"]
+                or f"朋友 {gift_number}"
             )
 
             memo_plain = (
@@ -139,7 +176,7 @@ def list_sent_seats(
                 {
                     "seat_id": seat_id,
                     "seat_version": s["version"],
-                    "invite_id": active_invite["id"] if active_invite else s["claimed_invite_id"],
+                    "invite_id": s["invite_id"],
                     "available": s["status"] == "AVAILABLE" and not write_ended,
                     "seat_index": int(s["seat_index"]),
                     "display_label": display_label,
@@ -148,22 +185,23 @@ def list_sent_seats(
                     "usage_status": usage_label,
                     "is_used": used,
                     "write_window_ended": write_ended,
-                    "unlock_date": exp["unlock_date"].isoformat(),
-                    "active_invite_token": active_invite["token"] if (active_invite and not write_ended) else None,
+                    **({"experience_id": s["experience_id"], **_gift_dates(s)} if all_gifts else
+                       {"unlock_date": s["unlock_date"].isoformat()}),
+                    "active_invite_token": s["active_token"] if not write_ended else None,
                 }
             )
 
+        source = (next_gift or pending or exp) if all_gifts else exp
         return {
             "experience_id": experience_id,
             "experience_no": exp["experience_no"],
-            "unlock_date": exp["unlock_date"].isoformat(),
-            "write_deadline_at": exp["write_deadline_at"].isoformat(),
-            "write_window_ended": write_ended,
+            **_gift_dates(source),
+            "write_window_ended": not is_within_write_window(source["paid_at"], now, source["write_deadline_at"]),
             "server_now": now.isoformat(),
-            "claim_write_days": exp["claim_write_days"],
             "seats": items,
+            "gift_only": exp["gift_only"],
             "product_version": exp["product_version"],
-            "available_count": sum(s["status"] == "AVAILABLE" and not write_ended for s in seats),
+            "available_count": next_gift["available_count"] if next_gift else sum(item["available"] for item in items),
         }
 
 
@@ -345,6 +383,10 @@ def confirm_claim_invite(
         now = clock.now_utc()
         if len(claimer_display_name) > 12:
             raise HTTPException(400, "称呼最多 12 字")
+        # Gift-only buyers have no seat of their own, so the one-seat check
+        # below cannot prevent them from claiming an invitation they issued.
+        if claimer_user_id in (exp["buyer_user_id"], inv["sender_user_id"]):
+            raise HTTPException(409, "不能领取自己送出的礼物，请转发给朋友领取")
 
         if inv["status"] == "CLAIMED" and inv["claimed_by_user_id"] == claimer_user_id:
             _require_joint_wish_possible(conn, seat["id"], claimer_user_id)
@@ -1150,12 +1192,14 @@ def list_my_wishes(
     with pg.transaction("api") as conn:
         member = {"u": user_id, "now": now, "id": experience_id, "limit": limit+1, "offset": offset,
                   "purchase": purchase, "today": now.astimezone(BJ_TZ).date()}
-        # Prioritize active writing, then opening day. The same order applies before and after LIMIT.
+        # Prioritize active writing and gifts to send, then opening day.
         priority = """CASE WHEN EXISTS (
             SELECT 1 FROM seats t WHERE t.experience_id=e.id AND t.holder_user_id=%(u)s
               AND COALESCE(t.write_deadline_at,e.write_deadline_at)>%(now)s
               AND t.mode='SELF_WRITE' AND t.status='CLAIMED'
               AND NOT EXISTS(SELECT 1 FROM sealed_wishes w WHERE w.seat_id=t.id)) THEN 0
+            WHEN o.gift_only AND e.buyer_user_id=%(u)s AND e.write_deadline_at>%(now)s
+              AND EXISTS(SELECT 1 FROM seats t WHERE t.experience_id=e.id AND t.status IN ('AVAILABLE','INVITED')) THEN 0
             WHEN e.unlock_date<=%(today)s THEN 1 ELSE 2 END""" if purchase else "NULL::int"
         pending = []
         if purchase in ("all","own") and not offset and not experience_id:
@@ -1168,7 +1212,7 @@ def list_my_wishes(
                 UNION SELECT experience_id FROM seats WHERE holder_user_id=%(u)s
                 UNION SELECT experience_id FROM sealed_notes WHERE (recipient_user_id=%(u)s OR sender_user_id=%(u)s) AND status='BOUND' AND attached_invite_id IS NOT NULL
             ), page AS (
-                SELECT e.*,o.product_version,{BUYER_ENDED} AS buyer_ended,{priority} AS priority FROM experiences e JOIN orders o ON o.id=e.order_id JOIN reachable r ON r.experience_id=e.id
+                SELECT e.*,o.product_version,o.gift_only,{BUYER_ENDED} AS buyer_ended,{priority} AS priority FROM experiences e JOIN orders o ON o.id=e.order_id JOIN reachable r ON r.experience_id=e.id
                 WHERE o.product_version=2 AND (%(id)s::bigint IS NULL OR e.id=%(id)s)
                   AND (coalesce(%(purchase)s::text,'all')='all' OR (e.buyer_user_id=%(u)s)=(%(purchase)s='own'))
                 ORDER BY priority,e.unlock_date DESC,e.created_at DESC,e.id DESC LIMIT %(limit)s OFFSET %(offset)s
@@ -1213,6 +1257,7 @@ def list_my_wishes(
                     **({"awaiting_count": exp["awaiting"] if write_active else 0,
                         "claimed_count": exp["claimed"]} if exp["buyer_user_id"]==user_id else {}),
                     "is_buyer": int(exp["buyer_user_id"]) == int(user_id),
+                    "gift_only": exp["gift_only"],
                     "unlock_date": exp["unlock_date"].isoformat(),
                     "is_unlocked": unlocked,
                     "remaining_days": remaining_days_to_unlock(exp["unlock_date"], now),
@@ -1244,8 +1289,17 @@ def list_my_wishes(
                     ),
                 }
             )
-        return {"items": items, "next_offset": offset+limit if len(exps)>limit else None,
-                **({"pending_orders":pending} if purchase else {})}
+        next_gift = conn.execute(_NEXT_GIFT_SQL, member).fetchone()
+        result = {
+            "items": items, "next_offset": offset+limit if len(exps)>limit else None,
+            "available_gift_count": next_gift["available_count"] if next_gift else 0,
+            "next_gift": _gift_dates(next_gift) if next_gift else None,
+        }
+        if purchase:
+            result["pending_orders"] = pending
+        if purchase == "all" and experience_id is None:
+            result["has_paid_order"] = has_paid_order(conn, user_id)
+        return result
 
 
 def open_my_wish(
@@ -1343,7 +1397,7 @@ def open_experience_items(
             """
             SELECT id, attached_invite_id, sender_display_name, first_read_at FROM sealed_notes
             WHERE experience_id = %s AND recipient_user_id = %s AND status = 'BOUND' AND attached_invite_id IS NOT NULL
-            ORDER BY confirmed_at ASC
+            ORDER BY confirmed_at ASC, id ASC
             """,
             (experience_id, user_id),
         ).fetchall()

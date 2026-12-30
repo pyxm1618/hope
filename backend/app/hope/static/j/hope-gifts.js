@@ -342,7 +342,7 @@ window.HopeGiftArt=(()=>{
    if(!left||!data.seats.some(s=>s.invite_id))head.querySelector('h3').hidden=true;
    head.classList.toggle('hg-all-sent',!left);
    reveal(head.querySelector('h2'),10);
-   for(const [i,row] of [...rows.querySelectorAll('[data-available=false]')].entries())reveal(row,12,80+i*60);
+   for(const [i,row] of [...rows.querySelectorAll('[data-available=false]')].entries())reveal(row,12,80+Math.min(i,5)*60);
  }
  function arrival({target,info,claim,home,checkout}){
    const expired=info.status==='EXPIRED',canClaim=info.status==='CLAIMABLE',id=expired?'41':'22';

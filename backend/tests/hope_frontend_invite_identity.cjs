@@ -34,7 +34,8 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const inBounds=async()=>{for(const width of [320,390]){await p.setViewportSize({width,height:693});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}};
   if(mode==='manage'){
    await p.goto(base+'/h5?mock_openid=identity-buyer');const a=st('27');await a.waitFor();
-   await btn(a,'送礼物给朋友').click();await st('26').waitFor();
+   assert.equal(await btn(a,'送礼物给朋友').count(),0);
+   await btn(a,'查看赠送记录').click();await st('26').waitFor();
    const sent=async()=>{const r=await p.request.get(base+'/api/hope/experiences/'+exp+'/sent');assert(r.ok());return (await r.json()).seats};
    const rows=await sent(),same=rows.filter(x=>x.display_label==='小李'),unique=rows.find(x=>x.display_label==='独名');
    assert.equal(same.length,2);assert.notEqual(same[0].invite_id,same[1].invite_id);
@@ -115,7 +116,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    }else{
     const archive=st('27');await archive.waitFor();
     assert.equal(await archive.locator('.wish-leaf').count(),1);
-    assert.equal(await archive.getByRole('button',{name:'再许愿'}).count(),0);
+    assert.equal(await archive.locator('.book-renew').count(),0);
     assert.equal(await archive.locator('.wish-leaf').getAttribute('data-purchase'),'gift');
     assert.equal(await archive.locator('.fa-tabs').count(),0);
     assert.equal(await btn(archive,'返回我的愿望').count(),1);

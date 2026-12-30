@@ -72,14 +72,21 @@ def test_pending_scan_does_not_reorder():
             assert conn.execute("SELECT count(*) AS n FROM profit_sharing_intents").fetchone()["n"] == 0
 
 
-def test_explicit_repurchase_and_rescan_keep_both_wishes():
+@pytest.mark.parametrize("minutes,count", [(1, 3), (31, 1)])
+def test_gift_purchase_keeps_one_personal_wish_and_both_receipts(minutes, count):
     with local_browser_server() as (clock, run):
         s = run.app.state
         _seed_bound_vendor(s.hope_pg, s.hope_pay_gw, s.hope_cfg, clock, "shop-first", "RESCAN_FIRST_001")
         run("hope_rescan.cjs", PHASE="buy")
-        clock.advance(minutes=31)
-        run("hope_rescan.cjs", PHASE="repurchase")
+        clock.advance(minutes=minutes)
+        run("hope_rescan.cjs", PHASE="repurchase", GIFT_COUNT=str(count))
         with s.hope_pg.transaction() as conn:
-            orders = conn.execute("SELECT id,pay_status FROM orders ORDER BY id").fetchall()
+            orders = conn.execute("""SELECT id,pay_status,entry_source,payer_total_fen,gift_only,
+                commission_fen,buyer_user_id FROM orders ORDER BY id""").fetchall()
+            assert orders[0]["buyer_user_id"] == orders[1]["buyer_user_id"]
+            assert [(o["entry_source"],o["payer_total_fen"],o["gift_only"],o["commission_fen"]) for o in orders] == [
+                ("DIRECT_SCAN",1000,False,300),("RENEWAL",500*count,True,0)]
+            assert conn.execute("SELECT count(*) AS n FROM seats WHERE role='BUYER'").fetchone()["n"] == 1
+            assert conn.execute("SELECT count(*) AS n FROM profit_sharing_intents").fetchone()["n"] == 1
             assert len(orders) == 2 and all(o["pay_status"] == "PAID" for o in orders)
             assert conn.execute("SELECT count(DISTINCT order_id) AS n FROM experiences").fetchone()["n"] == 2

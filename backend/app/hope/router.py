@@ -118,7 +118,8 @@ class CreateOrderReq(BaseModel):
     quote_day: str = ""
     terms_version: str | None = None
     displayed_terms_version: str | None = None
-    seat_count: int = Field(ge=2, le=6)
+    seat_count: int = Field(ge=1, le=501, strict=True)
+    gift_only: bool = Field(default=False, strict=True)
     unlock_date: str
     checkout_intent: str = Field(min_length=4, max_length=64)
     return_entry_saved: bool = Field(default=False, strict=True)
@@ -442,9 +443,8 @@ def create_hope_app(
                    WHERE status='BOUND' AND attached_invite_id IS NOT NULL
                      AND (recipient_user_id=%(uid)s OR sender_user_id=%(uid)s)
                )
-               SELECT EXISTS (SELECT 1 FROM purchases WHERE pay_status='PAID') AS has_paid_order,
-                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('UNPAID','ANOMALY_REVIEW')) AS has_pending_order,
-                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('PAID','UNPAID','ANOMALY_REVIEW'))
+               SELECT EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('UNPAID','ANOMALY_REVIEW')) AS has_pending_order,
+                   EXISTS (SELECT 1 FROM purchases WHERE pay_status IN ('PAID','UNPAID','ANOMALY_REVIEW','REFUNDED'))
                    OR EXISTS (
                        SELECT 1 FROM gifts g JOIN experiences e ON e.id=g.experience_id
                        JOIN orders o ON o.id=e.order_id WHERE o.product_version=2
@@ -998,7 +998,7 @@ def create_hope_app(
                 "SELECT first_scan_intro_at IS NULL AS unseen FROM users WHERE id=%s",
                 (int(user["uid"]),),
             ).fetchone()["unseen"]
-        return _json_no_store({**data, **history, "first_scan": first_scan})
+        return _json_no_store({**data, **history, "first_scan": first_scan, "has_paid_order": data["gift_only"]})
 
     @app.post("/api/hope/checkout/intro")
     def api_begin_intro(user: dict[str, Any] = Depends(_checkout_user)) -> JSONResponse:
@@ -1049,6 +1049,7 @@ def create_hope_app(
             buyer_user_id=int(user["uid"]),
             buyer_openid=str(user["openid"]),
             seat_count=req.seat_count,
+            gift_only=req.gift_only,
             unlock_date_str=req.unlock_date,
             checkout_intent=req.checkout_intent,
             agreed_after_sales=req.agreed_after_sales,
@@ -1103,7 +1104,7 @@ def create_hope_app(
             params.append(1 if order_no is not None else page_size+1)
             rows = conn.execute(
                 """
-                SELECT o.id, o.product_version, o.after_sales_terms_version, o.out_trade_no, o.seat_count, o.amount_fen, o.pay_status,
+                SELECT o.id, o.product_version, o.after_sales_terms_version, o.out_trade_no, o.seat_count, o.gift_only, o.amount_fen, o.pay_status,
                        o.payer_total_fen,
                        (o.pay_status='ANOMALY_REVIEW' AND o.channel_payment_verified
                         AND o.anomaly_reason='PAYMENT_AFTER_LOCAL_CLOSE' AND NOT o.profit_sharing_enabled)
@@ -1181,6 +1182,7 @@ def create_hope_app(
                         "claim_write_days": claim_write_days(r),
                         "purchase_edition": agreements.PURCHASE_EDITION.get(r["after_sales_terms_version"]),
                         "seat_count": int(r["seat_count"]),
+                        "gift_only": r["gift_only"],
                         "amount_fen": int(r["amount_fen"]),
                         "pay_status": r["pay_status"],
                         "payer_total_fen": (int(r["payer_total_fen"])
@@ -1357,8 +1359,9 @@ def create_hope_app(
         return _json_no_store(result)
 
     @app.get("/api/hope/experiences/{experience_id}/sent")
-    def api_sent_seats(experience_id: int, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
-        result = list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id, cipher=cipher)
+    def api_sent_seats(experience_id: int, all_gifts: bool = False, user: dict[str, Any] = Depends(_current_user)) -> JSONResponse:
+        result = list_sent_seats(pg, app_clock, buyer_user_id=int(user["uid"]), experience_id=experience_id,
+                                 all_gifts=all_gifts, cipher=cipher)
         return _json_no_store(result)
 
     @app.post("/api/hope/seats/{seat_id}/invite")

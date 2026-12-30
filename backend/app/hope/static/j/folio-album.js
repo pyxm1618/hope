@@ -27,35 +27,48 @@ window.HopeAlbum=(()=>{
  function archiveCard(item,handlers){
   const sheet=document.createElement('section');
   sheet.className='wish-leaf';
-  const writing=item.my_wish_status==='EDITING'&&item.my_seat_id;
+  const gifts=item.is_buyer&&item.gift_only;
+  const writing=!gifts&&item.my_wish_status==='EDITING'&&item.my_seat_id;
   const sealed=item.has_unlockable_content;
   const canOpen=sealed&&item.is_unlocked;
   const letters=F.letterProgress(item);
   const read=item.wish_opened||letters==='read';
-  const send=item.is_buyer&&item.write_window_active&&item.available_count>0;
+  const localSend=item.is_buyer&&item.write_window_active&&item.available_count>0;
+  const available=item.available_gift_count??(localSend?item.available_count:0);
+  const send=item.is_buyer&&available>0;
   const canResend=item.is_buyer&&item.write_window_active&&item.awaiting_count>0;
-  const title=item.service_ended?'本单已退款':writing?'我的愿望':canOpen?(read?'那年的愿望':'可以拆礼物了'):sealed?(item.sealed_wish_id?'愿望已封存':'有一封来信'):'填写已截止';
+  const title=item.service_ended?'本单已退款':gifts?'送出的礼物':writing?'我的愿望':canOpen?(read?'那年的愿望':'可以拆礼物了'):sealed?(item.sealed_wish_id?'愿望已封存':'有一封来信'):'填写已截止';
   const due=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const date=item.service_ended?'未使用的名额已关闭':writing?due.format(new Date(item.write_deadline_at))+' 前写完':
+    gifts&&(localSend||canResend)?'本单 '+due.format(new Date(item.write_deadline_at))+' 前领取':
+    gifts&&!sealed&&!item.write_window_active?'领取已截止':
+    gifts&&!sealed?'朋友已领取':
     sealed?F.longDate(item.unlock_date)+' 开封':F.longDate(F.chinaDate(item.write_deadline_at));
-  const state=writing?'writing':canOpen?(read?'opened':'ready'):sealed?'sealed':'expired';
+  const state=writing?'writing':canOpen?(read?'opened':'ready'):sealed?'sealed':gifts&&item.write_window_active?'sent':'expired';
   sheet.dataset.state=state;sheet.dataset.purchase=item.is_buyer?'own':'gift';
   sheet.innerHTML='<h2>'+e(title)+'</h2><p class="wish-date">'+e(date)+'</p><div class="wish-art" aria-hidden="true"></div><footer></footer>';
   const art=sheet.querySelector('.wish-art'),footer=sheet.querySelector('footer');
   if(!writing){
     const img=new Image();img.alt='';img.src=window.HopeParcel.url(read?39:0);art.append(img);
   }
+  // Replies and deadlines belong to this order. Only available gifts are pooled.
+  if(send){
+    const balance=document.createElement('p');
+    balance.innerHTML='还有 <b>'+e(available)+'</b> 份礼物可以送';
+    footer.append(balance);
+  }
   const line=document.createElement('p');
-  if(send)line.innerHTML='还有 <b>'+e(item.available_count)+'</b> 份礼物可以送';
-  else if(canResend)line.textContent=item.awaiting_count+' 份礼物待领取';
+  if(canResend&&!localSend)line.textContent=item.awaiting_count+' 份礼物待领取';
   else if(canOpen&&item.unread_letters)line.textContent='还有 '+item.unread_letters+' 封信等你拆开';
+  else if(gifts&&sealed)line.textContent='收到 '+item.received_notes_count+' 封回信';
+  else if(gifts&&item.claimed_count&&!item.write_window_active)line.textContent='已领取 '+item.claimed_count+' 份礼物';
   else if(!item.is_buyer&&writing)line.textContent='朋友送给你的礼物';
   const remaining=Date.parse(item.write_deadline_at)-Date.parse(item.server_now);
   if(writing&&remaining>0&&remaining<=86400000){
     const warning=document.createElement('p');warning.textContent='还剩不到一天，请及时锁上礼盒。';
     footer.append(warning);
   }
-  if((send||canResend)&&remaining>0&&remaining<=259200000){
+  if((localSend||canResend)&&remaining>0&&remaining<=259200000){
     line.textContent=(canResend?'请提醒朋友及时领取。':'还有礼物没送出。')+'朋友需在 '+
       due.format(new Date(item.write_deadline_at))+(item.claim_write_days?' 前领取。':' 前领取并写完。');
   }
@@ -71,8 +84,9 @@ window.HopeAlbum=(()=>{
     footer.append(b);
   }
   if(writing)add('继续写',handlers.write);
-  else if(canOpen)add(letters==='remaining'?'继续拆':'打开',handlers.open);
-  if(send||canResend)add('送礼物给朋友',handlers.send);
+  else if(canOpen)add(letters==='remaining'?'继续拆':gifts?(read?'再读回信':'拆回信'):'打开',handlers.open);
+  if(send)add('送礼物给朋友',handlers.send);
+  else if(gifts||canResend)add('查看赠送记录',handlers.send);
   return sheet;
  }
  function archive(cards,h){
@@ -82,8 +96,8 @@ window.HopeAlbum=(()=>{
   const header=page.querySelector('.ff-bar');
   if(h.back)window.HopeControls.back(header,h.back,'返回我的愿望');
   if(h.renew){
-    const renew=action('再许愿',h.renew);
-    renew.classList.add('book-renew');renew.setAttribute('aria-label','再许愿');
+    const label=h.hasPaidOrder?'再送礼':'去许愿',renew=action(label,h.renew);
+    renew.classList.add('book-renew');renew.setAttribute('aria-label',label);
     header.prepend(renew);
   }
   if(h.orders)header.querySelector('.ui-side').append(action('订单',h.orders));
@@ -93,17 +107,8 @@ window.HopeAlbum=(()=>{
   }
   const pages=page.querySelector('.wish-pages');
   if(h.previous)pages.append(action('上一页',h.previous));
-  cards.forEach((card,i)=>{
-    if(cards.length>1){
-      const count=document.createElement('span');count.className='wish-index';
-      count.textContent=(i+1)+' / '+cards.length;card.prepend(count);
-    }
-    pages.append(card);
-  });
+  pages.append(...cards);
   if(h.more)pages.append(action('下一页',h.more));
-  const privacy=document.createElement('a');
-  privacy.href='/h5/privacy';privacy.dataset.legal='';privacy.textContent='隐私政策';privacy.className='wish-privacy';
-  page.append(privacy);
   return page;
  }
  function arrival(v,h){
@@ -171,7 +176,8 @@ window.HopeAlbum=(()=>{
     if(count===1)p.classList.add('single');
     if(title.length>10)p.classList.add('long');
     if(count>2)p.classList.add('many');
-    letters.forEach((l,index)=>{const b=action('',()=>read(l));b.className='fa-letter';b.dataset.read=String(l.read);if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+sender(l)+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 '+(index%2?'260':'247')+'" aria-hidden="true" focusable="false"><use href="#fc-gift-draft'+(index%2?'-right':'')+'"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+(inviteRef(l)?e(inviteRef(l))+'<br>':'')+(l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);lift(b,105*index);
+    letters.forEach((l,index)=>{const b=action('',()=>read(l));b.className='fa-letter';b.dataset.read=String(l.read);if(Array.from(l.sender_display_name||'').length>4)b.dataset.longName='true';b.setAttribute('aria-label',(l.read?'重读':'拆开')+' '+sender(l)+' 的礼物');b.innerHTML='<div class="fc-gift" role="img" aria-label="礼盒"><svg class="fc-gift-draft" viewBox="0 0 260 '+(index%2?'260':'247')+'" aria-hidden="true" focusable="false"><use href="#fc-gift-draft'+(index%2?'-right':'')+'"/></svg><time datetime="'+e(items.unlock_date)+'">'+e(shortDate(items.unlock_date))+'</time></div><span><strong>'+e(l.sender_display_name)+'</strong><small>'+(inviteRef(l)?e(inviteRef(l))+'<br>':'')+(l.read?'已拆开 · 再读':'拆开 ↗')+'</small></span>';dest.append(b);
+      if(index<5)lift(b,105*index);
       // Each gift keeps its own in-place placeholder until its real image
       // decodes. Failure of one asset cannot erase the other or a true date.
       const box=b.querySelector('.fc-gift'),name=giftNames[index%2];

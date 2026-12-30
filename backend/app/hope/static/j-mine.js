@@ -73,10 +73,9 @@ window.HopeJMine = (() => {
     return screen(26,'订单详情',node('span','',status(o.pay_status)),[
       label(o.pay_status==='PAID'?'支付成功':status(o.pay_status)),total(o.paid_at&&o.payer_total_fen!=null?'实付':'订单金额',money(o.paid_at?o.payer_total_fen??o.amount_fen:o.amount_fen)),seam(),
       div('fieldline receipt-number',node('span','','订单号'),node('b','j-order-number',ref)),
-      line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
-      o.write_deadline_at&&line(o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
+      o.gift_only?line('送给朋友',o.seat_count+' 份'):line('人数',o.seat_count+' 人 · 含本人'),line('支付时间',dateTime(o.paid_at)),
+      o.write_deadline_at&&line(o.gift_only?'领取截止':o.claim_write_days?'填写与领取截止':'填写截止',dateTime(o.write_deadline_at)),
       o.paid_at&&o.unlock_date&&line('开封日',date(o.unlock_date)),
-      legalLinks(o.purchase_edition),
       ...(o.merchant_refunds||[]).map(merchantRefund),
       o.consultation_reply&&block('退款咨询 · 项目方回复',o.consultation_reply),
       ...(o.appeals||[]).map(x=>block('申诉 '+x.appeal_no,(({SUBMITTED:'待受理',UNDER_REVIEW:'正在核实',APPROVED_REFUND:'已核准退款',REJECTED:'已驳回',COMPLETED:'已处理',RESOLVED_NO_REFUND:'已结案（未退款）',MANUAL_CHANNEL_REQUIRED:'需要人工处理'})[x.status]||'待核对')+(x.customer_refund_fen!=null?' · 实退 '+money(x.customer_refund_fen):'')+(x.resolution_note?' · '+x.resolution_note:'')+(x.latest_reply?' · 项目方回复 '+x.latest_reply:'')))

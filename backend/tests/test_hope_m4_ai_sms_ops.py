@@ -7,7 +7,7 @@ from typing import Any
 from contextlib import contextmanager
 
 import pytest
-from tests.pg_test_helper import guide_test_wish, invite_test_friend
+from tests.pg_test_helper import create_historical_order, guide_test_wish, invite_test_friend
 from fastapi import HTTPException
 
 from app.hope.admin import (
@@ -45,8 +45,11 @@ def _setup(start_bj: datetime):
             pg.close()
 
 
-def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="", intent="ci_m4", seat_count=2) -> dict[str, Any]:
-    o = create_order(
+def _buy_paid(pg, pay_gw, cfg, clock, user: dict[str, Any], *, entry_source="ORGANIC", promo_ent="",
+              intent="ci_m4", seat_count=2, historical=False) -> dict[str, Any]:
+    """Opt in only to seed a pre-0055 account's additional personal purchases."""
+    purchase = create_historical_order if historical else create_order
+    o = purchase(
         pg, pay_gw, cfg, clock,
         buyer_user_id=user["id"], buyer_openid=user["openid"],
         seat_count=seat_count, unlock_date_str=anniversary(clock.now_utc()).isoformat(), checkout_intent=intent,

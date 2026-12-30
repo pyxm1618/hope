@@ -18,16 +18,25 @@ async function page(path,u){
 async function shot(p,id){
  const target=p.locator('[data-j-page="'+id+'"]:visible').first();
  await target.waitFor();
+ // The POST receipt and the refreshed case use two different page-28 nodes.
+ // Only the authenticated read adds the reply form to this open case.
+ if(id==='28')await target.locator('.j-case-follow').waitFor();
  await p.evaluate(()=>document.fonts.ready);
  for(const w of [320,375,390,430]){
   await p.setViewportSize({width:w,height:844});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow '+id+' '+w);
   if(['25','26','27','28'].includes(id)){
-    assert(await target.locator('.ui-back').evaluate(el=>{
+    // Wait for the viewport, never for the expected control dimensions.
+    await p.waitForFunction(width=>innerWidth===width,w);
+    await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    const back=await target.locator('.ui-back').evaluate(el=>{
       const style=getComputedStyle(el),r=el.getBoundingClientRect();
-      return style.borderWidth==='0px'&&style.outlineStyle==='none'&&style.boxShadow==='none'&&
-        style.backgroundImage==='none'&&style.backgroundColor==='rgba(0, 0, 0, 0)'&&
-        r.width>=44&&r.height>=44;
-    }),'frameless back target '+id+' '+w);
+      return {connected:el.isConnected,viewport:innerWidth,width:r.width,height:r.height,
+        borderWidth:style.borderWidth,outlineStyle:style.outlineStyle,boxShadow:style.boxShadow,
+        backgroundImage:style.backgroundImage,backgroundColor:style.backgroundColor};
+    });
+    assert(back.connected&&back.viewport===w&&back.borderWidth==='0px'&&back.outlineStyle==='none'&&
+      back.boxShadow==='none'&&back.backgroundImage==='none'&&back.backgroundColor==='rgba(0, 0, 0, 0)'&&
+      back.width>=44&&back.height>=44,'frameless back target '+id+' '+w+' '+JSON.stringify(back));
   }
   if(id==='33'){
     const sheet=await target.locator('.paper').boundingBox(),label=await target.locator('#consent').boundingBox();
@@ -64,7 +73,7 @@ try{
      await records.getByRole('button',{name:next?'上一页':'下一页',exact:true}).waitFor();
    };
    await verify(40,1);
-   assert.equal(await records.locator('.wish-index').first().innerText(),'1 / 40');
+   assert.equal(await records.locator('.wish-index,.wish-privacy').count(),0);
    await turn(true);await verify(2,E.OLDER==='no-gift'?0:1);
    await turn(false);await verify(40,1);
    await p.reload();await verify(40,1);
@@ -73,7 +82,8 @@ try{
    const p=await page('/h5','mixed-browser');
    await p.locator('.wish-book').waitFor();
    assert.equal(await p.locator('.wish-book .j-scoped-privacy,.wish-book .fa-tabs').count(),0);
-   await p.locator('.wish-book .wish-privacy').click();
+   assert.equal(await p.locator('.wish-book [href="/h5/privacy"],.wish-index').count(),0);
+   await p.goto(base+'/h5/privacy');
    const manage=p.getByRole('link',{name:'管理提醒与个人信息',exact:true});
    await manage.click();
    const archive=p.locator('#view-privacy'),requests=[];
@@ -150,6 +160,7 @@ try{
    await row.getByRole('button',{name:'查看详情'}).click();await shot(p,'26');
    await p.locator('[data-j-page="26"]:visible').getByText('实付',{exact:true}).waitFor();
    const detail=p.locator('[data-j-page="26"]:visible');
+   assert.equal(await detail.locator('.legal-row,[data-legal]').count(),0);
    const complaint=detail.getByRole('link',{name:'申请售后',exact:true});
    assert.equal(await detail.locator('.j-open-progress').count(),0);
    await detail.getByRole('button',{name:'赠送给好友'}).waitFor();

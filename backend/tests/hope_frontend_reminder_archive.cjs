@@ -82,7 +82,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     const item=await mine();assert(!item.is_unlocked);assert.equal(item.unread_letters,0);assert.equal(item.received_notes_count,2);
     assert.doesNotMatch(await row().innerText(),/已开封|已拆|可以拆/);
     for(const label of ['打开','继续拆','回看'])assert.equal(await btn(stage('27'),label).count(),0);
-    assert.equal(await btn(stage('27'),'设置提醒').count(),0);await stage('27').getByRole('link',{name:'隐私政策'}).waitFor();assert.equal(reads.length,0);return;
+    assert.equal(await btn(stage('27'),'设置提醒').count(),0);assert.equal(await stage('27').getByRole('link',{name:'隐私政策'}).count(),0);assert.equal(reads.length,0);return;
    }
    const own=mode==='own-wish';
    for(let i=0;i<=2;i++){

@@ -148,6 +148,10 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
             "trade_state": "REVOKED",
         },
     )
+    if block == "duplicate":
+        # The buyer placed a replacement after a verified close, before the
+        # late SUCCESS could put the original into review.
+        create("different")
     fact = _wx_paid(o, cfg, b["openid"], clock.now_bj())
     if block == "unverified":
         fact["payer"] = {"openid": "mismatch"}
@@ -194,8 +198,6 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
             decide(appeal("REFUND"), "APPROVE_REFUND")
         return
     ap = appeal("OTHER" if block == "no_request" else "REQUEST_LATE_FULFILLMENT")
-    if block == "duplicate":
-        create("different")
     if block == "expired":
         clock.advance(days=30)
     if block == "refund":

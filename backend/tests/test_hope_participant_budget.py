@@ -21,7 +21,8 @@ def test_verification_is_bound_to_a_participating_future_experience():
             people = [resolve_or_create_user(conn, cfg, openid="scope_" + k, now=clock.now_utc())
                       for k in ("buyer", "visitor")]
         buyer, visitor = people
-        a, b = [_buy_paid(pg, pay, cfg, clock, buyer, intent="scope_" + k)["experience_id"] for k in ("one", "two")]
+        a = _buy_paid(pg, pay, cfg, clock, buyer, intent="scope_one")["experience_id"]
+        b = _buy_paid(pg, pay, cfg, clock, buyer, intent="scope_two", historical=True)["experience_id"]
         for eid in (a, b):
             seal_test_buyer(pg, cfg, clock, buyer["id"], eid)
         provider = MockSmsProvider()

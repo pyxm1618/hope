@@ -28,6 +28,7 @@ from .config import (
     CLAIM_WRITE_DAYS,
     COMMISSION_RULE_VERSION,
     FIXED_COMMISSION_FEN,
+    MAX_GIFT_COUNT,
     ATTEMPTS_PER_PERSON,
     PRICING_VERSION,
     HopeSettings,
@@ -85,7 +86,7 @@ def _prepay_args(order):
         out_trade_no=order["out_trade_no"],
         # Historical orders must reproduce their original frozen prepay description.
         description=("元漫科技·时光存折" if order.get("return_entry_confirmed_at") else "HOPE跨年愿望")
-                    + f"（{order['seat_count']}人份）",
+                    + (f"（赠礼{order['seat_count']}份）" if order["gift_only"] else f"（{order['seat_count']}人份）"),
         amount_fen=order["amount_fen"],
         payer_openid=order["buyer_openid"],
         profit_sharing=order["profit_sharing_enabled"],
@@ -176,6 +177,39 @@ def compute_split_cap_check(
     return min(ratio_limit, est_net) >= FIXED_COMMISSION_FEN, ratio_limit, est_net
 
 
+def has_paid_order(conn, user_id: int) -> bool:
+    """Only a first purchase by this buyer counts. A received invitation never does.
+
+    A delivered order stays a purchase even after a refund or later financial
+    review. A late payment refunded without fulfillment gave no personal seat.
+    """
+    return conn.execute(
+        """SELECT EXISTS (
+            SELECT 1 FROM orders o
+            WHERE o.buyer_user_id=%s AND o.product_version=2 AND NOT o.gift_only
+              AND (o.pay_status='PAID' OR EXISTS (SELECT 1 FROM experiences e WHERE e.order_id=o.id))
+        ) AS purchased""", (user_id,),
+    ).fetchone()["purchased"]
+
+
+def _quote_kind_changed() -> HTTPException:
+    return HTTPException(409, "本人的购买记录已变化，请重新核对赠送份数和金额",
+                         headers={"X-Hope-Error": "CHECKOUT_QUOTE_CHANGED"})
+
+
+def _check_new_purchase(conn, user_id: int, gift_only: bool) -> None:
+    # Caller serializes new intents on the buyer row. Read pending first: if a
+    # payment settles between these reads we must still see one of the two.
+    pending = conn.execute(
+        """SELECT 1 FROM orders WHERE buyer_user_id=%s AND product_version=2
+           AND pay_status IN ('UNPAID','ANOMALY_REVIEW') LIMIT 1""", (user_id,),
+    ).fetchone()
+    if gift_only != has_paid_order(conn, user_id):
+        raise _quote_kind_changed()
+    if pending:
+        raise HTTPException(409, "已有付款结果待核实，请先查看原单")
+
+
 def get_checkout_quote(
     pg: PgDatabase,
     cfg: HopeSettings,
@@ -195,6 +229,11 @@ def get_checkout_quote(
     promo_message = ""
     duplicate_warning = False
     vendor_label = ""
+
+    with pg.transaction("api") as conn:
+        gift_only = has_paid_order(conn, buyer_user_id)
+    if gift_only:
+        entry_source = "RENEWAL"
 
     if entry_source == "DIRECT_SCAN":
         if not promo_entitlement_token:
@@ -259,15 +298,16 @@ def get_checkout_quote(
     tiers = [
         {
             "seat_count": n,
-            "giftable_count": n - 1,
-            "amount_fen": price_fen_for_seats(n),
-            "label": "基础版（自己用或请一人）" if n == 2 else f"共 {n} 人",
+            "giftable_count": n if gift_only else n - 1,
+            "amount_fen": price_fen_for_seats(n, gift_only=gift_only),
+            "label": f"送 {n} 份" if gift_only else "基础版（自己用或请一人）" if n == 2 else f"共 {n} 人",
         }
-        for n in range(2, 7)
+        for n in range(1 if gift_only else 2, MAX_GIFT_COUNT + (1 if gift_only else 2))
     ]
 
     return {
         "pricing_version": PRICING_VERSION,
+        "gift_only": gift_only,
         "after_sales_terms_version": AFTER_SALES_TERMS_VERSION,
         "tiers": tiers,
         "unlock_date_min": min_d.isoformat(),
@@ -380,6 +420,7 @@ def create_order(
     terms_version: str | None = None,
     displayed_terms_version: str | None = None,
     return_entry_saved: bool = False,
+    gift_only: bool = False,
 ) -> dict[str, Any]:
     if not agreed_after_sales:
         raise HTTPException(400, "请先阅读并确认售后与封存规则")
@@ -390,9 +431,12 @@ def create_order(
         raise HTTPException(400, "缺少有效的结账幂等标识 checkout_intent")
 
     try:
-        amount_fen = price_fen_for_seats(int(seat_count))
+        amount_fen = price_fen_for_seats(seat_count, gift_only=gift_only)
     except (ValueError, TypeError) as exc:
-        raise HTTPException(400, "人数选择仅支持 2 至 6 人") from exc
+        raise HTTPException(400, f"每单可送 1 至 {MAX_GIFT_COUNT} 份，请核对是否包含本人") from exc
+
+    if gift_only:
+        entry_source = "RENEWAL"
 
     try:
         unlock_date = date.fromisoformat(unlock_date_str.strip())
@@ -415,6 +459,8 @@ def create_order(
         ).fetchone()
 
         if existing is not None:
+            if existing["gift_only"] != gift_only:
+                raise _quote_kind_changed()
             _require_same_checkout_qualification(conn, existing, buyer_user_id=buyer_user_id,
                                                  entry_source=entry_source, token=promo_entitlement_token)
             same_params = (
@@ -519,6 +565,8 @@ def create_order(
                 (buyer_user_id, checkout_intent),
             ).fetchone()
             if race_existing is not None:
+                if race_existing["gift_only"] != gift_only:
+                    raise _quote_kind_changed()
                 _require_same_checkout_qualification(conn, race_existing, buyer_user_id=buyer_user_id,
                                                      entry_source=entry_source, token=promo_entitlement_token)
                 same_params = (
@@ -544,6 +592,7 @@ def create_order(
                  buyer_user_id,counted_at-timedelta(minutes=10),cfg.buyer_ten_minute_order_limit)).fetchone()
             if counts["open"] >= cfg.buyer_open_order_limit or counts["recent"] >= cfg.buyer_ten_minute_order_limit:
                 raise HTTPException(429,"新订单过多，请先到「订单」查看原单或稍后再试",headers={"Retry-After":"60"})
+            _check_new_purchase(conn, buyer_user_id, gift_only)
             if entry_source == "DIRECT_SCAN":
                 if not promo_entitlement_token:
                     raise HTTPException(400, "推广码资格无效，请重新扫描有效摊位码（不可自动转为自然单）")
@@ -671,7 +720,7 @@ def create_order(
                     entry_source, promo_entitlement_id, checkout_promo_entitlement_id, promo_code, distributor_id, distributor_openid,
                     receiver_snapshot_json, pricing_version, commission_rule_version,
                     after_sales_terms_version, after_sales_agreed_at, return_entry_confirmed_at, product_version,
-                    seat_count, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
+                    seat_count, gift_only, quantity, amount_fen, currency, commission_fen, profit_sharing_enabled,
                     payment_channel, payment_appid, payment_mchid,
                     unlock_date, quote_valid_until, order_expires_at, pay_status,
                     created_at, updated_at
@@ -681,7 +730,7 @@ def create_order(
                     %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s,
                     %s, %s, %s, 2,
-                    %s, 1, %s, 'CNY', %s, %s,
+                    %s, %s, 1, %s, 'CNY', %s, %s,
                     'h5', %s, %s,
                     %s, %s, %s, 'UNPAID',
                     %s, %s
@@ -706,6 +755,7 @@ def create_order(
                     now,
                     now if return_entry_saved else None,
                     int(seat_count),
+                    gift_only,
                     amount_fen,
                     commission_fen,
                     profit_sharing_enabled,
@@ -755,6 +805,8 @@ def create_order(
                 (buyer_user_id, checkout_intent),
             ).fetchone()
             if winner is not None:
+                if winner["gift_only"] != gift_only:
+                    raise _quote_kind_changed()
                 _require_same_checkout_qualification(conn, winner, buyer_user_id=buyer_user_id,
                                                      entry_source=entry_source, token=promo_entitlement_token)
                 same_params = (
@@ -961,6 +1013,7 @@ def _serialize_order_checkout(row: dict[str, Any], cfg: HopeSettings, *, blocked
         "quote_valid_until": row["quote_valid_until"].isoformat(),
         "out_trade_no": row["out_trade_no"],
         "pay_status": row["pay_status"],
+        "gift_only": row["gift_only"],
         "seat_count": int(row["seat_count"]),
         "amount_fen": int(row["amount_fen"]),
         "commission_fen": int(row["commission_fen"]),
@@ -1044,6 +1097,7 @@ def confirm_payment_from_wx_payload(
             return {
                 "out_trade_no": out_trade_no,
                 "pay_status": order["pay_status"],
+                "gift_only": order["gift_only"],
                 "experience_id": int(exp["id"]) if exp else None,
                 "experience_no": exp["experience_no"] if exp else None,
                 "idempotent": True,
@@ -1283,28 +1337,25 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
         raise RuntimeError("EXPERIENCE_INSERT_NO_RESULT")
     exp_id = int(exp["id"])
 
-    conn.execute(
-        """
-        INSERT INTO seats (
-            experience_id, seat_index, role, mode, status,
-            holder_user_id, claimed_at, created_at, updated_at
-        )
-        VALUES (%s, 1, 'BUYER', 'SELF_WRITE', 'CLAIMED', %s, %s, %s, %s)
-        ON CONFLICT (experience_id, seat_index) DO NOTHING
-        """,
-        (exp_id, order["buyer_user_id"], paid_at, now, now),
-    )
-    for idx in range(2, int(order["seat_count"]) + 1):
+    if not order["gift_only"]:
         conn.execute(
             """
             INSERT INTO seats (
-                experience_id, seat_index, role, mode, status, created_at, updated_at
+                experience_id, seat_index, role, mode, status,
+                holder_user_id, claimed_at, created_at, updated_at
             )
-            VALUES (%s, %s, 'COMPANION', 'UNASSIGNED', 'AVAILABLE', %s, %s)
+            VALUES (%s, 1, 'BUYER', 'SELF_WRITE', 'CLAIMED', %s, %s, %s, %s)
             ON CONFLICT (experience_id, seat_index) DO NOTHING
             """,
-            (exp_id, idx, now, now),
+            (exp_id, order["buyer_user_id"], paid_at, now, now),
         )
+    conn.execute(
+        """INSERT INTO seats (experience_id, seat_index, role, mode, status, created_at, updated_at)
+           SELECT %s, n, 'COMPANION', 'UNASSIGNED', 'AVAILABLE', %s, %s
+           FROM generate_series(%s::int, %s::int) n
+           ON CONFLICT (experience_id, seat_index) DO NOTHING""",
+        (exp_id, now, now, 1 if order["gift_only"] else 2, order["seat_count"]),
+    )
 
     if order["profit_sharing_enabled"] and int(order["commission_fen"]) == FIXED_COMMISSION_FEN:
         eligible_at = paid_at + timedelta(seconds=cfg.split_delay_seconds)
@@ -1355,6 +1406,7 @@ def _fulfill_verified_order(conn,cfg,order,now,paid_at,transaction_id,payer_tota
     return {
         "out_trade_no": out_trade_no,
         "pay_status": "PAID",
+        "gift_only": order["gift_only"],
         "experience_id": exp_id,
         "experience_no": exp["experience_no"],
         "paid_at": paid_at.isoformat(),

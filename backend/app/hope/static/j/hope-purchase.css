@@ -56,6 +56,28 @@
 }
 #view-checkout #j-order .folio-grip{height:max(32px,9cqi);width:38%;margin:auto}
 #view-checkout #j-order .folio-sheet h2{font:600 7.55cqi/1.34 var(--book);letter-spacing:.075em;padding-left:.45em;margin:calc(var(--air)*.18) 0 0;color:var(--ox)}
+/* Repeat buyers arrive here directly. Reuse the same gift art and stepper. */
+#view-checkout #j-order.gift-only{background:#fff8ef}
+@layer controls {
+  #view-checkout #j-order.gift-only .folio-sheet{
+    display:flex;flex-direction:column;height:100%!important;border-radius:0!important;
+    padding-bottom:max(3dvh,var(--hope-safe-bottom))!important;
+  }
+  #view-checkout #j-order.gift-only .order-bar{border-radius:0!important}
+}
+#view-checkout #j-order.gift-only .folio-sheet h2{
+  display:flex;flex-direction:column;flex:1 0 auto;
+  font-size:7cqi;padding-top:clamp(10px,9dvh,84px);
+}
+#view-checkout #j-order.gift-only .folio-sheet h2:after{
+  content:"";margin:auto 0 auto -.45em;height:min(41dvh,69cqi);
+  background:url(assets/folio/pair.webp) center/contain no-repeat;mix-blend-mode:multiply;
+  mask-image:linear-gradient(transparent,#000 9%,#000 86%,transparent);
+}
+#view-checkout #j-order.gift-only .j-purchase-foot{margin:auto auto 0}
+#view-checkout #j-order.gift-only .inline-status{margin:4px 6cqi}
+#view-checkout #j-order.gift-only[data-payment-state] .folio-sheet h2{display:none}
+#view-checkout #j-order.gift-only[data-payment-state] .j-purchase-foot{margin:auto}
 #view-checkout #j-order #tier-list{margin:calc(2.55cqi + var(--air)*.35) 0 0;gap:0;align-items:start;padding-inline:2.55cqi}
 #view-checkout #tier-list button{width:33.333%;align-items:center;gap:2px;font:600 max(15px,4.74cqi)/1.55 var(--book);letter-spacing:.055em;color:var(--cocoa)}
 #view-checkout #tier-list button span{position:relative;display:grid;place-items:center;max-width:none;width:30.77cqi;height:30.77cqi;border:none;scale:.94}

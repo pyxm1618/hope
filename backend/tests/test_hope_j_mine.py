@@ -27,7 +27,7 @@ def test_j_archive_orders_activation_and_later(tmp_path):
         with pg.transaction("api") as con:
             buyer=resolve_or_create_user(con,cfg,openid="mine-j-buyer",now=clock.now_utc())
         order=_buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=4)
-        _buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=2,intent="b_other")
+        _buy_paid(pg,state.hope_pay_gw,cfg,clock,buyer,seat_count=2,intent="b_other",historical=True)
         batch=codes_ops.make_batch(pg,clock,request_id="mine-j-activation",name="合成批次",location="合成地点",prefix="MINE",count=1,actor="fixture")
         code=batch["items"][0]["code"]
         codes_ops.change_code(pg,clock,code=code,version=1,action="deliver",name="合成花摊",delivered_at=clock.now_utc(),actor="fixture")
@@ -74,12 +74,12 @@ def test_archive_page_two_deletion_request():
             owner = resolve_or_create_user(conn, cfg, openid="mixed-browser", now=clock.now_utc())
         # Exercise the page boundary without changing the selected record.
         for i in range(40):
-            order = _buy_paid(pg, gateway, cfg, clock, owner, intent=f"old-browser-{i}")
+            order = _buy_paid(pg, gateway, cfg, clock, owner, intent=f"old-browser-{i}", historical=i > 0)
             if i == 0:
                 oldest = order["experience_id"]
                 seal_test_buyer(pg, cfg, clock, owner["id"], oldest)
             clock.advance(days=1)
-        modern = _buy_paid(pg, gateway, cfg, clock, owner, intent="new-browser")["experience_id"]
+        modern = _buy_paid(pg, gateway, cfg, clock, owner, intent="new-browser", historical=True)["experience_id"]
         run("hope_j_mine.cjs", PHASE="mixed-privacy", OLDEST=str(oldest))
         with pg.transaction() as conn:
             assert conn.execute("SELECT user_id,experience_id,status FROM deletion_requests").fetchall() == [
@@ -105,10 +105,13 @@ def test_archive_paging_keeps_buyer_and_recipient_wishes_together(older):
         with pg.transaction() as conn:
             reader, sender = [resolve_or_create_user(conn, cfg, openid=k, now=clock.now_utc())
                               for k in ("archive-reader", "archive-sender")]
+        prior_buyers = set()
         for idx in range(42):
             gift = idx == 40 or (idx == 0 and older != "no-gift")
             buyer = sender if gift else reader
-            exp = _buy_paid(pg, gw, cfg, clock, buyer, intent=f"record-{idx}")["experience_id"]
+            exp = _buy_paid(pg, gw, cfg, clock, buyer, intent=f"record-{idx}",
+                            historical=buyer["id"] in prior_buyers)["experience_id"]
+            prior_buyers.add(buyer["id"])
             if gift:
                 seat = ex.list_sent_seats(pg, clock, buyer_user_id=buyer["id"], experience_id=exp)["seats"][0]
                 invite = ex.create_self_write_invite(
