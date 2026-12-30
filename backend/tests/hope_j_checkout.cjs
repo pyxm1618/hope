@@ -13,9 +13,7 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
    p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')errs.push(m.text());});
    p.on('response',r=>{if(new URL(r.url()).pathname.includes('/j/'))assets.push([r.url().split('/').pop(),r.status(),r.headers()['content-type']]);});
    p.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/hope/orders')calls.push(r.postDataJSON());});
-   await p.goto(origin+'/h5?mock_openid=jcheckout-test-'+w);await p.locator('#view-home').waitFor();
-   if(w===390)await p.getByText('去许愿',{exact:true}).click();
-   else await p.goto(origin+'/h5/app?view=checkout');
+   await p.goto(origin+'/h5?mock_openid=jcheckout-test-'+w);
    await p.locator('#j-confirm:enabled').waitFor();
    await p.emulateMedia({reducedMotion:w===320?'reduce':'no-preference'});
    const shot=async id=>{
@@ -25,11 +23,11 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     if(process.env.HOPE_VISUAL_DIR)await root.screenshot({path:process.env.HOPE_VISUAL_DIR+'/J'+id+'-'+w+'.png'});
     console.log('J'+id,w,await root.evaluate(e=>({y:e.getBoundingClientRect().y,h:e.getBoundingClientRect().height})));
    };
-   await shot('01');await p.locator('#j-confirm').tap();await p.locator('[data-scene=choose]').tap();for(let i=0;i<2;i++)await p.locator('#j-plus').tap();
+   await shot('01');await p.locator('#j-confirm').tap();await p.locator('[data-scene=friends]').tap();
    assert.match(await p.locator('#j-show-terms').innerText(),/20/);assert.equal(calls.length,0);await shot('02');
    await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#entry-back').tap();await p.locator('#j-edit-order').tap();
    assert(await p.locator('#unlock-date').evaluate(input=>input.readOnly));await p.locator('#j-confirm').tap();
-   await p.locator('[data-scene=friend]').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
+   await p.locator('[data-scene=couple]').tap();assert.equal(await p.locator('#agree-terms').isChecked(),false);
    await p.locator('#j-show-terms').click();
    await p.locator('#j-service').tap();
    assert.match(await p.locator('#j-terms time[data-date]').innerText(),/2027\.12\.31/);
@@ -59,7 +57,7 @@ const origin=process.env.HOPE_BROWSER_ORIGIN;assert.match(origin,/^http:\/\/127\
     assert.equal(response.unpaid_confirmed,true);
     await pending.getByRole('button',{name:'核对原单'}).waitFor();assert.equal(calls.length,1);
     if(w===390){
-     await p.goBack();await p.locator('#view-home').waitFor();
+     await pending.getByRole('button',{name:'稍后处理',exact:true}).tap();await p.locator('#view-orders').waitFor();
      assert.equal(calls.length,1,'leaving the receipt must not submit a second order');
     }
    }

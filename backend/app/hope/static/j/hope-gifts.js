@@ -60,7 +60,7 @@ window.HopeGiftArt=(()=>{
      '<div class="hg-pocket"></div><div class="hg-lid"></div><div class="hg-seal" aria-hidden="true"></div></div>';
  }
  function fieldsMarkup(id,opt){
-   if(id==='18')return sprig+slot(0)+count;
+   if(id==='18')return sprig+slot(0);
    if(id==='19')return '<div class="hg-parcel">'+pic('giving/silk','hg-silk')+label('送给谁','hg-who',0)+label('我的落款','hg-from',1)+'</div><p class="hg-error" role="alert" hidden></p>';
    if(id==='24')return sprig+'<div class="hg-salute">送给 <span>'+e(opt.inviter)+'</span></div>'+slot(0)+
       '<div class="hg-signature">'+count+'<label>'+slot(1)+nib+'</label></div>';
@@ -72,16 +72,17 @@ window.HopeGiftArt=(()=>{
    fillSlots(box,controls);
    controls.forEach((el,i)=>{
      const isLetter=el.tagName==='TEXTAREA'&&id!=='19';
-     const max=fields[i].max||80;
-     el.setAttribute('aria-label',fields[i].label+'，最多'+max+'字');
-     el.placeholder=isLetter?(id==='18'?'写下一声祝福…':'留一句祝福吧…'):
+     const {max=80}=fields[i];
+     el.setAttribute('aria-label',max===null?fields[i].label:fields[i].label+'，最多'+max+'字');
+     el.placeholder=isLetter?(id==='18'?'愿你…':'留一句祝福吧…'):
        id==='19'&&!i?'点这里填称呼':'点此署名';
      const update=()=>{
        if(id==='19'&&i===1)el.value=el.value.replace(/[\r\n]+/g,'');
        const n=Array.from(el.value).length;
        window.HopeText.validate(el);
-       if(isLetter)box.querySelector('.hg-count').textContent=n?n+' / '+max:'最多 '+max+' 字';
-       else {
+       if(isLetter){
+         if(max!==null)box.querySelector('.hg-count').textContent=n?n+' / '+max:'最多 '+max+' 字';
+       }else {
          const width=id==='19'?(i?139:212):232;
          const size=Math.min(id==='19'?(i?32:36):37,width/Math.max(1,n));
          el.style.setProperty('--ink-size',size);
@@ -300,9 +301,12 @@ window.HopeGiftArt=(()=>{
    if(id==='19')guideNames(controls,by('sheet-fields'));
    if(opt.saveDraft){
      const hint=document.createElement('span');hint.className='hg-sync';hint.setAttribute('role','status');
-     hint.textContent='自动保存';root.querySelector('.hg-mast .ui-side').replaceChildren(hint);
-     saver=window.HopeAutosave.create(()=>root.isConnected&&dlg.hasAttribute('open'),opt.saveDraft,
-       msg=>{hint.textContent=msg;});
+     const report=msg=>{
+       hint.hidden=id==='18'&&['自动保存','保存中…','已保存'].includes(msg);
+       hint.textContent=hint.hidden?'':msg;
+     };
+     report('自动保存');root.querySelector('.hg-mast .ui-side').replaceChildren(hint);
+     saver=window.HopeAutosave.create(()=>root.isConnected&&dlg.hasAttribute('open'),opt.saveDraft,report);
      saver.bind(controls,()=>Object.fromEntries((id==='24'?['body','signature']:['body','recipient','sender'])
        .map(k=>[k,window.HopeText.trim(opt.draft[k])])));
    }
@@ -364,7 +368,7 @@ window.HopeGiftArt=(()=>{
      const rule=document.createElement('div');rule.className='claim-legal';
      const original=info.purchase_edition==='purchase-v3'?
        '此旧单付款后全员共用 72 小时，晚领不顺延。<br>领取后另有 7 天的规则不适用。<a data-legal href="/h5/legal/purchase-v3">原单规则</a><br>':'';
-     rule.innerHTML=original+'须用 AI 梳理并写回赠，未完成则祝福不生效。<br>领取即同意<a data-legal href="/h5/legal/purchase-v5">《用户服务与购买协议》</a>　<a data-legal href="/h5/privacy">隐私政策</a>';
+     rule.innerHTML=original+'须用 AI 梳理并回赠，未完成则祝福不生效。主动请求梳理时，相关输入和问答会发给 DeepSeek。<br>领取即同意<a data-legal href="/h5/legal/purchase-v6">《用户服务与购买协议》</a>　<a data-legal href="/h5/privacy">隐私政策</a>';
      foot.prepend(rule);foot.append(window.HopeFolio.action('暂不领取',home));
    }
    page.append(foot);
@@ -378,11 +382,34 @@ window.HopeGiftArt=(()=>{
    }
    return page;
  }
+ async function copyInvitation(url){
+   if(!url)return false;
+   if(navigator.clipboard?.writeText){
+     // Start the write in the click itself. Do not retry a denied permission.
+     const write=navigator.clipboard.writeText(url);
+     if(!write?.then)return false;
+     await write;
+     return true;
+   }
+   // Plain HTTP and older WebViews can lack the asynchronous Clipboard API.
+   // Supply text directly to this one synchronous copy event, without rendering it.
+   let supplied=false;
+   function supply(event){
+     if(!event.clipboardData)return;
+     event.preventDefault();
+     event.clipboardData.setData('text/plain',url);
+     supplied=true;
+   }
+   document.addEventListener('copy',supply);
+   try{return document.execCommand?.('copy')===true&&supplied;}
+   finally{document.removeEventListener('copy',supply);}
+ }
  // The shown card and the long-press image use one PNG. Never include the letter.
  function share(id,ready,meta,shareLink){
    const personal=id==='21',dlg=by('share-card-modal'),original=[...dlg.children],page=stage(id);
    const copy=by('btn-copy-card'),close=by('btn-close-card'),link=by('share-card-url');
-   const originalText=close.textContent,hidden=link.hidden;
+   const originalText=close.textContent,hidden=link.hidden,previousCopy=copy.onclick;
+   let copyAttempt=0,hideFeedback;
    dlg.classList.add('hg-dialog');
    if(personal)page.dataset.design=id;
    else dlg.dataset.design=id;
@@ -400,7 +427,18 @@ window.HopeGiftArt=(()=>{
      page.innerHTML=mast()+pic('quill','hg-quill')+'<h2>送给'+e(meta.recipient)+'的邀请卡</h2>'+
        '<div class="hg-display">'+mounted+'<div class="hg-sheath"></div></div>'+
        '<div class="hg-links"></div><p class="hg-save" hidden>长按邀请卡保存图片，单独发给对方</p>'+
-       '<p class="hg-copy-error" role="status" hidden>请长按下方链接复制</p>';
+       '<span class="toast" role="status" aria-live="polite" hidden></span>';
+     const feedback=page.querySelector('.toast');
+     copy.onclick=async()=>{
+       const attempt=++copyAttempt;
+       clearTimeout(hideFeedback);
+       feedback.hidden=true;
+       const copied=await copyInvitation(shareLink).catch(()=>false);
+       if(attempt!==copyAttempt||!page.isConnected||!dlg.open)return;
+       feedback.textContent=copied?'邀请链接已复制':'复制失败，请重试';
+       feedback.hidden=false;
+       hideFeedback=setTimeout(()=>{feedback.hidden=true;},2200);
+     };
      const heading=page.querySelector('h2');
      heading.after(by('share-card-wechat-tip'));
      // Keep the original receipt number visible for names repeated in this order.
@@ -455,6 +493,7 @@ window.HopeGiftArt=(()=>{
      }
    }
    return ()=>{
+     clearTimeout(hideFeedback);copy.onclick=previousCopy;
      if(localURL)URL.revokeObjectURL(localURL);
      dlg.append(...original);page.remove();canvas.width=1;
      delete dlg.dataset.design;dlg.classList.remove('hg-dialog');
@@ -622,5 +661,5 @@ async function rollLetter(sheet, textarea, surface) {
   });
 }
 
- return {form,arrival,records,privateCard:(meta,ready)=>share('21',ready,meta),intro:(ready,launch)=>share('42',ready,null,launch)};
+ return {form,arrival,records,privateCard:(meta,ready,url)=>share('21',ready,meta,url),intro:(ready,launch)=>share('42',ready,null,launch)};
 })();

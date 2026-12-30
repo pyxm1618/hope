@@ -23,9 +23,17 @@ from .jobs import (
 from . import unfreeze_evidence
 from .orders import _fulfill_verified_order, compute_split_cap_check
 from .pg import PgDatabase
+from .refund_entitlements import finish_full_refund
 
 RETRYABLE_WX_CODES = {"ORDER_NOT_READY", "PROCESSING", "FREQUENCY_LIMITED", "SYSTEM_ERROR", "SYSTEMERROR", "RATELIMIT_EXCEEDED"}
 OPEN_APPEAL_STATUSES = ("SUBMITTED", "UNDER_REVIEW", "APPROVED_REFUND", "MANUAL_CHANNEL_REQUIRED")
+REFUND_BASES = {
+    "PAYMENT_ERROR": "误扣或重复扣款",
+    "NON_DELIVERY": "未按约交付",
+    "SERVICE_FAILURE": "服务故障",
+    "STATUTORY": "依法应退",
+    "CONTRACTUAL": "依约应退",
+}
 
 
 def _log_split(
@@ -1624,7 +1632,7 @@ def apply_refund_fact_in_tx(
                 (source, ref["out_refund_no"], f"committed={committed},total={order['amount_fen']}", now),
             )
         elif total_refunded >= int(order["amount_fen"]):
-            conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now, order["id"]))
+            finish_full_refund(conn, order, now)
         if ref["appeal_id"]:
             conn.execute(
                 "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",
@@ -1796,6 +1804,96 @@ def _require_original_paid_order(order, cfg, pay_gw=None):
             raise HTTPException(409,"原付款商户未匹配，不可执行退款")
 
 
+def _undispatched_cap_hold(conn, order, intent, reserved):
+    """Only verified prior refunds can explain a reduced commission cap."""
+    if not (intent and intent["status"]=="MANUAL_REVIEW" and not intent["request_dispatched"]
+            and intent["last_error"] in {"PARTIAL_REFUND_REMAINING_BELOW_CAP","PARTIAL_REFUND_CAP_INSUFFICIENT"}
+            and not any(intent.get(k) for k in ("receiver_success_at","wx_order_id","wx_detail_id",
+                                               "unfreeze_out_order_no","unfreeze_executed"))
+            and 0 < reserved < order["amount_fen"]):
+        return False
+    settled=conn.execute("""SELECT coalesce(sum(actual_refund_fen),0) AS total FROM refunds
+        WHERE order_id=%s AND ((status='SUCCESS' AND attribution_verified_at IS NOT NULL)
+            OR (status='MANUAL_COMPLETED' AND succeeded_at IS NOT NULL))""",(order["id"],)).fetchone()
+    return settled["total"]==reserved
+
+
+def refund_terms(conn, order, intent, cfg, gateway):
+    reserved = _compute_committed_refund_fen(conn, order["id"])
+    open_claim = conn.execute("""SELECT appeal_no,status,reason_code,reason_detail FROM after_sales_appeals
+          WHERE order_id=%s AND status=ANY(%s) ORDER BY id DESC LIMIT 1""",
+          (order["id"],list(OPEN_APPEAL_STATUSES))).fetchone()
+    split_state = intent["status"] if intent else "NONE"
+    terms = dict(remaining_fen=max(0,order["amount_fen"]-reserved), reserved_fen=reserved,
+                 refund_bases=REFUND_BASES,
+                 split_state=split_state, appeal=open_claim, blocked="", remainder_only=False)
+    try:
+        _require_original_paid_order(order, cfg, gateway)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        terms["blocked"] = exc.detail
+        return terms
+    if order["pay_status"] not in ("PAID", "REFUNDED", "ANOMALY_REVIEW"):
+        terms["blocked"]="尚无可退款的付款记录"
+    elif order["payer_total_fen"] is None or order["payer_total_fen"] != order["amount_fen"]:
+        terms["blocked"]="实付金额缺失或与订单金额不一致，请核实原交易及优惠"
+    elif _has_open_refund(conn, order["id"]) or (open_claim and open_claim["status"] not in ("SUBMITTED","UNDER_REVIEW")):
+        terms["blocked"]="已有退款待确认，请查看原退款进度"
+    elif conn.execute("SELECT 1 FROM refunds WHERE order_id=%s AND overlapping_wx_seen_at IS NOT NULL",
+                      (order["id"],)).fetchone():
+        terms["blocked"]="检测到多渠道退款，请先处理资金差异"
+    elif not terms["remaining_fen"]:
+        terms["blocked"]="已无剩余可退金额"
+    elif _unfreeze_pending(intent):
+        terms["blocked"]="剩余资金解冻待核实，请先核对原单"
+    elif _undispatched_cap_hold(conn,order,intent,reserved):
+        terms["remainder_only"]=True
+    elif intent and split_state not in ("SUCCESS","CANCELLED","UNFROZEN") and (
+            intent["request_dispatched"] or split_state in ("PROCESSING","MANUAL_REVIEW","FAILED")):
+        terms["blocked"]="分账仍在进行或结果未确认，请先核对原分账"
+    return terms
+
+
+def validate_refund_review(terms, appeal_no, snapshot, amount):
+    """Check both operator entry points against the locked original order."""
+    if terms["blocked"]:
+        raise HTTPException(409, terms["blocked"])
+    if (terms["appeal"] or {}).get("appeal_no", "") != appeal_no:
+        raise HTTPException(409, "售后申请已变化，请刷新原单后核对")
+    if snapshot != (terms["split_state"], terms["remaining_fen"]):
+        raise HTTPException(409, "可退金额或分账状态已变化，请刷新原单后核对")
+    if terms["remainder_only"] and amount != terms["remaining_fen"]:
+        raise HTTPException(409, "分佣额度不足，只能退清本单剩余金额")
+
+
+def _validate_refund_approval(basis: str, reason: str, amount: int | None) -> None:
+    # The buyer's own reason and any public reply are never evidence of approval.
+    if not isinstance(basis, str) or basis not in REFUND_BASES:
+        raise HTTPException(422, "请选择核实后的退款事由")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 300 or "\x00" in reason:
+        raise HTTPException(422, "请填写核实依据和退款范围，最多 300 字")
+    if type(amount) is not int or amount <= 0:
+        raise HTTPException(422, "请明确填写大于零的退款金额")
+
+
+def check_refund_replay(conn, order_no, refund, amount, basis, reason, public_note, original_note):
+    approval = conn.execute(
+        """SELECT reason,metadata_json->>'basis' AS basis FROM audit_events
+           WHERE event_type='REFUND_SCOPE_RECORDED' AND resource_type='ORDER'
+             AND resource_id=%s AND metadata_json->>'refund'=%s ORDER BY id DESC LIMIT 1""",
+        (order_no, refund["out_refund_no"]),
+    ).fetchone()
+    # A pre-policy receipt can still be read without creating a new scope record.
+    if approval is None:
+        if amount is not None and amount != refund["requested_fen"]:
+            raise HTTPException(409, "原退款已受理，金额已变化，请查看原单")
+        return
+    if (amount != refund["requested_fen"] or basis != approval["basis"]
+            or reason.strip() != approval["reason"] or public_note != original_note):
+        raise HTTPException(409, "原退款已受理，金额、事由或说明已变化，请查看原单")
+
+
 def review_appeal_and_decide(
     pg: PgDatabase,
     pay_gw: WeChatPayGateway,
@@ -1806,6 +1904,9 @@ def review_appeal_and_decide(
     reviewer_id: str,
     decision: str,  # APPROVE_REFUND | REJECT
     approved_refund_fen: int | None = None,
+    refund_basis: str = "",
+    reason: str = "",
+    review_snapshot: tuple[str | None, int | None] | None = None,
     resolution_note: str = "",
     existing_conn: Any = None,
 ) -> dict[str, Any]:
@@ -1842,7 +1943,10 @@ def review_appeal_and_decide(
         if decision == "APPROVE_REFUND":
             existing = conn.execute("SELECT * FROM refunds WHERE appeal_id=%s",(ap["id"],)).fetchone()
             if existing:
+                check_refund_replay(conn, order["out_trade_no"], existing, approved_refund_fen,
+                                    refund_basis, reason, resolution_note, ap["resolution_note"])
                 return {"appeal":_serialize_appeal(ap),"refund":_serialize_refund(existing),"idempotent":True}
+            _validate_refund_approval(refund_basis, reason, approved_refund_fen)
             _require_original_paid_order(order,cfg,pay_gw)
         if intent and intent["status"] == "PENDING" and not intent["request_dispatched"] and decision == "APPROVE_REFUND":
             conn.execute(
@@ -1888,7 +1992,7 @@ def review_appeal_and_decide(
         if q_res.http_status not in (200, 201):
             raise HTTPException(409, f"已发起的分账单状态未知（HTTP {q_res.http_status}），请核清分账终态后再核准退款")
 
-        outcome, detail_id, wx_order_id, reason = _verify_receiver_success(
+        outcome, detail_id, wx_order_id, channel_reason = _verify_receiver_success(
             q_res.data,
             expected_tx_id=need_query_snap["transaction_id"],
             expected_out_order_no=need_query_snap["out_order_no"],
@@ -1905,13 +2009,13 @@ def review_appeal_and_decide(
                     outcome=outcome,
                     wx_order_id=wx_order_id,
                     detail_id=detail_id,
-                    reason=reason,
+                    reason=channel_reason,
                     now=now_q,
                     channel_details=q_res.data,
                     channel_event_at=_receiver_event_time(q_res.data, detail_id, need_query_snap["receiver_openid"]) if outcome == "SUCCESS" else None,
                 )
         else:
-            raise HTTPException(409, f"该订单分账仍在途或结果未核清（{outcome}: {reason}），禁止按未出款核准退款")
+            raise HTTPException(409, f"该订单分账仍在途或结果未核清（{outcome}: {channel_reason}），禁止按未出款核准退款")
 
     now2 = clock.now_utc()
     with (nullcontext(existing_conn) if existing_conn is not None else pg.transaction("api")) as conn:
@@ -1927,6 +2031,8 @@ def review_appeal_and_decide(
         existing_ref = conn.execute("SELECT * FROM refunds WHERE appeal_id = %s", (ap["id"],)).fetchone()
         if existing_ref is not None:
             if decision == "APPROVE_REFUND":
+                check_refund_replay(conn, order["out_trade_no"], existing_ref, approved_refund_fen,
+                                    refund_basis, reason, resolution_note, ap["resolution_note"])
                 return {"appeal": _serialize_appeal(ap), "refund": _serialize_refund(existing_ref), "idempotent": True}
             raise HTTPException(409, "该申诉已生成退款单，不可改为驳回")
         if ap["status"] not in ("SUBMITTED", "UNDER_REVIEW"):
@@ -1958,9 +2064,14 @@ def review_appeal_and_decide(
         ):
             raise HTTPException(409, "分账处于在途或已外发未知状态，请先核清分账终态后再核准退款")
 
-        committed_refund_fen = _compute_committed_refund_fen(conn, int(order["id"]))
+        if review_snapshot is not None:
+            terms = refund_terms(conn, order, intent, cfg, pay_gw)
+            validate_refund_review(terms, appeal_no, review_snapshot, approved_refund_fen)
+            committed_refund_fen = terms["reserved_fen"]
+        else:
+            committed_refund_fen = _compute_committed_refund_fen(conn, int(order["id"]))
         max_refundable_fen = int(order["amount_fen"]) - committed_refund_fen
-        refund_fen = int(approved_refund_fen if approved_refund_fen is not None else max_refundable_fen)
+        refund_fen = approved_refund_fen
         if refund_fen <= 0 or refund_fen > max_refundable_fen:
             raise HTTPException(
                 400,
@@ -2022,6 +2133,16 @@ def review_appeal_and_decide(
         ).fetchone()
         if not (ref_row is not None):
             raise RuntimeError("REFUND_INSERT_NO_RESULT")
+
+        scope = "TERMINATE_UNUSED" if refund_fen == max_refundable_fen else "AMOUNT_ONLY"
+        conn.execute(
+            """INSERT INTO audit_events(actor_type,actor_id,event_type,resource_type,resource_id,reason,metadata_json,created_at)
+               VALUES('ADMIN',%s,'REFUND_SCOPE_RECORDED','ORDER',%s,%s,%s::jsonb,%s)""",
+            (reviewer_id, order["out_trade_no"], reason.strip(), json.dumps({
+                "refund": out_refund_no, "appeal": appeal_no, "basis": refund_basis,
+                "amount_fen": refund_fen, "scope": scope,
+            }), now2),
+        )
 
         if refund_channel == "WECHAT_API":
             enqueue_job(
@@ -2753,7 +2874,7 @@ def complete_manual_offline_refund(
             ).fetchone()["s"]
         )
         if total_done >= int(order["amount_fen"]):
-            conn.execute("UPDATE orders SET pay_status = 'REFUNDED', updated_at = %s WHERE id = %s", (now, order["id"]))
+            finish_full_refund(conn, order, now)
         if ref["appeal_id"]:
             conn.execute(
                 "UPDATE after_sales_appeals SET status = 'COMPLETED', updated_at = %s WHERE id = %s",

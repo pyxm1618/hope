@@ -19,17 +19,10 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    if(bridgeOnly)await p.route('**/api/hope/session',async route=>{
      const resp=await route.fetch();await route.fulfill({json:{...await resp.json(),mock:false}});
    });
-   await p.goto(origin+'/h5?mock_openid='+who);await p.locator('#view-home [data-j-page]').waitFor();await navigate(p,'checkout');
+   // Direct checkout must recover a real pending or recent order even
+   // when the buyer did not enter through the archive.
+   await p.goto(origin+'/h5?buy=1&mock_openid='+who);
    await p.locator('#j-confirm:enabled').waitFor();return p;
- }
- async function navigate(p,area){
-   if(area==='checkout'&&await p.getByText('去许愿',{exact:true}).isVisible())return p.getByText('去许愿',{exact:true}).tap();
-   if(area==='home'){
-     if(await p.locator('#checkout-controls').evaluate(el=>el.disabled))return p.goBack();
-     if(await p.locator('#j-edit-order').isVisible())await p.locator('#j-edit-order').tap();
-     return p.locator('#front-back').tap();
-   }
-   await p.goto(origin+'/h5/app?view='+area);
  }
  async function checkedOrder(route){
    const response=await route.fetch();
@@ -56,8 +49,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
        await r.fulfill({json:{...order,mock:false}});
      });
      await p.evaluate(()=>{window.WeixinJSBridge={invoke(name,args,cb){window.bridgeCalls++;cb({err_msg:'get_brand_wcpay_request:ok'});}};});
-     await p.locator('#j-confirm').tap();await p.locator('[data-scene=choose]').tap();
-     for(let n=0;n<3;n++)await p.locator('#j-plus').tap();
+     await p.locator('#j-confirm').tap();await p.locator('[data-scene=friends]').tap();
+     await p.locator('#j-plus').tap();
      await pay(p);await finished(p);
      assert.equal(await p.evaluate(()=>window.bridgeCalls),1);
      assert.equal(created,1);
@@ -74,12 +67,14 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      assert.equal(await p.locator('#j-qty').innerText(),'送出 4 份');
      assert.equal(await returned.textContent(),'下一步　¥25');
      assert.equal(await p.locator('#checkout-total').textContent(),'¥25.00');
-     assert.equal(await p.locator('[data-scene=choose]').getAttribute('aria-pressed'),'true');
+     assert.equal(await p.locator('#tier-list [aria-pressed=true]').count(),0);
      assert.equal(await p.locator('#agree-terms').isChecked(),false);
      assert.equal(created,1);
-     // Revisit with the original number in memory. Hold only the identity GET
-     // that follows the order read. A timeout must never unlock the cashier.
-     await navigate(p,'home');await p.locator('#view-home .book-pending').waitFor();await p.goBack();
+     // With no wishes yet, returning via the archive now opens the sole
+     // pending order. Back past both routes to revisit the original checkout.
+     await p.locator('#j-edit-order').tap();await p.locator('#front-back').tap();
+     await action(p,'查原单').waitFor();await p.evaluate(()=>history.go(-2));
+     // Delay only the identity GET following the order read.
      await action(p,'核对上次订单').waitFor();
      let release;
      const held=new Promise(ok=>{release=ok;});
@@ -260,7 +255,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await positive.locator('#j-order #j-show-terms:enabled').waitFor();
    assert.equal(await positive.evaluate(()=>window.bridgeCalls),2);
    assert.equal(await positive.locator('#agree-terms').isChecked(),false);
-   assert.equal(await positive.locator('[data-scene=friend]').getAttribute('aria-pressed'),'true');
+   assert.equal(await positive.locator('[data-scene=couple]').getAttribute('aria-pressed'),'true');
    assert.equal(created,beforeResume);
    // Slow response exhausts the server budget even though the handset is a year behind.
    const spent=await enter('test-spent-budget',true,-365*day);
@@ -278,8 +273,12 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
      document.addEventListener=(name,...args)=>{if(name==='WeixinJSBridgeReady')window.waitingBridge=true;return orig(name,...args);};
    });
    await pay(late);await late.waitForFunction(()=>window.waitingBridge);
-   await navigate(late,'home');await late.locator('#view-home').waitFor();
+   await late.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+   assert(await late.locator('body').evaluate(b=>b.hasAttribute('data-checking-identity')));
    await late.evaluate(()=>{window.WeixinJSBridge={invoke(){window.bridgeCalls++;}};document.dispatchEvent(new Event('WeixinJSBridgeReady'));});
+   assert(await late.locator('#checkout-controls').evaluate(fieldset=>fieldset.disabled));
+   assert.equal(await late.evaluate(()=>window.bridgeCalls),0);
+   await late.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
    await finished(late);assert.equal(await late.evaluate(()=>window.bridgeCalls),0);
    assert.deepEqual(errors,[]);
  }finally{await browser.close();}

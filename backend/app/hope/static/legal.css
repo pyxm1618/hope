@@ -38,15 +38,10 @@ a[data-legal]{-webkit-tap-highlight-color:transparent}
 #binding .notice-divider{margin:0 4px}
 #binding .reward .arrival{letter-spacing:0}
 .j-stall-activation .actions .legal-row a{color:inherit}
-#j-front .front-legal{font-size:13px;color:#714838;letter-spacing:.05em;flex:none;margin:0 auto}
-#j-front .front-legal a{color:inherit;line-height:1.3}
-.hope-j #view-checkout #j-front {padding-bottom:max(4px,var(--hope-safe-bottom))}
-#j-review #entry-window,#j-review #entry-limits{padding-inline:7px}
-#view-checkout #j-order #j-review #entry-limits{font:600 13px/1.42 var(--ui-font);color:#831529;margin:3px 0}
+#j-review #entry-window{padding-inline:7px}
 #view-checkout #j-order #j-review #entry-window{font-size:13px!important}
 #session-stop .legal-row {margin-top:6px;position:relative;z-index:2}
 #view-studio .ai-mark{font-size:12px;color:#814029;display:block}
-#view-studio #folio-consent{line-height:1.5;white-space:normal;overflow:visible}
 #invite-detail .claim-legal{font-size:clamp(12px,3.4vw,14px);text-align:center;letter-spacing:0;line-height:1.55;margin:6px auto 0;position:relative;z-index:2}
 #invite-detail .hg-view.hg-22 .claim-legal a{font:inherit!important;color:#831529!important;text-decoration:underline!important;text-underline-offset:3px}
 #invite-detail .hg-view.hg-22 footer .ff-main{margin-top:7px}
@@ -54,7 +49,6 @@ a[data-legal]{-webkit-tap-highlight-color:transparent}
 #my-wishes-list .legal-row a,.j-screen .legal-row a{color:inherit;letter-spacing:0;min-height:0;background:none;box-shadow:none;display:inline-block;width:auto;text-decoration:underline;font-size:14px}
 @layer controls {
   #view-checkout #j-order #j-review #entry-window{padding-inline:10px;max-width:26em;line-height:1.45!important;white-space:pre-line;text-wrap:balance}
-  #view-checkout #j-order #j-review #entry-limits{font-size:13px!important;text-align:center!important}
   #view-checkout #j-order #j-review #save-hint{font-size:clamp(15px,4.5cqw,18px)!important}
   #view-checkout #j-order #j-review #entry-saved{font-size:clamp(19px,6.3cqw,25px)!important}
   #view-checkout #j-order #j-review[open] .entry-picture{width:min(100%,49svh)!important;margin:0 auto!important}
@@ -70,3 +64,16 @@ a[data-legal]{-webkit-tap-highlight-color:transparent}
   }
 }
 .j-modal .j-terms-body h3 {font:600 17px/1.5 var(--ui-font)!important;color:var(--ui-red)!important}
+
+/* Personal records are separate from the public legal reader. */
+#view-privacy{height:var(--screen,100dvh);overflow:auto;background:#faf1e3;color:#512718}
+#privacy-list{max-width:600px;margin:auto;padding:calc(12px + env(safe-area-inset-top)) 6% calc(24px + env(safe-area-inset-bottom));overflow-wrap:anywhere}
+#privacy-list h2{margin:10px 0 20px;font:600 24px/1.4 var(--ui-font)}
+#privacy-list .privacy-item{margin-block:14px;padding:16px 18px;border:1px solid #ddc9ae;border-radius:14px;background:#fffaf2}
+#privacy-list h3{margin:0;font:600 16px/1.6 var(--ui-font)}
+#privacy-list p{font-size:14px;line-height:1.6;margin:6px 0}
+#privacy-list button{border:0;background:none;box-shadow:none;color:#831529;line-height:1.5;min-height:44px;padding:6px 0;width:auto;text-align:left;font-size:15px;overflow-wrap:anywhere}
+#privacy-list .privacy-actions,#privacy-list .j-scoped-privacy{display:flex;flex-wrap:wrap;gap:0 18px}
+#privacy-list .j-scoped-privacy{width:100%;border-top:1px solid #ead7bd}
+#privacy-list .j-delete-receipt{opacity:1;color:#6f5440}
+#privacy-list .legal-row{gap:10px;flex-wrap:wrap}

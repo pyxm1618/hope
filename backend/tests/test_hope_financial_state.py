@@ -144,7 +144,7 @@ def test_full_refund_approval_pauses_until_verified_channel_outcome(status, monk
         )
         review = review_appeal_and_decide(
             pg, gw, cfg, clock, appeal_no=appeal["appeal_no"], reviewer_id="test",
-            decision="APPROVE_REFUND", approved_refund_fen=order["amount_fen"],
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=order["amount_fen"],
         )
         with pg.transaction("api") as conn:
             assert conn.execute("SELECT status FROM profit_sharing_intents").fetchone()["status"] == "PAUSED"
@@ -220,7 +220,7 @@ def test_complete_payment_query_upgrades_quarantined_cash_without_fulfilling(mon
         )
         decision = review_appeal_and_decide(
             pg, gw, cfg, clock, appeal_no=appeal["appeal_no"], reviewer_id="test",
-            decision="APPROVE_REFUND", approved_refund_fen=order["amount_fen"],
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=order["amount_fen"],
         )
         assert handle_refund_notify_resource(pg, cfg, clock, resource={
             "mchid": cfg.wxpay_mchid, "out_trade_no": order["out_trade_no"],
@@ -287,7 +287,7 @@ def test_refund_approval_waits_for_attributed_residual_terminal_fact(terminal_re
         def approve():
             return review_appeal_and_decide(
                 pg, gw, cfg, clock, appeal_no=appeal["appeal_no"], reviewer_id="test",
-                decision="APPROVE_REFUND", approved_refund_fen=order["amount_fen"],
+                decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=order["amount_fen"],
             )
 
         with pytest.raises(HTTPException, match="解冻") as blocked:

@@ -29,10 +29,18 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     const wait=txt=>p.getByText(txt,{exact:false}).first().waitFor();
     const refund=async fen=>{
       await act('refund');
-      assert.equal(await el('[name=amount]').inputValue(),(fen/100).toFixed(2));
+      assert.equal(await el('[name=amount]').inputValue(),'');
+      await el('[name=amount]').fill((fen/100).toFixed(2));
+      await el('[name=refund_basis]').selectOption('PAYMENT_ERROR');
       await el('[name=reason]').fill('内部测试');
       await el('[name=customer_note]').fill('退回余款');
-      await el('#refund-form button').click();await confirm();
+      await el('#refund-form button').click();
+      assert.match(await el('dialog').innerText(),/退清后停止未用名额/);
+      if(HOLD){
+        assert.match(await el('dialog').innerText(),/预计本单损失 ¥3.00/);
+        await shot('03-refund-review');
+      }
+      await confirm();
       await wait('退款申请 ¥'+(fen/100).toFixed(2));
     };
     await p.goto(origin+'/admin');

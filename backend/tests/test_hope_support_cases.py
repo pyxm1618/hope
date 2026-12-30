@@ -120,7 +120,9 @@ def test_buyer_case_can_resubmit_only_after_verified_refund_closure():
             appeal = initial["appeal_no"]
             review = admin.post(
                 f"/api/hope/admin/appeals/{appeal}/review", headers=ah,
-                json={"decision": "APPROVE_REFUND", "approved_refund_fen": paid_order["amount_fen"]},
+                json={"decision": "APPROVE_REFUND", "approved_refund_fen": paid_order["amount_fen"],
+                      "refund_basis":"PAYMENT_ERROR", "reason":"核实原单重复扣款",
+                      "remaining_fen":paid_order["amount_fen"],"split_state":"NONE"},
             )
             assert review.status_code == 200, review.text
             refund = review.json()["refund"]["out_refund_no"]

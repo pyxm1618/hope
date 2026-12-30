@@ -42,7 +42,7 @@ def attach(state, calls):
         payload = json.loads(req.content)
         assert payload["touser"] == "fixture-owner" and payload["template_id"] == "synthetic-once"
         assert payload["url"] == "https://fixture.invalid/h5" and 0 < len(payload["title"]) <= 15
-        assert payload["data"] == {"content": {"value": "一年前的心愿，后来实现了吗？你的礼物今天可以打开了。点这里，用原微信打开「历史记录」。"}}
+        assert payload["data"] == {"content": {"value": "一年前的愿望，今天可以打开了。请用原微信打开「我的愿望」。"}}
         calls.setdefault("sent", []).append(payload["scene"])
         if calls.get("timeout"):
             raise httpx.ReadTimeout("synthetic")

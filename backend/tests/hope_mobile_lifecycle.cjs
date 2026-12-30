@@ -94,7 +94,7 @@ const button=(page,name)=>page.getByRole('button',{name,exact:true});
         const film=scan.locator('#daylight[open]');await film.waitFor();
         const touch=await scan.context().newCDPSession(scan);
         const point=await film.evaluate(dialog=>{
-          const button=dialog.querySelector('#daylight-skip');
+          const button=dialog.querySelector('#daylight-play');
           window.trustedFilmClick=false;
           button.addEventListener('click',e=>{window.trustedFilmClick=e.isTrusted;},{once:true});
           const animations=dialog.getAnimations();
@@ -102,14 +102,20 @@ const button=(page,name)=>page.getByRole('button',{name,exact:true});
           return {x,y,hit:document.elementFromPoint(x,y)?.id,paused:animations.some(a=>a.playState==='paused'&&a.currentTime===0)};
         });
         assert.equal(point.paused,true,'the opening animation must be sampled at its real first frame');
-        assert.equal(point.hit,'daylight-skip','the finger must start on the actual skip button');
+        assert.equal(point.hit,'daylight-play','the finger must start on the actual play button');
         await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});
         await film.evaluate(dialog=>{
           for(const animation of dialog.getAnimations())animation.finish();
         });
         await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await scan.waitForFunction(()=>window.trustedFilmClick);
+        assert.equal(intro.length,0,'a tap alone must not consume the first viewing');
+        assert(await film.locator('#daylight-skip').isHidden());
+        const receipt=scan.waitForResponse(r=>r.url().endsWith('/checkout/intro')&&r.ok());
+        releaseFilm();
+        await film.locator('#daylight-skip').tap();
         await film.waitFor({state:'hidden'});
-        assert.equal(await scan.evaluate(()=>window.trustedFilmClick),true,'one native touch must activate Skip');
+        assert.equal((await (await receipt).json()).play,true);
         assert.equal(intro.length,1);
         await touch.detach();
       }finally{releaseFilm();}

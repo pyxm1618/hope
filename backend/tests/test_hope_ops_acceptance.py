@@ -96,7 +96,7 @@ def test_operations_acceptance_document_example():
         appeal = submit_after_sales_appeal(pg, clock, order_out_trade_no=a1["out_trade_no"],
                                           appellant_user_id=buyer, reason_code="TEST", reason_detail="合成退款")
         decision = review_appeal_and_decide(pg, gateway, cfg, clock, appeal_no=appeal["appeal_no"],
-                                           reviewer_id="operator", decision="APPROVE_REFUND", approved_refund_fen=1000)
+                                           reviewer_id="operator", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000)
         refund = handle_refund_notify_resource(pg, cfg, clock, resource=dict(
             mchid=cfg.wxpay_mchid, refund_status="SUCCESS", out_trade_no=a1["out_trade_no"],
             out_refund_no=decision["refund"]["out_refund_no"], refund_id="MOCK-REFUND",

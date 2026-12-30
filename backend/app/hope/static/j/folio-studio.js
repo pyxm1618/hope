@@ -33,7 +33,6 @@ window.HopeFolioStudio=(({escape:e})=>{
    '" maxlength="500" rows="4" placeholder="'+placeholder+'" autocomplete="off" spellcheck="false">'+e(value)+'</textarea><span class="ws-wet" aria-hidden="true"></span></div>';
  const header=(right='')=>window.HopeControls.bar('ws-brand',act('back','返回','ui-back'),right);
  const status=text=>text?'<p class="ws-status" role="status">'+e(text)+'</p>':'';
- const cutoff=(iso,now)=>iso&&Number.isFinite(Date.parse(iso))?'<p class="ws-deadline">'+(Date.parse(iso)-Date.parse(now)<=86400000?'即将截止，请在':'请在')+' <time datetime="'+e(iso)+'">'+e(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(iso)))+'</time> 前锁上礼盒。</p>':'';
  const invite=p=>p.gifts>0?'<button type="button" data-j-act="invite" class="folio-gift-link"><i aria-hidden="true"></i><span><strong>先把礼物送出去</strong><small>还有 '+e(p.gifts)+' 份可以送给亲友</small></span></button>':'';
  function render(section,p,h,id,j,body) {
    const art=window.HopeStudioArt;
@@ -60,21 +59,18 @@ window.HopeFolioStudio=(({escape:e})=>{
    return status(message)+(p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      act('retry','重试','ws-primary')+act('reload','重新核对草稿','ws-primary')+
      act('hand',h.retry?'自己写':'继续写',h.retry||h.reload?'ws-link':'ws-primary')+
-     (h.retry||h.hand||h.reload?act('mine','历史记录 · 求助','ws-help'):act('mine','历史记录 · 求助','ws-primary')));
+     (h.retry||h.hand||h.reload?act('mine','我的愿望','ws-help'):act('mine','我的愿望','ws-primary')));
  }
  function start(section,p,h,paused){
-   const consent=!paused&&h.ask?'<p id="folio-consent">草稿自动保存。点击即同意将本次愿望和问答发给 AI，请勿填写隐私。查看<a href="/h5/privacy" data-legal>隐私政策</a>。</p>':'';
    const action=p.busy?'<button type="button" class="ws-primary" disabled>正在梳理…</button>':
      '<div class="ws-start-row">'+
-     act('ask','帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','历史记录 · 求助','ws-link'):'');
+     act('ask','请 AI 帮我理一理','ws-primary')+'</div>'+(!h.ask?act('mine','我的愿望','ws-link'):'');
    const body=header()+
      '<div class="ws-start"><div class="ws-intro"><h3>'+(p.when==='明年'?'到了明年':'到了开封那天')+'，<br>你希望哪件事不一样？</h3></div>'+
      (paused?'<div class="ws-writing"><p class="folio-kept ws-ink" tabindex="0">'+e(p.choice||p.input||p.wish)+'</p></div>':
        ink('j-idea','我的想法',p.input,'先写一句，几个词也好…'))+
-     '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+consent+action)+invite(p)+cutoff(p.deadline,p.serverNow)+'</footer></div>';
-   const root=render(section,p,h,paused?'38':'08',paused?'30':'03',body);
-   root?.querySelector('[data-j-act=ask]')?.setAttribute('aria-describedby','folio-consent');
-   return root;
+     '<footer class="actions">'+(paused?recovery(p,h):(p.busy?'':status(p.status))+action)+invite(p)+'</footer></div>';
+   return render(section,p,h,paused?'38':'08',paused?'30':'03',body);
  }
  function questionTitle(text){
    const parts=String(text).match(/^(.{3,10}?[，。])(.{3,12})$/u);

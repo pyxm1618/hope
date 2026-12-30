@@ -75,7 +75,7 @@ def test_refund_query_crossing_365_days_settles_lease_without_resending(fixture,
     order=create(); paid_at=clock.now_utc()
     confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid(order,cfg,b['openid'],clock.now_bj()))
     ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=order['out_trade_no'],appellant_user_id=b['id'],reason_code='REFUND',reason_detail='合成超时边界原单退款')
-    ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='fixture',decision='APPROVE_REFUND',approved_refund_fen=300)['refund']
+    ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='fixture',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=300)['refund']
     with pg.transaction() as c:
         c.execute("UPDATE refunds SET status='PROCESSING',external_dispatched=TRUE WHERE out_refund_no=%s",(ref['out_refund_no'],))
     clock.set(paid_at+timedelta(days=365,seconds=-1))
@@ -216,7 +216,7 @@ def test_vendor_phase_a_and_watch_disagree_only_with_real_unfreeze_evidence(fixt
         assert c.execute('SELECT status,lease_until FROM background_jobs WHERE id=%s',(job.id,)).fetchone()=={'status':'PAUSED','lease_until':None}
         c.execute("UPDATE orders SET pay_status='PAID' WHERE id=%s",(order['order_id'],))
     ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=order['out_trade_no'],appellant_user_id=b['id'],reason_code='REFUND',reason_detail='合成全额退款')
-    rf=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='fixture',decision='APPROVE_REFUND')['refund']
+    rf=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='fixture',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=order['amount_fen'])['refund']
     assert handle_refund_notify_resource(pg,cfg,clock,resource=dict(mchid=cfg.wxpay_mchid,refund_status='SUCCESS',
         out_trade_no=order['out_trade_no'],out_refund_no=rf['out_refund_no'],refund_id='TEST-RF-WATCH',transaction_id=pay['transaction_id'],
         amount=dict(total=order['amount_fen'],refund=order['amount_fen'],payer_refund=order['amount_fen'])))['outcome']=='SUCCESS'

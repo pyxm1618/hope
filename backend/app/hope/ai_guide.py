@@ -20,7 +20,7 @@ from .config import DEEPSEEK_BASE, DEEPSEEK_MODEL, MAX_GUIDE_ATTEMPTS, MAX_TONE_
 from .crypto import FieldCipher
 from .experiences import (
     _acquire_user_privacy_barrier, _draft_aad, _has_guidance, _require_seat_experience,
-    _require_joint_wish_possible, _without_punctuation, answered_pairs, guide_turn_role,
+    _require_joint_wish_possible, answered_pairs, guide_turn_role,
 )
 from .pg import PgDatabase
 
@@ -179,7 +179,6 @@ class MockAIGuideProvider:
                     "analysis": "先用你自己的话写下来，看看还想改哪里。",
                     "candidate_wish": candidate[:500],
                     "cited_turn_ids": answer_turn_ids[-2:],
-                    "revisit_question_turn_id": answer_turn_ids[-1] if answer_turn_ids else None,
                     "slots": {"wanted": candidate[:160]},
                 },
                 provider="mock",
@@ -355,16 +354,13 @@ class DeepSeekAIGuideProvider:
         force_draft: bool,
         question_only: bool = False,
     ) -> AIProviderResult:
-        labels = {f"R{i}": answer for i, answer in enumerate(_guide_answer_ids(turns), 1)}
-        answer_tags = {answer: tag for tag, answer in labels.items()}
         prefixes = {"USER_INITIAL": "最初的想法", "AI_ASK": "提问", "AI_DRAFT": "试写",
                     "AI_TONE_REWRITE": "改写", "USER_FEEDBACK": "对试写的纠正",
                     "EDIT_CONTEXT": "用户当前亲手改过的正文，以此为准"}
         history = []
         for t in turns:
             role = "assistant" if t["role"].startswith("AI_") else "user"
-            tag = answer_tags.get(t.get("id")) if t["role"] == "USER_ANSWER" else None
-            prefix = f"回答 {tag}" if tag else prefixes.get(t["role"], "补充想法")
+            prefix = prefixes.get(t["role"], "回答" if t["role"] == "USER_ANSWER" else "补充想法")
             content = strip_pii(t["content"])[:MAX_HISTORY_TURN_CHARS]
             history.append({"role": role, "content": f"【{prefix}】{content}"})
         if question_only:
@@ -372,16 +368,14 @@ class DeepSeekAIGuideProvider:
             clues = sanitize_slots(slots)
             if any(clues.values()):
                 messages.append({"role": "user", "content": "此前线索，仅供参考 " + json.dumps(clues, ensure_ascii=False)})
-            return self._call_chat(messages + history, schema=guide_schema([], question_only=True))
-        available = "、".join(labels) or "无，没有可重答的真实问答，revisit 必须为 null"
-        instruction = f"部分历史可能省略。本次可选回答标签：{available}。"
+            return self._call_chat(messages + history, schema=guide_schema(question_only=True))
+        instruction = "部分历史可能省略。"
         if force_draft:
             instruction += "本人主动要求现在试写。有本人表达的心愿时只返回 draft，不再提问。若无心愿可写，禁止虚构。"
         opening = not force_draft and len(turns) == 1 and turns[0]["role"] == "USER_INITIAL"
         instruction += (
             "严格按 schema 输出，示意中省略的字段也要填。ask 只写问题和必要选项；draft 只写正文和必要附注。"
-            "不用的文本填 null，没选项填 []。顶层 revisit 只能是本次单个标签字符串或 null。"
-            "direct_answer 和 same_meaning 是独立顶层布尔值，不适用填 false。"
+            "不用的文本填 null，没选项填 []。"
             "slots 不需更新时填 null，更新时各项只能是字符串或 null。"
             "两个方向可以兼得时，若给选项就包含两者都要；本人已经说都要，就一起写，不再让他选。"
         )
@@ -402,41 +396,26 @@ class DeepSeekAIGuideProvider:
         messages.extend(history)
         if force_draft and history and history[-1]["role"] == "assistant":
             messages.append({"role": "user", "content": "先根据我说过的话试写一句。"})
-        result = self._call_chat(messages, schema=guide_schema(list(labels), opening=opening))
+        result = self._call_chat(messages, schema=guide_schema(opening=opening))
         payload = result.payload
         if opening and isinstance(payload, dict):
             payload.pop("opening_state", None)
         if isinstance(payload, dict) and payload.get("type") == "draft":
             payload = dict(payload)
-            tag = payload.pop("revisit", None)
-            if ("cited_turn_ids" in payload or "revisit_question_turn_id" in payload
-                    or (tag is not None and (not isinstance(tag, str) or tag not in labels))):
-                raise AIProviderError("MODEL_BAD_OUTPUT", "无效的重答标签", retryable=False,
+            if {"cited_turn_ids", "revisit", "direct_answer", "same_meaning", "revisit_question_turn_id"} & payload.keys():
+                raise AIProviderError("MODEL_BAD_OUTPUT", "试写包含未请求的字段", retryable=False,
                                       prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
                                       latency_ms=result.latency_ms)
             analysis = payload.get("analysis")
             if isinstance(analysis, str) and any(
-                label in labels and not any(
+                not any(
                     t["role"] in ("USER_INITIAL", "USER_ANSWER", "USER_FEEDBACK", "EDIT_CONTEXT")
                     and label in _ANSWER_LABEL.findall(t["content"]) for t in turns
                 )
                 for label in _ANSWER_LABEL.findall(analysis)
             ):
                 payload["analysis"] = None
-            direct = payload.pop("direct_answer", None) is True
-            same_meaning = payload.pop("same_meaning", None) is True
-            answer = labels.get(tag) if direct else None
-            if answer is not None and not same_meaning:
-                # A question preceding the previous draft may no longer apply.
-                # A fresh answer after that draft remains eligible.
-                previous = next((t for t in reversed(turns) if t["role"] in ("AI_DRAFT", "AI_TONE_REWRITE")), None)
-                if previous and next(t["step_no"] for t in turns if t["id"] == answer) < previous["step_no"]:
-                    candidate = payload.get("candidate_wish")
-                    if (not isinstance(candidate, str)
-                            or _without_punctuation(candidate) != _without_punctuation(previous["content"])):
-                        answer = None
-            payload["cited_turn_ids"] = [] if answer is None else [answer]
-            payload["revisit_question_turn_id"] = answer
+            payload["cited_turn_ids"] = []
             result.payload = payload
         return result
 
@@ -453,7 +432,7 @@ def _guide_answer_ids(turns: list[dict[str, Any]]) -> list[int]:
     if turns and turns[0]["role"] == "EDIT_CONTEXT":
         # Earlier questions may describe a different subject. On the
         # manually edited path only a directly answered current question
-        # may be suggested for a future replay; never the revision note.
+        # may be cited as an answer; never the revision note.
         return [pairs[-1]] if pairs and pairs[-1] == turns[-1]["id"] else []
     return pairs
 
@@ -500,10 +479,8 @@ def validate_guide_payload(payload: Any, valid_answer_ids: set[int]) -> dict[str
         if any(type(citation) is not int or citation not in valid_answer_ids for citation in citations):
             raise ValueError("invalid model citation")
         result["cited_turn_ids"] = list(dict.fromkeys(citations))
-        revisit = payload.get("revisit_question_turn_id")
-        if revisit is not None and (type(revisit) is not int or revisit not in valid_answer_ids):
-            raise ValueError("invalid model revisit question")
-        result["revisit_question_turn_id"] = revisit
+        if "revisit_question_turn_id" in payload:
+            raise ValueError("unexpected draft field")
     return result
 
 
@@ -659,7 +636,7 @@ class AIGuideService:
             or row["step_no"]!=latest or meta.get("guide_step")!=latest
             or meta.get("draft_version")!=draft["draft_version"]):
             raise HTTPException(409,"原请求、草稿或对话已变化，请重新打开核对")
-        return {**{k:v for k,v in meta.items() if k not in ("_request_intent","_saved_editor_version")},"idempotent":True}
+        return {**{k:v for k,v in meta.items() if k not in ("_request_intent","_saved_editor_version","revisit_question_turn_id")},"idempotent":True}
 
     def _safe_fallback_response(
         self,
@@ -957,7 +934,7 @@ class AIGuideService:
                         edited = saved_text
             carry_saved_editor = bool(edited and edited == saved_text)
             # This is supplied only on explicit AI actions; never add it to
-            # the actual Q&A or offer it as an answer to replay next year.
+            # the actual Q&A or treat it as a direct answer.
             edited = strip_pii(edited)[:MAX_HISTORY_TURN_CHARS]
             recent_count = (MAX_HISTORY_TURNS - int(initial_turn is not None)
                             - int(bool(edited)) - int(answer_revision is not None))
@@ -1212,19 +1189,6 @@ class AIGuideService:
             analysis = payload["analysis"]
             candidate = payload["candidate_wish"]
             cited_ids = payload["cited_turn_ids"]
-            revisit_tid = payload["revisit_question_turn_id"]
-            if revisit_tid is not None and revisit_tid != draft["revisit_question_turn_id"]:
-                previous_draft = conn.execute(
-                    """SELECT COALESCE(MAX(step_no), 0) AS step FROM ai_turns
-                       WHERE seat_id = %s AND role IN ('AI_DRAFT', 'AI_TONE_REWRITE')""", (seat_id,),
-                ).fetchone()["step"]
-                answer_step = next((t["step_no"] for t in plain_turns if t["id"] == revisit_tid), 0)
-                if answer_step <= previous_draft:
-                    # A superseded topic can't recover an old reference on a
-                    # later pass. A previously chosen, still-valid one or a
-                    # newly answered question may survive.
-                    revisit_tid = None
-
             prev_wish = self.cipher.decrypt_text(draft["current_wish_encrypted"], aad=_draft_aad(seat_id, "current_wish")).strip()
             wish_changed = candidate != prev_wish
             new_draft_version = int(draft["draft_version"]) + (1 if wish_changed else 0)
@@ -1238,7 +1202,6 @@ class AIGuideService:
                 "candidate_wish": candidate,
                 "original_input": orig_plain,
                 "cited_turn_ids": cited_ids,
-                "revisit_question_turn_id": revisit_tid,
                 "followup_count": int(draft["followup_count"]),
                 "draft_version": new_draft_version,
                 "can_switch_tone": not bool(draft["tone_switch_used"]),
@@ -1272,7 +1235,6 @@ class AIGuideService:
                     ai_candidate_encrypted = %s,
                     current_wish_encrypted = %s,
                     ai_cited_turn_ids = %s::jsonb,
-                    revisit_question_turn_id = %s,
                     slots_encrypted = %s,
                     ai_finished = FALSE,
                     updated_at = %s
@@ -1284,7 +1246,6 @@ class AIGuideService:
                     self.cipher.encrypt_text(candidate, aad=_draft_aad(seat_id, "ai_candidate")),
                     self.cipher.encrypt_text(candidate, aad=_draft_aad(seat_id, "current_wish")),
                     json.dumps(cited_ids),
-                    revisit_tid,
                     self.cipher.encrypt_json(new_slots, aad=_draft_aad(seat_id, "slots")),
                     now2,
                     draft_id,

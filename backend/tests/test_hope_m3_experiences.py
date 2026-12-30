@@ -13,7 +13,7 @@ from app.hope.clock import BJ_TZ, Clock
 from app.hope.experiences import (
     can_save_return_card, cleanup_expired_experience, confirm_claim_invite, confirm_seal_wish,
     create_self_write_invite, list_my_wishes, list_sent_seats, open_experience_items, open_my_wish,
-    preview_self_write_invite, read_letter, record_wish_outcome, save_reply, save_wish_draft,
+    preview_self_write_invite, read_letter, save_reply, save_wish_draft,
 )
 from tests.pg_test_helper import (
     complete_test_erasure, guide_test_wish, invite_test_friend, seal_test_buyer, seal_test_friend,
@@ -135,7 +135,7 @@ def test_async_two_person_journey_and_isolation():
         assert aning_opened["first_open"] is True
         repeat = open_my_wish(pg, cipher, clock, user_id=aning["id"], sealed_wish_id=aning_seal["sealed_wish_id"])
         assert repeat["first_open"] is False and repeat["final_wish"] == aning_opened["final_wish"]
-        assert aning_opened["revisit_status"] == "NO_QUESTION"
+        assert "revisit_status" not in aning_opened
         assert aning_opened["final_wish"] == "完成人生第一次个人演出"
 
         aning_items = open_experience_items(pg, cipher, clock, user_id=aning["id"], experience_id=exp_id)
@@ -153,16 +153,11 @@ def test_async_two_person_journey_and_isolation():
         # Stranger scanning ticket sees ZERO items!
         assert list_my_wishes(pg, clock, user_id=stranger["id"])["items"] == []
 
-        # Private outcome visible only to owner
-        record_wish_outcome(
-            pg, cipher, clock,
-            user_id=xiaolin["id"], sealed_wish_id=lin_seal["sealed_wish_id"],
-            outcome_status="ACHIEVED", reflection="去了青岛，妈妈很开心",
-        )
+        # Reopening preserves the original. There is no follow-up record to edit.
         lin_opened2 = open_my_wish(pg, cipher, clock, user_id=xiaolin["id"], sealed_wish_id=lin_seal["sealed_wish_id"])
         assert lin_opened2["first_open"] is False
-        assert lin_opened2["outcome"]["outcome_status"] == "ACHIEVED"
-        assert lin_opened2["outcome"]["reflection"] == "去了青岛，妈妈很开心"
+        assert lin_opened2["final_wish"] == lin_opened["final_wish"]
+        assert "outcome" not in lin_opened2 and not any(k.startswith("revisit") for k in lin_opened2)
 
         # Xiaolin deletes own private content -> Xiaolin's wish is wiped, Aning's note & wish remain intact!
         assert complete_test_erasure(pg, clock, xiaolin["id"], exp_id)["own_seals"] == 1
@@ -269,3 +264,49 @@ def test_joint_letter_keeps_return_right_after_erasing_own_wish():
             assert item["can_save_return_card"] and item["received_notes_count"] == 1
         with pg.transaction() as conn:
             assert not can_save_return_card(conn, eid, other["id"])
+
+
+@pytest.mark.parametrize("opened_before", [False, True])
+def test_old_question_and_followup_remain_stored_but_are_never_offered(opened_before):
+    with _setup(datetime(2026, 12, 24, 21, tzinfo=BJ_TZ)) as (pg, gw, cfg, cipher, clock):
+        with pg.transaction() as conn:
+            owner = resolve_or_create_user(conn, cfg, openid="prior-edition", now=clock.now_utc())
+        uid = owner["id"]
+        exp = _buy_paid(pg, gw, cfg, clock, owner)["experience_id"]
+        wid = seal_test_buyer(pg, cfg, clock, uid, exp)["sealed_wish_id"]
+        clock.set(datetime(2027, 12, 24, 0, 1, tzinfo=BJ_TZ))
+        now = clock.now_utc()
+        with pg.transaction() as conn:
+            sw = conn.execute("SELECT * FROM sealed_wishes WHERE id=%s AND owner_user_id=%s", (wid, uid)).fetchone()
+            assert sw["revisit_question_encrypted"] == sw["revisit_old_answer_encrypted"] == ""
+            prefix = f"sealed_wishes:{sw['seat_id']}:{uid}:"
+            original = cipher.decrypt_text(sw["final_wish_encrypted"], aad=prefix+"final_wish")
+            # A historical receipt can contain both a question and a later journal.
+            question = cipher.encrypt_text("旧问题", aad=prefix+"revisit_q")
+            answer = cipher.encrypt_text("旧回答", aad=prefix+"revisit_a")
+            conn.execute("""UPDATE sealed_wishes SET revisit_question_encrypted=%s,revisit_old_answer_encrypted=%s
+                         WHERE id=%s AND owner_user_id=%s""", (question, answer, wid, uid))
+            if opened_before:
+                later = cipher.encrypt_text("后来的回答", aad=f"wish_openings:{wid}:{uid}:new_answer")
+                reflection = cipher.encrypt_text("历史感想", aad=f"wish_outcomes:{wid}:{uid}:reflection")
+                conn.execute("""INSERT INTO wish_openings
+                    (sealed_wish_id,owner_user_id,revisit_status,revisit_new_answer_encrypted,opened_at,updated_at)
+                    VALUES (%s,%s,'ANSWERED',%s,%s,%s)""", (wid, uid, later, now, now))
+                conn.execute("""INSERT INTO wish_outcomes
+                    (sealed_wish_id,owner_user_id,outcome_status,reflection_encrypted,recorded_at,updated_at)
+                    VALUES (%s,%s,'PARTIAL',%s,%s,%s)""", (wid, uid, reflection, now, now))
+        for first in (not opened_before, False):
+            result = open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wid)
+            assert result["first_open"] is first and result["stage"] == "OPENED"
+            assert result["final_wish"] == original
+            assert not any(k.startswith(("outcome", "revisit")) for k in result)
+        with pg.transaction() as conn:
+            row = conn.execute("SELECT * FROM sealed_wishes WHERE id=%s", (wid,)).fetchone()
+            assert row["revisit_question_encrypted"] == question and row["revisit_old_answer_encrypted"] == answer
+            receipt = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id=%s", (wid,)).fetchone()
+            journal = conn.execute("SELECT * FROM wish_outcomes WHERE sealed_wish_id=%s", (wid,)).fetchone()
+            if opened_before:
+                assert receipt["revisit_status"] == "ANSWERED" and receipt["revisit_new_answer_encrypted"] == later
+                assert journal["reflection_encrypted"] == reflection
+            else:
+                assert receipt["revisit_status"] == "NO_QUESTION" and not journal

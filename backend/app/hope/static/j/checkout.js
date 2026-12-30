@@ -8,7 +8,7 @@ window.HopeJCheckout=(()=>{
 
   $('order-bar').outerHTML=ui.bar('order-bar','<button type="button" class="ui-back" id="j-edit-order">返回</button>');
   const fd=v=>Number.isSafeInteger(v)?(v/100).toFixed(v%100?2:0):'—';
-  let party=2,scene='friend',terms=null,selectTier=null,activeDialog=null;
+  let party=2,scene='couple',terms=null,selectTier=null,activeDialog=null;
   let allowPurchase=false;
   const tiers=()=>[...(terms?.tiers||[])].filter(t=>Number.isSafeInteger(t.giftable_count)&&
     t.giftable_count>0 && t.seat_count===t.giftable_count+1 && Number.isSafeInteger(t.amount_fen)&&t.amount_fen>0)
@@ -49,7 +49,8 @@ window.HopeJCheckout=(()=>{
     image.src='/api/hope/cards/qr.png?kind=return_entry';
     redraw();
   }
-  const currentEdition=order=>order.purchase_edition==='purchase-v5';
+  const currentEdition=order=>order.purchase_edition==='purchase-v6';
+  const refundSummary=$('refund-summary'),currentRefundCopy=refundSummary.textContent;
   let paymentOrder=null;
   function showWindow(order){
     if(order.claim_write_days===7){
@@ -63,11 +64,12 @@ window.HopeJCheckout=(()=>{
     }
     const original=order!==terms;
     const current=!original||currentEdition(order);
+    refundSummary.textContent=current?currentRefundCopy:'本笔退款按原单约定及适用法律处理。';
     const full=$('purchase-full'),previous=$('original-rules');
     full.open=false;full.hidden=!current;previous.hidden=current;previous.replaceChildren();
     if(!current){
       const edition=order.purchase_edition;
-      if(['purchase-v3','purchase-v4'].includes(edition)){
+      if(['purchase-v3','purchase-v4','purchase-v5'].includes(edition)){
         const link=document.createElement('a');
         link.dataset.legal='';link.href='/h5/legal/'+edition;link.textContent='查看原单用户协议';
         previous.append(link);
@@ -121,11 +123,12 @@ window.HopeJCheckout=(()=>{
     }
     if(focus){
       const heading=choosing?one('#j-order h2'):$('j-headline');
+      if(next==='order')sheet.scrollTop=0;
       heading.tabIndex=-1;heading.focus({preventScroll:true});window.scrollTo(0,0);
     }
   }
   function reset(){
-    dismiss();terms=selectTier=null;scene='friend';allowPurchase=false;
+    dismiss();terms=selectTier=null;scene='couple';allowPurchase=false;
     subpage('front',false);warmArt();
     $('j-confirm').disabled=true;
     for(const b of choices)b.disabled=true;
@@ -133,8 +136,7 @@ window.HopeJCheckout=(()=>{
   }
   function warmArt(){
     window.HopeFolio.prepareArt('pair',one('.folio-pair'));
-    for(const [key,asset] of [['friend','friend'],['parents','parents'],['choose','custom']])
-      window.HopeFolio.prepareArt(asset,one('[data-scene="'+key+'"] span'));
+    for(const b of choices)window.HopeFolio.prepareArt(b.dataset.scene,b.querySelector('span'));
   }
   for(const b of choices){
     b.querySelector('span').insertAdjacentHTML('beforeend',
@@ -146,7 +148,7 @@ window.HopeJCheckout=(()=>{
     const notice=$('j-quote-notice');
     notice.textContent=[q.spans_midnight?q.midnight_notice:'',q.promo_status==='SELF_PURCHASE'?q.promo_message:''].filter(Boolean).join(' ');
     notice.hidden=!notice.textContent;
-    scene=previousScene||(seats===2?'friend':'choose');
+    scene=previousScene??(seats===2?'couple':'');
     showWindow(q);
 
     $('j-rule').textContent='一次付清，不自动续费。';
@@ -163,7 +165,7 @@ window.HopeJCheckout=(()=>{
     const match=tiers().find(t=>t.seat_count===checked.seat_count&&t.amount_fen===checked.amount_fen);
     if(!match)return false;
     // Never infer a relationship from the number of gifts in a recovered order.
-    if(original||party!==match.seat_count)scene='choose';
+    if(original||party!==match.seat_count)scene='';
     party=match.seat_count;selectTier(party);
     subpage('order');
     return true;
@@ -185,7 +187,7 @@ window.HopeJCheckout=(()=>{
     const locked=isResult();
     for(const b of choices){
       const mode=b.dataset.scene;
-      const wanted=mode==='choose'?tier:opts.find(t=>t.giftable_count===(mode==='friend'?1:2));
+      const wanted=opts.find(t=>t.giftable_count===Number(b.dataset.party));
       b.disabled=locked||!wanted;
       b.setAttribute('aria-pressed',String(mode===scene));
       b.onclick=()=>{if(wanted)select(mode,wanted.seat_count);};
@@ -200,11 +202,13 @@ window.HopeJCheckout=(()=>{
       terms.duplicate_purchase_warning&&!$('confirm-dup').checked));
     const count=tier?.giftable_count;
     $('j-qty').textContent=tier?'送出 '+count+' 份':'待核对';
-    const [summary,desc]=(scene==='friend'&&count===1)?['自己一份，好友一份。','']:
-      (scene==='parents'&&count===2)?['自己一份，爸妈各一份。','']:
-      (scene==='parents'&&count===1)?['自己一份，送出一份。','这一份，送给爸爸或妈妈。']:
-      [tier?'另有一份留给自己。':'',''];
-    $('j-scene-summary').textContent=summary;$('j-scene-desc').textContent=desc;$('j-scene-desc').hidden=!(scene==='parents'&&count===1);
+    let summary=tier?'自己一份，送出'+count+'份。':'';
+    if(scene==='couple'&&count===1)summary='自己一份，恋人一份。';
+    if(scene==='parents'&&count===2)summary='自己一份，父母各一份。';
+    if(scene==='friends'&&count===3)summary='自己一份，三位挚友各一份。';
+    const desc=scene==='parents'&&count===1?'这一份，送给爸爸或妈妈。':'';
+    $('j-scene-summary').textContent=summary;
+    $('j-scene-desc').textContent=desc;$('j-scene-desc').hidden=!desc;
     if(!resume)$('entry-price').textContent=fd(tier?.amount_fen);
     one('[data-price]').textContent=fd(tier?.amount_fen);
     const date=$('unlock-date').value;
@@ -213,14 +217,13 @@ window.HopeJCheckout=(()=>{
   }
   $('j-minus').onclick=()=>step(-1);$('j-plus').onclick=()=>step(1);
   $('agree-terms').onchange=$('confirm-dup').onchange=redraw;
-  function resetRules(){
-    $('j-terms').querySelector('.j-terms-body').scrollTop=0;
-    $('purchase-full').open=false;
-  }
-  $('purchase-rules').onclick=()=>{dialog($('j-terms'));resetRules();};
   $('j-service').onclick=()=>{
     const terms=$('j-terms');
-    window.HopeMobile.openDialog(terms);resetRules();
+    $('purchase-full').open=false;
+    window.HopeMobile.openDialog(terms);
+    $('j-terms-title').focus({preventScroll:true});
+    terms.scrollTop=0;
+    terms.querySelector('.j-terms-body').scrollTop=0;
     terms.oncancel=event=>{event.preventDefault();window.HopeMobile.closeDialog(terms);};
     terms.querySelector('.j-close').onclick=()=>window.HopeMobile.closeDialog(terms);
   };

@@ -11,7 +11,7 @@ const typeOf=locator=>locator.evaluate(el=>{
  return [s.fontFamily.split(',')[0],s.fontWeight,s.fontSize,s.lineHeight,s.letterSpacing];
 });
 const p=await newP(),arrivals=[];p.on('response',async r=>{if(r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url())&&r.ok())arrivals.push(await r.json())});
-await p.goto(origin+'/h5?mock_openid=author-gift');await p.locator('#view-home').waitFor();await p.goto(origin+'/h5/app?view=checkout');
+await p.goto(origin+'/h5?mock_openid=author-gift');
 await p.locator('#j-confirm:enabled').click();await p.locator('[data-scene=parents]').click();await p.locator('#j-show-terms').click();await p.locator('#agree-terms').check();await p.locator('#btn-pay').click();
 await p.locator('.folio-gift-link').click();await shot(p,'26');assert.match(await p.locator('#sent-heading').innerText(),/2\s*份/);
 const name='给一起长大的亲爱的好朋友啊'.slice(0,12),sender='冬日里认真写信的老朋友啊'.slice(0,12),wish='愿你一直有喜欢的生活。'.repeat(16).slice(0,120);
@@ -55,7 +55,7 @@ assert.match(await q.locator('#invite-detail').innerText(),/领取后 7 天/);as
 assert.equal(await q.locator('#j-navigation').count(),0);
 assert.equal(await q.getByRole('button',{name:'举报邀请卡'}).count(),0);
 let claims=0;q.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/claim'))claims++});
-for(const href of ['/h5/legal/purchase-v5','/h5/privacy']){
+for(const href of ['/h5/legal/purchase-v6','/h5/privacy']){
   await q.locator('#invite-detail [href="'+href+'"]').click();
   await q.locator('.legal-reader .legal-copy').waitFor();
   await q.locator('.legal-reader .j-close').click();
@@ -77,6 +77,13 @@ await q.locator('#j-wish').fill(answer);
 assert(await q.locator('[data-j-act=resume]').isVisible());
 await q.locator('[data-j-act=seal]:visible').click();await shot(q,'24');
 assert.deepEqual(await typeOf(q.locator('#sheet-note')),readNotice);
+// Only the sender's blessing lost its old limit. A 121-character reply must
+// stay editable and invalid, while the existing 120-character path can seal.
+const reply=q.locator('#sheet-fields textarea');
+await reply.fill(wish+'𠮷');
+assert.equal(await reply.inputValue(),wish+'𠮷');
+assert.equal(await reply.evaluate(el=>el.checkValidity()),false);
+assert.match(await reply.getAttribute('aria-label'),/最多120字/);
 await q.locator('#sheet-fields textarea').fill(wish);await q.locator('#sheet-fields input').fill(name);await q.locator('#sheet-submit').click();await shot(q,'25');
 const editWish=await typeOf(q.locator('.hg-pair #sheet-cancel'));
 assert.deepEqual(editWish.slice(0,2),['XiSong','400']);

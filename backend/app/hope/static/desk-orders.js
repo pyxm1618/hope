@@ -189,25 +189,36 @@ window.installOrders=ctx=>{
     ${line('在途及待核占用',cash(o.reserved_fen-o.refund_fen))}${line('本次最多可退',cash(o.remaining_fen))}
     ${o.appeal?info('售后申请 '+o.appeal.appeal_no+' · '+o.appeal.reason_detail):''}
     ${o.payout==='SETTLED'?info('已分给摊主的 '+cash(o.expected_fen)+' 由平台承担，不从顾客退款中扣除。','warn'):''}
-    <label>退款金额（元）<input name="amount" ${o.remainder_only?'readonly':''} inputmode="decimal" value="${(o.remaining_fen/100).toFixed(2)}" required></label>
-    <label>内部处理依据（仅运营可见）<textarea name="reason" maxlength="300" required></textarea></label>
+    <label>退款事由<select name="refund_basis" required>${options([['','请选择'],...Object.entries(o.refund_bases)],'')}</select></label>
+    <label>退款金额（元）<input name="amount" id="refund-amount" autocomplete="off" inputmode="decimal" required></label>
+    <p id="refund-impact" class="info" hidden aria-live="polite"></p>
+    <label>核实依据和退款范围（仅运营可见）<textarea name="reason" maxlength="300" required></textarea></label>
     <label>给顾客的说明（选填，顾客可见）<textarea name="customer_note" maxlength="300"></textarea></label>
     <button type="submit" class="primary wide">核对退款</button></form>`;
+  const parseRefund=value=>/^\d+(\.\d{1,2})?$/.test(value)?Math.round(Number(value)*100):0;
+  inputs['refund-amount']=field=>{
+    const o=screen().o,fen=parseRefund(field.value.trim());
+    const output=$('refund-impact');
+    output.hidden=!(fen>0&&fen<=o.remaining_fen);
+    output.textContent=output.hidden?'':prompt.refundImpact(o,fen);
+  };
   forms['refund-form']=async form=>{
     const page=screen(),o=page.o,raw=form.get('amount').trim(),reason=form.get('reason').trim();
     const customer_note=form.get('customer_note').trim();
-    const fen=Math.round(Number(raw)*100);
-    if(!/^\d+(\.\d{1,2})?$/.test(raw)||fen<=0||fen>o.remaining_fen)throw Error('请输入大于 0 且不超过 '+cash(o.remaining_fen)+' 的金额，最多两位小数。');
-    if(!reason)throw Error('请填写退款原因。');
+    const refund_basis=form.get('refund_basis'),fen=parseRefund(raw);
+    if(!Object.hasOwn(o.refund_bases,refund_basis))throw Error('请选择退款事由。');
+    if(fen<=0||fen>o.remaining_fen)throw Error('请输入大于 0 且不超过 '+cash(o.remaining_fen)+' 的金额，最多两位小数。');
+    if(o.remainder_only&&fen!==o.remaining_fen)throw Error('本单只能退清余款 '+cash(o.remaining_fen)+'。');
+    if(!reason)throw Error('请填写核实依据和退款范围。');
     const detail=stamp(o)+'\n实付 '+cash(o.payer_total_fen)+' · 已退 '+cash(o.refund_fen)+' · 可退 '+cash(o.remaining_fen)+
-      '\n'+(o.appeal?'申请 '+o.appeal.appeal_no+'\n':'')+'本次退款 '+cash(fen)+'\n内部依据 '+reason+
-      '\n顾客可见 '+(customer_note||'仅金额和进度')+
-      (o.payout==='SETTLED'?'\n已分佣金由平台承担。':o.expected_fen?'\n未分佣金先暂停，部分退款需核查。':'');
+      '\n'+(o.appeal?'申请 '+o.appeal.appeal_no+'\n':'')+o.refund_bases[refund_basis]+' · 本次退款 '+cash(fen)+
+      '\n'+prompt.refundImpact(o,fen)+'\n内部依据 '+reason+
+      '\n顾客可见 '+(customer_note||'仅金额和进度');
     if(!await prompt.confirm(detail,'确认退款 '+cash(fen)))return;
     let notice;
     try{
       const r=await send(details(o.out_trade_no)+'/refund',{request_id:page.id,remaining_fen:o.remaining_fen,
-        split_state:o.split_state,appeal_no:o.appeal?.appeal_no||'',approved_fen:fen,reason,customer_note});
+        split_state:o.split_state,appeal_no:o.appeal?.appeal_no||'',approved_fen:fen,refund_basis,reason,customer_note});
       notice=r.channel==='MANUAL_OFFLINE'?'已登记线下退款待办，尚未退款。':'已受理 '+cash(fen)+'，请以原退款单结果为准。';
     }catch(err){
       if(err.stale)throw err;

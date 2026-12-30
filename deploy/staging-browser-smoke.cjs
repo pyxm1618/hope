@@ -54,8 +54,8 @@ async function main() {
     const front = page.locator('#j-front');
     await front.locator('#j-confirm:enabled').waitFor();
     await front.locator('#j-confirm').tap();
-    await page.locator('[data-scene=choose]').tap();
-    for(let i=1;i<5;i++)await page.locator('#j-plus:enabled').tap();
+    await page.locator('[data-scene=friends]').tap();
+    for(let i=3;i<5;i++)await page.locator('#j-plus:enabled').tap();
     phase = 'confirm quote and pay';
     const confirmation = page.locator('#j-order');
     await confirmation.waitFor();
@@ -99,8 +99,8 @@ async function main() {
     const receipt = page.locator('#orders-list [data-j-page="26"]');
     await receipt.getByText('支付成功', {exact: true}).waitFor();
     await receipt.getByText('6 人 · 含本人', {exact: true}).waitFor();
-    await receipt.getByLabel('查看完整订单编号', {exact: true}).tap();
-    assert.equal(await receipt.getByRole('textbox', {name: '完整订单编号', exact: true}).inputValue(), order.out_trade_no);
+    assert.equal(await receipt.locator('.j-order-number').innerText(),order.out_trade_no);
+    assert.equal(await receipt.locator('.j-record-id').count(),0);
     phase = 'write and restore original words in J studio';
     await page.goto(home.href);
     async function enterStudio() {

@@ -94,7 +94,7 @@ def test_activation_uses_server_deadline_not_device_clock_and_preserves_binding(
 
 
 @pytest.mark.parametrize("older", ["modern-gift", "no-gift"])
-def test_archive_paging_keeps_the_readers_selected_record_type(older):
+def test_archive_paging_keeps_buyer_and_recipient_wishes_together(older):
     from app.hope.config import ATTEMPTS_PER_PERSON
     from tests.test_hope_m4_ai_sms_ops import _buy_paid
 

@@ -47,7 +47,7 @@ def test_cumulative_successful_partial_refunds(order):
     confirm_payment_from_wx_payload(pg,cfg,clock,resource=pay)
     for amount in (400,600):
         ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=obj["out_trade_no"],appellant_user_id=buyer["id"],reason_code="REFUND",reason_detail="人工核准")
-        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",decision="APPROVE_REFUND",approved_refund_fen=amount,resolution_note="fixture")["refund"]
+        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=amount,resolution_note="fixture")["refund"]
         res=handle_refund_notify_resource(pg,cfg,clock,resource=dict(mchid=cfg.wxpay_mchid,out_trade_no=obj["out_trade_no"],transaction_id=pay["transaction_id"],out_refund_no=ref["out_refund_no"],refund_id="fixture"+ref["out_refund_no"],refund_status="SUCCESS",amount=dict(total=1000,refund=amount)))
         assert res["outcome"]=="SUCCESS"
     with pg.transaction() as c:
@@ -101,7 +101,7 @@ def test_hold_release_queries_original_split_only(order):
     split(order)
     with pytest.raises(HTTPException) as exc:
         review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",
-            decision="APPROVE_REFUND",approved_refund_fen=1000,resolution_note="fixture")
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=1000,resolution_note="fixture")
     assert exc.value.status_code==409
     review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",decision="REJECT",resolution_note="fixture")
     split(order)
@@ -134,7 +134,7 @@ def test_manual_followup_requires_fresh_closed_proof_and_real_voucher(order,late
     pg,gw,cfg,clock,buyer,obj,pay=order
     confirm_payment_from_wx_payload(pg,cfg,clock,resource=pay)
     ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=obj["out_trade_no"],appellant_user_id=buyer["id"],reason_code="REFUND",reason_detail="核对")
-    ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",decision="APPROVE_REFUND",approved_refund_fen=1000,resolution_note="fixture")["refund"]["out_refund_no"]
+    ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap["appeal_no"],reviewer_id="fixture",decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=1000,resolution_note="fixture")["refund"]["out_refund_no"]
     closed=dict(mchid=cfg.wxpay_mchid,out_trade_no=obj["out_trade_no"],transaction_id=pay["transaction_id"],out_refund_no=ref,refund_id="fixture-R1",status="CLOSED",amount=dict(currency="CNY",total=1000,refund=1000))
     handle_refund_notify_resource(pg,cfg,clock,resource={**closed,"refund_status":"CLOSED"})
     auth=lambda: authorize_closed_refund_followup(pg,gw,cfg,clock,out_refund_no=ref,operator_id="fixture")

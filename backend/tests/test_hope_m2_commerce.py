@@ -311,7 +311,7 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         )
         dec1 = review_appeal_and_decide(
             pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="admin1",
-            decision="APPROVE_REFUND", approved_refund_fen=1000, resolution_note="核实重复扣款，全额退款",
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000, resolution_note="核实重复扣款，全额退款",
         )
         assert dec1["refund"]["requested_fen"] == 1000
         assert dec1["refund"]["company_absorbed_commission_fen"] == 0
@@ -396,7 +396,7 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         )
         dec2 = review_appeal_and_decide(
             pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="admin1",
-            decision="APPROVE_REFUND", approved_refund_fen=1000, resolution_note="全额退款，已分佣金公司承担",
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000, resolution_note="全额退款，已分佣金公司承担",
         )
         assert dec2["refund"]["requested_fen"] == 1000
         assert dec2["refund"]["split_already_succeeded"] is True
@@ -450,7 +450,7 @@ def test_split_receiver_verification_and_refund_lifecycle(interrupted_before_fir
         assert ap_old["exceeds_365_days"] is True
         dec_old = review_appeal_and_decide(
             pg, pay_gw, cfg, clock, appeal_no=ap_old["appeal_no"], reviewer_id="admin1",
-            decision="APPROVE_REFUND", approved_refund_fen=1000, resolution_note="超期走人工渠道打款",
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000, resolution_note="超期走人工渠道打款",
         )
         assert dec_old["appeal"]["status"] == "MANUAL_CHANNEL_REQUIRED"
         assert dec_old["refund"]["channel"] == "MANUAL_OFFLINE"

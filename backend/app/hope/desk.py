@@ -158,6 +158,10 @@ def order_detail(pg,cfg,clock,gateway,no):
                                WHERE order_id=%s ORDER BY id DESC""",(order["id"],)).fetchall()
         result={k:order[k] for k in ("out_trade_no","transaction_id","pay_status","seat_count","paid_at",
                "amount_fen","payer_total_fen","promo_code","distributor_id","channel_payment_verified")}
+        result["claimed_companions"]=conn.execute(
+            """SELECT count(*) AS n FROM seats s JOIN experiences e ON e.id=s.experience_id
+               WHERE e.order_id=%s AND s.role='COMPANION' AND s.claimed_at IS NOT NULL""",
+            (order["id"],)).fetchone()["n"]
         result["can_verify_original"]=can_verify_original(order)
         result["split_at"]=intent["channel_event_at"] if intent else None
         result["split_dispatched"]=bool(intent and intent["request_dispatched"])

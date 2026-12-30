@@ -349,14 +349,23 @@
             {decision:'FULFILL_ORIGINAL',resolution_note:note});
         }));
       card.append(button('核准退款', async call => {
+        const order=await call(adminPrefix+'desk/orders/'+encodeURIComponent(ap.out_trade_no));
+        if(order.blocked)throw Error(order.blocked);
+        if(order.appeal?.appeal_no!==ap.appeal_no)throw Error('退款申请已变化，请刷新原单');
         const result=await dialog.form('核准退款',[{label:'核准退款金额（元，最多两位小数）',mode:'decimal'},
-          {label:'审核依据和处理说明',long:true,max:1000,required:false}], '核对金额','以原单可退额度为准。');
+          {label:'退款事由',options:order.refund_bases},
+          {label:'核实依据和退款范围（仅运营可见）',long:true,max:300},
+          {label:'给顾客的说明（选填）',long:true,max:300,required:false}],
+          '核对金额','本单最多可退 '+yuan(order.remaining_fen));
         if(!result)return;
-        const [value,note]=result;
+        const [value,refund_basis,reason,note]=result;
         const amount=enteredFen(value);
-        if (!await dialog.confirm(`确认核准 ${yuan(amount)} 退款？在途分账未核清时服务端会阻止核准。`,'核准退款')) return;
+        if(amount>order.remaining_fen||order.remainder_only&&amount!==order.remaining_fen)throw Error('请核对原单可退余额');
+        if(!Object.hasOwn(order.refund_bases,refund_basis)||!reason)throw Error('请核实退款事由、依据和范围');
+        if (!await dialog.confirm(`${ap.out_trade_no} · ${order.refund_bases[refund_basis]}\n${dialog.refundImpact(order,amount)}\n内部依据 ${reason}\n顾客可见 ${note||'仅金额和进度'}`,'确认退款 '+yuan(amount))) return;
         await call(`/api/hope/admin/appeals/${encodeURIComponent(ap.appeal_no)}/review`, 'POST', {
-          decision: 'APPROVE_REFUND', approved_refund_fen: amount, resolution_note: note,
+          decision: 'APPROVE_REFUND', approved_refund_fen: amount, refund_basis, reason,
+          resolution_note: note, split_state:order.split_state, remaining_fen:order.remaining_fen,
         });
         message(ap.exceeds_365_days ? '已登记线下退款待办，请执行后留存凭证' : '已登记原单退款，等待供应商结果');
       }));

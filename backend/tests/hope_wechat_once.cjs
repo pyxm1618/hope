@@ -27,8 +27,9 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    const p=await context.newPage();p.setDefaultTimeout(6000);
    p.on('pageerror',e=>errors.push(e.name));
    await p.goto(origin+'/h5?mock_openid=fixture-owner');
-   const archive=p.locator('[data-j-page="21"]'),sheet=p.locator('#input-sheet');
+   const archive=p.locator('#view-privacy'),sheet=p.locator('#input-sheet');
    const view=async()=>{
+     await p.goto(origin+'/h5/app?view=privacy');
      await archive.getByRole('button',{name:'设置提醒',exact:true}).click();
      const d=p.locator('dialog[data-design="16"]');const b=d.getByRole('button',{name:/^(开启|取消)微信提醒$/});await b.click();
    };

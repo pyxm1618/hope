@@ -185,6 +185,7 @@ def test_late_delivery_requires_explicit_verified_unambiguous_original(fixture, 
             appeal_no=ap,
             reviewer_id="operator",
             decision=decision,
+            **({"refund_basis":"NON_DELIVERY","reason":"交易核实，无原单交付","approved_refund_fen":1000} if decision=="APPROVE_REFUND" else {}),
             resolution_note="核实渠道记录与本人申请",
         )
 
@@ -1005,7 +1006,7 @@ def test_unverified_paid_anomaly_cannot_schedule_provider_refund(fixture):
             clock,
             appeal_no=ap["appeal_no"],
             reviewer_id="admin",
-            decision="APPROVE_REFUND",
+            decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000,
         )
     with pg.transaction() as c:
         assert (
@@ -1075,7 +1076,7 @@ def test_old_unstarted_refund_converts_without_creating_new_reservation(
         clock,
         appeal_no=ap["appeal_no"],
         reviewer_id="operator",
-        decision="APPROVE_REFUND",
+        decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000,
     )["refund"]
     clock.advance(days=366)
     for method in ("query_refund", "create_refund"):
@@ -1185,7 +1186,7 @@ def test_exhausted_residual_query_precedes_same_reserved_refund(fixture, monkeyp
         clock,
         appeal_no=ap["appeal_no"],
         reviewer_id="ops",
-        decision="APPROVE_REFUND",
+        decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1000,
     )["refund"]["out_refund_no"]
     with pg.transaction() as c:
         c.execute(

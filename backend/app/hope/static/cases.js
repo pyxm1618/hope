@@ -184,7 +184,6 @@
     const submitNow=()=>{
       if(live()&&!pendingSubmission&&!busy){mode='submit';layout(displayed,true);}
     };
-    const focusRefresh=!!old&&!vendor&&document.activeElement===refreshButton;
     let screen;
     if(mode==='submit'&&authorized){
       refundConsultation=consulting;
@@ -218,9 +217,14 @@
       // Keep the native form and button connected while switching between screens.
       if(submit.parentElement!==form)form.append(submit);
       form.hidden=true;
-      cards.hidden=false;refreshButton.hidden=false;
+      cards.hidden=false;refreshButton.hidden=!vendor;
       cards.replaceChildren();
-      if(!vendor&&authorized)cards.append(...merchantRefunds.map(j.merchantRefund));
+      if(!vendor&&authorized){
+        cards.append(...merchantRefunds.map(j.merchantRefund));
+        if(merchantRefunds.length&&!items.length&&!pendingSubmission){
+          cards.append(j.secondary(consulting?'咨询退款':'申请售后',submitNow));
+        }
+      }
       for(const x of items){
         const entries=[...x.entries].reverse();
         const answered=x.status!=='CLOSED'&&entries.find(e=>e.kind==='MESSAGE')?.actor_role==='ADMIN';
@@ -236,24 +240,19 @@
           return j.block(j.dateTime(e.created_at).slice(11)+'　'+who,statusText[e.body]||e.body);
         }))]:buyerTimeline(entries,x.reason,ref);
         cards.append(j.node('section','j-case-item',j.label(title),j.node('h3','',heading),receipt,
-          ...timeline,vendor&&finance,authorized&&!pendingSubmission&&x.status!=='CLOSED'&&replyBox(j,x,live)));
+          ...timeline,vendor&&finance,authorized&&!pendingSubmission&&x.status!=='CLOSED'&&replyBox(j,x,live),
+          !vendor&&authorized&&!pendingSubmission&&x.status==='CLOSED'&&j.secondary('再次申诉',()=>{
+            if(reasons[x.reason])reason.value=x.reason;
+            submitNow();
+          })));
       }
-      if(!items.length&&!merchantRefunds.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
+      if(!items.length&&!merchantRefunds.length)cards.append(j.sub(pendingSubmission?'本次受理结果尚未确认，请核对原单处理进度。':
+        vendor&&authorized?'还没有已提交的工单。':'请稍候，正在核对身份。'));
       const canSubmit=authorized&&!pendingSubmission;
-      const empty=!items.length&&canSubmit;
-      if(!vendor){
-        refreshButton.className=empty?'secondary':'primary';
-        refreshButton.textContent='查看进度';
-      }
-      const more=!vendor&&items.length>0&&canSubmit&&j.node('details','j-case-more',
-        j.node('summary','','其他售后操作'),j.node('div','j-case-tools',j.secondary('提出申诉',submitNow)));
-      if(more&&old?.querySelector('.j-case-more')?.open)more.open=true;
       const side=vendor?refreshButton:null;
       screen=j.screen(vendor?36:28,vendor?'反馈进度':'售后进度',side,
         [vendor?j.label(refLabel):!items.length?j.label('订单尾号 '+ref.slice(-4)):null,cards,j.hint('处理结果会留在这里。','clock2'),notice],
-        [vendor?(canSubmit&&j.primary('新建反馈',submitNow)):empty?j.primary(consulting?'咨询退款':'申请售后',submitNow):refreshButton,
-          vendor?j.secondary('我的摊位',backToList):j.node('div','j-customer-tools',
-            j.secondary('订单',backToList),empty?refreshButton:more)],
+        vendor?[canSubmit&&j.primary('新建反馈',submitNow),j.secondary('我的摊位',backToList)]:[],
         vendor?'records j-case-progress':'records j-case-progress j-customer-progress',backToOrder);
     }
     if(!vendor)screen.querySelector('.ui-bar .ui-back').setAttribute('aria-label','返回原单');
@@ -263,7 +262,6 @@
     screen.append(stash);
     if(old)old.replaceWith(screen);else main.replaceChildren(screen);
     updateSubmitControls();
-    if(focusRefresh&&!refreshButton.hidden&&!refreshButton.disabled)refreshButton.focus({preventScroll:true});
   }
   function lock(){
     locked=true;epoch++;sessionEpoch++;csrf='';offset=0;staffLast=null;staffRowsLive=false;
@@ -302,7 +300,8 @@
       headers['Content-Type'] = 'application/json';
       headers[staff ? 'X-CSRF-Token' : 'X-Hope-CSRF'] = csrf;
     }
-    const r = await fetch(path,{credentials:'same-origin',cache:'no-store',headers,method:body?'POST':'GET',
+    const r = await fetch(path,{credentials:'same-origin',cache:'no-store',headers,
+      ...(staff?{mode:'same-origin',referrerPolicy:'same-origin',redirect:'error'}:{}),method:body?'POST':'GET',
       body:body?JSON.stringify(body):undefined});
     if(generation!==sessionEpoch)throw stale();
     if (!r.ok) {
@@ -412,6 +411,7 @@
         }
       }
       if(j){
+        if(!vendor&&!pendingSubmission&&!items.length&&!merchantRefunds.length)mode='submit';
         displayed=items;layout(displayed,true);
       }else{
         displayed=items;$('cases').replaceChildren(...items.map(draw));

@@ -143,7 +143,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             q = xiaolin_c.get("/api/hope/checkout/quote").json()
             assert q["promo_status"] == "VALID"
             assert q["write_window_hours"] == 720 and q["claim_write_days"] == 7
-            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V5_2026"
+            assert q["after_sales_terms_version"] == "HOPE_AFTERSALES_V6_2026"
             assert all(term in q["after_sales_notice"] for term in ("30 天", "7 天", "提前通知"))
             prev = xiaolin_c.post("/api/hope/orders", headers=_csrf(lin_sess),json={
                 "quote_day":q["quote_day"],"seat_count":3,"unlock_date":"2027-12-24","checkout_intent":"ci_old_terms",
@@ -311,22 +311,15 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
             lin_s2 = _enter(xiaolin_c, "/h5", "wx_xiaolin")
             ning_s2 = _enter(aning_c, "/h5", "wx_aning")
 
-            # Xiaolin first sees the revisit question and opens the wish after answering.
-            lin_step1 = xiaolin_c.post(
-                f"/api/hope/wishes/{lin_seal['sealed_wish_id']}/open",
-                headers=_csrf(lin_s2),
-                json={},
-            ).json()
-            assert lin_step1["stage"] == "REVISIT_QUESTION"
-            assert "final_wish" not in lin_step1
-
-            lin_step2 = xiaolin_c.post(
-                f"/api/hope/wishes/{lin_seal['sealed_wish_id']}/open",
-                headers=_csrf(lin_s2),
-                json={"revisit_action": "ANSWER", "revisit_new_answer": "已经休假带妈妈去看海啦"},
-            ).json()
-            assert lin_step2["stage"] == "OPENED"
-            assert lin_step2["revisit_new_answer"] == "已经休假带妈妈去看海啦"
+            # Even a guided wish opens directly. A retired answer cannot mutate it.
+            path = f"/api/hope/wishes/{lin_seal['sealed_wish_id']}"
+            for first in (True, False):
+                opened = xiaolin_c.post(path+"/open", headers=_csrf(lin_s2), json={}).json()
+                assert opened["stage"] == "OPENED" and opened["first_open"] is first
+                assert opened["final_wish"] == t2["candidate_wish"]
+                assert "outcome" not in opened and not any(k.startswith("revisit") for k in opened)
+            assert xiaolin_c.post(path+"/open", headers=_csrf(lin_s2), json={"revisit_action":"SKIP"}).status_code == 422
+            assert xiaolin_c.post(path+"/outcome", headers=_csrf(lin_s2), json={"outcome_status":"ACHIEVED"}).status_code == 404
 
             def read_letter(client, session):
                 items = client.get(f"/api/hope/experiences/{exp_id}/open-items").json()["received_notes"]
@@ -345,7 +338,7 @@ def test_full_hope_http_e2e_lifecycle(monkeypatch):
                 headers=_csrf(ning_s2),
                 json={},
             ).json()
-            assert ning_open["stage"] == "OPENED" and ning_open["revisit_status"] == "NO_QUESTION"
+            assert ning_open["stage"] == "OPENED" and "revisit_status" not in ning_open
             assert read_letter(aning_c, ning_s2)[1] == "等你登台，我坐第一排"
 
             return_card = f"/api/hope/experiences/{exp_id}/return-card.png"

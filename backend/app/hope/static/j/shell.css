@@ -96,7 +96,7 @@ body.hope-j{background:#4a101d}
 
 /* Opt-in sound. Reuse the empty bar space, the invitation's existing action
    and the expanded customer menu. No floating button over text or QR codes. */
-body:not([data-j-customer]) .j-sound {display:none}
+body:not([data-j-customer]) .j-sound {display:none!important}
 .hope-j #j-front .brand {position:relative}
 .hope-j .j-sound {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;

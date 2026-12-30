@@ -158,8 +158,8 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
 
             # B02: Appeal 1 approved for 500 fen -> repeating same approval returns SAME refund idempotently!
             ap1 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=b["id"], reason_code="PARTIAL", reason_detail="退 500")
-            d1 = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=500)
-            d1_repeat = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=500)
+            d1 = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=500)
+            d1_repeat = review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap1["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=500)
             assert d1_repeat["idempotent"] is True
             assert d1_repeat["refund"]["out_refund_no"] == d1["refund"]["out_refund_no"]
 
@@ -186,7 +186,7 @@ def test_b02_b03_b04_i06_refund_idempotency_cap_unknown_split_and_strict_refund_
             # B02: Second appeal asking for 1100 fen exceeds remaining 1000 fen -> rejected!
             ap2 = submit_after_sales_appeal(pg, clock, order_out_trade_no=o["out_trade_no"], appellant_user_id=b["id"], reason_code="PARTIAL2", reason_detail="超额申请")
             with pytest.raises(HTTPException) as ei_cap:
-                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", approved_refund_fen=1100)
+                review_appeal_and_decide(pg, pay_gw, cfg, clock, appeal_no=ap2["appeal_no"], reviewer_id="adm", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=1100)
             assert ei_cap.value.status_code == 400
 
             # Reject the new over-cap appeal so all holds clear; the remaining 1000 supports the 300 fen split.

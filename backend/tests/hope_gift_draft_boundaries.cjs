@@ -17,8 +17,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   const names=async(whoText='阿宁',sign='小林')=>{await step('19').waitFor();await who.fill(whoText);await signed.fill(sign);};
   const body='愿你平安',fullname='阿'.repeat(11)+'𠮷',letters='愿'.repeat(119)+'𠮷';
   const card=()=>page.locator('#share-card-modal[open]');
-  await page.goto(origin+'/h5?mock_openid=gift-draft-'+mode);await page.locator('#view-home').waitFor();
-  await page.goto(origin+'/h5/app?view=checkout');await page.locator('#j-confirm:enabled').click();if(mode==='scope')await page.locator('[data-scene=parents]').click();await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();await page.locator('#btn-pay').click();
+  await page.goto(origin+'/h5?mock_openid=gift-draft-'+mode);
+  await page.locator('#j-confirm:enabled').click();if(mode==='scope')await page.locator('[data-scene=parents]').click();await page.locator('#j-show-terms').click();await page.locator('#agree-terms').check();await page.locator('#btn-pay').click();
   await page.locator('.folio-gift-link').click();await begin();await step('18').waitFor();
   if(mode==='retention'){
    await text.fill(body);await next();await names();
@@ -48,19 +48,35 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    await who.fill('阿宁');await signed.fill('　　');await next();assert(await step('19').isVisible());assert.equal(await who.inputValue(),'阿宁');
    await signed.fill('小林');await next();await step('20').waitFor();assert.equal(posts.length,0);
   }else if(mode==='unicode'){
-   await text.focus();await page.keyboard.insertText(letters);assert.equal(await text.inputValue(),letters);
-   assert.equal(await step('18').locator('.hg-count').innerText(),'120 / 120');
+   const longLetter='春'.repeat(22000);
+   const saved=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/invitation-draft'));
+   await text.fill(longLetter);assert((await saved).ok());
+   await page.goto(origin+'/h5/app?view=home');
+   await page.getByRole('button',{name:'送礼物给朋友',exact:true}).click();
+   await begin();await step('18').waitFor();assert.equal(await text.inputValue(),longLetter);
+   assert.equal(await text.getAttribute('placeholder'),'愿你…');
+   assert.match(await step('18').innerText(),/为你惦记的人，\s*许个愿吧/);
+   await text.fill('');await text.focus();await page.keyboard.insertText(letters);assert.equal(await text.inputValue(),letters);
+   assert.equal(await step('18').locator('.hg-count').count(),0);
+   assert.equal(await page.locator('#sheet-submit').innerText(),'写上称呼与落款');
+   assert.doesNotMatch(await text.getAttribute('aria-label'),/最多/);
    // An IME composition or insertion in the middle must not silently discard an
    // existing suffix or split the final supplementary character.
    await text.evaluate(e=>{e.setSelectionRange(1,1);e.dispatchEvent(new CompositionEvent('compositionstart',{data:''}));});
    await page.keyboard.insertText('加');await text.evaluate(e=>e.dispatchEvent(new CompositionEvent('compositionend',{data:'加'})));
-   assert.equal(await text.inputValue(),'愿加'+letters.slice(1));await next();assert(await step('18').isVisible());assert.equal(posts.length,0);
-   await text.fill(letters);await next();await step('19').waitFor();
+   const complete='愿加'+letters.slice(1);
+   assert.equal(await text.inputValue(),complete);
+   assert(await text.evaluate(e=>e.checkValidity()));
+   await next();await step('19').waitFor();
+   await step('19').getByRole('button',{name:'返回修改祝福'}).first().click();
+   await step('18').waitFor();assert.equal(await text.inputValue(),complete);
+   assert(!await step('18').locator('.hg-sync').isVisible());
+   await next();await step('19').waitFor();
    await who.focus();await page.keyboard.insertText(fullname);assert.equal(await who.inputValue(),fullname);
    assert.equal(await who.evaluate(e=>e.checkValidity()),true);assert.match(await who.getAttribute('aria-label'),/最多12字/);
    await signed.fill('小林');await next();await step('20').waitFor();
    const confirmation=page.waitForResponse(r=>r.request().method()==='POST'&&/\/seats\/\d+\/invite$/.test(r.url()));
-   await next();assert((await confirmation).ok());await card().waitFor();assert.equal(posts[0].attached_note_body,letters);assert.equal(posts[0].recipient_label,fullname);
+   await next();assert((await confirmation).ok());await card().waitFor();assert.equal(posts[0].attached_note_body,complete);assert.equal(posts[0].recipient_label,fullname);
   }else if(mode==='scope'){
    const seats=page.locator('[data-available=true] .ff-record-action');
    assert.equal(await seats.count(),2);await text.fill('只属于第一席的临时祝福');await next();await names();
@@ -84,7 +100,7 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
    // An identity change in the shared browser session triggers existing
    // revalidation and must never show prior identity's unsent fields.
    const other=await page.context().newPage();await other.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-   await other.goto(origin+'/h5?mock_openid=gift-draft-second-owner');await other.locator('#view-home').waitFor();
+   await other.goto(origin+'/h5?mock_openid=gift-draft-second-owner');await other.locator('#j-confirm:enabled').waitFor();
    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));});
    await page.locator('#session-stop').waitFor();assert.equal(await page.locator('#sheet-fields input').count(),0);
    assert.equal(posts.length,1);await other.close();

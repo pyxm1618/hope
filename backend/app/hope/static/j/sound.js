@@ -117,7 +117,6 @@ window.HopeJSound=(()=>{
     if(state==='loading'){off();return;}
     quiet();
   }
-  document.getElementById('front-sound')?.append(button(true));
   window.addEventListener('pagehide',()=>off());
   document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
   // Observe before mobile.js consumes a bound button's document click.

@@ -97,7 +97,8 @@ def test_residual_same_finality_and_only_releases_proven_hold(fixture, monkeypat
             assert operate(payload) == ("UNFREEZE_STILL_UNKNOWN" if lane == "admin" else "RETRY")
             assert evidence() == {"unfreeze_executed":False, "unfreeze_channel_closed_at":None, "merchant_unfreeze_proofs":{}}
             r = client.post(f'/api/hope/admin/appeals/{appeal["appeal_no"]}/review', headers=headers,
-                            json={"decision":"APPROVE_REFUND", "approved_refund_fen":100})
+                            json={"decision":"APPROVE_REFUND", "approved_refund_fen":100, "refund_basis":"CONTRACTUAL",
+                                  "reason":"核实原单部分退","remaining_fen":1000,"split_state":"CANCELLED"})
             assert r.status_code == 409 and "解冻" in r.json()["detail"]
             clock.advance(minutes=30)
             headers = _admin(client,cfg)
@@ -111,8 +112,10 @@ def test_residual_same_finality_and_only_releases_proven_hold(fixture, monkeypat
         else:
             assert not claim_due_jobs(pg, job_types=["PROFIT_SHARE_UNFREEZE"], worker_id="fixture", clock=clock)
         assert evidence() == observed
+        facts = client.get(f"/api/hope/admin/desk/orders/{no}").json()
         result = client.post(f'/api/hope/admin/appeals/{appeal["appeal_no"]}/review', headers=headers,
-                             json={"decision":"APPROVE_REFUND", "approved_refund_fen":100})
+                             json={"decision":"APPROVE_REFUND", "approved_refund_fen":100, "refund_basis":"CONTRACTUAL",
+                                   "reason":"核实原单部分退","remaining_fen":facts["remaining_fen"],"split_state":facts["split_state"]})
         assert result.status_code == 200, result.text
         assert result.json()["refund"]["status"] == "PENDING"
 
@@ -127,7 +130,7 @@ def test_historical_unsent_refund_proof_then_explicit_same_number_resume(fixture
     appeal = submit_after_sales_appeal(pg, clock, order_out_trade_no=no, appellant_user_id=buyer["id"],
                                       reason_code="REFUND", reason_detail="模拟历史核准")
     refund = review_appeal_and_decide(pg, gw, cfg, clock, appeal_no=appeal["appeal_no"],
-        reviewer_id="fixture", decision="APPROVE_REFUND", approved_refund_fen=200)["refund"]
+        reviewer_id="fixture", decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对", approved_refund_fen=200)["refund"]
     ref = refund["out_refund_no"]
     with pg.transaction() as c:
         c.execute("UPDATE orders SET channel_payment_verified=FALSE,first_confirmed_at=NULL WHERE id=%s", (order_id,))
@@ -461,7 +464,7 @@ def test_owned_locked_prepay_resumes_only_on_documented_normal_pause(fixture, mo
         assert issued.status_code==200
         _, sh=login_h5(seller,"test-seller-pause-validated",f"/q/{code}")
         binding=seller.post("/api/hope/vendor/bind",headers=sh,json={
-            "activation_code":issued.json()["activation_code"],"agreed":True, "terms_version":"HOPE_VENDOR_V1_2026"})
+            "activation_code":issued.json()["activation_code"],"agreed":True, "terms_version":"HOPE_VENDOR_V2_2026"})
         assert binding.status_code==200 and binding.json()["state"]=="BOUND"
         attached=admin.get("/api/hope/admin/codes",params={"code":code},headers=h).json()["items"][0]
         assert attached["available"] and attached["delivery_name"]=="已核验测试摊主"

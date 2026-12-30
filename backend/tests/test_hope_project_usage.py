@@ -51,12 +51,12 @@ def test_project_usage_is_cumulative_and_admin_only_with_suppressed_cells(browse
             assert c.get(usage_url).status_code == 401
             assert c.post("/api/hope/admin/login", headers=origin, json={"password": cfg.admin_password}).status_code == 200
             for uid, wish_id in opened[:9]:
-                experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id, revisit_action="SKIP")
+                experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id)
             nine = c.get(usage_url).json()["usage"]
             assert nine["due"] == 20 and nine["opened"] is None and "open_rate" not in nine
             uid, wish_id = opened[9]
             for _ in range(2):
-                experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id, revisit_action="SKIP")
+                experiences.open_my_wish(pg, cipher, clock, user_id=uid, sealed_wish_id=wish_id)
             actual = c.get(usage_url)
             assert "no-store" in {part.strip() for part in actual.headers["Cache-Control"].split(",")}
             assert set(actual.json()) == {"as_of", "timezone", "usage"}

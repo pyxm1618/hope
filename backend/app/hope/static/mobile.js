@@ -3,7 +3,7 @@
 // card tokens and wish text are not copied into new entries or storage.
 window.HopeMobile = (() => {
   const $ = id => document.getElementById(id);
-  const titles = {checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
+  const titles = {privacy:'管理提醒与个人信息',checkout:'许愿选购',home:'我的愿望',orders:'订单售后',vendor:'我的摊位',
     sent:'邀请记录',studio:'写愿望',invite:'领取邀请',unlock:'到期开封'};
   // WebKit can pan the visual viewport without resizing the layout viewport.
   const viewport=window.visualViewport;
@@ -118,14 +118,14 @@ window.HopeMobile = (() => {
       // A completed private-invite landing has become the recipient's own
       // record. Replace that transient entry, avoiding a Back→redirect loop.
       const parent=active().parent;
-      history.replaceState({hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'},'');
+      history.replaceState({hopePage:current,hopeView:['home','orders','vendor','checkout','privacy'].includes(name)?name:'home'},'');
       entries.set(current,{key,name,reload,scroll:0,parent});
     }
     else if(!active() || active().key!==key){
       if(active())active().scroll=window.scrollY;
       const old=current;
       current=++next;
-      const mark={hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'};
+      const mark={hopePage:current,hopeView:['home','orders','vendor','checkout','privacy'].includes(name)?name:'home'};
       // The app has already replaced any private startup URL.
       // Maintain a constant query/path so native SDK and browser agree on the
       // current signed document URL when the app navigates in place.
@@ -200,7 +200,7 @@ window.HopeMobile = (() => {
       el.value=f.value||''; el.autocomplete=f.autocomplete||'off';
       if(f.mode)el.inputMode=f.mode;
       if(f.pattern)el.pattern=f.pattern;
-      if(!f.options&&!f.pattern&&(f.long||el.type==='text'))window.HopeText.bind(el,f.max||80);
+      if(!f.options&&!f.pattern&&(f.long||el.type==='text'))window.HopeText.bind(el,f.max===undefined?80:f.max);
       else if(!f.options)el.maxLength=f.max||80;
       label.append(el);box.append(label);return el;
     });
@@ -277,10 +277,10 @@ window.HopeMobile = (() => {
       const d=overlay?.open&&!paying?overlay:null;
       const order=active().name==='checkout'&&!$('j-order').hidden&&
         $('pay-result').hidden&&!$('j-edit-order').matches(':disabled');
-      const step=document.querySelector('.view:not([hidden]) :is(.ws-ready,.ws-start,.ws-conversation,.journal-page)');
+      const step=document.querySelector('.view:not([hidden]) :is(.ws-ready,.ws-start,.ws-conversation)');
       if(d||order||step){
         const name=active().name;
-        history.pushState({hopePage:current,hopeView:['home','orders','vendor','checkout'].includes(name)?name:'home'},'');
+        history.pushState({hopePage:current,hopeView:['home','orders','vendor','checkout','privacy'].includes(name)?name:'home'},'');
         if(d)d.dispatchEvent(new Event('cancel',{cancelable:true}));
         else if(order)$('j-edit-order').click();
         else step.closest('.j-screen').querySelector('.ui-back')?.click();

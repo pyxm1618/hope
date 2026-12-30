@@ -35,18 +35,14 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await page.goto(origin+'/h5/privacy');
   await snap('public');
   await page.goto(origin+'/h5?mock_openid=terms-browser-'+width);
-  await page.locator('.fa-records').waitFor();
-  await page.locator('details.j-privacy summary').tap();
-  await snap('history');
-  await read(page.locator('.j-privacy [href="/h5/privacy"]'),'隐私政策','接收方');
-  await page.goto(origin+'/h5/app?view=checkout');
   await page.locator('#j-confirm:enabled').waitFor();
   await snap('front');
-  await read(page.locator('#j-front [href="/h5/legal/operator"]'),'主体信息','西关路');
+  assert.equal(await page.locator('#j-front .front-legal,#j-front [data-legal]').count(),0);
   async function checkLinks(selector){
     const row=page.locator(selector);
     await page.evaluate(()=>document.fonts.ready);
-    assert.deepEqual(await row.locator('.folio-legal').allTextContents(),['用户协议','隐私政策']);
+    assert.deepEqual(await row.locator('.folio-legal').allTextContents(),['用户协议','隐私政策','主体信息']);
+    assert(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const metrics=await row.evaluate(el=>[...el.children].map(item=>{
       const style=getComputedStyle(item),box=item.getBoundingClientRect();
       const range=document.createRange();range.selectNodeContents(item);
@@ -59,15 +55,24 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
       assert(Math.abs(m.top-metrics[0].top)<0.5&&Math.abs(m.bottom-metrics[0].bottom)<0.5,JSON.stringify(metrics));
       assert(m.hit>=44);
     }
+    assert.deepEqual(metrics.at(-5),metrics.at(-3));
     assert.deepEqual(metrics.at(-3),metrics.at(-1));
     assert.match(metrics.at(-1).line,/underline/);
   }
   await page.locator('#j-confirm').tap();
-  await checkLinks('#j-order .j-legal-line');
+  assert.equal(await page.locator('#j-order .j-legal-line,#purchase-rules').count(),0);
   await snap('selection');
-  await page.locator('#purchase-rules').tap();
-  assert.equal(await page.locator('#j-terms-title').innerText(),'用户协议');
-  await page.locator('#j-terms .j-close').tap();
+  await page.keyboard.press('Shift+Tab');
+  const back=page.locator('#j-edit-order');
+  assert(await back.evaluate(el=>{
+    const style=getComputedStyle(el),box=el.getBoundingClientRect();
+    return el===document.activeElement&&el.matches(':focus-visible')&&style.outlineStyle==='none'&&
+      style.textDecorationLine==='underline'&&style.borderWidth==='0px'&&style.boxShadow==='none'&&
+      box.width>=44&&box.height>=44;
+  }));
+  await snap('keyboard-back');
+  await page.keyboard.press('Enter');
+  await page.locator('#j-confirm').tap();
   await page.locator('#j-show-terms').tap();
   await checkLinks('#j-review .j-agreement');
   assert(await page.locator('#j-order .j-legal-line').isHidden());
@@ -77,6 +82,8 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   await snap('payment');
   assert(await payment.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
   assert.match(await payment.innerText(),/同意并支付/);
+  await read(page.locator('#j-review [href="/h5/legal/operator"]'),'主体信息','西关路');
+  assert(await saved.isChecked()&&await payment.isEnabled());
   await read(page.locator('#j-review [href="/h5/privacy"]'),'隐私政策','撤回同意');
   assert(await saved.isChecked()&&await payment.isEnabled());
   await page.locator('#j-service').tap();

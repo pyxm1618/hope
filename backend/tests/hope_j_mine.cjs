@@ -21,6 +21,14 @@ async function shot(p,id){
  await p.evaluate(()=>document.fonts.ready);
  for(const w of [320,375,390,430]){
   await p.setViewportSize({width:w,height:844});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow '+id+' '+w);
+  if(['25','26','27','28'].includes(id)){
+    assert(await target.locator('.ui-back').evaluate(el=>{
+      const style=getComputedStyle(el),r=el.getBoundingClientRect();
+      return style.borderWidth==='0px'&&style.outlineStyle==='none'&&style.boxShadow==='none'&&
+        style.backgroundImage==='none'&&style.backgroundColor==='rgba(0, 0, 0, 0)'&&
+        r.width>=44&&r.height>=44;
+    }),'frameless back target '+id+' '+w);
+  }
   if(id==='33'){
     const sheet=await target.locator('.paper').boundingBox(),label=await target.locator('#consent').boundingBox();
     assert.ok(label.height>=44&&sheet.y+sheet.height+9<=label.y,'activation consent needs its own tap area');
@@ -42,45 +50,47 @@ const text=(p,t)=>p.getByText(t,{exact:false}).first().waitFor();
 try{
  if(E.PHASE==='archive-tabs'){
    const p=await page('/h5','archive-reader');
-   const records=p.locator('.fa-records'),selected=p.locator('.fa-tabs [aria-pressed=true]');
-   const verify=async(type,count)=>{
-     assert.equal(await selected.getAttribute('data-filter'),type);
-     assert.equal(await records.locator('[data-purchase]').count(),count);
-     assert.equal(await records.locator('[data-purchase='+type+']').count(),count);
+   const records=p.locator('.wish-pages');
+   const verify=async(total,gifts)=>{
+     await records.locator('.wish-leaf').first().waitFor();
+     assert.equal(await p.locator('.fa-tabs,#hope-tabs').count(),0);
+     assert.equal(await records.locator('.wish-leaf').count(),total);
+     assert.equal(await records.getByText('朋友送给你的礼物',{exact:true}).count(),gifts);
+     assert.equal(await records.getByRole('button',{name:'继续写',exact:true}).count(),total);
+     assert.equal(await records.getByRole('button',{name:'送礼物给朋友',exact:true}).count(),total-gifts);
    };
    const turn=async(next)=>{
      await tap(p,next?'下一页':'上一页');
      await records.getByRole('button',{name:next?'上一页':'下一页',exact:true}).waitFor();
    };
-   await selected.waitFor();assert.equal(await selected.getAttribute('data-filter'),'all');
-   assert.equal(await records.locator('[data-purchase]').count(),40);
-   await tap(p,'朋友送的');await p.locator('.fa-tabs [data-filter=gift][aria-pressed=true]').waitFor();
-   await verify('gift',E.OLDER==='no-gift'?1:2);
-   assert.equal(await records.getByText('下一页',{exact:true}).count(),0);
-   await tap(p,'我买的');await p.locator('.fa-tabs [data-filter=own][aria-pressed=true]').waitFor();
-   await verify('own',40);
-   if(E.OLDER==='no-gift'){await turn(true);await verify('own',1);await turn(false);await verify('own',40);}
-   await tap(p,'朋友送的');await p.locator('.fa-tabs [data-filter=gift][aria-pressed=true]').waitFor();
-   await p.reload();await selected.waitFor();assert.equal(await selected.getAttribute('data-filter'),'all');
+   await verify(40,1);
+   assert.equal(await records.locator('.wish-index').first().innerText(),'1 / 40');
+   await turn(true);await verify(2,E.OLDER==='no-gift'?0:1);
+   await turn(false);await verify(40,1);
+   await p.reload();await verify(40,1);
  }
  if(E.PHASE==='mixed-privacy'){
    const p=await page('/h5','mixed-browser');
-   const archive=p.locator('[data-j-page="21"]'),requests=[];
+   await p.locator('.wish-book').waitFor();
+   assert.equal(await p.locator('.wish-book .j-scoped-privacy,.wish-book .fa-tabs').count(),0);
+   await p.locator('.wish-book .wish-privacy').click();
+   const manage=p.getByRole('link',{name:'管理提醒与个人信息',exact:true});
+   await manage.click();
+   const archive=p.locator('#view-privacy'),requests=[];
+   await archive.locator('.privacy-item').first().waitFor();
    p.on('request',r=>{if(r.url().endsWith('/privacy/delete-mine'))requests.push(r.postDataJSON());});
    const verifyNoGlobal=async()=>{
-     await archive.getByText('其他服务',{exact:true}).click();
      assert.equal(await archive.getByRole('button',{name:'删除我的私密愿望内容'}).count(),0);
      assert.equal(await p.locator('#btn-delete-mine').count(),0);
    };
    const next=async()=>{
      await tap(p,'下一页');
      await archive.getByRole('button',{name:'上一页'}).waitFor();
-     assert.equal(await archive.locator('.slip,.fa-slip').count(),1);
+     assert.equal(await archive.locator('.privacy-item').count(),1);
      await verifyNoGlobal();
-     await archive.getByText('更多操作',{exact:true}).click();
    };
    await verifyNoGlobal();
-   assert.equal(await archive.locator('.slip,.fa-slip').count(),40);
+   assert.equal(await archive.locator('.privacy-item').count(),40);
    await next();
    const remove=archive.getByRole('button',{name:'申请删除本笔私密内容',exact:true});
    await remove.click();await p.locator('#sheet-cancel').click();
@@ -116,11 +126,9 @@ try{
        return hit(r.left-6,r.top+r.height/2)&&hit(r.right+6,r.top+r.height/2)&&
           hit(r.left+r.width/2,r.top-6)&&hit(r.left+r.width/2,r.bottom+6);
      }),'44px source touch target stays centred over its visible mark');
-     const [frame,home,other]=await Promise.all([stage.boundingBox(),
-       stage.getByRole('button',{name:'订单',exact:true}).boundingBox(),
-       stage.getByText('其他售后操作',{exact:true}).boundingBox()]);
-     assert.ok(Math.abs(home.x+home.width/2-frame.x-frame.width/2)<.1);
-     assert.ok(other.x>=home.x+home.width&&other.height>=44&&home.height>=44);
+     assert.equal(await stage.getByText('其他售后操作',{exact:true}).count(),0);
+     assert.equal(await stage.locator('.actions:visible,#refresh:visible').count(),0);
+     assert((await stage.getByRole('button',{name:'发送',exact:true}).boundingBox()).height>=44);
      await history.press('Enter');
      assert.equal(await original.isVisible(),true);
      assert.equal(await stage.locator('.j-case-original').getByText('关联订单 '+E.REF,{exact:true}).isVisible(),true);
@@ -133,30 +141,25 @@ try{
    const p=await page('/h5','mine-j-buyer');await shot(p,'21');
    assert(!await p.getByText('这是只在开封后显示的本地合成愿望',{exact:true}).count());
    await tap(p,'订单');await shot(p,'25');
-   const row=p.locator('.slip').filter({has:p.locator('input[value="'+E.REF+'"]')});
-   await row.getByLabel('查看完整订单编号 '+E.REF,{exact:true}).press('Enter');
-   assert.equal(await row.getByRole('textbox',{name:'完整订单编号'}).inputValue(),E.REF);
-   assert.equal(await row.getByText('支付时间：2026.12.24 21:30（北京时间）',{exact:true}).isVisible(),true);
-   assert.equal(await row.getByText('12.24　21:30',{exact:true}).isVisible(),true);
+   const row=p.locator('.slip').filter({hasText:E.REF});
+   await row.locator('.j-order-number').waitFor();
+   assert.equal(await row.locator('.j-order-number').innerText(),E.REF);
+   assert.equal(await row.locator('.j-order-date').innerText(),'2026.12.24');
+   assert.equal(await row.locator('details,input').count(),0);
+   assert.doesNotMatch(await row.innerText(),/人/);
    await row.getByRole('button',{name:'查看详情'}).click();await shot(p,'26');
    await p.locator('[data-j-page="26"]:visible').getByText('实付',{exact:true}).waitFor();
    const detail=p.locator('[data-j-page="26"]:visible');
    const complaint=detail.getByRole('link',{name:'申请售后',exact:true});
-   const progress=detail.getByRole('link',{name:'查看进度',exact:true});
-   for(const width of [320,390]){
-     await p.setViewportSize({width,height:844});
-     const [a,b]=await Promise.all([complaint.boundingBox(),progress.boundingBox()]);
-     assert.ok(b.y>=a.y+a.height-.1,'real support controls do not overlap');
-     assert.equal(new URL(await progress.getAttribute('href'),base).searchParams.get('ref'),E.REF);
-     await progress.focus();assert.equal(await progress.evaluate(el=>el===document.activeElement),true);
-   }
-   for(const page of [detail]){
-     const exact=page.getByRole('textbox',{name:'完整订单编号'});
-     assert.equal(await exact.isVisible(),false);
-     await page.getByLabel('查看完整订单编号',{exact:true}).press('Enter');
-     assert.equal(await exact.inputValue(),E.REF);
-     assert.equal(await exact.evaluate(el=>el.readOnly),true);
-     await page.getByLabel('查看完整订单编号',{exact:true}).press('Space');
+   assert.equal(await detail.locator('.j-open-progress').count(),0);
+   await detail.getByRole('button',{name:'赠送给好友'}).waitFor();
+   for(const width of [320,360,375,390,414,430]){
+     await p.setViewportSize({width,height:740});
+     const id=detail.locator('.j-order-number');
+     assert.equal(await id.innerText(),E.REF);
+     assert(await id.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.clientHeight<parseFloat(getComputedStyle(el).lineHeight)*1.5));
+     assert.equal(new URL(await complaint.getAttribute('href'),base).searchParams.get('ref'),E.REF);
+     await complaint.focus();assert(await complaint.evaluate(el=>el===document.activeElement));
    }
    await p.getByRole('link',{name:'申请售后'}).click();await shot(p,'27');
    const m=p.locator('[data-j-page="27"]:visible');
@@ -184,14 +187,15 @@ try{
    const caseRef=p.getByLabel('查看完整受理编号',{exact:true});await caseRef.press('Enter');
    assert.equal(await p.getByRole('textbox',{name:'完整受理编号',exact:true}).inputValue(),support.case_no);
    await caseRef.press('Space');
-   const other=p.getByText('其他售后操作',{exact:true});await other.press('Enter');
-   const refresh=p.getByRole('button',{name:'查看进度',exact:true});
+   assert.equal(await p.getByText('其他售后操作',{exact:true}).count(),0);
+   assert.equal(await p.getByRole('button',{name:/^(查看进度|刷新)$/}).count(),0);
+   assert.equal(await p.locator('[data-j-page="28"] .actions:visible').count(),0);
+   await p.getByRole('button',{name:'返回原单'}).click();
+   await detail.getByRole('link',{name:'售后进度',exact:true}).waitFor();
+   assert.equal(await complaint.count(),0);
    const reload=p.waitForResponse(r=>r.ok()&&r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/case'));
-   await refresh.press('Enter');await reload;
-   await p.waitForFunction(()=>document.activeElement===document.getElementById('refresh'));
-   await p.getByRole('button',{name:'提出申诉',exact:true}).click();
-   await p.locator('[data-j-page="27"]:visible').waitFor();
-   assert.equal(await p.locator('#message').inputValue(),'');
+   await detail.getByRole('link',{name:'售后进度',exact:true}).click();await reload;
+   await text(p,'仅用于本地验收的申诉。');
    const shop=await page('/h5','mine-j-new-vendor');
    await shop.goto(base+'/h5/activate#'+E.TOKEN);await text(shop,'合成花摊');await shot(shop,'33');
    await shop.locator('#agree').check();await shop.locator('#apply').click();await text(shop,'仅向项目方提供核对码');

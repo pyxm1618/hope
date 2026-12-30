@@ -25,14 +25,14 @@ try{
    const perf=await p.evaluate(()=>performance.getEntriesByType('resource').filter(r=>/\/assets\/(folio\/[^/]+\.(?:webp|woff2)|[^/]+\.woff2)$/.test(r.name)).map(r=>({file:new URL(r.name).pathname,size:r.decodedBodySize,transfer:r.transferSize,type:r.initiatorType})));
    return {phase,requests:assetRequests.slice(),perf,font,boxes};
  };
- await p.goto(base+'/h5?mock_openid=folio-asset-cache');await p.locator('#view-home').waitFor();
- assetRequests=[];await p.goto(base+'/h5/app?view=checkout');const cold=await capture('cold');
+ await p.goto(base+'/h5?mock_openid=folio-asset-cache');await p.locator('#j-confirm:enabled').waitFor();
+ const cold=await capture('cold');
  assetRequests=[];await p.reload();const warm=await capture('warm');
  // Actual first render under an intentionally slow local asset response: the
  // visible silhouettes reserve the artwork box and do not block purchase.
  const slow=await b.newPage({viewport:{width:390,height:632},hasTouch:true,isMobile:true,reducedMotion:'reduce'});slow.setDefaultTimeout(6500);
- await slow.goto(base+'/h5?mock_openid=folio-asset-slow');await slow.locator('#view-home').waitFor();
- const slowRequests=[];await slow.route(/\/assets\/folio\/(pair|friend|parents|custom)\.webp$/,async route=>{
+ await slow.goto(base+'/h5?mock_openid=folio-asset-slow');await slow.locator('#j-confirm:enabled').waitFor();
+ const slowRequests=[];await slow.route(/\/assets\/folio\/(pair|couple|parents|friends)\.webp$/,async route=>{
    slowRequests.push(new URL(route.request().url()).pathname);await new Promise(ok=>setTimeout(ok,1250));return route.continue();
  });
  await slow.goto(base+'/h5/app?view=checkout',{waitUntil:'domcontentloaded'});
@@ -51,7 +51,7 @@ try{
  assert(settled.every((x,i)=>x.state==='ready'&&x.w===firstChoices[i].w&&x.natural>0));
  if(process.env.HOPE_VISUAL_DIR)await slow.screenshot({path:process.env.HOPE_VISUAL_DIR+'/03-cold-settled.png'});
  // A failing decorative request must not disable a valid quote or change its price.
- await slow.unroute(/\/assets\/folio\/(pair|friend|parents|custom)\.webp$/);
+ await slow.unroute(/\/assets\/folio\/(pair|couple|parents|friends)\.webp$/);
  await slow.route(/\/assets\/folio\/parents\.webp$/,route=>route.abort());
  await slow.reload({waitUntil:'domcontentloaded'});await slow.locator('#j-confirm:enabled').waitFor();await slow.locator('#j-confirm').click();
  const noParent=slow.locator('[data-scene=parents] span[data-art-status=unavailable]');await noParent.waitFor();
@@ -64,6 +64,14 @@ try{
  assert.equal(await slow.evaluate(()=>window.HopeParcel.preload()),false);
  assert.equal(await slow.evaluate(()=>window.HopeParcel.preload()),true);
  assert.equal(missing,2);
+ // Packing has no skip action. A later unwrapping still offers one.
+ await slow.evaluate(()=>{window.packing=window.HopeParcel.play({reverse:true,labels:['给自己']})});
+ const parcel=slow.locator('dialog.hope-parcel[open]');
+ await parcel.waitFor();assert.equal(await parcel.getByRole('button').count(),0);
+ await slow.evaluate(()=>{window.HopeParcel.cancel();return window.packing;});
+ await slow.evaluate(()=>{window.opening=window.HopeParcel.play({reverse:false})});
+ await parcel.getByRole('button',{name:'跳过动效',exact:true}).click();
+ await slow.evaluate(()=>window.opening);assert.equal(await parcel.count(),0);
  await slow.close();
  const evidence={cold,warm,outside,bad,slow:{first,firstChoices,settled,requests:slowRequests}};
  if(process.env.HOPE_VISUAL_DIR)require('node:fs').writeFileSync(process.env.HOPE_VISUAL_DIR+'/folio-asset-loading.json',JSON.stringify(evidence,null,2));
@@ -72,7 +80,7 @@ try{
   for(const run of [cold,warm])for(const path of run.requests)assert.match(path,/^\/h5\/static\/v\/[a-f0-9]{24}\/j\/assets\//);
   for(const run of [cold,warm])for(const sel of Object.keys(run.font))assert(run.font[sel].length&&run.font[sel].every(f=>f.isCustomFont&&(sel==='.folio-front-letter h3'?f.familyName==='Hope Folio Hand':f.familyName==='Hope Folio Serif')&&f.glyphCount>0),sel+' has unexpected system font glyphs '+JSON.stringify(run.font[sel]));
   assert(cold.perf.some(a=>a.file.endsWith('/pair.webp')&&a.transfer>0));
-  for(const name of ['pair','friend','parents','custom']){
+  for(const name of ['pair','couple','parents','friends']){
     const rows=warm.perf.filter(a=>a.file.endsWith('/'+name+'.webp'));assert(rows.length>0,name+' absent');
     assert(rows.every(a=>a.transfer===0),name+' transferred again on warm navigation');
   }

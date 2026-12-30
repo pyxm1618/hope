@@ -10,11 +10,11 @@ window.HopeText=(()=>{
   function validate(el){
     if(!bound.has(el))return true;
     const {max,trimmed}=bound.get(el),count=trimmed?size(el.value):Array.from(el.value).length;
-    el.setCustomValidity(!count&&el.required?'请填写有效内容。':count>max?'请缩短到 '+max+' 字以内。':'');
+    el.setCustomValidity(!count&&el.required?'请填写有效内容。':max!==null&&count>max?'请缩短到 '+max+' 字以内。':'');
     return el.validity.valid;
   }
   function bind(el,max,{trimmed=true}={}){
-    if(!el||!Number.isInteger(max)||max<1)return el;
+    if(!el||(max!==null&&(!Number.isInteger(max)||max<1)))return el;
     if(!bound.has(el)){
       el.addEventListener('input',()=>validate(el));
       el.addEventListener('compositionend',()=>validate(el));
@@ -26,7 +26,9 @@ window.HopeText=(()=>{
         for(let detail=el.closest('details');detail;detail=detail.parentElement?.closest('details'))detail.open=true;
       });
     }
-    bound.set(el,{max,trimmed});el.removeAttribute('maxlength');el.dataset.codepointMax=String(max);
+    bound.set(el,{max,trimmed});el.removeAttribute('maxlength');
+    if(max===null)delete el.dataset.codepointMax;
+    else el.dataset.codepointMax=String(max);
     validate(el);return el;
   }
   return Object.freeze({trim,size,validate,bind,check:el=>{validate(el);return el.reportValidity();}});

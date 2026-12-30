@@ -44,7 +44,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
   const stage=id=>p.locator('[data-design="'+id+'"]:visible').first();
   const visit=async u=>{await p.goto(base+'/h5?mock_openid='+u);await p.locator('#view-home').waitFor();};
   if(['unknown','lost-request','lost-save','phone-change'].includes(mode)){
-   await visit('receipt-sms');await btn(p,'设置提醒').first().click();const d=stage('16');
+   await visit('receipt-sms');await p.goto(base+'/h5/app?view=privacy');await btn(p,'设置提醒').first().click();const d=stage('16');
    await btn(d,'开启短信提醒').click();const phone=d.locator('[type=tel]'),otp=d.locator('[autocomplete=one-time-code]'),get=d.locator('.ff-code-get'),submit=btn(d,'开启短信提醒'),status=d.getByRole('status');
    await phone.fill('13800000092');await get.click();
    await status.filter({hasText:mode==='unknown'?/渠道尚未确认/:mode==='lost-request'?/未确认验证码是否发出/:/验证码已发送/}).waitFor();
@@ -71,7 +71,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await otp.fill(fs.readFileSync(process.env.HOPE_SYNTHETIC_OTP,'utf8'));await submit.click();
    await d.getByText('已开启',{exact:true}).waitFor();assert.equal(saves,1);assert.equal(verifies,1);
   }else if(mode.startsWith('cancel')){
-   await visit('receipt-cancel');let cancel,d;
+   await visit('receipt-cancel');await p.goto(base+'/h5/app?view=privacy');let cancel,d;
    await btn(p,'设置提醒').first().click();d=stage('16');cancel=btn(d,'取消短信提醒');
    await cancel.waitFor();fs.writeFileSync(path.join(process.env.HOPE_SYNC_DIR,'open'),'yes');
    for(let i=0;i<140&&!fs.existsSync(path.join(process.env.HOPE_SYNC_DIR,'ready'));i++)await new Promise(r=>setTimeout(r,50));
@@ -142,11 +142,13 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    await visit('receipt-history-buyer');
    if(exact){await btn(stage('27'),'打开').click();const arrival=stage('28');await arrival.getByText(/一年了/).waitFor();await btn(arrival,'打开我的愿望').click();}
    else {
-    const a=stage('27');await a.waitFor();const open=btn(a,'打开');if(await open.count()){await open.click();await stage('28').getByText(/好久不见/).waitFor();await btn(stage('28'),'打开我的愿望').click();}
-    else await btn(a,'回看').click();
+    const a=stage('27');await a.waitFor();await btn(a,'打开').click();
+    await stage('28').or(stage('30')).first().waitFor();
+    if(await stage('28').isVisible())await btn(stage('28'),'打开我的愿望').click();
    }
-   const w=stage('30');await w.waitFor();const label=await w.locator('small').first().innerText();
-   if(exact)assert.equal(label,'一年前写给自己');else assert.match(label,/2026-12-31 写给自己/);
+   const w=stage('30');await w.waitFor();
+   assert.equal(await w.locator('.wish-seal-date').getAttribute('datetime'),'2026-12-31');
+   assert.match(await w.locator('.wish-seal-date').innerText(),/2026 年 12 月 31 日 封存/);
    await w.getByRole('button',{name:/份未拆/}).click();const list=stage('31');await list.waitFor();
    assert.match(await list.innerText(),/当时，有一个人惦记着你。/);assert.doesNotMatch(await list.innerText(),/一年前的今天/);
    assert.equal(await list.locator('.fa-letter time').textContent(),'2027.12.31');

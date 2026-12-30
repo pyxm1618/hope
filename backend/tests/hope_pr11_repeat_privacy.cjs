@@ -10,20 +10,11 @@ assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     await page.clock.setFixedTime(new Date(process.env.HOPE_BROWSER_NOW));
     await page.goto(origin+'/h5?mock_openid=delete-repeat-owner');
-    await page.locator('#view-home').waitFor();
+    await page.locator('.wish-book').waitFor();
+    await page.goto(origin+'/h5/app?view=privacy');await page.locator('#view-privacy').waitFor();
     const oldReceipt=page.locator('button').filter({hasText:process.env.HOPE_OLD_DELETE_RECEIPT});
     await oldReceipt.waitFor({state:'attached'});
     assert.equal(await oldReceipt.count(),1);
-    if(!await oldReceipt.isVisible()){
-      const container=oldReceipt.locator('xpath=ancestor::details[1]');
-      if(await container.count())await container.locator('summary').click();
-      else{
-        for(const op of await page.getByLabel('更多操作').all()){
-          await op.click();
-          if(await oldReceipt.isVisible())break;
-        }
-      }
-    }
     // The completed receipt remains read-only history in the restored archive;
     // the separate action on that same order makes repeat eligibility explicit.
     assert.equal(await oldReceipt.isVisible(),true);

@@ -30,15 +30,15 @@ const apiPath=(r,p)=>new URL(r.url()).pathname===p;
   }
   try{
       const [p]=await enter('history');
-      await p.locator('#view-home').getByText('开封短信发送失败。仍可用原微信在「历史记录」免费开封。',{exact:true}).waitFor();
-      const unconfirmed=p.locator('#view-home').getByText('未能确认开封短信送达，不会自动重发。仍可用原微信在「历史记录」免费开封。',{exact:true});
+      await p.locator('#view-home').getByText('开封短信发送失败，仍可直接开封。',{exact:true}).waitFor();
+      const unconfirmed=p.locator('#view-home').getByText('未能确认开封短信送达，不会自动重发。仍可直接开封。',{exact:true});
       await unconfirmed.first().waitFor();assert.equal(await unconfirmed.count(),2);
-      assert.equal(await p.locator('.fa-slip').count(),3);
+      assert.equal(await p.locator('.wish-leaf').count(),3);
       assert.doesNotMatch(await p.locator('#view-home').innerText(),/FAILED_FINAL|UNKNOWN_QUERY_BUDGET_EXHAUSTED/);
       await p.goto(origin+'/h5/app?view=orders');
       const number=process.env.HOPE_HISTORY_ORDER;
       await button(j(p,25),'更早订单').waitFor();
-      const focus=p.getByLabel('查看完整订单编号 '+number,{exact:true});
+      const focus=p.getByText(number,{exact:true});
       assert.equal(await focus.count(),0);
       await button(j(p,25),'更早订单').click();
       await focus.waitFor();
@@ -49,7 +49,7 @@ const apiPath=(r,p)=>new URL(r.url()).pathname===p;
       await button(report,'返回').click();
       await focus.waitFor();
       await button(card,'查看详情').click();
-      const choose=report.getByRole('link',{name:'查看进度',exact:true});
+      const choose=report.getByRole('link',{name:'申请售后',exact:true});
       const stored=p.waitForResponse(r=>r.ok()&&
         new URL(r.url()).pathname==='/api/hope/orders/'+number+'/case');
       await choose.click();

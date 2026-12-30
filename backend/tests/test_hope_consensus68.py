@@ -52,7 +52,7 @@ def test_original_channel_refund_recovery_authorization_and_no_duplicate(fixture
     ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=no,appellant_user_id=b["id"],
         reason_code='REFUND',reason_detail='仅限合成测试退款')
     ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='offline',
-        decision='APPROVE_REFUND',approved_refund_fen=300)['refund']['out_refund_no']
+        decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=300)['refund']['out_refund_no']
     requests=[];fake=gw.create_refund
     def initial(**kw):
         requests.append(kw)
@@ -249,7 +249,7 @@ def test_partial_then_full_refund_cancels_unsent_fixed_commission(fixture):
     original=order['out_trade_no']
     for i,amount in enumerate((200,order['amount_fen']-200)):
         ap=submit_after_sales_appeal(pg,clock,order_out_trade_no=original,appellant_user_id=b['id'],reason_code='REFUND',reason_detail='分次退款测试')
-        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='ops',decision='APPROVE_REFUND',approved_refund_fen=amount)['refund']['out_refund_no']
+        ref=review_appeal_and_decide(pg,gw,cfg,clock,appeal_no=ap['appeal_no'],reviewer_id='ops',decision="APPROVE_REFUND", refund_basis="CONTRACTUAL", reason="原单售后凭据已核对",approved_refund_fen=amount)['refund']['out_refund_no']
         r=handle_refund_notify_resource(pg,cfg,clock,resource={'mchid':cfg.wxpay_mchid,'out_trade_no':original,
             'transaction_id':fact['transaction_id'],'out_refund_no':ref,'refund_id':f'mock-approved-{i}','refund_status':'SUCCESS',
             'amount':{'total':order['amount_fen'],'refund':amount}})

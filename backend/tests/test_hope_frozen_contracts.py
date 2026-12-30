@@ -36,31 +36,25 @@ def test_frozen_stale_revisit_bypasses_old_question():
         ai.submit_turn(**who,request_id="first",user_input="想换工作，也想有时间陪家人")
         ai.submit_turn(**who,request_id="second",user_input="能保住周末就不换了")
         reply=ai.submit_turn(**who,request_id="finish",user_input="守住陪家人的时间",finish_now=True)
-        assert reply["revisit_question_turn_id"] is not None
+        assert "revisit_question_turn_id" not in reply
         draft=ex.get_or_init_draft(pg,cipher,clock,**who)
-        assert draft["revisit_valid"]
+        assert "revisit_valid" not in draft
         revised=ex.save_wish_draft(pg,cipher,clock,**who,expected_draft_version=draft["draft_version"],wish_text="我想学会古典吉他")
-        assert not revised["analysis_valid"] and not revised["revisit_valid"]
+        assert not revised["analysis_valid"] and "revisit_valid" not in revised
         ex.confirm_seal_wish(pg,cipher,clock,**who,expected_draft_version=revised["draft_version"],confirmed_explicitly=True)
         clock.set(datetime(2027,12,24,0,0,tzinfo=BJ_TZ))
         run("hope_frozen_stale_revisit.cjs")
 
 
 def test_frozen_lock_has_real_date_during_late_or_failed_art():
-    with local_browser_server() as (clock, run):
+    with local_browser_server(ai_day_attempt_budget=2*2*52) as (clock, run):
         clock.set(datetime(2026,12,24,21,30,tzinfo=BJ_TZ))
         state=run.app.state
         pg,cfg,gw=state.hope_pg,state.hope_cfg,state.hope_pay_gw
-        cipher=cfg.build_cipher()
-        with pg.transaction("api") as conn:
-            user=resolve_or_create_user(conn,cfg,openid="folio-lock-loading",now=clock.now_utc())
-        _buy_paid(pg,gw,cfg,clock,user,intent="folio_lock_loading")
-        seat=ex.list_my_wishes(pg,clock,user_id=user["id"])["items"][0]["my_seat_id"]
-        who={"user_id":user["id"],"seat_id":seat}
-        ai=AIGuideService(pg,cipher,cfg,clock,provider=MockAIGuideProvider())
-        ai.submit_turn(**who,request_id="own",user_input="希望家人健康",finish_now=True)
-        draft=ex.get_or_init_draft(pg,cipher,clock,**who)
-        ex.confirm_seal_wish(pg,cipher,clock,**who,expected_draft_version=draft["draft_version"],confirmed_explicitly=True)
+        for mode in ("slow", "failure"):
+            with pg.transaction("api") as conn:
+                user = resolve_or_create_user(conn, cfg, openid="folio-lock-"+mode, now=clock.now_utc())
+            _buy_paid(pg, gw, cfg, clock, user, intent="folio_lock_"+mode)
         run("hope_frozen_lock_loading.cjs")
 
 

@@ -30,7 +30,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     const {items}=await r.json();assert.equal(items.length,1);assert.equal(items[0].experience_id,id);return items[0];};
   if(mode.startsWith('ordinary-')||mode.startsWith('once-')){
    await p.goto(base+'/h5?mock_openid=fixture-owner');
-   const open=async()=>{await btn(stage('27'),'设置提醒').first().click();await stage('16').waitFor();};
+   const open=async()=>{await p.goto(base+'/h5/app?view=privacy');await btn(p.locator('#view-privacy'),'设置提醒').first().click();await stage('16').waitFor();};
    await open();const dialog=stage('16'),wx=dialog.locator('.ff-remind-wx'),sm=dialog.locator('.ff-remind-sms');
    const receipt=async()=>{const r=await p.request.get(base+wxPath);assert(r.ok());return r.json();};
    const data=await receipt(),txt=()=>wx.innerText();
@@ -77,24 +77,33 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    assert.equal((await mine()).sms_reminder_status,'NOT_SUBSCRIBED');assert.deepEqual(mutations,mode==='once-enable'?['POST']:mode==='ordinary-refresh-failure'?['DELETE']:[]);
   }else{
    await p.goto(base+'/h5?mock_openid=identity-buyer');await stage('27').waitFor();
-   const row=()=>stage('27').locator('.fa-slip .fa-record');
+   const row=()=>stage('27').locator('.wish-leaf');
    if(mode==='before-date'){
     const item=await mine();assert(!item.is_unlocked);assert.equal(item.unread_letters,0);assert.equal(item.received_notes_count,2);
     assert.doesNotMatch(await row().innerText(),/已开封|已拆|可以拆/);
     for(const label of ['打开','继续拆','回看'])assert.equal(await btn(stage('27'),label).count(),0);
-    assert.equal(await btn(stage('27'),'设置提醒').count(),1);assert.equal(reads.length,0);return;
+    assert.equal(await btn(stage('27'),'设置提醒').count(),0);await stage('27').getByRole('link',{name:'隐私政策'}).waitFor();assert.equal(reads.length,0);return;
    }
    const own=mode==='own-wish';
    for(let i=0;i<=2;i++){
     const item=await mine();assert(item.is_unlocked);assert.equal(item.unread_letters,2-i);assert.equal(item.received_notes_count,2);assert.equal(Boolean(item.sealed_wish_id),own);
-    const label=i===0?'打开':own||i===2?'回看':'继续拆';
-    assert.match(await row().innerText(),i===0?/可以拆了/:own||i===2?/已开封/:/还有 1 封未拆/);
+    const label=i===1&&!own?'继续拆':'打开';
+    assert.match(await row().innerText(),i===0?/可以拆礼物了/:own||i===2?/那年的愿望/:/还有 1 封信等你拆开/);
     await btn(stage('27'),label).click();
     if(i===0){
      await stage('28').waitFor();assert.match(await stage('28').locator('.fa-arrival-note').innerText(),/还有\s*2\s*份写给你的祝福/);
      await btn(stage('28'),own?'打开我的愿望':'拆开收到的礼物').click();
     }
-    if(own){await stage('30').waitFor();await stage('30').getByRole('button',{name:i===2?'再读朋友的礼物':/份未拆/}).click();}
+    if(own){
+     await stage('30').waitFor();
+     if(i===0){
+      // A freshly opened wish also supersedes arrival, even before reading any letter.
+      const reopened=p.waitForResponse(r=>r.url().endsWith('/open')&&r.request().method()==='POST');
+      await p.goBack();assert.equal((await (await reopened).json()).first_open,false);
+      await stage('30').waitFor();assert.equal(await stage('28').count(),0);
+     }
+     await stage('30').getByRole('button',{name:i===2?'再读朋友的礼物':/份未拆/}).click();
+    }
     await stage('31').waitFor();assert.equal(await stage('28').count(),0);assert.equal(reads.length,i);
     const names=await stage('31').locator('.fa-letter').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')));
     assert.equal(names.filter(x=>x.startsWith('重读')).length,i);assert.equal(names.filter(x=>x.startsWith('拆开')).length,2-i);

@@ -214,7 +214,7 @@ def apply(pg, clock, *, token, user_id, secret):
             VALUES (%s,%s,%s,%s) ON CONFLICT(invite_id,user_id) DO NOTHING RETURNING id""",
             (inv["id"],user_id,_proof(secret,inv["id"],short),now)).fetchone()
         if application:
-            agreements.record_acceptance(conn, now, user_id, "vendor-v1", "CODE_APPLICATION", application["id"], "invite")
+            agreements.record_acceptance(conn, now, user_id, "vendor-v2", "CODE_APPLICATION", application["id"], "invite")
         return {"code":c["code"],"short_code":short,"expires_at":inv["expires_at"],"server_now":now}
 
 
@@ -449,7 +449,7 @@ def bind_stall(pg, clock, gateway, *, code, user_id, activation_code, secret):
                     VALUES (%s,%s,%s,%s) RETURNING id,user_id)
                     SELECT app.id,app.user_id,u.openid FROM app JOIN users u ON u.id=app.user_id""",
                     (inv["id"], user_id, _proof(secret, inv["id"], f"consent:{user_id}"), now)).fetchone()
-                agreements.record_acceptance(conn, now, user_id, "vendor-v1", "CODE_APPLICATION", candidate["id"], "bind")
+                agreements.record_acceptance(conn, now, user_id, "vendor-v2", "CODE_APPLICATION", candidate["id"], "bind")
                 attempt = _start_registration(conn, candidate, now, actor, code, evidence, "USER")
     except UniqueViolation as exc:
         raise HTTPException(409, "当前微信正在绑定其他编号。") from exc

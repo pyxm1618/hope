@@ -6,10 +6,12 @@ try{const p=await b.newPage({viewport:{width:390,height:693},hasTouch:true,isMob
 await p.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());p.on('pageerror',e=>errors.push(e.message));
 p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/privacy/delete-mine'))calls.push(r.postDataJSON());});
 await p.goto(base+'/h5?mock_openid=folio-scoped-privacy');
-const archive=p.locator('[data-design="27"]');await archive.waitFor();
-const old=archive.locator('.fa-slip').filter({hasText:'2027.12.24'}),other=archive.locator('.fa-slip').filter({hasText:'2027.12.25'});
+await p.locator('.wish-book').waitFor();
+assert.equal(await p.locator('.wish-book .j-scoped-privacy').count(),0);
+await p.goto(base+'/h5/app?view=privacy');
+const archive=p.locator('#view-privacy');await archive.locator('.privacy-item').first().waitFor();
+const old=archive.locator('.privacy-item').filter({hasText:'2027.12.24'}),other=archive.locator('.privacy-item').filter({hasText:'2027.12.25'});
 assert.equal(await old.count(),1);assert.equal(await other.count(),1);
-await old.getByText('更多操作',{exact:true}).click();await other.getByText('更多操作',{exact:true}).click();
 assert(await other.getByRole('button',{name:'申请删除本笔私密内容',exact:true}).isEnabled());
 const prior=process.env.HOPE_PRIOR_RECEIPT;
 if(process.env.HOPE_PHASE==='pending'){

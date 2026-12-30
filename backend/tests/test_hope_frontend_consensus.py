@@ -221,7 +221,7 @@ def test_activation_consent_is_bound_to_invite_session_and_exact_callback():
 
             previous = {"token": first, "agreed": True}
             assert c.post(path+"/login", headers=origin, json=previous).status_code == 409
-            accepted = {**previous, "terms_version": "HOPE_VENDOR_V1_2026"}
+            accepted = {**previous, "terms_version": "HOPE_VENDOR_V2_2026"}
             handoff = c.post(path+"/login", headers=origin, json=accepted)
             assert handoff.status_code == 200
             callback = handoff.json()["authorization_url"]

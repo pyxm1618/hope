@@ -18,8 +18,8 @@ from .crypto import FieldCipher
 from .jobs import enqueue_job
 from .pair_state import UNAVAILABLE_PAIRS_SQL
 from .pg import PgDatabase
+from .refund_entitlements import BUYER_ENDED
 
-OUTCOME_STATUSES = {"ACHIEVED", "PARTIAL", "IN_PROGRESS", "LET_GO"}
 # Each reportable object must be one the reporter actually receives. General
 # complaints go through support rather than accepting arbitrary object IDs.
 REPORT_TARGETS = {"SEALED_NOTE", "INVITE_CARD"}
@@ -48,7 +48,7 @@ def _seal_aad(seat_id: int, owner_user_id: int, field: str) -> str:
 
 def _require_experience(conn: Any, experience_id: int) -> dict[str, Any]:
     exp = conn.execute(
-        """SELECT e.*, o.product_version, o.after_sales_terms_version FROM experiences e JOIN orders o ON o.id=e.order_id
+        f"""SELECT e.*, o.product_version, o.after_sales_terms_version, {BUYER_ENDED} AS buyer_ended FROM experiences e JOIN orders o ON o.id=e.order_id
            WHERE e.id=%s AND o.product_version=2""", (experience_id,),
     ).fetchone()
     if exp is None:
@@ -59,6 +59,11 @@ def _require_experience(conn: Any, experience_id: int) -> dict[str, Any]:
 def _require_seat_experience(conn: Any, seat: dict[str, Any]) -> dict[str, Any]:
     """Use the locked seat's personal deadline, falling back to the purchase deadline."""
     exp = _require_experience(conn, seat["experience_id"])
+    if exp["buyer_ended"] and seat["holder_user_id"] == exp["buyer_user_id"]:
+        sealed = conn.execute("SELECT 1 FROM sealed_wishes WHERE experience_id=%s AND owner_user_id=%s",
+                              (exp["id"], exp["buyer_user_id"])).fetchone()
+        if not sealed:
+            raise HTTPException(409, "本单已退清，未使用的名额已关闭")
     if seat["write_deadline_at"] is not None:
         exp["write_deadline_at"] = seat["write_deadline_at"]
     return exp
@@ -106,7 +111,7 @@ def list_sent_seats(
         for s in seats:
             seat_id = int(s["id"])
             used = s["status"] == "CLAIMED"
-            usage_label = "已领取" if used else "已过期" if write_ended else "待领取" if s["status"] == "INVITED" else "可邀请"
+            usage_label = "已领取" if used else "已关闭" if s["status"]=="EXPIRED" and not write_ended else "已过期" if write_ended else "待领取" if s["status"] == "INVITED" else "可邀请"
             active_invite = conn.execute(
                 """
                 SELECT id, token, recipient_label
@@ -194,8 +199,8 @@ def create_self_write_invite(
         now = clock.now_utc()
         if not confirmed_explicitly or not (1 <= len(sender_display_name) <= 12 and 1 <= len(recipient_label) <= 12):
             raise HTTPException(400, "请核对称呼和署名（各 1–12 字）并确认制卡")
-        if not 1 <= len(attached_note_body) <= 120 or len(buyer_private_memo) > 32:
-            raise HTTPException(400, "祝愿须为 1–120 字，私人备注最多 32 字")
+        if not attached_note_body or len(buyer_private_memo) > 32:
+            raise HTTPException(400, "祝愿不能为空，私人备注最多 32 字")
         if (draft_revision is not None or seat["invitation_draft_encrypted"]) and draft_revision != seat["invitation_draft_revision"]:
             raise HTTPException(409, "邀请草稿已变更，请重新核对")
         if seat["status"] != "AVAILABLE" or expected_seat_version != seat["version"]:
@@ -398,7 +403,7 @@ def confirm_claim_invite(
             (claimer_user_id, now, now, inv["id"]),
         )
         if accepted_terms == agreements.AFTER_SALES_TERMS_VERSION:
-            agreements.record_acceptance(conn, now, claimer_user_id, "purchase-v5", "INVITE", inv["id"], "claim")
+            agreements.record_acceptance(conn, now, claimer_user_id, "purchase-v6", "INVITE", inv["id"], "claim")
         if personal_deadline is not None:
             enqueue_job(
                 conn,
@@ -666,7 +671,6 @@ def get_or_init_draft(
             "ai_analysis": cipher.decrypt_text(draft["ai_analysis_encrypted"], aad=_draft_aad(seat_id, "ai_analysis")),
             "ai_candidate": cipher.decrypt_text(draft["ai_candidate_encrypted"], aad=_draft_aad(seat_id, "ai_candidate")),
             "analysis_valid": bool(draft["ai_analysis_encrypted"]),
-            "revisit_valid": draft["revisit_question_turn_id"] is not None,
             "followup_count": int(draft["followup_count"]),
             "tone_switch_used": bool(draft["tone_switch_used"]),
             "guide_step": last_turn["step_no"] if last_turn else 0,
@@ -910,7 +914,7 @@ def save_wish_draft(
                 (seat_id, exp["id"], user_id, new_mode, enc_orig, enc_wish, now, now),
             ).fetchone()
             assert row is not None
-            return {"seat_id": seat_id, "draft_version": int(row["draft_version"]), "analysis_valid": False, "revisit_valid": False}
+            return {"seat_id": seat_id, "draft_version": int(row["draft_version"]), "analysis_valid": False}
 
         if draft["status"] != "EDITING":
             raise HTTPException(409, "草稿已关闭，不可修改")
@@ -946,18 +950,16 @@ def save_wish_draft(
                 current_wish_encrypted = %s,
                 unsent_encrypted = %s,
                 tone_adopted = tone_adopted OR %s,
-                revisit_question_turn_id = CASE WHEN %s THEN NULL ELSE revisit_question_turn_id END,
                 ai_analysis_encrypted = CASE WHEN %s THEN '' ELSE ai_analysis_encrypted END,
                 updated_at = %s
             WHERE id = %s
             """,
-            (new_version, new_mode, enc_orig, enc_wish, unsent, adopt_tone_step is not None, changed_meaning, changed_meaning, now, draft["id"]),
+            (new_version, new_mode, enc_orig, enc_wish, unsent, adopt_tone_step is not None, changed_meaning, now, draft["id"]),
         )
         return {
             "seat_id": seat_id,
             "draft_version": new_version,
             "analysis_valid": not changed_meaning and bool(draft["ai_analysis_encrypted"]),
-            "revisit_valid": not changed_meaning and draft["revisit_question_turn_id"] is not None,
         }
 
 
@@ -1019,35 +1021,17 @@ def confirm_seal_wish(
         if not wish_text or len(wish_text) > 500:
             raise HTTPException(400, "愿望正文不能为空且不超过 500 字")
 
-        turns = conn.execute("SELECT * FROM ai_turns WHERE seat_id = %s ORDER BY step_no ASC", (seat_id,)).fetchall()
-        qa_history: list[dict[str, Any]] = []
-        for t in turns:
-            t_text = cipher.decrypt_text(t["content_encrypted"], aad=f"ai_turns:{seat_id}:{t['step_no']}:content")
-            qa_history.append({"id": int(t["id"]), "step_no": int(t["step_no"]), "role": guide_turn_role(cipher, seat_id, t), "content": t_text})
-
-        pairs = answered_pairs(qa_history)
-        preferred = draft["revisit_question_turn_id"]
-        revisit_q, revisit_a = "", ""
-        if pairs:
-            # A manual rewrite can change the topic entirely. Do not infer
-            # that the model's previously chosen question still applies.
-            # During exploration, use an actual reply only if it is the exact
-            # text the writer leaves; never pair a draft with feedback.
-            if preferred is None and not draft["ai_candidate_encrypted"]:
-                preferred = next((i for i, _, answer in reversed(pairs) if wish_text == answer.strip()), None)
-            for answer_id, question, answer in pairs:
-                if answer_id == preferred:
-                    revisit_q, revisit_a = question, answer
-                    break
+        assisted_turn = conn.execute(
+            "SELECT 1 FROM ai_turns WHERE seat_id=%s AND role IN ('AI_ASK', 'AI_DRAFT') LIMIT 1",
+            (seat_id,),
+        ).fetchone()
 
         conn.execute(
             "UPDATE wish_drafts SET status = 'SEALED', unsent_encrypted='', reply_encrypted='', updated_at = %s WHERE id = %s",
             (now, draft["id"]),
         )
 
-        ai_assisted = bool(draft["tone_adopted"]) or any(
-            t["role"] in ("AI_ASK", "AI_DRAFT") and t["content"] for t in qa_history
-        ) or (
+        ai_assisted = bool(draft["tone_adopted"]) or assisted_turn is not None or (
             draft["mode"] == "AI_GUIDED" and bool(draft["ai_analysis_encrypted"] or draft["ai_candidate_encrypted"])
         )
         rem_days = remaining_days_to_unlock(exp["unlock_date"], now)
@@ -1060,11 +1044,11 @@ def confirm_seal_wish(
                         """
                         INSERT INTO sealed_wishes (
                             seat_id, experience_id, owner_user_id, ticket_no, mode,
-                            revisit_question_encrypted, revisit_old_answer_encrypted, final_wish_encrypted,
+                            final_wish_encrypted,
                             ai_assisted_label, confirmed_by_user_id, sealed_at, unlock_date,
                             remaining_days_at_seal, created_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING id
                         """,
                         (
@@ -1073,8 +1057,6 @@ def confirm_seal_wish(
                             user_id,
                             ticket_no,
                             draft["mode"],
-                            cipher.encrypt_text(revisit_q, aad=_seal_aad(seat_id, user_id, "revisit_q")) if revisit_q else "",
-                            cipher.encrypt_text(revisit_a, aad=_seal_aad(seat_id, user_id, "revisit_a")) if revisit_a else "",
                             cipher.encrypt_text(wish_text, aad=_seal_aad(seat_id, user_id, "final_wish")),
                             ai_assisted,
                             user_id,
@@ -1186,7 +1168,7 @@ def list_my_wishes(
                 UNION SELECT experience_id FROM seats WHERE holder_user_id=%(u)s
                 UNION SELECT experience_id FROM sealed_notes WHERE (recipient_user_id=%(u)s OR sender_user_id=%(u)s) AND status='BOUND' AND attached_invite_id IS NOT NULL
             ), page AS (
-                SELECT e.*,o.product_version,{priority} AS priority FROM experiences e JOIN orders o ON o.id=e.order_id JOIN reachable r ON r.experience_id=e.id
+                SELECT e.*,o.product_version,{BUYER_ENDED} AS buyer_ended,{priority} AS priority FROM experiences e JOIN orders o ON o.id=e.order_id JOIN reachable r ON r.experience_id=e.id
                 WHERE o.product_version=2 AND (%(id)s::bigint IS NULL OR e.id=%(id)s)
                   AND (coalesce(%(purchase)s::text,'all')='all' OR (e.buyer_user_id=%(u)s)=(%(purchase)s='own'))
                 ORDER BY priority,e.unlock_date DESC,e.created_at DESC,e.id DESC LIMIT %(limit)s OFFSET %(offset)s
@@ -1217,6 +1199,9 @@ def list_my_wishes(
             eid = int(exp["id"])
             unlocked = is_unlocked(exp["unlock_date"], now)
             write_active = is_within_write_window(exp["paid_at"], now, exp["my_deadline"])
+            ended = exp["buyer_ended"] and user_id == exp["buyer_user_id"] and exp["my_seal"] is None
+            if ended:
+                write_active = False
             my_seat = exp["my_seat"]
             my_seal = exp if exp["my_seal"] is not None else None
             received_notes_count=exp["notes"]
@@ -1235,6 +1220,7 @@ def list_my_wishes(
                     "server_now": now.isoformat(),
                     "claim_write_days": exp["claim_write_days"],
                     "write_window_active": write_active,
+                    **({"service_ended": True} if ended else {}),
                     "my_seat_id": int(my_seat) if my_seat else None,
                     "my_wish_status": (
                         ("DELETED" if my_seal["deleted_by_owner"] else "SEALED")
@@ -1269,8 +1255,6 @@ def open_my_wish(
     *,
     user_id: int,
     sealed_wish_id: int,
-    revisit_action: str | None = None,
-    revisit_new_answer: str = "",
 ) -> dict[str, Any]:
     """Fixes C07 & I06: acquires user privacy barrier AND uses atomic ON CONFLICT DO NOTHING for concurrent first open."""
     now = clock.now_utc()
@@ -1278,8 +1262,7 @@ def open_my_wish(
         _acquire_user_privacy_barrier(conn, user_id)
         sw = conn.execute(
             """SELECT w.seat_id, w.owner_user_id, w.experience_id, w.deleted_by_owner, w.unlock_date,
-                      w.sealed_at, w.ticket_no, w.mode, w.ai_assisted_label, w.revisit_question_encrypted,
-                      w.revisit_old_answer_encrypted, w.final_wish_encrypted
+                      w.sealed_at, w.ticket_no, w.mode, w.ai_assisted_label, w.final_wish_encrypted
                FROM sealed_wishes w JOIN experiences e ON e.id=w.experience_id
                JOIN orders o ON o.id=e.order_id
                WHERE w.id=%s AND w.owner_user_id=%s AND o.product_version=2 FOR SHARE OF w""",
@@ -1292,64 +1275,16 @@ def open_my_wish(
 
         sid = int(sw["seat_id"])
         oid = int(sw["owner_user_id"])
-        revisit_q = cipher.decrypt_text(sw["revisit_question_encrypted"], aad=_seal_aad(sid, oid, "revisit_q"))
-        opening = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id = %s FOR UPDATE", (sealed_wish_id,)).fetchone()
-
-        first_open = False
-        if opening is None:
-            if revisit_q:
-                if revisit_action is None:
-                    return {
-                        "stage": "REVISIT_QUESTION",
-                        "sealed_wish_id": sealed_wish_id,
-                        "sealed_at": sw["sealed_at"].isoformat(),
-                        "unlock_date": sw["unlock_date"].isoformat(),
-                        "revisit_question": revisit_q,
-                    }
-                if revisit_action not in ("ANSWER", "SKIP"):
-                    raise HTTPException(400, "revisit_action 仅支持 ANSWER 或 SKIP")
-                if len(revisit_new_answer.strip()) > 500:
-                    raise HTTPException(400, "重答最多 500 字")
-                ans_text = revisit_new_answer.strip()
-                if revisit_action == "ANSWER" and not ans_text:
-                    raise HTTPException(400, "请填写你现在的回答，或选择跳过")
-                enc_new = cipher.encrypt_text(ans_text, aad=f"wish_openings:{sealed_wish_id}:{user_id}:new_answer") if revisit_action == "ANSWER" else ""
-                first_open = conn.execute(
-                    """
-                    INSERT INTO wish_openings (
-                        sealed_wish_id, owner_user_id, revisit_status,
-                        revisit_new_answer_encrypted, opened_at, updated_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (sealed_wish_id) DO NOTHING
-                    RETURNING sealed_wish_id
-                    """,
-                    (sealed_wish_id, user_id, "ANSWERED" if revisit_action == "ANSWER" else "SKIPPED", enc_new, now, now),
-                ).fetchone() is not None
-            else:
-                first_open = conn.execute(
-                    """
-                    INSERT INTO wish_openings (
-                        sealed_wish_id, owner_user_id, revisit_status,
-                        revisit_new_answer_encrypted, opened_at, updated_at
-                    )
-                    VALUES (%s, %s, 'NO_QUESTION', '', %s, %s)
-                    ON CONFLICT (sealed_wish_id) DO NOTHING
-                    RETURNING sealed_wish_id
-                    """,
-                    (sealed_wish_id, user_id, now, now),
-                ).fetchone() is not None
-            opening = conn.execute("SELECT * FROM wish_openings WHERE sealed_wish_id = %s", (sealed_wish_id,)).fetchone()
-            assert opening is not None
-
-        outcome = conn.execute("SELECT * FROM wish_outcomes WHERE sealed_wish_id = %s", (sealed_wish_id,)).fetchone()
-        outcome_data = None
-        if outcome is not None:
-            outcome_data = {
-                "outcome_status": outcome["outcome_status"],
-                "reflection": cipher.decrypt_text(outcome["reflection_encrypted"], aad=f"wish_outcomes:{sealed_wish_id}:{user_id}:reflection"),
-                "recorded_at": outcome["recorded_at"].isoformat(),
-            }
+        # Preserve the existing constraint and all older first-open receipts.
+        first_open = conn.execute(
+            """
+            INSERT INTO wish_openings (sealed_wish_id, owner_user_id, revisit_status, opened_at, updated_at)
+            VALUES (%s, %s, 'NO_QUESTION', %s, %s)
+            ON CONFLICT (sealed_wish_id) DO NOTHING
+            RETURNING sealed_wish_id
+            """,
+            (sealed_wish_id, user_id, now, now),
+        ).fetchone() is not None
 
         return {
             "stage": "OPENED",
@@ -1361,14 +1296,7 @@ def open_my_wish(
             "sealed_at": sw["sealed_at"].isoformat(),
             "mode": sw["mode"],
             "ai_assisted_label": bool(sw["ai_assisted_label"]),
-            "revisit_status": opening["revisit_status"],
-            "revisit_question": revisit_q,
-            "revisit_old_answer": cipher.decrypt_text(sw["revisit_old_answer_encrypted"], aad=_seal_aad(sid, oid, "revisit_a")),
-            "revisit_new_answer": cipher.decrypt_text(
-                opening["revisit_new_answer_encrypted"], aad=f"wish_openings:{sealed_wish_id}:{user_id}:new_answer"
-            ),
             "final_wish": cipher.decrypt_text(sw["final_wish_encrypted"], aad=_seal_aad(sid, oid, "final_wish")),
-            "outcome": outcome_data,
         }
 
 
@@ -1431,64 +1359,6 @@ def open_experience_items(
         }
 
 
-def record_wish_outcome(
-    pg: PgDatabase,
-    cipher: FieldCipher,
-    clock: Clock,
-    *,
-    user_id: int,
-    sealed_wish_id: int,
-    outcome_status: str,
-    reflection: str = "",
-) -> dict[str, Any]:
-    if outcome_status not in OUTCOME_STATUSES:
-        raise HTTPException(400, "结局选项无效")
-    reflection = reflection.strip()
-    now = clock.now_utc()
-
-    with pg.transaction("api") as conn:
-        _acquire_user_privacy_barrier(conn, user_id)
-        sw = conn.execute(
-            """SELECT w.deleted_by_owner, w.owner_user_id, w.unlock_date
-               FROM sealed_wishes w JOIN experiences e ON e.id=w.experience_id
-               JOIN orders o ON o.id=e.order_id
-               WHERE w.id=%s AND o.product_version=2 FOR SHARE OF w""", (sealed_wish_id,),
-        ).fetchone()
-        if sw is None or sw["deleted_by_owner"]:
-            raise HTTPException(404, "愿望不存在")
-        if int(sw["owner_user_id"]) != int(user_id):
-            raise HTTPException(403, "仅本人可记录愿望结局")
-        if not is_unlocked(sw["unlock_date"], now):
-            raise HTTPException(403, "尚未到达开封日，无法记录结局")
-
-        if len(reflection) > 300:
-            raise HTTPException(400, "后来记录最多 300 字")
-        if not conn.execute("SELECT 1 FROM wish_openings WHERE sealed_wish_id=%s AND owner_user_id=%s",
-                            (sealed_wish_id,user_id)).fetchone():
-            raise HTTPException(409, "请先打开本人的愿望")
-        enc_refl = cipher.encrypt_text(reflection, aad=f"wish_outcomes:{sealed_wish_id}:{user_id}:reflection")
-        conn.execute(
-            """
-            INSERT INTO wish_outcomes (
-                sealed_wish_id, owner_user_id, outcome_status, reflection_encrypted,
-                recorded_at, updated_at
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-            ON CONFLICT (sealed_wish_id) DO UPDATE
-            SET outcome_status = EXCLUDED.outcome_status,
-                reflection_encrypted = EXCLUDED.reflection_encrypted,
-                updated_at = EXCLUDED.updated_at
-            """,
-            (sealed_wish_id, user_id, outcome_status, enc_refl, now, now),
-        )
-        return {
-            "sealed_wish_id": sealed_wish_id,
-            "outcome_status": outcome_status,
-            "reflection": reflection,
-            "visibility": "OWNER_ONLY",
-        }
-
-
 def cleanup_expired_experience(
     pg: PgDatabase, clock: Clock, *, experience_id: int, seat_id: int | None = None,
 ) -> dict[str, int | datetime]:
@@ -1537,7 +1407,8 @@ def cleanup_expired_experience(
             """
             UPDATE seats
             SET status = 'EXPIRED', invitation_draft_encrypted='', updated_at = %s
-            WHERE experience_id = %s AND id = ANY(%s) AND status IN ('AVAILABLE', 'INVITED')
+            WHERE experience_id = %s AND id = ANY(%s) AND (status IN ('AVAILABLE', 'INVITED')
+                OR (status='EXPIRED' AND invitation_draft_encrypted<>''))
             """,
             (now, experience_id, due),
         )
