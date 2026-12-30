@@ -11,7 +11,7 @@ from app.hope import experiences as ex
 from app.hope.auth import resolve_or_create_user
 from app.hope.clock import BJ_TZ
 from app.hope.orders import create_order, confirm_payment_from_wx_payload
-from tests.pg_test_helper import seal_test_buyer
+from tests.pg_test_helper import create_historical_order, seal_test_buyer
 from tests.test_hope_h5_browser_smoke import local_browser_server
 from tests.test_hope_m2_commerce import _wx_paid_payload
 
@@ -29,9 +29,10 @@ def test_frozen_scoped_privacy_repeat_has_new_receipt_and_keeps_other_order():
         with pg.transaction("api") as conn:
             viewer=resolve_or_create_user(conn,cfg,openid="folio-restore-viewer",now=clock.now_utc())["id"]
 
-        def purchase(day):
+        def purchase(day, *, historical=False):
             clock.set(datetime(2026,12,day,21,30,tzinfo=BJ_TZ))
-            order=create_order(pg,gw,cfg,clock,buyer_user_id=uid,buyer_openid=buyer["openid"],
+            create = create_historical_order if historical else create_order
+            order=create(pg,gw,cfg,clock,buyer_user_id=uid,buyer_openid=buyer["openid"],
                 entry_source="ORGANIC",seat_count=2,unlock_date_str=f"2027-12-{day}",
                 agreed_after_sales=True,checkout_intent=f"privacy_{day}")
             xid=confirm_payment_from_wx_payload(pg,cfg,clock,resource=_wx_paid_payload(order,cfg,buyer["openid"],clock.now_bj()))["experience_id"]
@@ -53,7 +54,8 @@ def test_frozen_scoped_privacy_repeat_has_new_receipt_and_keeps_other_order():
 
         old=purchase(24)
         first=invite(old,"合成旧备注")
-        other=purchase(25)
+        # Existing personal orders issued before gift-only checkout remain independent.
+        other=purchase(25, historical=True)
         untouched=invite(other,"另外一笔的内容")
         unrelated_before=memo(untouched["seat_id"])
         assert unrelated_before and memo(first["seat_id"])
