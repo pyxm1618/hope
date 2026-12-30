@@ -162,6 +162,56 @@ def render_compact_qr_png(*, url: str) -> bytes:
     return buf.getvalue()
 
 
+@lru_cache(maxsize=1)
+def _invite_paper() -> Image.Image:
+    # Only this blank template (built by scripts/build_invite_paper.cjs) is shared.
+    with Image.open(Path(__file__).with_name("invite-paper.webp")) as paper:
+        return paper.convert("RGBA")
+
+
+@lru_cache(maxsize=16)
+def _invite_font(size: int, bold: bool = False):
+    style = "Bold" if bold else "Regular"
+    for path, index in ((f"/usr/share/fonts/opentype/noto/NotoSerifCJK-{style}.ttc", 2),
+                        ("/System/Library/Fonts/Supplemental/Songti.ttc", 1 if bold else 6)):
+        if Path(path).is_file():
+            return ImageFont.truetype(path, size, index=index)
+    return _load_font(size)
+
+
+def render_invite_card_png(*, url: str, sender: str, recipient: str, deadline: str, opening: str) -> bytes:
+    """The full 3x invitation for native image menus. Never accept a message or memo."""
+    canvas = _invite_paper().copy()
+    draw = ImageDraw.Draw(canvas)
+
+    def label(text, x, y, size, width, *, bold=False, anchor="mm"):
+        text = " ".join(text.split())
+        font = _invite_font(size, bold)
+        measured = draw.textlength(text, font=font)
+        if measured > width:
+            font = _invite_font(int(size * width / measured), bold)
+        draw.text((x, y), text, font=font, fill="#810e1c" if bold else "#502718", anchor=anchor)
+
+    label(recipient, 525, 153, 105, 795, bold=True)
+    label("—  " + sender, 894, 834, 60, 786, anchor="rm")
+    label(deadline, 525, 960, 48, 876)
+    label(opening, 525, 1038, 48, 876)
+    # Keep each module an integer number of pixels and retain the quiet zone.
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=1, border=4)
+    qr.add_data(url)
+    square = qr.make_image(fill_color="#111827", back_color="#ffffff").convert("RGB")
+    side = (264 // square.width) * square.width
+    canvas.paste(square.resize((side, side), Image.Resampling.NEAREST), (360 - side // 2, 1206 - side // 2))
+    buf = io.BytesIO()
+    # Reserve one transparent palette entry for the rounded corners. The
+    # indexed PNG keeps the full dimensions without a multi-MB mobile fetch.
+    indexed = canvas.convert("RGB").quantize(colors=255)
+    indexed.putpalette(bytes(indexed.getpalette()).ljust(256 * 3, b"\x00"))
+    indexed.paste(255, (0, 0, *canvas.size), canvas.getchannel("A").point(lambda a: 255 if a < 128 else 0))
+    indexed.save(buf, format="PNG", transparency=255, compress_level=3)
+    return buf.getvalue()
+
+
 def render_share_card_qr_png(*, url: str, header: str, subtitle: str) -> bytes:
     """Render a long-press-saveable QR PNG for invitation and reminder cards (zero body text)."""
     qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=10, border=2)

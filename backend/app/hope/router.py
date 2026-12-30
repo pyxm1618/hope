@@ -1619,6 +1619,7 @@ def create_hope_app(
     def api_private_card_qr_png(
         resource_id: int,
         compact: bool = Query(default=False),
+        card: bool = Query(default=False),
         user: dict[str, Any] = Depends(_current_user),
     ) -> Response:
         _budget_read(user["uid"], "card-render", 45)
@@ -1631,13 +1632,21 @@ def create_hope_app(
             token = row["token"] if row else None
         if not token or not SAFE_TOKEN_RE.fullmatch(token):
             raise HTTPException(404, "这张卡不可导出")
-        from .cards import render_invite_qr_png
+        from .cards import render_invite_card_png, render_invite_qr_png
         from .clock import BJ_TZ
         invite = preview_self_write_invite(pg, app_clock, token=token, viewer_user_id=uid)
         if invite["status"] != "SELF_SENDER":
             raise HTTPException(404, "这张邀请卡不可导出")
         url = f"{base}/h5/c/{token}"
-        if compact:
+        if card:
+            due = datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ)
+            opening = date.fromisoformat(invite["unlock_date"])
+            png = render_invite_card_png(
+                url=url, sender=invite["sender_display_name"], recipient=invite["recipient_label"],
+                deadline=f"{due.month} 月 {due.day} 日 {due:%H:%M}" + (" 前领取" if invite["claim_write_days"] else " 前锁上礼盒"),
+                opening=f"{opening.year} 年 {opening.month} 月 {opening.day} 日 拆礼物",
+            )
+        elif compact:
             png = render_compact_qr_png(url=url)
         else:
             deadline = datetime.fromisoformat(invite["write_deadline_at"]).astimezone(BJ_TZ).strftime("%Y-%m-%d %H:%M")

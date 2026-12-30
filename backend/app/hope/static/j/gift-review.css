@@ -43,11 +43,17 @@
 }
 dialog.ff-remind[data-design="16"] .ui-bar{color:var(--wine)!important;background:transparent!important;position:relative!important;z-index:1!important;height:calc(16cqw + env(safe-area-inset-top))!important}
 .ff-remind .ui-brand,.ff-remind .ui-back{font-size:4.5cqw!important}
-#ff-remind-title{position:relative;font:600 6.6cqw/1.4 var(--ui-font)!important;color:var(--wine)!important;padding:3cqw 0 0 6cqw;text-align:left}
-#ff-remind-title:before{content:"";position:absolute;right:0;top:-2cqw;width:55cqw;aspect-ratio:499/281;
- background:url(assets/reminder-art.webp) right 7.2%/181.76% auto no-repeat;
- clip-path:polygon(42% 0,100% 0,100% 100%,0 100%,0 74%,42% 74%)}
-.ff-remind .ff-remind-date{font:600 4.45cqw/1.6 var(--ui-font)!important;letter-spacing:.045em;margin:0 6cqw 8cqw!important;text-align:left}
+/* Reserve the right edge for the gift, even when the WebView enlarges text.
+   Keep the image at its original scale and let both lines grow vertically. */
+.ff-remind-heading{position:relative;box-sizing:border-box;min-height:29cqw;padding:3cqw 33cqw 0 6cqw;text-align:left}
+.compact-input .ff-remind-heading{display:none}
+#ff-remind-title{font:600 6.6cqw/1.4 var(--ui-font)!important;color:var(--wine)!important;
+ text-align:left;letter-spacing:.01em!important;word-break:keep-all;overflow-wrap:anywhere}
+.ff-remind-heading:before{content:"";position:absolute;right:0;top:-2cqw;width:32cqw;height:31cqw;
+ background:url(assets/reminder-art.webp) right 7.2%/100cqw auto no-repeat;
+ mask-image:linear-gradient(90deg,transparent,#000 5%)}
+.ff-remind .ff-remind-date{font:600 4.45cqw/1.6 var(--ui-font)!important;letter-spacing:.045em;
+ margin:0!important;text-align:left;text-wrap:balance}
 .ff-remind section{margin:0 6cqw!important;padding:2.3cqw 0 4.5cqw!important;border:0!important;display:grid!important;grid-template-columns:auto 1fr;align-items:center;gap:3.4cqw 4cqw}
 .ff-remind section h3{font:600 5.1cqw/1.4 var(--ui-font)!important;white-space:nowrap;color:var(--ink)!important;margin:0!important}
 .ff-remind section h3 small:not(:empty){display:block!important;font-size:13px!important;margin-left:0!important}
@@ -82,12 +88,12 @@ dialog.ff-remind[data-design="16"] .ui-bar{color:var(--wine)!important;backgroun
 @media(max-aspect-ratio:1/1) and (min-aspect-ratio:53/100){
 dialog.ff-remind[data-design="16"] .ui-bar{height:calc(13cqw + env(safe-area-inset-top))!important}
 .ff-remind section{padding:2cqw 0 3cqw!important;gap:2.5cqw 3cqw!important}
-.ff-remind .ff-remind-date{margin-bottom:8.8cqw!important}
 .return-rule{margin:1cqw 6cqw 2cqw!important}
 }
 }
 @layer controls {
 @media(max-height:620px){
+ .ff-remind section{padding-block:1cqw!important;row-gap:1.5cqw!important}
  #j-review .ui-bar{height:46px!important}
  #j-review #entry-back{top:2px!important}
  #j-review #entry-title{margin-top:0!important}

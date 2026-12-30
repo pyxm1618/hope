@@ -294,7 +294,8 @@
 .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-display{overflow:hidden;overflow:clip;margin:clamp(8px,2.1dvh,26px) 0 clamp(12px,3dvh,30px)}
 .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-print{max-width:85%;max-height:calc(436*var(--g));aspect-ratio:350/460}
 .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-print img{
-  display:block;width:100%;height:100%;object-fit:contain;pointer-events:auto;
+  display:block;width:100%;height:100%;aspect-ratio:350/460;object-fit:contain;pointer-events:auto;
+  margin:0;border:0;border-radius:0;touch-action:auto;
   -webkit-touch-callout:default;user-select:auto;-webkit-user-select:auto
 }
 .hope-j #share-card-modal.hg-dialog .hg-view.hg-21 .hg-links{flex:none}

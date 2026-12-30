@@ -52,7 +52,7 @@ assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
    const chosen=same[1],ref='邀请 #'+chosen.invite_id,card=cards.filter({hasText:ref});
    await btn(card,'查看邀请卡 · 小李 · '+ref).click();const share=st('21');await share.waitFor();
    assert.match(await share.locator('.hg-print').getAttribute('aria-label'),new RegExp('邀请 '+chosen.invite_id+'，小李'));
-   assert(requests.some(r=>r.method==='GET'&&r.path==='/api/hope/cards/invite/'+chosen.invite_id+'/qr.png'&&r.query==='?compact=1'));
+   assert(requests.some(r=>r.method==='GET'&&r.path==='/api/hope/cards/invite/'+chosen.invite_id+'/qr.png'&&/^\?card=1&view=\d+$/.test(r.query)));
    await p.locator('#btn-close-card').click();await inBounds();
    assert.deepEqual(await sent(),rows);
    assert.equal(await st('26').getByRole('button',{name:/撤回/}).count(),0);

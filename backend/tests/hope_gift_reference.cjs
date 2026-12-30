@@ -149,7 +149,7 @@ if(!small)await p.locator('.hg-21 .toast').waitFor({state:'hidden'});
 const print=p.locator('#share-card-modal .hg-print');
 assert.equal(card.qr_png_url,'/api/hope/cards/invite/'+card.invite_id+'/qr.png');
 assert.equal(card.share_url.split('/').at(-1),card.token);
-assert(exports.some(u=>u.pathname===card.qr_png_url&&u.search==='?compact=1'));
+assert.equal(exports.filter(u=>u.pathname===card.qr_png_url&&/^\?card=1&view=\d+$/.test(u.search)).length,1);
 assert(exports.every(u=>!u.href.includes(card.token)&&!u.searchParams.has('token')));
 const label=await print.getAttribute('aria-label');
 assert(label.includes(name)&&label.includes(sender)&&label.includes('邀请 '+card.invite_id));
@@ -157,19 +157,56 @@ assert(!label.includes(wish)&&!label.includes(memo));
 assert(!(await p.locator('#share-card-modal').innerText()).includes(memo));
 const image=print.locator('img');
 await image.waitFor();
+const initialSource=await image.evaluate(el=>el.currentSrc);
 assert.deepEqual(await image.evaluate(i=>{
   const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
   const ctx=c.getContext('2d');ctx.drawImage(i,0,0);
   return [i.naturalWidth,i.naturalHeight,ctx.getImageData(0,0,1,1).data[3],ctx.getImageData(50,50,1,1).data[3],
-    getComputedStyle(i).pointerEvents,i.src===i.parentElement.href];
-}),[1050,1380,0,255,'auto',true]);
+    getComputedStyle(i).pointerEvents,getComputedStyle(i).touchAction,i.closest('a')===null,
+    i===document.querySelector('#share-card-qr'),i.currentSrc===new URL(i.src,location.origin).href];
+}),[1050,1380,0,255,'auto','auto',true,true,true]);
 const saveImage=async()=>{
-  const download=p.waitForEvent('download');
-  await image.click();
-  return require('node:fs').readFileSync(await (await download).path());
+  const url=await image.evaluate(el=>el.currentSrc);
+  const source=new URL(url);
+  assert.equal(source.origin+source.pathname,origin+card.qr_png_url);
+  assert.match(source.search,/^\?card=1&view=\d+$/);
+  // The native viewer can request this exact PNG again in the sender's session.
+  const response=await p.request.get(url);
+  assert(response.ok()&&response.headers()['content-type']==='image/png');
+  assert.match(response.headers()['cache-control'],/no-store/);
+  return response.body();
 };
 const master=await saveImage();
 assert.equal(master.toString('hex',0,8),'89504e470d0a1a0a');
+assert.equal(await print.locator('canvas,a[download]').count(),0);
+if(process.env.HOPE_VISUAL_DIR){
+  const output=process.env.HOPE_VISUAL_DIR+'/invite-original-'+viewport.width;
+  require('node:fs').writeFileSync(output+'.png',master);
+  require('node:fs').writeFileSync(output+'.sha256',require('node:crypto').createHash('sha256').update(card.share_url).digest('hex'));
+}
+// Exercise the photograph and the QR area itself, including the animated sleeve.
+const point=await image.evaluate(el=>{
+  const r=el.getBoundingClientRect(),scale=Math.min(r.width/el.naturalWidth,r.height/el.naturalHeight);
+  const x=r.left+r.width/2+(360-el.naturalWidth/2)*scale,y=r.top+r.height/2+(1206-el.naturalHeight/2)*scale;
+  if(document.elementFromPoint(x,y)!==el||document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)!==el)
+    throw Error('invitation is obscured');
+  window.menuEvents=[];
+  for(const kind of ['touchstart','touchend','contextmenu'])document.addEventListener(kind,event=>{
+    if(event.target===el)window.menuEvents.push(event);
+  },{capture:true,passive:true});
+  return {x,y};
+});
+const input=await p.context().newCDPSession(p);
+await input.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+await p.waitForTimeout(850);
+await input.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+await input.detach();
+// Headless Chrome on macOS does not pop a native menu on emulated touch.
+// Independently test Chrome's context-menu gesture at the same point.
+await p.mouse.click(point.x,point.y,{button:'right'});
+assert(await p.evaluate(()=>['touchstart','touchend','contextmenu'].every(kind=>
+  window.menuEvents.some(e=>e.type===kind))&&window.menuEvents.every(e=>!e.defaultPrevented)));
+assert(await image.isVisible());
 if(!small){
   // Resolve the receipt after closing and reopening the very same card.
   await p.evaluate(()=>{
@@ -197,8 +234,23 @@ if(!small){
 }
 assert(await p.locator('.hg-21 .toast').isHidden());
 await confirmCopy(p,card.share_url,'reopened-'+viewport.width);
+assert.notEqual(await image.evaluate(el=>el.currentSrc),initialSource);
+assert.equal(exports.filter(url=>url.pathname===card.qr_png_url).length,2);
 assert((await saveImage()).equals(master),'reopened card saves the original PNG');
 await p.locator('#btn-close-card').click();
+if(!small){
+  const desktop=await b.newPage({viewport:{width:900,height:800},reducedMotion:'reduce'});
+  desktop.setDefaultTimeout(6000);
+  await desktop.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  await desktop.goto(origin+'/h5?mock_openid=author-gift');
+  await desktop.getByRole('button',{name:'送礼物给朋友',exact:true}).click();
+  await desktop.getByRole('button',{name:/查看邀请卡/}).click();
+  const download=desktop.waitForEvent('download');
+  await desktop.locator('.hg-21 a.hg-print[download] img').click();
+  assert(require('node:fs').readFileSync(await (await download).path()).equals(master));
+  await desktop.close();
+  await p.bringToFront();
+}
 if(!small){
   // Chromium treats 127.0.0.1 as secure. Replay the same local GETs under
   // a non-secure HTTP origin so the browser itself omits navigator.clipboard.
@@ -217,7 +269,26 @@ if(!small){
   await lan.getByRole('button',{name:'送礼物给朋友',exact:true}).click();
   await lan.getByRole('button',{name:/查看邀请卡/}).click();
   await lan.locator('.hg-21 .hg-print img').waitFor();
-  await confirmCopy(lan,preview+new URL(card.share_url).pathname,'http');
+  const expected=preview+new URL(card.share_url).pathname;
+  // Require the selection that a WebView needs to start its native copy.
+  // The command, copy event and subsequent paste are the browser's own.
+  await lan.evaluate(url=>{
+    const native=document.execCommand.bind(document);
+    document.execCommand=command=>{
+      const node=document.activeElement;
+      if(command!=='copy'||!node.matches('#share-card-modal[open] .hg-21 textarea[readonly]')||
+          !navigator.userActivation.isActive||node.value!==url||
+          node.selectionStart!==0||node.selectionEnd!==url.length||
+          !node.getClientRects().length||getComputedStyle(node).opacity!=='0')return false;
+      return native(command);
+    };
+  },expected);
+  await confirmCopy(lan,expected,'http');
+  assert.equal(await lan.locator('#share-card-modal textarea').count(),0);
+  await lan.evaluate(()=>window.addEventListener('copy',e=>e.preventDefault(),{once:true}));
+  await lan.locator('#btn-copy-card').tap();
+  await lan.locator('.hg-21 .toast').filter({hasText:'复制失败，请重试'}).waitFor();
+  assert.equal(await lan.locator('#share-card-modal textarea').count(),0);
   // A WebView may claim support yet dispatch no copy event.
   await lan.evaluate(()=>{document.execCommand=()=>true;});
   await lan.locator('#btn-copy-card').tap();
@@ -231,20 +302,32 @@ if(!small){
   await p.bringToFront();
 }
 if(small){
-  await p.route('**/api/hope/cards/invite/*/qr.png?compact=1',r=>r.abort(),{times:1});
+  let interrupted=0;
+  await p.route(url=>url.pathname===card.qr_png_url&&url.searchParams.get('card')==='1',r=>{
+    interrupted++;return r.abort('failed');
+  },{times:1});
   await p.getByRole('button',{name:/查看邀请卡/}).click();
+  await p.locator('#share-card-modal[open]').waitFor();
+  assert.equal(interrupted,1,'the invitation is requested again after closing its previous view');
   await p.locator('#share-card-modal .hg-fallback').waitFor();
   if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/21-no-image.png'});
   assert.match(await p.locator('.hg-21').innerText(),/单独发给对方|私发给对方/);
   assert.equal(await p.locator('#share-card-modal canvas,#share-card-modal a[download]').count(),0);
-  await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied');}}}));
+  await p.evaluate(()=>{
+    window.deniedFallbacks=0;
+    document.execCommand=()=>{window.deniedFallbacks++;return false;};
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async()=>{throw new DOMException('denied','NotAllowedError');}
+    }});
+  });
   await p.locator('#btn-copy-card').click();
   await p.locator('.hg-21 .toast').filter({hasText:'复制失败，请重试'}).waitFor();
   assert.equal(await p.locator('#share-copy-label').innerText(),'复制邀请链接');
   assert(await p.locator('#share-card-url').isHidden());
   assert.doesNotMatch(await p.locator('.hg-21').innerText(),/https?:\/\/|长按.*复制|已复制/);
   if(process.env.HOPE_VISUAL_DIR)await p.screenshot({path:process.env.HOPE_VISUAL_DIR+'/copy-denied.png'});
-  await p.evaluate(()=>{delete navigator.clipboard;});
+  assert.equal(await p.evaluate(()=>window.deniedFallbacks),0);
+  await p.evaluate(()=>{delete document.execCommand;delete navigator.clipboard;});
   await confirmCopy(p,card.share_url,'retry');
   await p.locator('#btn-close-card').click();
 }
